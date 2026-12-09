@@ -34,6 +34,7 @@ export function AiAssistantToggleButton({
       aria-label={sidebarOpen ? '收起 AI 助手' : '打开 AI 助手'}
       aria-expanded={sidebarOpen}
       data-testid="ai-assistant-toggle-btn"
+      className="min-w-8 px-1.5 sm:px-2.5"
       onPress={() => {
         contextStore.getState().toggleSidebar()
       }}

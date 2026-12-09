@@ -520,3 +520,101 @@ def test_b1_read_tool_retries_timeout_and_usage_carryover() -> None:
             )
 
     asyncio.run(_run())
+
+
+def test_mock_ai_provider_supports_v2_assessment_extract_filter_summary_and_tools() -> None:
+    """#219 本地模拟 AI 供应商支持 v2 公式提取、考核结果筛选、单条摘要与只读考核工具。"""
+    from app.engine.formulas.models import FormulaDefinition
+    from app.modules.assessments.diff import validate_extracted_formula
+
+    mock_app = create_mock_ai_app()
+
+    async def _run() -> None:
+        transport = httpx.ASGITransport(app=mock_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:18090") as client:
+            headers = {"Authorization": "Bearer test-dummy-key"}
+            final_tool = [{"type": "function", "function": {"name": "final_result", "parameters": {}}}]
+
+            # 1) 考核公式提取 -> 返回可通过 validate_extracted_formula 的结构化 FormulaDefinition
+            extract_input = {
+                "scheme_code": "e2e_sales_plan",
+                "scheme_name": "E2E 销售月度考核",
+                "effective_month": "2026-10",
+                "version_no": 1,
+                "document_text": (
+                    "一、销售业绩达成率（权重 60%）：按实际销售额/目标销售额分段计分。\n"
+                    "二、回款占比得分（权重 40%）：按回款金额/开票金额阶梯计分。"
+                ),
+            }
+            r_ext = await client.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={
+                    "model": "mock-chat",
+                    "messages": [{"role": "user", "content": json.dumps(extract_input, ensure_ascii=False)}],
+                    "tools": final_tool,
+                },
+            )
+            assert r_ext.status_code == 200
+            tc_args = json.loads(r_ext.json()["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+            parsed_formula = FormulaDefinition.model_validate(tc_args)
+            validated = validate_extracted_formula(
+                parsed_formula,
+                scheme_code="e2e_sales_plan",
+                scheme_name="E2E 销售月度考核",
+                effective_month="2026-10",
+                version_no=1,
+            )
+            assert len(validated.metrics) == 2
+            assert all(m.source_excerpt for m in validated.metrics)
+
+            # 2) <AiFilter> assessments.results
+            filter_input = {
+                "page_key": "assessments.results",
+                "query": "销售一部 80 分以下",
+                "visible_departments": [
+                    {"department_id": "11111111-1111-1111-1111-111111111111", "name": "销售一部"},
+                    {"department_id": "22222222-2222-2222-2222-222222222222", "name": "销售二部"},
+                ],
+            }
+            r_flt = await client.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={
+                    "model": "mock-chat",
+                    "messages": [{"role": "user", "content": json.dumps(filter_input, ensure_ascii=False)}],
+                    "tools": final_tool,
+                },
+            )
+            assert r_flt.status_code == 200
+            flt_args = json.loads(r_flt.json()["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+            assert flt_args["department_id"] == "11111111-1111-1111-1111-111111111111"
+            assert flt_args["max_score"] == 80.0
+
+            # 3) <AiSummary> assessments.result
+            summary_input = {
+                "page_key": "assessments.result",
+                "record_count": 1,
+                "record": {
+                    "employee_label": "员工 #1",
+                    "department_name": "销售一部",
+                    "assessment_month": "2026-11",
+                    "total_score": 109.0,
+                    "rank": 1,
+                },
+            }
+            r_sum = await client.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={
+                    "model": "mock-chat",
+                    "messages": [{"role": "user", "content": json.dumps(summary_input, ensure_ascii=False)}],
+                    "tools": final_tool,
+                },
+            )
+            assert r_sum.status_code == 200
+            sum_args = json.loads(r_sum.json()["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+            assert "员工 #1" in sum_args["summary_markdown"]
+            assert "销售一部" in sum_args["summary_markdown"]
+
+    asyncio.run(_run())

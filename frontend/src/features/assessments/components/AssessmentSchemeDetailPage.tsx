@@ -349,9 +349,9 @@ export function AssessmentSchemeDetailPage({
         onSelectionChange={(key) => {
           handleSelectTab(String(key))
         }}
-        className="w-full"
+        className="w-full min-w-0"
       >
-        <div className="rounded-lg border border-separator bg-surface px-4 pt-1">
+        <div className="min-w-0 rounded-lg border border-separator bg-surface px-4 pt-1">
           <Tabs.ListContainer>
             <Tabs.List aria-label="考核方案工作台页签">
               <Tabs.Tab id={ASSESSMENT_DETAIL_TABS.overview}>
@@ -370,7 +370,7 @@ export function AssessmentSchemeDetailPage({
           </Tabs.ListContainer>
         </div>
 
-        <Tabs.Panel id={ASSESSMENT_DETAIL_TABS.overview} className="pt-3">
+        <Tabs.Panel id={ASSESSMENT_DETAIL_TABS.overview} className="min-w-0 pt-3">
           <AssessmentSchemeOverviewSection
             scheme={scheme}
             departmentName={departmentCatalog.nameById.get(scheme.department_id)}

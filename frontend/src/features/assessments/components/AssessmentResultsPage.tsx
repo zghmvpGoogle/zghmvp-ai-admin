@@ -190,7 +190,7 @@ function ResultsFilterBar({
         key: 'scheme_id',
         label: '考核方案',
         htmlFor: 'filter-assessment-results-scheme',
-        className: 'min-w-[190px]',
+        className: 'sm:min-w-[190px]',
         content: (
           <ProSelect
             id="filter-assessment-results-scheme"
@@ -214,7 +214,7 @@ function ResultsFilterBar({
         key: 'assessment_month',
         label: '考核月份',
         htmlFor: 'filter-assessment-results-month',
-        className: 'min-w-[155px]',
+        className: 'sm:min-w-[155px]',
         content: (
           <ProMonthPicker
             id="filter-assessment-results-month"
@@ -239,7 +239,7 @@ function ResultsFilterBar({
         key: 'batch_id',
         label: '计算批次',
         htmlFor: 'filter-assessment-results-batch',
-        className: 'min-w-[240px]',
+        className: 'sm:min-w-[240px]',
         content: (
           <ProSelect
             id="filter-assessment-results-batch"
@@ -256,7 +256,7 @@ function ResultsFilterBar({
         key: 'keyword',
         label: '员工关键字',
         htmlFor: 'filter-assessment-results-keyword',
-        className: 'min-w-[180px]',
+        className: 'sm:min-w-[180px]',
         content: (
           <Input
             id="filter-assessment-results-keyword"
@@ -275,7 +275,7 @@ function ResultsFilterBar({
         key: 'department_id',
         label: '固化部门',
         htmlFor: 'filter-assessment-results-department',
-        className: 'min-w-[175px]',
+        className: 'sm:min-w-[175px]',
         content: (
           <ProSelect
             id="filter-assessment-results-department"
@@ -292,7 +292,7 @@ function ResultsFilterBar({
         key: 'score_range',
         label: '分数区间',
         htmlFor: 'filter-assessment-results-min-score',
-        className: 'min-w-[230px]',
+        className: 'sm:min-w-[230px]',
         content: (
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-1.5">
@@ -309,7 +309,7 @@ function ResultsFilterBar({
                   setDraftMinScore(val)
                   setRangeError(null)
                 }}
-                className="w-[104px]"
+                className="min-w-0 flex-1 sm:w-[104px] sm:flex-none"
               />
               <span className="text-xs text-muted" aria-hidden="true">
                 至
@@ -327,7 +327,7 @@ function ResultsFilterBar({
                   setDraftMaxScore(val)
                   setRangeError(null)
                 }}
-                className="w-[104px]"
+                className="min-w-0 flex-1 sm:w-[104px] sm:flex-none"
               />
             </div>
             {rangeError ? (

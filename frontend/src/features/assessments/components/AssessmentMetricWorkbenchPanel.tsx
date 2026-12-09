@@ -575,9 +575,9 @@ export function AssessmentMetricWorkbenchPanel({
                 </div>
               ) : (
                 <div className="flex flex-col gap-4" data-testid="metric-readonly-detail">
-                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <dl className="grid grid-cols-1 gap-3 lg:grid-cols-3">
                     <div
-                      className={`rounded-md border p-3 ${
+                      className={`min-w-0 rounded-md border p-3 ${
                         changedFieldsSet.has('weight')
                           ? 'border-warning-border bg-warning-soft'
                           : 'border-separator bg-surface-secondary'
@@ -593,7 +593,7 @@ export function AssessmentMetricWorkbenchPanel({
                     </div>
 
                     <div
-                      className={`rounded-md border p-3 ${
+                      className={`min-w-0 rounded-md border p-3 ${
                         changedFieldsSet.has('precision_scale')
                           ? 'border-warning-border bg-warning-soft'
                           : 'border-separator bg-surface-secondary'
@@ -611,22 +611,27 @@ export function AssessmentMetricWorkbenchPanel({
                     </div>
 
                     <div
-                      className={`rounded-md border p-3 ${
+                      className={`min-w-0 rounded-md border p-3 ${
                         changedFieldsSet.has('input_columns')
                           ? 'border-warning-border bg-warning-soft'
                           : 'border-separator bg-surface-secondary'
                       }`}
                     >
                       <dt className="text-xs text-muted">追踪输入列</dt>
-                      <dd className="mt-1 flex flex-wrap gap-1">
+                      <dd className="mt-1 flex min-w-0 flex-wrap gap-1">
                         {(activeMetric.input_columns ?? []).length === 0 ? (
                           <span className="text-xs text-muted">{EMPTY_DISPLAY}</span>
                         ) : (
-                          (activeMetric.input_columns ?? []).map((col) => (
-                            <ProChip key={col} tone="default" className="font-mono">
-                              {formatInputColumnDisplay(col, inputLabelMap)}
-                            </ProChip>
-                          ))
+                          (activeMetric.input_columns ?? []).map((col) => {
+                            const label = formatInputColumnDisplay(col, inputLabelMap)
+                            return (
+                              <ProChip key={col} tone="default" className="max-w-full shrink font-mono">
+                                <span className="block max-w-full truncate" title={label}>
+                                  {label}
+                                </span>
+                              </ProChip>
+                            )
+                          })
                         )}
                       </dd>
                     </div>

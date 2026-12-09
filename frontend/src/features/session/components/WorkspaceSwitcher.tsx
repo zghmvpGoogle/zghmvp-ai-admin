@@ -174,7 +174,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
           variant="outline"
           aria-label="切换工作区"
           data-testid="workspace-switcher-trigger"
-          className="max-w-36 min-w-0 gap-1.5 rounded-md bg-surface px-2.5 text-xs font-medium text-foreground md:max-w-44 xl:max-w-56"
+          className="max-w-28 min-w-0 gap-1 rounded-md bg-surface px-2 text-xs font-medium text-foreground sm:max-w-36 sm:gap-1.5 sm:px-2.5 md:max-w-44 xl:max-w-56"
         >
           {isPlatformActive ? (
             <ShieldCheck className="size-3.5 shrink-0 text-accent" aria-hidden="true" />

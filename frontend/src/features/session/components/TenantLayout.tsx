@@ -97,10 +97,29 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const router = useRouter()
   const pathname = useLocation({ select: (location) => location.pathname })
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false
+    }
+    return window.matchMedia('(max-width: 639px)').matches
+  })
   const [theme, setTheme] = useState<BrandTheme>(readDocumentTheme)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const mediaQuery = window.matchMedia('(max-width: 639px)')
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSidebarCollapsed(event.matches)
+    }
+    mediaQuery.addEventListener('change', handleChange)
+    return () => {
+      mediaQuery.removeEventListener('change', handleChange)
+    }
+  }, [])
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -178,8 +197,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         跳转到主内容
       </a>
       <PageWatermark sessionManager={sessionManager} />
-      <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-separator bg-surface px-3 sm:gap-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-1.5 border-b border-separator bg-surface px-2 sm:gap-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           <Button
             isIconOnly
             size="sm"
@@ -196,7 +215,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             )}
           </Button>
 
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <div className="hidden min-w-0 items-center gap-2 sm:flex sm:gap-2.5">
             <span
               aria-hidden="true"
               className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground"
@@ -219,7 +238,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           <WorkspaceSwitcher sessionManager={sessionManager} />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">
           <AiAssistantToggleButton sessionManager={sessionManager} />
           <NotificationBell workspace="tenant" sessionManager={sessionManager} />
           <TaskIndicator workspace="tenant" sessionManager={sessionManager} />
@@ -228,6 +247,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             size="sm"
             variant="ghost"
             aria-label={theme === BRAND_DARK ? '切换至亮色模式' : '切换至暗色模式'}
+            className="min-w-8 px-1.5 sm:px-2.5"
             onPress={handleToggleTheme}
           >
             {theme === BRAND_DARK ? (
@@ -264,18 +284,20 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             }}
           />
 
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label="退出登录"
-            isPending={isLoggingOut}
-            onPress={() => {
-              void handleLogout()
-            }}
-          >
-            <LogOut className="size-3.5" aria-hidden="true" />
-            <span className="hidden lg:inline">退出登录</span>
-          </Button>
+          <span className="hidden sm:inline-flex">
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="退出登录"
+              isPending={isLoggingOut}
+              onPress={() => {
+                void handleLogout()
+              }}
+            >
+              <LogOut className="size-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">退出登录</span>
+            </Button>
+          </span>
         </div>
       </header>
 

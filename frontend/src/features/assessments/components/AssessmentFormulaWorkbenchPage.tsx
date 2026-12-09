@@ -526,7 +526,7 @@ export function AssessmentFormulaWorkbenchPage({
     : (version.formula_definition?.metrics[0]?.code ?? '')
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3">
       {/* 顶部工作台头栏 */}
       <Card className="rounded-lg border border-separator bg-surface p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -801,9 +801,9 @@ export function AssessmentFormulaWorkbenchPage({
               handleSelectTab(FORMULA_WORKBENCH_TABS.confirm)
             }
           }}
-          className="w-full"
+          className="w-full min-w-0"
         >
-          <div className="rounded-lg border border-separator bg-surface px-4 pt-1">
+          <div className="min-w-0 rounded-lg border border-separator bg-surface px-4 pt-1">
             <Tabs.ListContainer>
               <Tabs.List aria-label="公式工作台功能页签">
                 <Tabs.Tab id={FORMULA_WORKBENCH_TABS.confirm}>
@@ -828,7 +828,7 @@ export function AssessmentFormulaWorkbenchPage({
             </Tabs.ListContainer>
           </div>
 
-          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.confirm} className="pt-3">
+          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.confirm} className="min-w-0 pt-3">
             <AssessmentMetricWorkbenchPanel
               version={version}
               formula={version.formula_definition}
@@ -843,7 +843,7 @@ export function AssessmentFormulaWorkbenchPage({
             />
           </Tabs.Panel>
 
-          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.diff} className="pt-3">
+          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.diff} className="min-w-0 pt-3">
             <AssessmentFormulaDiffPanel
               currentVersion={version}
               formula={version.formula_definition}
@@ -864,7 +864,7 @@ export function AssessmentFormulaWorkbenchPage({
             />
           </Tabs.Panel>
 
-          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.trial} className="pt-3">
+          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.trial} className="min-w-0 pt-3">
             <AssessmentTrialRunPanel
               key={version.id}
               version={version}
@@ -885,7 +885,7 @@ export function AssessmentFormulaWorkbenchPage({
             />
           </Tabs.Panel>
 
-          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.history} className="pt-3">
+          <Tabs.Panel id={FORMULA_WORKBENCH_TABS.history} className="min-w-0 pt-3">
             <AssessmentFormulaVersionHistoryPanel
               versions={allVersions}
               currentVersionId={version.id}

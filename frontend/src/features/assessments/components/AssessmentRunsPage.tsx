@@ -64,7 +64,7 @@ function RunsFilterBar({ search, schemeFilterOptions, isSubmitting, onApply, onR
         key: 'scheme_id',
         label: '考核方案',
         htmlFor: 'filter-assessment-runs-scheme',
-        className: 'min-w-[200px]',
+        className: 'sm:min-w-[200px]',
         content: (
           <ProSelect
             id="filter-assessment-runs-scheme"
@@ -81,7 +81,7 @@ function RunsFilterBar({ search, schemeFilterOptions, isSubmitting, onApply, onR
         key: 'assessment_month',
         label: '考核月份',
         htmlFor: 'filter-assessment-runs-month',
-        className: 'min-w-[160px]',
+        className: 'sm:min-w-[160px]',
         content: (
           <ProMonthPicker
             id="filter-assessment-runs-month"
@@ -99,7 +99,7 @@ function RunsFilterBar({ search, schemeFilterOptions, isSubmitting, onApply, onR
         key: 'status',
         label: '计算状态',
         htmlFor: 'filter-assessment-runs-status',
-        className: 'min-w-[140px]',
+        className: 'sm:min-w-[140px]',
         content: (
           <ProSelect
             id="filter-assessment-runs-status"

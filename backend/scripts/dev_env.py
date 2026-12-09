@@ -23,6 +23,7 @@ import logging
 import os
 import pwd
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -55,6 +56,15 @@ from app.auth.permissions import (
     ANNOUNCEMENT_ITEM_PUBLISH,
     ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
     ANNOUNCEMENT_ITEM_READ,
+    ASSESSMENT_DASHBOARD_READ,
+    ASSESSMENT_DATA_SOURCE_MANAGE,
+    ASSESSMENT_FORMULA_EDIT,
+    ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+    ASSESSMENT_RESULT_EXPORT,
+    ASSESSMENT_RESULT_READ,
+    ASSESSMENT_RUN_EXECUTE,
+    ASSESSMENT_SCHEME_MANAGE,
+    ASSESSMENT_SCHEME_READ,
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
     ROLE_ROLE_UPDATE,
@@ -71,6 +81,7 @@ from app.core.logging import configure_logging
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import (
     AppEnv,
+    Settings,
     SettingsError,
     _parse_env_file,
     _parse_env_value,
@@ -85,6 +96,14 @@ from app.db.platform.tenants import (
     TenantLifecycleStatus,
     TenantProvisioningStep,
 )
+from app.db.tenant.assessments import (
+    AssessmentFormulaVersion,
+    AssessmentFormulaVersionStatus,
+    AssessmentRunBatch,
+    AssessmentRunBatchStatus,
+    AssessmentScheme,
+)
+from app.db.tenant.data_sources import DataSourceSslMode, TenantDataSource
 from app.db.tenant.departments import Department
 from app.db.tenant.dictionaries import DictionaryItemColor, DictionaryStatus, DictionaryType
 from app.db.tenant.employees import Employee, EmployeeType
@@ -102,6 +121,20 @@ from app.db.tenant.rbac import (
     TenantDataScopeType,
     TenantDenyRuleType,
 )
+from app.engine.formulas.models import (
+    AchievementRateStep,
+    CapFloorStep,
+    FormulaDefinition,
+    InputBindingSpec,
+    InputColumnType,
+    MetricDefinition,
+    PiecewiseBand,
+    PiecewiseScoreStep,
+    RatioStep,
+    RoundingMode,
+    TotalScoreRule,
+    ValidationRuleSpec,
+)
 from app.modules.ai import service as ai_service
 from app.modules.announcements.schemas import (
     AnnouncementStatus,
@@ -111,6 +144,31 @@ from app.modules.announcements.schemas import (
 )
 from app.modules.announcements.service import create_draft as create_announcement_draft
 from app.modules.announcements.service import list_announcements as list_tenant_announcements
+from app.modules.approvals.schemas import DecideApprovalRequest
+from app.modules.approvals.service import approve_tenant_approval
+from app.modules.assessments.schemas import (
+    ConfirmFormulaMetricsRequest,
+    CreateAssessmentSchemeRequest,
+    CreateFormulaVersionRequest,
+    LaunchAssessmentRunRequest,
+    RequestFormulaPublishRequest,
+    TrialRunExpectation,
+    TrialRunFormulaRequest,
+    UpdateAssessmentSchemeFetchConfigRequest,
+    UpdateFormulaDraftRequest,
+)
+from app.modules.assessments.service import (
+    confirm_formula_metrics,
+    create_formula_version,
+    create_scheme,
+    launch_assessment_run,
+    request_formula_publish,
+    trial_run_formula,
+    update_formula_draft,
+    update_scheme_fetch_config,
+)
+from app.modules.data_sources.schemas import CreateDataSourceRequest
+from app.modules.data_sources.service import create_data_source, run_data_source_connection_test
 from app.modules.dictionaries.schemas import (
     CreateDictionaryItemRequest,
     CreateDictionaryTypeRequest,
@@ -157,8 +215,10 @@ from app.modules.users.schemas import (
     CreateEmployeeRequest,
     ExistingEmployeeAccountInput,
     NewEmployeeAccountInput,
+    TransferEmployeeRequest,
 )
-from app.modules.users.service import create_employee
+from app.modules.users.service import create_employee, transfer_employee
+from app.tasks.outbox_relay import relay_tenant_outbox
 from app.tasks.worker import drain_queued_tasks_once
 from app.tenancy import (
     TenantEnginePool,
@@ -219,6 +279,7 @@ DEFAULT_SEED_TENANTS: Final[tuple[tuple[str, str], ...]] = (
 
 OWNER_MARKER_SCHEMA: Final[str] = "zghmvp-ai-admin.dev-db-owner.v1"
 OWNER_MARKER_KIND_PLATFORM: Final[str] = "platform"
+OWNER_MARKER_KIND_DEMO_BIZ: Final[str] = "demo_biz"
 WORKTREE_ID_FILENAME: Final[str] = "zghmvp-dev-worktree-id"
 _LOCK_DATABASE_NAME: Final[str] = "postgres"
 
@@ -429,6 +490,39 @@ class SeedS5bSampleResult:
     @property
     def any_created(self) -> bool:
         return (self.created_roles + self.created_drafts) > 0
+
+
+@dataclass(frozen=True)
+class SeedV2AssessmentSampleResult:
+    """v2 双月考核示例（业务库、方案、已发布公式、取数配置、双月结果、调岗与部门范围经理）执行汇总。"""
+
+    demo_biz_database: str
+    created_biz_db: bool
+    created_roles: int
+    created_employees: int
+    created_assignments: int
+    created_data_sources: int
+    created_schemes: int
+    published_formulas: int
+    configured_fetch: bool
+    executed_months: tuple[str, ...]
+    transferred_employee: bool
+    created_credentials: tuple[SeedCreatedAccountCredential, ...]
+
+    @property
+    def any_created(self) -> bool:
+        return (
+            self.created_biz_db
+            or self.created_roles > 0
+            or self.created_employees > 0
+            or self.created_assignments > 0
+            or self.created_data_sources > 0
+            or self.created_schemes > 0
+            or self.published_formulas > 0
+            or self.configured_fetch
+            or bool(self.executed_months)
+            or self.transferred_employee
+        )
 
 
 @dataclass(frozen=True)
@@ -1628,6 +1722,12 @@ def reset_owned_databases_two_phase(
                     with suppress(psycopg.Error), tenant_lock_conn.cursor() as cur:
                         for key in reversed(acquired_keys):
                             cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
+
+        _drop_owned_demo_biz_database_if_exists(
+            admin_conn,
+            target_db=target_db,
+            marker=marker,
+        )
 
         platform_dropped = drop_owned_platform_database(
             admin_conn,
@@ -3418,6 +3518,929 @@ async def seed_s5b_sample_data(
     )
 
 
+V2_ASSESSMENT_DATA_SOURCE_CODE: Final[str] = "demo_sales_dw"
+V2_ASSESSMENT_DATA_SOURCE_NAME: Final[str] = "示例销售业绩只读库"
+V2_ASSESSMENT_BIZ_TABLE: Final[str] = "demo_sales_monthly"
+V2_ASSESSMENT_SCHEME_CODE: Final[str] = "sales_monthly_demo"
+V2_ASSESSMENT_SCHEME_NAME: Final[str] = "销售月度绩效考核示例方案"
+V2_ASSESSMENT_MONTH_1: Final[str] = "2026-10"
+V2_ASSESSMENT_MONTH_2: Final[str] = "2026-11"
+V2_ASSESSMENT_MANAGER_ROLE_CODE: Final[str] = "assessment_manager"
+V2_ASSESSMENT_MANAGER_ROLE_NAME: Final[str] = "考核部门经理"
+V2_ASSESSMENT_SPECIALIST_ROLE_CODE: Final[str] = "assessment_specialist"
+V2_ASSESSMENT_SPECIALIST_ROLE_NAME: Final[str] = "考核方案专员"
+V2_MGR_S1_EMPLOYEE_NO: Final[str] = "V2_MGR_S1"
+V2_MGR_S1_USERNAME: Final[str] = "assess_mgr_s1"
+V2_MGR_S1_DISPLAY_NAME: Final[str] = "林一凡"
+V2_MGR_S1_EMAIL: Final[str] = "assess_mgr_s1@example.com"
+V2_MGR_S2_EMPLOYEE_NO: Final[str] = "V2_MGR_S2"
+V2_MGR_S2_USERNAME: Final[str] = "assess_mgr_s2"
+V2_MGR_S2_DISPLAY_NAME: Final[str] = "沈二鸣"
+V2_MGR_S2_EMAIL: Final[str] = "assess_mgr_s2@example.com"
+V2_TRANSFER_EMPLOYEE_NO: Final[str] = "V2_TRANSFER"
+V2_TRANSFER_USERNAME: Final[str] = "assess_transfer"
+V2_TRANSFER_DISPLAY_NAME: Final[str] = "韩调岗"
+V2_TRANSFER_EMAIL: Final[str] = "assess_transfer@example.com"
+V2_ASSESSMENT_FETCH_SQL: Final[str] = (
+    "SELECT employee_no, department_code, sales_actual, sales_target, collection_amount, invoice_amount "
+    f"FROM {V2_ASSESSMENT_BIZ_TABLE} "
+    "WHERE assessment_month = $effective_month "
+    "ORDER BY employee_no"
+)
+
+# 双月示例业务数据（字段：assessment_month, employee_no, department_code,
+# sales_actual, sales_target, collection_amount, invoice_amount）
+# - 2026-10: V2_TRANSFER 归属 sales_1；2026-11 计算前通过 transfer_employee 调岗至 sales_2
+# - 覆盖 sales_1 / sales_2 / finance 三部门与 80 分上下梯度，月度人数 6->6、总量波动 <5%
+_V2_DEMO_BIZ_ROWS: Final[tuple[tuple[str, str, str, float, float, float, float], ...]] = (
+    (V2_ASSESSMENT_MONTH_1, "R1", "sales_1", 110.0, 100.0, 96.0, 100.0),
+    (V2_ASSESSMENT_MONTH_1, "SUBJ_ZM", "sales_1", 80.0, 100.0, 80.0, 100.0),
+    (V2_ASSESSMENT_MONTH_1, V2_TRANSFER_EMPLOYEE_NO, "sales_1", 95.0, 100.0, 90.0, 100.0),
+    (V2_ASSESSMENT_MONTH_1, "R2", "sales_2", 100.0, 100.0, 92.0, 100.0),
+    (V2_ASSESSMENT_MONTH_1, "SUBJ_ZL", "sales_2", 72.0, 100.0, 75.0, 100.0),
+    (V2_ASSESSMENT_MONTH_1, "R3", "finance", 90.0, 100.0, 95.0, 100.0),
+    (V2_ASSESSMENT_MONTH_2, "R1", "sales_1", 115.0, 100.0, 96.0, 100.0),
+    (V2_ASSESSMENT_MONTH_2, "SUBJ_ZM", "sales_1", 85.0, 100.0, 82.0, 100.0),
+    (V2_ASSESSMENT_MONTH_2, V2_TRANSFER_EMPLOYEE_NO, "sales_2", 105.0, 100.0, 96.0, 100.0),
+    (V2_ASSESSMENT_MONTH_2, "R2", "sales_2", 95.0, 100.0, 96.0, 100.0),
+    (V2_ASSESSMENT_MONTH_2, "SUBJ_ZL", "sales_2", 80.0, 100.0, 88.0, 100.0),
+    (V2_ASSESSMENT_MONTH_2, "R3", "finance", 92.0, 100.0, 95.0, 100.0),
+)
+
+
+def demo_biz_database_name(target_db: str) -> str:
+    """按目标平台库名确定性派生独立的示例只读业务库名（绝不命中内部平台/租户库前缀）。"""
+    digest = hashlib.blake2b(target_db.encode("utf-8"), digest_size=6).hexdigest()
+    return f"demo_biz_{digest}"
+
+
+def demo_biz_role_name(target_db: str) -> str:
+    """按目标平台库名确定性派生示例业务库只读 PostgreSQL 角色名。"""
+    digest = hashlib.blake2b(target_db.encode("utf-8"), digest_size=6).hexdigest()
+    return f"demo_biz_ro_{digest}"
+
+
+def build_demo_biz_marker(marker: WorktreeOwnerMarker, *, database: str) -> WorktreeOwnerMarker:
+    validate_database_name(database)
+    return WorktreeOwnerMarker(
+        worktree_id=marker.worktree_id,
+        worktree_path=marker.worktree_path,
+        database=database,
+        kind=OWNER_MARKER_KIND_DEMO_BIZ,
+    )
+
+
+def _can_manage_pg_roles(conn: psycopg.Connection[tuple[object, ...]]) -> bool:
+    with conn.cursor() as cur:
+        cur.execute("SELECT rolsuper OR rolcreaterole FROM pg_catalog.pg_roles WHERE rolname = current_user")
+        row = cur.fetchone()
+    return bool(row and row[0])
+
+
+def _drop_owned_demo_biz_database_if_exists(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+) -> bool:
+    """在 reset 期间仅当示例业务库存在且归属标记与当前 worktree 完全匹配时才删除其库与只读角色。"""
+    biz_db = demo_biz_database_name(target_db)
+    biz_marker = build_demo_biz_marker(marker, database=biz_db)
+    exists, comment = _lookup_database_and_comment(admin_conn, biz_db)
+    dropped = False
+    if exists and comment == biz_marker.to_comment():
+        _drop_single_database_with_retry(
+            admin_conn,
+            db_name=biz_db,
+            db_label="示例业务数据库",
+        )
+        dropped = True
+    if _can_manage_pg_roles(admin_conn):
+        ro_role = demo_biz_role_name(target_db)
+        with suppress(psycopg.Error), admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(ro_role)))
+    return dropped
+
+
+def ensure_demo_biz_database(
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    admin_url: URL,
+    *,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    provision_credentials: bool,
+) -> tuple[str, str, str | None, bool]:
+    """幂等准备只读示例业务库、双月销售业绩表与只读连接凭据（绝不硬编码口令，绝不拼接 f-string DDL）。"""
+    biz_db = demo_biz_database_name(target_db)
+    biz_marker = build_demo_biz_marker(marker, database=biz_db)
+    exists, comment = _lookup_database_and_comment(admin_conn, biz_db)
+    created_db = False
+    if not exists:
+        with admin_conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(biz_db)))
+        set_database_comment(admin_conn, biz_db, biz_marker.to_comment())
+        created_db = True
+    elif comment != biz_marker.to_comment():
+        raise DevEnvError(f"拒绝使用示例业务库「{biz_db}」：该库归属标记与当前 worktree 不一致，已中止初始化")
+
+    can_create_role = _can_manage_pg_roles(admin_conn)
+    ro_user: str
+    ro_credential: str | None = None
+    if can_create_role:
+        ro_user = demo_biz_role_name(target_db)
+        with admin_conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s", (ro_user,))
+            role_exists = cur.fetchone() is not None
+        if not role_exists:
+            ro_credential = f"DemoRo#{secrets.token_urlsafe(18)}"
+            with admin_conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}").format(
+                        sql.Identifier(ro_user),
+                        sql.Literal(ro_credential),
+                    )
+                )
+        elif provision_credentials:
+            ro_credential = f"DemoRo#{secrets.token_urlsafe(18)}"
+            with admin_conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(
+                        sql.Identifier(ro_user),
+                        sql.Literal(ro_credential),
+                    )
+                )
+    else:
+        ro_user = str(admin_url.username or "")
+        ro_credential = str(admin_url.password) if admin_url.password else None
+        if provision_credentials and (not ro_user or not ro_credential):
+            raise DevEnvError("当前管理数据库角色无 CREATEROLE 权限且连接串未提供口令，无法配置示例只读业务数据源")
+
+    biz_url = admin_url.set(database=biz_db)
+    with psycopg.connect(to_psycopg_dsn(biz_url), autocommit=False) as biz_conn:
+        with biz_conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS {} (
+                        assessment_month VARCHAR(7) NOT NULL,
+                        employee_no VARCHAR(32) NOT NULL,
+                        department_code VARCHAR(32) NOT NULL,
+                        sales_actual DOUBLE PRECISION NOT NULL,
+                        sales_target DOUBLE PRECISION NOT NULL,
+                        collection_amount DOUBLE PRECISION NOT NULL,
+                        invoice_amount DOUBLE PRECISION NOT NULL,
+                        PRIMARY KEY (assessment_month, employee_no)
+                    )
+                    """
+                ).format(sql.Identifier("public", V2_ASSESSMENT_BIZ_TABLE))
+            )
+            for row_values in _V2_DEMO_BIZ_ROWS:
+                cur.execute(
+                    sql.SQL(
+                        """
+                        INSERT INTO {} (
+                            assessment_month,
+                            employee_no,
+                            department_code,
+                            sales_actual,
+                            sales_target,
+                            collection_amount,
+                            invoice_amount
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (assessment_month, employee_no) DO NOTHING
+                        """
+                    ).format(sql.Identifier("public", V2_ASSESSMENT_BIZ_TABLE)),
+                    row_values,
+                )
+            if can_create_role:
+                cur.execute(sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}").format(sql.Identifier(ro_user)))
+                cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(ro_user)))
+                cur.execute(
+                    sql.SQL("GRANT SELECT ON TABLE {} TO {}").format(
+                        sql.Identifier("public", V2_ASSESSMENT_BIZ_TABLE),
+                        sql.Identifier(ro_user),
+                    )
+                )
+        biz_conn.commit()
+
+    return biz_db, ro_user, ro_credential, created_db
+
+
+def _build_v2_demo_formula_definition() -> FormulaDefinition:
+    """构造示例销售月度考核方案的标准双指标公式定义（含中文方案原文出处）。"""
+    return FormulaDefinition(
+        formula_code=V2_ASSESSMENT_SCHEME_CODE,
+        version=1,
+        name=V2_ASSESSMENT_SCHEME_NAME,
+        effective_month=V2_ASSESSMENT_MONTH_1,
+        precision_scale=2,
+        rounding_mode=RoundingMode.HALF_UP,
+        inputs=[
+            InputBindingSpec(column_name="employee_no", label="员工工号", data_type=InputColumnType.STRING),
+            InputBindingSpec(column_name="department_code", label="部门编码", data_type=InputColumnType.STRING),
+            InputBindingSpec(
+                column_name="sales_actual",
+                label="实际销售额",
+                data_type=InputColumnType.FLOAT,
+                min_value=0.0,
+            ),
+            InputBindingSpec(
+                column_name="sales_target",
+                label="目标销售额",
+                data_type=InputColumnType.FLOAT,
+                min_value=0.0,
+            ),
+            InputBindingSpec(
+                column_name="collection_amount",
+                label="回款金额",
+                data_type=InputColumnType.FLOAT,
+                min_value=0.0,
+            ),
+            InputBindingSpec(
+                column_name="invoice_amount",
+                label="开票金额",
+                data_type=InputColumnType.FLOAT,
+                min_value=0.0,
+            ),
+        ],
+        validation=ValidationRuleSpec(key_column="employee_no", department_column="department_code"),
+        metrics=[
+            MetricDefinition(
+                code="sales_achievement",
+                name="销售业绩达成率",
+                weight=0.6,
+                input_columns=["sales_actual", "sales_target"],
+                steps=[
+                    AchievementRateStep(actual_column="sales_actual", target_column="sales_target"),
+                    PiecewiseScoreStep(
+                        mode="linear",
+                        bands=[
+                            PiecewiseBand(min_value=0.0, max_value=0.8, score=0.0, end_score=60.0),
+                            PiecewiseBand(min_value=0.8, max_value=1.0, score=60.0, end_score=100.0),
+                            PiecewiseBand(min_value=1.0, max_value=1.2, include_max=True, score=100.0, end_score=120.0),
+                            PiecewiseBand(min_value=1.2, max_value=None, include_min=False, score=120.0),
+                        ],
+                        default_score=0.0,
+                    ),
+                    CapFloorStep(min_score=0.0, max_score=120.0),
+                ],
+                source_excerpt=(
+                    "条款一：销售业绩达成率（权重 60%），按实际销售额/目标销售额分段线性计分，封顶 120 分、保底 0 分。"
+                ),
+            ),
+            MetricDefinition(
+                code="collection_ratio",
+                name="回款占比得分",
+                weight=0.4,
+                input_columns=["collection_amount", "invoice_amount"],
+                steps=[
+                    RatioStep(numerator_column="collection_amount", denominator_column="invoice_amount"),
+                    PiecewiseScoreStep(
+                        mode="step",
+                        bands=[
+                            PiecewiseBand(min_value=0.95, max_value=None, score=100.0),
+                            PiecewiseBand(min_value=0.85, max_value=0.95, score=85.0),
+                            PiecewiseBand(min_value=0.70, max_value=0.85, score=70.0),
+                            PiecewiseBand(min_value=None, max_value=0.70, score=50.0),
+                        ],
+                        default_score=50.0,
+                    ),
+                ],
+                source_excerpt="条款二：回款占比得分（权重 40%），按回款金额/开票金额阶梯计分，95% 以上得 100 分。",
+            ),
+        ],
+        total_score=TotalScoreRule(normalize_weights=False, rank_method="min", tie_breaker_columns=["employee_no"]),
+    )
+
+
+async def seed_v2_assessment_sample_data(
+    platform_db_url: str,
+    *,
+    admin_conn: psycopg.Connection[tuple[object, ...]],
+    admin_url: URL,
+    target_db: str,
+    marker: WorktreeOwnerMarker,
+    actor_account_id: UUID,
+    tenant_results: Sequence[SeedTenantResult],
+    storage_root: Path,
+    encryption_key: str,
+) -> SeedV2AssessmentSampleResult:
+    """经服务层幂等扩充 v2 双月考核示例：只读业务库、角色/经理账号、方案与已发布公式、取数配置、双月结果及调岗隔离。"""
+    biz_db = demo_biz_database_name(target_db)
+    tenant_by_code = {item.code: item for item in tenant_results}
+    alpha_item = tenant_by_code.get("alpha")
+    if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
+        return SeedV2AssessmentSampleResult(
+            demo_biz_database=biz_db,
+            created_biz_db=False,
+            created_roles=0,
+            created_employees=0,
+            created_assignments=0,
+            created_data_sources=0,
+            created_schemes=0,
+            published_formulas=0,
+            configured_fetch=False,
+            executed_months=(),
+            transferred_employee=False,
+            created_credentials=(),
+        )
+
+    engine = create_platform_engine(platform_db_url)
+    session_factory = create_platform_session_factory(engine)
+    local_pool = TenantEnginePool()
+    secret_box = SecretBox(encryption_key)
+    seed_settings = Settings(
+        platform_database_url=SecretStr(platform_db_url),
+        token_signing_key=SecretStr(secrets.token_hex(32)),
+        config_encryption_key=SecretStr(encryption_key),
+        app_env=AppEnv.DEVELOPMENT,
+        file_storage_root=storage_root,
+    )
+    config_store = ConfigStore(platform_engine=engine, secret_box=secret_box, engine_pool=local_pool)
+    set_default_config_store(config_store)
+
+    created_biz_db = False
+    created_roles = 0
+    created_employees = 0
+    created_assignments = 0
+    created_data_sources = 0
+    created_schemes = 0
+    published_formulas = 0
+    configured_fetch = False
+    executed_months: list[str] = []
+    transferred_employee = False
+    created_credentials: list[SeedCreatedAccountCredential] = []
+
+    try:
+        async with PolicyChangePublisher(platform_engine=engine, cache=None) as publisher:
+            async with session_factory() as verify_session:
+                await _verify_async_target_connection_ownership(
+                    verify_session,
+                    expected_db=target_db,
+                    expected_marker=marker,
+                    action_label="创建 v2 双月考核示例开发种子",
+                )
+                await config_store.load_platform_snapshot(session=verify_session)
+
+            async with (
+                session_factory() as p_sess,
+                open_tenant_session(
+                    alpha_item.tenant_id,
+                    platform_session=p_sess,
+                    engine_pool=local_pool,
+                ) as t_sess,
+            ):
+                ctx = await build_cli_tenant_context(
+                    p_sess,
+                    t_sess,
+                    tenant_id=alpha_item.tenant_id,
+                    actor_account_id=actor_account_id,
+                )
+                second_admin_account_id = (
+                    await p_sess.execute(
+                        select(PlatformAccount.id).where(
+                            func.lower(PlatformAccount.username) == S3B_SECOND_ADMIN_USERNAME.lower()
+                        )
+                    )
+                ).scalar_one_or_none()
+                if second_admin_account_id is None:
+                    raise DevEnvError("开发租户 alpha 缺少第二名租户管理员（zhou_min），无法完成双人公式发布审批")
+                second_ctx = await build_cli_tenant_context(
+                    p_sess,
+                    t_sess,
+                    tenant_id=alpha_item.tenant_id,
+                    actor_account_id=second_admin_account_id,
+                )
+
+                dept_rows = (await t_sess.execute(select(Department.id, Department.parent_id, Department.name))).all()
+                await _reset_sessions(p_sess, t_sess)
+                root_dept_id = next((row.id for row in dept_rows if row.parent_id is None), None)
+                sales1_dept_id = next((row.id for row in dept_rows if row.name == "销售一部"), None)
+                sales2_dept_id = next((row.id for row in dept_rows if row.name == "销售二部"), None)
+                if root_dept_id is None or sales1_dept_id is None or sales2_dept_id is None:
+                    raise DevEnvError("开发租户 alpha 缺少根部门、销售一部或销售二部，无法初始化 v2 考核示例数据")
+
+                # 1. 考核部门经理与考核方案专员角色（服务层幂等创建）
+                existing_roles = {row.code: row.id for row in (await t_sess.execute(select(Role.code, Role.id))).all()}
+                await _reset_sessions(p_sess, t_sess)
+
+                role_defs: tuple[tuple[str, str, TenantDataScopeType, list[str]], ...] = (
+                    (
+                        V2_ASSESSMENT_MANAGER_ROLE_CODE,
+                        V2_ASSESSMENT_MANAGER_ROLE_NAME,
+                        TenantDataScopeType.DEPARTMENT_AND_BELOW,
+                        [
+                            ASSESSMENT_SCHEME_READ,
+                            ASSESSMENT_RESULT_READ,
+                            ASSESSMENT_RESULT_EXPORT,
+                            ASSESSMENT_DASHBOARD_READ,
+                            AI_ASSISTANT_USE,
+                        ],
+                    ),
+                    (
+                        V2_ASSESSMENT_SPECIALIST_ROLE_CODE,
+                        V2_ASSESSMENT_SPECIALIST_ROLE_NAME,
+                        TenantDataScopeType.ALL,
+                        [
+                            ASSESSMENT_SCHEME_READ,
+                            ASSESSMENT_SCHEME_MANAGE,
+                            ASSESSMENT_FORMULA_EDIT,
+                            ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+                            ASSESSMENT_RUN_EXECUTE,
+                            ASSESSMENT_RESULT_READ,
+                            ASSESSMENT_RESULT_EXPORT,
+                            ASSESSMENT_DASHBOARD_READ,
+                            ASSESSMENT_DATA_SOURCE_MANAGE,
+                            AI_ASSISTANT_USE,
+                        ],
+                    ),
+                )
+                for r_code, r_name, r_scope, r_perms in role_defs:
+                    if r_code not in existing_roles:
+                        created_role = await create_role(
+                            ctx,
+                            t_sess,
+                            p_sess,
+                            publisher=publisher,
+                            payload=CreateRoleRequest(
+                                code=r_code,
+                                name=r_name,
+                                permission_codes=r_perms,
+                                data_scope=RoleDataScopeConfig(type=r_scope),
+                                field_policies=[
+                                    RoleFieldPolicyItem(
+                                        field_key=FIELD_EMPLOYEE_PHONE,
+                                        level=FieldPolicyLevel.MASK,
+                                    )
+                                ],
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        existing_roles[r_code] = created_role.role_id
+                        created_roles += 1
+
+                # 2. 不同部门范围的考核经理账号与调岗示例员工（初始归属销售一部，2026-10 计算后调岗至销售二部）
+                existing_emps = {
+                    str(row.employee_no): (row.id, row.primary_department_id, int(row.version))
+                    for row in (
+                        await t_sess.execute(
+                            select(
+                                Employee.employee_no,
+                                Employee.id,
+                                Employee.primary_department_id,
+                                Employee.version,
+                            ).where(Employee.employee_type == EmployeeType.MEMBER.value)
+                        )
+                    ).all()
+                    if row.employee_no
+                }
+                await _reset_sessions(p_sess, t_sess)
+
+                emp_specs: tuple[tuple[str, str, str, str, UUID], ...] = (
+                    (
+                        V2_MGR_S1_EMPLOYEE_NO,
+                        V2_MGR_S1_USERNAME,
+                        V2_MGR_S1_DISPLAY_NAME,
+                        V2_MGR_S1_EMAIL,
+                        sales1_dept_id,
+                    ),
+                    (
+                        V2_MGR_S2_EMPLOYEE_NO,
+                        V2_MGR_S2_USERNAME,
+                        V2_MGR_S2_DISPLAY_NAME,
+                        V2_MGR_S2_EMAIL,
+                        sales2_dept_id,
+                    ),
+                    (
+                        V2_TRANSFER_EMPLOYEE_NO,
+                        V2_TRANSFER_USERNAME,
+                        V2_TRANSFER_DISPLAY_NAME,
+                        V2_TRANSFER_EMAIL,
+                        sales1_dept_id,
+                    ),
+                )
+                for emp_no, username, display_name, email, dept_id in emp_specs:
+                    if emp_no in existing_emps:
+                        continue
+                    acc_exists = (
+                        await p_sess.execute(
+                            select(PlatformAccount.id).where(func.lower(PlatformAccount.username) == username.lower())
+                        )
+                    ).scalar_one_or_none() is not None
+                    await _reset_sessions(p_sess, t_sess)
+                    account_payload = (
+                        ExistingEmployeeAccountInput(mode="existing", login=username)
+                        if acc_exists
+                        else NewEmployeeAccountInput(
+                            mode="new",
+                            username=username,
+                            display_name=display_name,
+                            email=email,
+                        )
+                    )
+                    created_emp = await create_employee(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        payload=CreateEmployeeRequest(
+                            account=account_payload,
+                            employee_no=emp_no,
+                            display_name=display_name,
+                            primary_department_id=dept_id,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    existing_emps[emp_no] = (created_emp.employee_id, dept_id, 1)
+                    created_employees += 1
+                    if created_emp.initial_password is not None:
+                        created_credentials.append(
+                            SeedCreatedAccountCredential(
+                                username=username,
+                                display_name=display_name,
+                                email=email,
+                                tenant_code=alpha_item.code,
+                                employee_no=emp_no,
+                                initial_credential=SecretStr(created_emp.initial_password),
+                            )
+                        )
+
+                existing_assigns = {
+                    (row.employee_id, row.role_id, row.department_id)
+                    for row in (
+                        await t_sess.execute(
+                            select(
+                                EmployeeRoleAssignment.employee_id,
+                                EmployeeRoleAssignment.role_id,
+                                EmployeeRoleAssignment.department_id,
+                            )
+                        )
+                    ).all()
+                }
+                await _reset_sessions(p_sess, t_sess)
+
+                mgr_role_id = existing_roles[V2_ASSESSMENT_MANAGER_ROLE_CODE]
+                for emp_no, dept_id in (
+                    (V2_MGR_S1_EMPLOYEE_NO, sales1_dept_id),
+                    (V2_MGR_S2_EMPLOYEE_NO, sales2_dept_id),
+                ):
+                    emp_id = existing_emps[emp_no][0]
+                    if (emp_id, mgr_role_id, dept_id) in existing_assigns:
+                        continue
+                    await create_role_assignment(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        publisher=publisher,
+                        payload=CreateRoleAssignmentRequest(
+                            employee_id=emp_id,
+                            role_id=mgr_role_id,
+                            department_id=dept_id,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    existing_assigns.add((emp_id, mgr_role_id, dept_id))
+                    created_assignments += 1
+
+                # 3. 准备独立只读业务库与租户业务数据源（仅在数据源尚不存在时轮换/创建凭据）
+                ds_id = (
+                    await t_sess.execute(
+                        select(TenantDataSource.id).where(TenantDataSource.code == V2_ASSESSMENT_DATA_SOURCE_CODE)
+                    )
+                ).scalar_one_or_none()
+                await _reset_sessions(p_sess, t_sess)
+
+                biz_db, ro_user, ro_credential, created_biz_db = ensure_demo_biz_database(
+                    admin_conn,
+                    admin_url,
+                    target_db=target_db,
+                    marker=marker,
+                    provision_credentials=(ds_id is None),
+                )
+                if ds_id is None:
+                    if not ro_credential:
+                        raise DevEnvError("示例业务库只读连接凭据生成失败，无法注册业务数据源")
+                    created_ds = await create_data_source(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        secret_box=secret_box,
+                        settings=seed_settings,
+                        payload=CreateDataSourceRequest(
+                            code=V2_ASSESSMENT_DATA_SOURCE_CODE,
+                            name=V2_ASSESSMENT_DATA_SOURCE_NAME,
+                            description="开发环境预置双月销售业绩只读示例业务库（开发种子）",
+                            host=admin_url.host or "127.0.0.1",
+                            port=int(admin_url.port or 5432),
+                            database_name=biz_db,
+                            schema_name="public",
+                            username=ro_user,
+                            password=ro_credential,
+                            ssl_mode=DataSourceSslMode.PREFER,
+                            allowed_tables=[V2_ASSESSMENT_BIZ_TABLE],
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    ds_id = created_ds.id
+                    created_data_sources += 1
+
+                    probe_res = await run_data_source_connection_test(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        secret_box=secret_box,
+                        settings=seed_settings,
+                        data_source_id=ds_id,
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    if not probe_res.ok:
+                        raise DevEnvError(f"示例业务数据源只读连接测试未通过：{probe_res.message}")
+
+                # 4. 示例考核方案（服务层幂等创建）
+                scheme_row = (
+                    await t_sess.execute(
+                        select(
+                            AssessmentScheme.id,
+                            AssessmentScheme.version,
+                            AssessmentScheme.fetch_data_source_id,
+                            AssessmentScheme.fetch_sql,
+                        ).where(AssessmentScheme.code == V2_ASSESSMENT_SCHEME_CODE)
+                    )
+                ).one_or_none()
+                await _reset_sessions(p_sess, t_sess)
+
+                if scheme_row is None:
+                    created_scheme = await create_scheme(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        payload=CreateAssessmentSchemeRequest(
+                            code=V2_ASSESSMENT_SCHEME_CODE,
+                            name=V2_ASSESSMENT_SCHEME_NAME,
+                            description="开发种子预置双月考核示例方案（覆盖销售一部、销售二部、财务部及跨月调岗场景）",
+                            department_id=root_dept_id,
+                            default_data_source_id=ds_id,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    scheme_id = created_scheme.id
+                    scheme_version = created_scheme.version
+                    has_fetch_config = False
+                    created_schemes += 1
+                else:
+                    scheme_id = scheme_row.id
+                    scheme_version = int(scheme_row.version)
+                    has_fetch_config = bool(scheme_row.fetch_data_source_id and scheme_row.fetch_sql)
+
+                # 5. 示例公式版本：创建 -> 写公式 -> 确认 -> 试算 -> zhou_min 发起审批 -> admin 批准发布
+                published_ver_id = (
+                    await t_sess.execute(
+                        select(AssessmentFormulaVersion.id).where(
+                            AssessmentFormulaVersion.scheme_id == scheme_id,
+                            AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+                        )
+                    )
+                ).scalar_one_or_none()
+                await _reset_sessions(p_sess, t_sess)
+
+                if published_ver_id is None:
+                    formula_def = _build_v2_demo_formula_definition()
+                    created_ver = await create_formula_version(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        scheme_id=scheme_id,
+                        payload=CreateFormulaVersionRequest(
+                            effective_month=V2_ASSESSMENT_MONTH_1,
+                            data_source_id=ds_id,
+                        ),
+                        storage_root=storage_root,
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+
+                    updated_ver = await update_formula_draft(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        scheme_id=scheme_id,
+                        version_id=created_ver.id,
+                        payload=UpdateFormulaDraftRequest(
+                            expected_row_version=created_ver.row_version,
+                            formula_definition=formula_def,
+                            data_source_id=ds_id,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+
+                    confirmed_ver = await confirm_formula_metrics(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        scheme_id=scheme_id,
+                        version_id=updated_ver.id,
+                        payload=ConfirmFormulaMetricsRequest(
+                            expected_row_version=updated_ver.row_version,
+                            metric_codes=[m.code for m in formula_def.metrics],
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+
+                    trial_res = await trial_run_formula(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        scheme_id=scheme_id,
+                        version_id=confirmed_ver.id,
+                        payload=TrialRunFormulaRequest(
+                            expected_row_version=confirmed_ver.row_version,
+                            sample_rows=[
+                                {
+                                    "employee_no": "R1",
+                                    "department_code": "sales_1",
+                                    "sales_actual": 100.0,
+                                    "sales_target": 100.0,
+                                    "collection_amount": 96.0,
+                                    "invoice_amount": 100.0,
+                                },
+                                {
+                                    "employee_no": "SUBJ_ZM",
+                                    "department_code": "sales_1",
+                                    "sales_actual": 80.0,
+                                    "sales_target": 100.0,
+                                    "collection_amount": 80.0,
+                                    "invoice_amount": 100.0,
+                                },
+                            ],
+                            expectations=[
+                                TrialRunExpectation(employee_no="R1", expected_total_score=100.0),
+                                TrialRunExpectation(employee_no="SUBJ_ZM", expected_total_score=64.0),
+                            ],
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    if not trial_res.trial_passed:
+                        raise DevEnvError("示例考核公式标准答案试算未通过，无法继续发布")
+
+                    # 由第二名租户管理员周敏发起发布审批，由初始租户管理员 admin 复核批准（满足 24 小时独立性校验）
+                    approval_detail = await request_formula_publish(
+                        second_ctx,
+                        t_sess,
+                        p_sess,
+                        scheme_id=scheme_id,
+                        version_id=confirmed_ver.id,
+                        payload=RequestFormulaPublishRequest(
+                            expected_row_version=trial_res.row_version,
+                            reason="开发种子初始化示例月度考核公式发布申请",
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+
+                    await approve_tenant_approval(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        approval_id=approval_detail.approval_id,
+                        payload=DecideApprovalRequest(
+                            version=approval_detail.version,
+                            comment="开发种子双人复核通过并正式发布示例公式",
+                        ),
+                        publisher=publisher,
+                        storage_root=storage_root,
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    published_formulas += 1
+
+                # 6. 保存方案只读取数 SQL 配置（服务层幂等保存）
+                if not has_fetch_config:
+                    await update_scheme_fetch_config(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        scheme_id=scheme_id,
+                        payload=UpdateAssessmentSchemeFetchConfigRequest(
+                            expected_version=scheme_version,
+                            data_source_id=ds_id,
+                            fetch_sql=V2_ASSESSMENT_FETCH_SQL,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+                    configured_fetch = True
+
+                # 7. 双月正式计算（2026-10 -> 调岗 V2_TRANSFER 至销售二部 -> 2026-11），全程走发件箱与队列流水线
+                succeeded_months = set(
+                    (
+                        await t_sess.execute(
+                            select(AssessmentRunBatch.assessment_month).where(
+                                AssessmentRunBatch.scheme_id == scheme_id,
+                                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                                AssessmentRunBatch.is_current.is_(True),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                await _reset_sessions(p_sess, t_sess)
+
+                async def _launch_and_drain_month(month_str: str) -> None:
+                    launched = await launch_assessment_run(
+                        ctx,
+                        t_sess,
+                        p_sess,
+                        payload=LaunchAssessmentRunRequest(
+                            scheme_id=scheme_id,
+                            assessment_month=month_str,
+                        ),
+                    )
+                    await _reset_sessions(p_sess, t_sess)
+
+                    await relay_tenant_outbox(
+                        alpha_item.tenant_id,
+                        session_factory,
+                        engine_pool=local_pool,
+                    )
+                    await drain_queued_tasks_once(
+                        platform_db_url,
+                        file_storage_root=storage_root,
+                        migration_database_url=platform_db_url,
+                        secret_box=secret_box,
+                        app_env=AppEnv.DEVELOPMENT,
+                    )
+
+                    batch_row = (
+                        await t_sess.execute(
+                            select(
+                                AssessmentRunBatch.status,
+                                AssessmentRunBatch.is_current,
+                                AssessmentRunBatch.error_message,
+                            ).where(AssessmentRunBatch.id == launched.id)
+                        )
+                    ).one_or_none()
+                    await _reset_sessions(p_sess, t_sess)
+                    if (
+                        batch_row is None
+                        or batch_row.status != AssessmentRunBatchStatus.SUCCEEDED.value
+                        or not batch_row.is_current
+                    ):
+                        reason = batch_row.error_message if batch_row is not None else "批次记录丢失"
+                        raise DevEnvError(f"开发种子执行 {month_str} 月度考核计算失败：{reason}")
+                    executed_months.append(month_str)
+
+                if V2_ASSESSMENT_MONTH_1 not in succeeded_months:
+                    await _launch_and_drain_month(V2_ASSESSMENT_MONTH_1)
+
+                if V2_ASSESSMENT_MONTH_2 not in succeeded_months:
+                    transfer_row = (
+                        await t_sess.execute(
+                            select(
+                                Employee.id,
+                                Employee.primary_department_id,
+                                Employee.version,
+                            ).where(
+                                Employee.employee_no == V2_TRANSFER_EMPLOYEE_NO,
+                                Employee.employee_type == EmployeeType.MEMBER.value,
+                            )
+                        )
+                    ).one_or_none()
+                    await _reset_sessions(p_sess, t_sess)
+                    if transfer_row is not None and transfer_row.primary_department_id == sales1_dept_id:
+                        await transfer_employee(
+                            ctx,
+                            t_sess,
+                            p_sess,
+                            publisher=publisher,
+                            employee_id=transfer_row.id,
+                            payload=TransferEmployeeRequest(
+                                to_department_id=sales2_dept_id,
+                                revoke_old_roles=False,
+                                version=int(transfer_row.version),
+                            ),
+                        )
+                        await _reset_sessions(p_sess, t_sess)
+                        transferred_employee = True
+
+                    await _launch_and_drain_month(V2_ASSESSMENT_MONTH_2)
+    finally:
+        await local_pool.dispose_all()
+        await dispose_all_tenant_engines()
+        await engine.dispose()
+
+    return SeedV2AssessmentSampleResult(
+        demo_biz_database=biz_db,
+        created_biz_db=created_biz_db,
+        created_roles=created_roles,
+        created_employees=created_employees,
+        created_assignments=created_assignments,
+        created_data_sources=created_data_sources,
+        created_schemes=created_schemes,
+        published_formulas=published_formulas,
+        configured_fetch=configured_fetch,
+        executed_months=tuple(executed_months),
+        transferred_employee=transferred_employee,
+        created_credentials=tuple(created_credentials),
+    )
+
+
 def ensure_worktree_storage_dir(
     worktree_root: Path,
     *,
@@ -3493,6 +4516,7 @@ def _run_setup_pipeline(
     os_user: str,
     hostname: str,
     stdout: TextIO,
+    env: Mapping[str, str] | None = None,
     app_env_files: Sequence[Path] | object | None = None,
 ) -> None:
     created_db = ensure_platform_database(
@@ -3514,7 +4538,13 @@ def _run_setup_pipeline(
     migrate_platform_database(platform_url, target_db=config.target_database, marker=marker)
     stdout.write("已完成平台库迁移至 head。\n")
 
-    raw_enc_key = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
+    resolved_app_files = _resolve_file_sequence(
+        app_env_files,
+        default_files=_DEFAULT_APP_ENV_FILES,
+        param_name="app_env_files",
+    )
+    enc_map = _read_in_process_env_keys(frozenset({"CONFIG_ENCRYPTION_KEY"}), env=env, files=resolved_app_files)
+    raw_enc_key = enc_map.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
     set_default_config_store(ConfigStore.create_defaults_store(secret_box=SecretBox(raw_enc_key)))
 
     seed_result = asyncio.run(
@@ -3714,6 +4744,41 @@ def _run_setup_pipeline(
     else:
         stdout.write("S5B 通知与公告开发数据已存在，已跳过。\n")
 
+    v2_result = asyncio.run(
+        seed_v2_assessment_sample_data(
+            config.platform_database_url.get_secret_value(),
+            admin_conn=admin_conn,
+            admin_url=admin_url,
+            target_db=config.target_database,
+            marker=marker,
+            actor_account_id=seed_result.account_id,
+            tenant_results=tenant_results,
+            storage_root=storage_dir,
+            encryption_key=raw_enc_key,
+        )
+    )
+    if v2_result.any_created:
+        months_text = "、".join(v2_result.executed_months) if v2_result.executed_months else "无新增"
+        stdout.write(
+            "已初始化 v2 双月考核示例开发数据："
+            f"示例业务库「{v2_result.demo_biz_database}」、"
+            f"新增角色 {v2_result.created_roles} 个、"
+            f"员工 {v2_result.created_employees} 名、"
+            f"授权 {v2_result.created_assignments} 条、"
+            f"业务数据源 {v2_result.created_data_sources} 个、"
+            f"考核方案 {v2_result.created_schemes} 个、"
+            f"已发布公式 {v2_result.published_formulas} 版、"
+            f"完成计算月份（{months_text}）。\n"
+        )
+        for cred in v2_result.created_credentials:
+            stdout.write(
+                f"  v2 考核示例账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
+                f"工号：{cred.employee_no}）初始密码（仅显示一次，首次登录必须修改）："
+                f"{cred.initial_credential.get_secret_value()}\n"
+            )
+    else:
+        stdout.write("v2 双月考核示例开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
+
 
 _DEV_AI_ENV_KEYS: Final[frozenset[str]] = frozenset({"DEV_AI_BASE_URL", "DEV_AI_API_KEY", "DEV_AI_MODEL"})
 
@@ -3905,6 +4970,7 @@ def main(
                     os_user=os_user,
                     hostname=hostname,
                     stdout=out,
+                    env=env,
                     app_env_files=app_env_files,
                 )
                 ai_secret_tokens = _run_seed_ai(
@@ -3929,6 +4995,7 @@ def main(
                     os_user=os_user,
                     hostname=hostname,
                     stdout=out,
+                    env=env,
                     app_env_files=app_env_files,
                 )
                 return 0

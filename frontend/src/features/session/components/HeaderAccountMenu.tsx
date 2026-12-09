@@ -29,7 +29,7 @@ export function HeaderAccountMenu({
         variant="ghost"
         aria-label={`账号菜单：${displayName}`}
         data-testid={testId}
-        className="h-auto min-h-8 gap-2 rounded-md border border-separator bg-surface-secondary px-2.5 py-1 text-left"
+        className="h-auto min-h-8 gap-1.5 rounded-md border border-separator bg-surface-secondary px-1.5 py-1 text-left sm:gap-2 sm:px-2.5"
       >
         <span
           aria-hidden="true"
@@ -37,7 +37,7 @@ export function HeaderAccountMenu({
         >
           {avatarLabel}
         </span>
-        <span className="flex min-w-0 flex-col leading-tight">
+        <span className="hidden min-w-0 flex-col leading-tight sm:flex">
           <span className="max-w-20 truncate text-xs font-medium text-foreground md:max-w-24 lg:max-w-32">
             {displayName}
           </span>

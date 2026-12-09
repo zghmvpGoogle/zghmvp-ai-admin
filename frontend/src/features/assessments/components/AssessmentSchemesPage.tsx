@@ -74,7 +74,7 @@ function SchemesFilterBar({
         key: 'keyword',
         label: '关键字',
         htmlFor: 'filter-assessment-scheme-keyword',
-        className: 'min-w-[220px]',
+        className: 'sm:min-w-[220px]',
         content: (
           <Input
             id="filter-assessment-scheme-keyword"
@@ -91,7 +91,7 @@ function SchemesFilterBar({
         key: 'status',
         label: '状态',
         htmlFor: 'filter-assessment-scheme-status',
-        className: 'min-w-[140px]',
+        className: 'sm:min-w-[140px]',
         content: (
           <ProSelect
             id="filter-assessment-scheme-status"
@@ -110,7 +110,7 @@ function SchemesFilterBar({
         key: 'department_id',
         label: '归属部门',
         htmlFor: 'filter-assessment-scheme-department',
-        className: 'min-w-[190px]',
+        className: 'sm:min-w-[190px]',
         content: (
           <ProSelect
             id="filter-assessment-scheme-department"
