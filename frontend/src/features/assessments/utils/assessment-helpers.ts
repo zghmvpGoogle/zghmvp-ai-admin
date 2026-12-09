@@ -109,7 +109,7 @@ export function resolveAssessmentActionError(
     options?.context === 'publish' ||
     options?.context === 'revision'
   const versionPrefix = isFormulaContext ? 'r' : 'v'
-  const objectLabel = isFormulaContext ? '公式版本' : '方案版本'
+  const objectLabel = isFormulaContext ? '公式版本' : options?.context === 'collaborators' ? '协作者清单' : '方案版本'
 
   switch (error.code) {
     case ErrorCode.AUTH_REQUIRED:

@@ -71,6 +71,7 @@ export interface AssessmentCollaboratorsSectionProps {
 
 interface CollaboratorsEditorBodyProps extends AssessmentCollaboratorsSectionProps {
   initialGrants: readonly AssessmentCollaboratorItem[]
+  initialVersion: number
   isFetching: boolean
   feedback: { status: 'success' | 'danger'; message: string } | null
   onFeedbackChange: (next: { status: 'success' | 'danger'; message: string } | null) => void
@@ -85,6 +86,7 @@ function CollaboratorsEditorBody({
   departmentRoot,
   sessionManager = defaultSessionManager,
   initialGrants,
+  initialVersion,
   isFetching,
   feedback,
   onFeedbackChange,
@@ -93,6 +95,8 @@ function CollaboratorsEditorBody({
   const queryClient = useQueryClient()
   const [grants, setGrants] = useState<DraftCollaboratorGrant[]>(() => toDrafts(initialGrants))
   const [savedSignature, setSavedSignature] = useState<string>(() => serializeDrafts(toDrafts(initialGrants)))
+  // 协作者清单乐观锁版本号：整表替换时提交，服务端不一致返回 OBJECT_VERSION_CONFLICT
+  const [collaboratorsVersion, setCollaboratorsVersion] = useState(initialVersion)
   const [granteeType, setGranteeType] = useState<ObjectGrantGranteeType>(ObjectGrantGranteeType.employee)
   const [defaultAccessLevel, setDefaultAccessLevel] = useState<ObjectGrantAccessLevel>(ObjectGrantAccessLevel.edit)
   const [defaultIncludeDescendants, setDefaultIncludeDescendants] = useState(true)
@@ -166,6 +170,7 @@ function CollaboratorsEditorBody({
       const response = await updateMutation.mutateAsync({
         schemeId,
         data: {
+          expected_collaborators_version: collaboratorsVersion,
           grants: grants.map((g) => ({
             grantee_type: g.grantee_type,
             grantee_id: g.grantee_id,
@@ -178,13 +183,17 @@ function CollaboratorsEditorBody({
         const synced = toDrafts(response.data.grants)
         setGrants(synced)
         setSavedSignature(serializeDrafts(synced))
+        setCollaboratorsVersion(response.data.collaborators_version)
         onFeedbackChange({ status: 'success', message: '协作者授权已保存' })
         await queryClient.invalidateQueries({
           queryKey: getListAssessmentSchemeCollaboratorsQueryKey(schemeId),
         })
       }
     } catch (error) {
-      const resolved = resolveAssessmentActionError(error, { context: 'collaborators' })
+      const resolved = resolveAssessmentActionError(error, {
+        context: 'collaborators',
+        expectedVersion: collaboratorsVersion,
+      })
       if (resolved) {
         onFeedbackChange({ status: 'danger', message: resolved.message })
       }
@@ -574,6 +583,7 @@ export function AssessmentCollaboratorsSection(props: AssessmentCollaboratorsSec
   }
 
   const serverGrants = collaboratorsQuery.data.status === 200 ? collaboratorsQuery.data.data.grants : []
+  const serverVersion = collaboratorsQuery.data.status === 200 ? collaboratorsQuery.data.data.collaborators_version : 1
   const resetKey = `${schemeId}:${String(refreshToken)}`
 
   return (
@@ -581,6 +591,7 @@ export function AssessmentCollaboratorsSection(props: AssessmentCollaboratorsSec
       key={resetKey}
       {...props}
       initialGrants={serverGrants}
+      initialVersion={serverVersion}
       isFetching={collaboratorsQuery.isFetching}
       feedback={feedback}
       onFeedbackChange={setFeedback}

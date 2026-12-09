@@ -1033,13 +1033,14 @@ def test_assessment_formula_6step_lifecycle_approval_immutability_and_revision(
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
                     headers=_auth(admin1_tok),
                     json={
+                        "expected_collaborators_version": 1,
                         "grants": [
                             {
                                 "grantee_type": "employee",
                                 "grantee_id": viewer_emp_id,
                                 "access_level": "read",
                             }
-                        ]
+                        ],
                     },
                 )
                 assert r_grant_viewer.status_code == 200, r_grant_viewer.text
@@ -1234,6 +1235,7 @@ def test_assessment_object_access_collaborators_sod_service_account_and_support_
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
                     headers=_auth(admin1_tok),
                     json={
+                        "expected_collaborators_version": 1,
                         "grants": [
                             {
                                 "grantee_type": "employee",
@@ -1250,7 +1252,7 @@ def test_assessment_object_access_collaborators_sod_service_account_and_support_
                                 "grantee_id": str(pub_acc.employee_ids_by_tenant["A"]),
                                 "access_level": "read",
                             },
-                        ]
+                        ],
                     },
                 )
                 assert r_collab.status_code == 200, r_collab.text
@@ -1375,6 +1377,7 @@ def test_assessment_object_access_collaborators_sod_service_account_and_support_
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
                     headers=_auth(admin1_tok),
                     json={
+                        "expected_collaborators_version": 2,
                         "grants": [
                             {
                                 "grantee_type": "department",
@@ -1382,7 +1385,7 @@ def test_assessment_object_access_collaborators_sod_service_account_and_support_
                                 "include_descendants": True,
                                 "access_level": "read",
                             }
-                        ]
+                        ],
                     },
                 )
                 assert r_dept_collab.status_code == 200
@@ -1720,13 +1723,14 @@ def test_assessment_scoped_manager_isolation_and_domain_deny_enforcement(
                     f"/api/v1/tenant/assessments/schemes/{east_shared_id}/collaborators",
                     headers=_auth(admin1_tok),
                     json={
+                        "expected_collaborators_version": 1,
                         "grants": [
                             {
                                 "grantee_type": "employee",
                                 "grantee_id": str(scoped_emp_id),
                                 "access_level": "read",
                             }
-                        ]
+                        ],
                     },
                 )
                 assert r_grant_ro.status_code == 200, r_grant_ro.text
@@ -1759,13 +1763,14 @@ def test_assessment_scoped_manager_isolation_and_domain_deny_enforcement(
                     f"/api/v1/tenant/assessments/schemes/{east_shared_id}/collaborators",
                     headers=_auth(admin1_tok),
                     json={
+                        "expected_collaborators_version": 2,
                         "grants": [
                             {
                                 "grantee_type": "employee",
                                 "grantee_id": str(scoped_emp_id),
                                 "access_level": "edit",
                             }
-                        ]
+                        ],
                     },
                 )
                 assert r_grant_ed.status_code == 200, r_grant_ed.text

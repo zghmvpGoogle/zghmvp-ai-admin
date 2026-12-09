@@ -616,12 +616,21 @@ def test_assessment_scheme_fetch_config_and_readonly_pg_preview_e2e(platform_adm
                     assign_department_id=dept_finance_id,
                 )
 
+                # 新方案协作者清单版本号从 1 开始
+                r_collab_init = client.get(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
+                    headers=_auth(tok_admin_a),
+                )
+                assert r_collab_init.status_code == 200, r_collab_init.text
+                assert r_collab_init.json()["collaborators_version"] == 1
+
                 # 将 reader_acc（edit 协作者，无 manage 权限）与
                 # fin_mgr_acc（read 协作者，有财务部 manage 权限）加入协作者
                 r_collab_ro = client.put(
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
                     headers=_auth(tok_admin_a),
                     json={
+                        "expected_collaborators_version": 1,
                         "grants": [
                             {
                                 "grantee_type": "employee",
@@ -633,10 +642,11 @@ def test_assessment_scheme_fetch_config_and_readonly_pg_preview_e2e(platform_adm
                                 "grantee_id": fin_mgr_emp_id,
                                 "access_level": "read",
                             },
-                        ]
+                        ],
                     },
                 )
                 assert r_collab_ro.status_code == 200, r_collab_ro.text
+                assert r_collab_ro.json()["collaborators_version"] == 2
 
                 tok_reader = _login_tenant(client, username=reader_acc.username, tenant_id=tenant_a.tenant_id)
                 tok_fin_mgr = _login_tenant(client, username=fin_mgr_acc.username, tenant_id=tenant_a.tenant_id)
@@ -692,16 +702,42 @@ def test_assessment_scheme_fetch_config_and_readonly_pg_preview_e2e(platform_adm
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
                     headers=_auth(tok_admin_a),
                     json={
+                        "expected_collaborators_version": 2,
                         "grants": [
                             {
                                 "grantee_type": "employee",
                                 "grantee_id": fin_mgr_emp_id,
                                 "access_level": "edit",
                             }
-                        ]
+                        ],
                     },
                 )
                 assert r_collab_edit.status_code == 200, r_collab_edit.text
+                assert r_collab_edit.json()["collaborators_version"] == 3
+
+                # 基于过期版本（2）的整表替换被拒 409，协作者清单与版本号保持不变（防并发覆盖）
+                r_collab_stale = client.put(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
+                    headers=_auth(tok_admin_a),
+                    json={"expected_collaborators_version": 2, "grants": []},
+                )
+                assert r_collab_stale.status_code == 409, r_collab_stale.text
+                assert r_collab_stale.json()["code"] == "OBJECT_VERSION_CONFLICT"
+                assert r_collab_stale.json()["detail"] == {"current_version": 3}
+                r_collab_after_stale = client.get(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
+                    headers=_auth(tok_admin_a),
+                )
+                assert r_collab_after_stale.json()["collaborators_version"] == 3
+                assert [g["grantee_id"] for g in r_collab_after_stale.json()["grants"]] == [fin_mgr_emp_id]
+
+                # 缺少版本号的请求按契约校验失败
+                r_collab_missing = client.put(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators",
+                    headers=_auth(tok_admin_a),
+                    json={"grants": []},
+                )
+                assert r_collab_missing.status_code == 422, r_collab_missing.text
 
                 r_fin_put_ok = client.put(
                     f"/api/v1/tenant/assessments/schemes/{scheme_id}/fetch-config",

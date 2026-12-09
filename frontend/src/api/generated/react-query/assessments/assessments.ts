@@ -706,15 +706,20 @@ export type updateAssessmentSchemeCollaboratorsResponse404 = {
   status: 404
 }
 
+export type updateAssessmentSchemeCollaboratorsResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
 export type updateAssessmentSchemeCollaboratorsResponseDefault = {
   data: ErrorResponse
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409>
 }
 
 export type updateAssessmentSchemeCollaboratorsResponseSuccess = (updateAssessmentSchemeCollaboratorsResponse200) & {
   headers: Headers;
 };
-export type updateAssessmentSchemeCollaboratorsResponseError = (updateAssessmentSchemeCollaboratorsResponse403 | updateAssessmentSchemeCollaboratorsResponse404 | updateAssessmentSchemeCollaboratorsResponseDefault) & {
+export type updateAssessmentSchemeCollaboratorsResponseError = (updateAssessmentSchemeCollaboratorsResponse403 | updateAssessmentSchemeCollaboratorsResponse404 | updateAssessmentSchemeCollaboratorsResponse409 | updateAssessmentSchemeCollaboratorsResponseDefault) & {
   headers: Headers;
 };
 
@@ -729,7 +734,7 @@ export const getUpdateAssessmentSchemeCollaboratorsUrl = (schemeId: string,) => 
 }
 
 /**
- * @summary 整体更新考核方案对象级协作者授权（只读/可编辑）
+ * @summary 整体更新考核方案对象级协作者授权（只读/可编辑，按协作者清单版本号乐观锁）
  */
 export const updateAssessmentSchemeCollaborators = async (schemeId: string,
     updateAssessmentCollaboratorsRequest: UpdateAssessmentCollaboratorsRequest, options?: RequestInit): Promise<updateAssessmentSchemeCollaboratorsResponse> => {
@@ -781,7 +786,7 @@ const {mutation: mutationOptions} = options ?
     export type UpdateAssessmentSchemeCollaboratorsMutationError = ErrorResponse
     export type UpdateAssessmentSchemeCollaboratorsMutationVariables = {schemeId: string;data: UpdateAssessmentCollaboratorsRequest}
 
-    /** @summary 整体更新考核方案对象级协作者授权（只读/可编辑） */
+    /** @summary 整体更新考核方案对象级协作者授权（只读/可编辑，按协作者清单版本号乐观锁） */
 export const useUpdateAssessmentSchemeCollaborators = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeCollaborators>>, TError,UpdateAssessmentSchemeCollaboratorsMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<

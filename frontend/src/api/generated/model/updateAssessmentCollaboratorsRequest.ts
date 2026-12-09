@@ -11,7 +11,12 @@ import type { AssessmentCollaboratorInput } from './assessmentCollaboratorInput'
  */
 export interface UpdateAssessmentCollaboratorsRequest {
   /**
-     * 协作者授权清单
+     * 客户端当前持有的协作者清单乐观锁版本号
+     * @minimum 1
+     */
+  expected_collaborators_version: number;
+  /**
+     * 协作者授权清单（整表替换）
      * @maxItems 200
      */
   grants?: AssessmentCollaboratorInput[];

@@ -11,5 +11,7 @@ import type { AssessmentCollaboratorItem } from './assessmentCollaboratorItem';
  */
 export interface AssessmentCollaboratorsResponse {
   scheme_id: string;
+  /** 协作者清单乐观锁版本号（整表替换成功后加 1） */
+  collaborators_version: number;
   grants: AssessmentCollaboratorItem[];
 }

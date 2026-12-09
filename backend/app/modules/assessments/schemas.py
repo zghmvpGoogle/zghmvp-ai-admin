@@ -88,10 +88,11 @@ class UpdateAssessmentCollaboratorsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    expected_collaborators_version: int = Field(ge=1, description="客户端当前持有的协作者清单乐观锁版本号")
     grants: list[AssessmentCollaboratorInput] = Field(
         default_factory=list,
         max_length=200,
-        description="协作者授权清单",
+        description="协作者授权清单（整表替换）",
     )
 
 
@@ -101,6 +102,7 @@ class AssessmentCollaboratorsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scheme_id: UUID
+    collaborators_version: int = Field(description="协作者清单乐观锁版本号（整表替换成功后加 1）")
     grants: list[AssessmentCollaboratorItem]
 
 

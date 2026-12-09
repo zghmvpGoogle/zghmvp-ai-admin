@@ -583,6 +583,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
       http.get(`/api/v1/tenant/assessments/schemes/${SCHEME_SALES_ID}/collaborators`, () =>
         HttpResponse.json({
           scheme_id: SCHEME_SALES_ID,
+          collaborators_version: 1,
           grants: [],
         }),
       ),
@@ -640,9 +641,10 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
     expect(within(deniedRegion).queryByText('forbidden raw')).not.toBeInTheDocument()
   })
 
-  test('协作者管理支持员工与部门（含下级部门）增删保存，并在对象级授权拒绝与只读态正确提示', async () => {
+  test('协作者管理支持员工与部门（含下级部门）增删保存，携带版本号处理并发冲突，并在对象级授权拒绝与只读态正确提示', async () => {
     const user = userEvent.setup()
     let currentGrants: AssessmentCollaboratorItem[] = [makeCollaborator()]
+    let currentVersion = 1
     let capturedPutPayload: Record<string, unknown> | null = null
     let shouldDenyPut = false
 
@@ -652,7 +654,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
         HttpResponse.json({ scheme_id: SCHEME_SALES_ID, items: [], total: 0 }),
       ),
       http.get(`/api/v1/tenant/assessments/schemes/${SCHEME_SALES_ID}/collaborators`, () =>
-        HttpResponse.json({ scheme_id: SCHEME_SALES_ID, grants: currentGrants }),
+        HttpResponse.json({ scheme_id: SCHEME_SALES_ID, collaborators_version: currentVersion, grants: currentGrants }),
       ),
       http.put(`/api/v1/tenant/assessments/schemes/${SCHEME_SALES_ID}/collaborators`, async ({ request }) => {
         if (shouldDenyPut) {
@@ -662,6 +664,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
           )
         }
         const body = (await request.json()) as {
+          expected_collaborators_version: number
           grants: Array<{
             grantee_type: ObjectGrantGranteeType
             grantee_id: string
@@ -670,6 +673,17 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
           }>
         }
         capturedPutPayload = body
+        if (body.expected_collaborators_version !== currentVersion) {
+          return HttpResponse.json(
+            {
+              code: ErrorCode.OBJECT_VERSION_CONFLICT,
+              message: 'raw conflict',
+              detail: { current_version: currentVersion },
+            },
+            { status: 409 },
+          )
+        }
+        currentVersion += 1
         currentGrants = body.grants.map((g, idx) => ({
           id: `00000000-0000-4000-8000-00000000098${String(idx)}`,
           grantee_type: g.grantee_type,
@@ -680,7 +694,11 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
           granted_by_employee_id: EMP_OWNER_ID,
           granted_at: '2026-12-10T10:00:00Z',
         }))
-        return HttpResponse.json({ scheme_id: SCHEME_SALES_ID, grants: currentGrants })
+        return HttpResponse.json({
+          scheme_id: SCHEME_SALES_ID,
+          collaborators_version: currentVersion,
+          grants: currentGrants,
+        })
       }),
     )
 
@@ -716,6 +734,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
     await user.click(within(panel).getByRole('button', { name: '保存协作者' }))
     expect(await within(panel).findByText('协作者授权已保存')).toBeInTheDocument()
     expect(capturedPutPayload).toEqual({
+      expected_collaborators_version: 1,
       grants: [
         {
           grantee_type: ObjectGrantGranteeType.employee,
@@ -732,6 +751,25 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
       ],
     })
 
+    // 他人在此期间保存了协作者（服务端版本前进到 v5）：基于 v2 的整表替换被拒，提示刷新且不覆盖他人修改
+    currentVersion = 5
+    await user.click(within(panel).getByRole('checkbox', { name: '销售中心 包含下级部门' }))
+    await user.click(within(panel).getByRole('button', { name: '保存协作者' }))
+    expect(
+      await within(panel).findByText(
+        '协作者清单冲突：当前提交基于 v2，服务端已更新至 v5。请刷新最新数据后再重新编辑保存。',
+      ),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByText('raw conflict')).not.toBeInTheDocument()
+
+    // 刷新后基于最新版本重新编辑保存成功
+    await user.click(within(panel).getByRole('button', { name: '刷新' }))
+    const refreshedDept = await within(panel).findByRole('checkbox', { name: '销售中心 包含下级部门' })
+    await user.click(refreshedDept)
+    await user.click(within(panel).getByRole('button', { name: '保存协作者' }))
+    expect(await within(panel).findByText('协作者授权已保存')).toBeInTheDocument()
+    expect(capturedPutPayload).toMatchObject({ expected_collaborators_version: 5 })
+
     // 再次保存遭遇对象级授权拒绝（403 PERMISSION_DENIED）
     shouldDenyPut = true
     await user.click(within(panel).getByRole('checkbox', { name: '销售中心 包含下级部门' }))
@@ -745,7 +783,8 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
     renderAssessmentRoute(['assessment:scheme:read'], `/assessment/schemes/${SCHEME_SALES_ID}?tab=collaborators`)
     const readOnlyPanel = await screen.findByRole('tabpanel')
     expect(await within(readOnlyPanel).findByText('销售中心')).toBeInTheDocument()
-    expect(within(readOnlyPanel).getByText('含下级部门')).toBeInTheDocument()
+    // 冲突刷新后保存的版本已取消“含下级部门”
+    expect(within(readOnlyPanel).getByText('仅本部门')).toBeInTheDocument()
     expect(within(readOnlyPanel).queryByRole('button', { name: '保存协作者' })).not.toBeInTheDocument()
     expect(within(readOnlyPanel).queryByRole('button', { name: /移除协作者/ })).not.toBeInTheDocument()
   })
