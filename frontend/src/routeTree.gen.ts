@@ -65,6 +65,7 @@ import { Route as PlatformPlatformAnnouncementsAnnouncementIdIndexRouteImport } 
 import { Route as PlatformPlatformAnnouncementsAnnouncementIdStatsRouteImport } from './routes/_platform/platform/announcements/$announcementId/stats'
 import { Route as TenantSystemAnnouncementsAnnouncementIdIndexRouteImport } from './routes/_tenant/system/announcements/$announcementId/index'
 import { Route as TenantSystemAnnouncementsAnnouncementIdStatsRouteImport } from './routes/_tenant/system/announcements/$announcementId/stats'
+import { Route as TenantAssessmentSchemesSchemeIdVersionsVersionIdRouteImport } from './routes/_tenant/assessment/schemes/$schemeId_.versions.$versionId'
 
 const PlatformRouteRoute = PlatformRouteRouteImport.update({
   id: '/_platform',
@@ -368,6 +369,12 @@ const TenantSystemAnnouncementsAnnouncementIdStatsRoute =
     path: '/system/announcements/$announcementId/stats',
     getParentRoute: () => TenantRouteRoute,
   } as any)
+const TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute =
+  TenantAssessmentSchemesSchemeIdVersionsVersionIdRouteImport.update({
+    id: '/assessment/schemes/$schemeId_/versions/$versionId',
+    path: '/assessment/schemes/$schemeId/versions/$versionId',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
@@ -423,6 +430,7 @@ export interface FileRoutesByFullPath {
   '/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
   '/platform/announcements/$announcementId/': typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
   '/system/announcements/$announcementId/': typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
+  '/assessment/schemes/$schemeId/versions/$versionId': typeof TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
@@ -478,6 +486,7 @@ export interface FileRoutesByTo {
   '/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
   '/platform/announcements/$announcementId': typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
   '/system/announcements/$announcementId': typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
+  '/assessment/schemes/$schemeId/versions/$versionId': typeof TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -537,6 +546,7 @@ export interface FileRoutesById {
   '/_tenant/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
   '/_platform/platform/announcements/$announcementId/': typeof PlatformPlatformAnnouncementsAnnouncementIdIndexRoute
   '/_tenant/system/announcements/$announcementId/': typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
+  '/_tenant/assessment/schemes/$schemeId_/versions/$versionId': typeof TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -594,6 +604,7 @@ export interface FileRouteTypes {
     | '/system/announcements/$announcementId/stats'
     | '/platform/announcements/$announcementId/'
     | '/system/announcements/$announcementId/'
+    | '/assessment/schemes/$schemeId/versions/$versionId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -649,6 +660,7 @@ export interface FileRouteTypes {
     | '/system/announcements/$announcementId/stats'
     | '/platform/announcements/$announcementId'
     | '/system/announcements/$announcementId'
+    | '/assessment/schemes/$schemeId/versions/$versionId'
   id:
     | '__root__'
     | '/_platform'
@@ -707,6 +719,7 @@ export interface FileRouteTypes {
     | '/_tenant/system/announcements/$announcementId/stats'
     | '/_platform/platform/announcements/$announcementId/'
     | '/_tenant/system/announcements/$announcementId/'
+    | '/_tenant/assessment/schemes/$schemeId_/versions/$versionId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1109,6 +1122,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantSystemAnnouncementsAnnouncementIdStatsRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_tenant/assessment/schemes/$schemeId_/versions/$versionId': {
+      id: '/_tenant/assessment/schemes/$schemeId_/versions/$versionId'
+      path: '/assessment/schemes/$schemeId/versions/$versionId'
+      fullPath: '/assessment/schemes/$schemeId/versions/$versionId'
+      preLoaderRoute: typeof TenantAssessmentSchemesSchemeIdVersionsVersionIdRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
   }
 }
 
@@ -1212,6 +1232,7 @@ interface TenantRouteRouteChildren {
   TenantSystemAnnouncementsIndexRoute: typeof TenantSystemAnnouncementsIndexRoute
   TenantSystemAnnouncementsAnnouncementIdStatsRoute: typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
   TenantSystemAnnouncementsAnnouncementIdIndexRoute: typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
+  TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute: typeof TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute
 }
 
 const TenantRouteRouteChildren: TenantRouteRouteChildren = {
@@ -1248,6 +1269,8 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
     TenantSystemAnnouncementsAnnouncementIdStatsRoute,
   TenantSystemAnnouncementsAnnouncementIdIndexRoute:
     TenantSystemAnnouncementsAnnouncementIdIndexRoute,
+  TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute:
+    TenantAssessmentSchemesSchemeIdVersionsVersionIdRoute,
 }
 
 const TenantRouteRouteWithChildren = TenantRouteRoute._addFileChildren(

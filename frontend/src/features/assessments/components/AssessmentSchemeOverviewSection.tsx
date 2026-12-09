@@ -1,6 +1,6 @@
 import { Alert, Button, Card } from '@heroui/react'
-import { FileCode2, RefreshCw } from 'lucide-react'
-import { useMemo } from 'react'
+import { FileCode2, FilePlus2, RefreshCw } from 'lucide-react'
+import { useMemo, useRef } from 'react'
 
 import {
   AssessmentFormulaVersionStatus,
@@ -8,7 +8,8 @@ import {
   type AssessmentSchemeItem,
   type DataSourceItem,
 } from '@/api/generated/model'
-import { ProChip, ProStatusDot } from '@/components/common/ProChip'
+import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { useTableScrollPing } from '@/components/common/useTableScrollPing'
 import { ASSESSMENT_SCHEME_STATUS_META, FORMULA_VERSION_STATUS_META } from '@/features/assessments/constants'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 
@@ -21,7 +22,10 @@ export interface AssessmentSchemeOverviewSectionProps {
   isLoadingVersions: boolean
   isFetchingVersions: boolean
   versionsErrorMessage: string | null
+  canCreateFormulaVersion?: boolean
   onRefreshVersions: () => void
+  onCreateFormulaVersion?: () => void
+  onOpenVersionWorkbench?: (versionId: string) => void
 }
 
 function renderMetricConfirmationStatus(version: AssessmentFormulaVersionItem) {
@@ -61,9 +65,14 @@ export function AssessmentSchemeOverviewSection({
   isLoadingVersions,
   isFetchingVersions,
   versionsErrorMessage,
+  canCreateFormulaVersion = false,
   onRefreshVersions,
+  onCreateFormulaVersion,
+  onOpenVersionWorkbench,
 }: AssessmentSchemeOverviewSectionProps) {
   const statusMeta = ASSESSMENT_SCHEME_STATUS_META[scheme.status]
+  const tableScrollRef = useRef<HTMLDivElement | null>(null)
+  const { pingLeft, pingRight } = useTableScrollPing(tableScrollRef, versions.length)
 
   const versionSummary = useMemo(() => {
     let published = 0
@@ -175,16 +184,24 @@ export function AssessmentSchemeOverviewSection({
               </ProChip>
             ) : null}
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            isPending={isFetchingVersions && !isLoadingVersions}
-            onPress={onRefreshVersions}
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            刷新版本
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canCreateFormulaVersion && onCreateFormulaVersion ? (
+              <Button type="button" size="sm" variant="primary" onPress={onCreateFormulaVersion}>
+                <FilePlus2 className="size-3.5" aria-hidden="true" />
+                新建公式版本
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isPending={isFetchingVersions && !isLoadingVersions}
+              onPress={onRefreshVersions}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              刷新版本
+            </Button>
+          </div>
         </Card.Header>
 
         <Card.Content className="p-0">
@@ -209,15 +226,27 @@ export function AssessmentSchemeOverviewSection({
               <FileCode2 className="size-8 text-muted" aria-hidden="true" />
               <p className="text-sm font-medium text-foreground">暂无公式版本</p>
               <p className="max-w-md text-xs leading-relaxed text-muted">
-                该考核方案尚未创建月度公式版本。后续可在公式工作台中上传方案文档、AI
-                提取指标、逐条确认并经双人审批发布。
+                该考核方案尚未创建月度公式版本。创建版本后可在公式工作台中上传方案文档、触发 AI
+                提取、对照原文逐条确认并核对与上月已发布版本的差异。
               </p>
+              {canCreateFormulaVersion && onCreateFormulaVersion ? (
+                <Button type="button" size="sm" variant="primary" className="mt-2" onPress={onCreateFormulaVersion}>
+                  <FilePlus2 className="size-3.5" aria-hidden="true" />
+                  新建首个公式版本
+                </Button>
+              ) : null}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div
+              ref={tableScrollRef}
+              data-table-scroll="true"
+              data-ping-left={pingLeft ? 'true' : 'false'}
+              data-ping-right={pingRight ? 'true' : 'false'}
+              className="overflow-x-auto"
+            >
               <table
                 aria-label="公式版本概览表"
-                className="w-full min-w-[760px] border-separate border-spacing-0 text-left text-xs"
+                className="w-full min-w-[840px] border-separate border-spacing-0 text-left text-xs"
               >
                 <thead>
                   <tr className="bg-surface-secondary text-foreground">
@@ -228,13 +257,19 @@ export function AssessmentSchemeOverviewSection({
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">试算状态</th>
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">发布时间</th>
                     <th className="border-b border-separator px-4 py-2.5 font-semibold whitespace-nowrap">更新时间</th>
+                    <th
+                      data-sticky-edge="right"
+                      className="sticky right-0 z-20 border-b border-separator bg-surface-secondary px-4 py-2.5 text-right font-semibold whitespace-nowrap"
+                    >
+                      操作
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {versions.map((ver) => {
                     const verStatus = FORMULA_VERSION_STATUS_META[ver.status]
                     return (
-                      <tr key={ver.id} className="transition-colors hover:bg-surface-secondary">
+                      <tr key={ver.id} className="group/tr transition-colors hover:bg-surface-secondary">
                         <td className="border-b border-separator px-4 py-3 font-mono font-medium whitespace-nowrap text-foreground tabular-nums">
                           {ver.effective_month}
                         </td>
@@ -264,6 +299,26 @@ export function AssessmentSchemeOverviewSection({
                         </td>
                         <td className="border-b border-separator px-4 py-3 whitespace-nowrap text-muted tabular-nums">
                           {formatDateTime(ver.updated_at, { emptyText: EMPTY_DISPLAY })}
+                        </td>
+                        <td
+                          data-sticky-edge="right"
+                          className="sticky right-0 z-10 border-b border-separator bg-surface px-4 py-2.5 text-right whitespace-nowrap group-hover/tr:bg-surface-secondary"
+                        >
+                          <ProRowActions
+                            items={
+                              onOpenVersionWorkbench
+                                ? [
+                                    {
+                                      key: 'workbench',
+                                      label: '进入工作台',
+                                      onPress: () => {
+                                        onOpenVersionWorkbench(ver.id)
+                                      },
+                                    },
+                                  ]
+                                : []
+                            }
+                          />
                         </td>
                       </tr>
                     )

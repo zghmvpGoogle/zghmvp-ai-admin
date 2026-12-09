@@ -10,6 +10,7 @@ import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import { AssessmentCollaboratorsSection } from '@/features/assessments/components/AssessmentCollaboratorsSection'
 import { AssessmentFetchConfigSection } from '@/features/assessments/components/AssessmentFetchConfigSection'
+import { AssessmentFormulaVersionCreateModal } from '@/features/assessments/components/AssessmentFormulaVersionCreateModal'
 import { AssessmentSchemeFormModal } from '@/features/assessments/components/AssessmentSchemeFormModal'
 import { AssessmentSchemeOverviewSection } from '@/features/assessments/components/AssessmentSchemeOverviewSection'
 import {
@@ -58,12 +59,14 @@ export function AssessmentSchemeDetailPage({
   const session = useStore(sessionManager.store, (state) => state.session)
   const permissions = session?.permissions
   const canManage = hasPermission(permissions, ASSESSMENT_PERMISSIONS.schemeManage)
+  const canFormulaEdit = hasPermission(permissions, ASSESSMENT_PERMISSIONS.formulaEdit)
   const canReadDepartments = hasPermission(permissions, ASSESSMENT_PERMISSIONS.departmentRead)
   const canReadEmployees = hasPermission(permissions, ASSESSMENT_PERMISSIONS.employeeRead)
   const canReadDataSources = hasPermission(permissions, ASSESSMENT_PERMISSIONS.dataSourceRead)
 
   const [localTab, setLocalTab] = useState<AssessmentDetailTab>(activeTab ?? ASSESSMENT_DETAIL_TABS.overview)
   const [editModalOpen, setEditModalOpen] = useState(false)
+  const [createVersionModalOpen, setCreateVersionModalOpen] = useState(false)
   const [pendingNextStatus, setPendingNextStatus] = useState<AssessmentSchemeStatus | null>(null)
   const [feedback, setFeedback] = useState<{ status: 'success' | 'danger'; message: string } | null>(null)
 
@@ -222,6 +225,14 @@ export function AssessmentSchemeDetailPage({
 
   const statusMeta = ASSESSMENT_SCHEME_STATUS_META[scheme.status]
   const canEditScheme = canManage && scheme.can_edit
+  const canCreateFormulaVersion = canFormulaEdit && scheme.can_edit && scheme.status === AssessmentSchemeStatus.active
+
+  const handleOpenVersionWorkbench = (versionId: string) => {
+    void router.navigate({
+      to: '/assessment/schemes/$schemeId/versions/$versionId',
+      params: { schemeId: scheme.id, versionId },
+    })
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -351,9 +362,15 @@ export function AssessmentSchemeDetailPage({
             isLoadingVersions={versionsQuery.isPending}
             isFetchingVersions={versionsQuery.isFetching}
             versionsErrorMessage={versionsErrorMessage}
+            canCreateFormulaVersion={canCreateFormulaVersion}
             onRefreshVersions={() => {
               void versionsQuery.refetch()
             }}
+            onCreateFormulaVersion={() => {
+              setFeedback(null)
+              setCreateVersionModalOpen(true)
+            }}
+            onOpenVersionWorkbench={handleOpenVersionWorkbench}
           />
         </Tabs.Panel>
 
@@ -400,6 +417,23 @@ export function AssessmentSchemeDetailPage({
         }}
         onVersionConflict={() => {
           void refreshAll()
+        }}
+      />
+
+      <AssessmentFormulaVersionCreateModal
+        isOpen={createVersionModalOpen}
+        schemeId={scheme.id}
+        schemeName={scheme.name}
+        defaultDataSourceId={scheme.default_data_source_id}
+        dataSourceOptions={dataSourceCatalog.options}
+        canReadDataSources={canReadDataSources}
+        onClose={() => {
+          setCreateVersionModalOpen(false)
+        }}
+        onCreated={(created) => {
+          setCreateVersionModalOpen(false)
+          void refreshAll()
+          handleOpenVersionWorkbench(created.id)
         }}
       />
 

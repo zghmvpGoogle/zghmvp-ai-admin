@@ -3,7 +3,9 @@ import {
   ASSESSMENT_DEFAULT_PAGE,
   ASSESSMENT_DEFAULT_PAGE_SIZE,
   ASSESSMENT_DETAIL_TABS,
+  FORMULA_WORKBENCH_TABS,
   type AssessmentDetailTab,
+  type FormulaWorkbenchTab,
 } from '@/features/assessments/constants'
 
 export interface AssessmentSchemesSearchParams {
@@ -16,6 +18,10 @@ export interface AssessmentSchemesSearchParams {
 
 export interface AssessmentSchemeDetailSearchParams {
   tab?: AssessmentDetailTab
+}
+
+export interface AssessmentFormulaWorkbenchSearchParams {
+  tab?: FormulaWorkbenchTab
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -71,6 +77,15 @@ export function validateAssessmentSchemeDetailSearchParams(
     raw.tab === ASSESSMENT_DETAIL_TABS.fetchConfig ||
     raw.tab === ASSESSMENT_DETAIL_TABS.collaborators
   ) {
+    return { tab: raw.tab }
+  }
+  return {}
+}
+
+export function validateAssessmentFormulaWorkbenchSearchParams(
+  raw: Record<string, unknown>,
+): AssessmentFormulaWorkbenchSearchParams {
+  if (raw.tab === FORMULA_WORKBENCH_TABS.confirm || raw.tab === FORMULA_WORKBENCH_TABS.diff) {
     return { tab: raw.tab }
   }
   return {}

@@ -41,11 +41,42 @@ function readCurrentVersionFromError(error: ApiError): number | null {
   return null
 }
 
+function readErrorDetailString(error: ApiError, key: string): string | null {
+  const detail = error.detail
+  if (detail && typeof detail === 'object') {
+    const val = (detail as Record<string, unknown>)[key]
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim()
+    }
+  }
+  return null
+}
+
+function resolveAssessmentStateConflictMessage(
+  error: ApiError,
+  context?: 'scheme' | 'collaborators' | 'fetch-config' | 'formula',
+): string {
+  const reason = readErrorDetailString(error, 'reason')
+  if (reason === 'published_immutable') {
+    return '已发布的考核公式版本已永久锁定，不可修改；如需调整请基于该版本新建修订版本。'
+  }
+  if (reason === 'pending_approval') {
+    return '当前公式版本正在双人高危审批中，暂不可修改或重新提取；如需调整请先撤回或等待审批结束。'
+  }
+  if (reason === 'extracting') {
+    return '当前公式版本正在执行 AI 提取，请等待本次提取完成后再操作。'
+  }
+  if (context === 'formula') {
+    return '当前考核公式状态不允许执行该操作，请刷新后核对最新状态。'
+  }
+  return '当前考核方案状态不允许执行该操作，请刷新后核对最新状态。'
+}
+
 export function resolveAssessmentActionError(
   error: unknown,
   options?: {
     expectedVersion?: number
-    context?: 'scheme' | 'collaborators' | 'fetch-config'
+    context?: 'scheme' | 'collaborators' | 'fetch-config' | 'formula'
   },
 ): ResolvedAssessmentError | null {
   if (isGloballyHandledClientError(error)) {
@@ -54,6 +85,10 @@ export function resolveAssessmentActionError(
   if (!(error instanceof ApiError)) {
     return { message: '网络连接异常，操作未能完成，请检查网络后重试' }
   }
+
+  const isFormulaContext = options?.context === 'formula'
+  const versionPrefix = isFormulaContext ? 'r' : 'v'
+  const objectLabel = isFormulaContext ? '公式版本' : '方案版本'
 
   switch (error.code) {
     case ErrorCode.AUTH_REQUIRED:
@@ -72,7 +107,7 @@ export function resolveAssessmentActionError(
       const expectedVersion = options?.expectedVersion
       if (expectedVersion !== undefined && currentVersion !== null) {
         return {
-          message: `方案版本冲突：当前提交基于 v${formatNumber(expectedVersion)}，服务端已更新至 v${formatNumber(currentVersion)}。请刷新最新数据后再重新编辑保存。`,
+          message: `${objectLabel}冲突：当前提交基于 ${versionPrefix}${formatNumber(expectedVersion)}，服务端已更新至 ${versionPrefix}${formatNumber(currentVersion)}。请刷新最新数据后再重新编辑保存。`,
           shouldRefresh: true,
           isVersionConflict: true,
           currentVersion,
@@ -80,7 +115,7 @@ export function resolveAssessmentActionError(
       }
       if (currentVersion !== null) {
         return {
-          message: `方案版本冲突：服务端最新版本号已变更为 v${formatNumber(currentVersion)}，请刷新最新数据后重试。`,
+          message: `${objectLabel}冲突：服务端最新版本号已变更为 ${versionPrefix}${formatNumber(currentVersion)}，请刷新最新数据后重试。`,
           shouldRefresh: true,
           isVersionConflict: true,
           currentVersion,
@@ -88,14 +123,14 @@ export function resolveAssessmentActionError(
       }
       if (expectedVersion !== undefined) {
         return {
-          message: `方案版本冲突：当前编辑版本 v${formatNumber(expectedVersion)} 已过期，考核方案已被他人修改，请刷新最新数据后重试。`,
+          message: `${objectLabel}冲突：当前编辑版本 ${versionPrefix}${formatNumber(expectedVersion)} 已过期，记录已被他人修改，请刷新最新数据后重试。`,
           shouldRefresh: true,
           isVersionConflict: true,
           currentVersion: null,
         }
       }
       return {
-        message: '方案版本冲突：该考核方案已被他人修改，请刷新最新数据后重试。',
+        message: `${objectLabel}冲突：目标记录已被他人修改，请刷新最新数据后重试。`,
         shouldRefresh: true,
         isVersionConflict: true,
         currentVersion: null,
@@ -108,31 +143,43 @@ export function resolveAssessmentActionError(
             ? '对象级授权拒绝：仅考核方案负责人或具备目标部门域方案管理权限的管理员可维护协作者。'
             : options?.context === 'fetch-config'
               ? '权限不足或对象级授权拒绝：仅具备方案管理权限且拥有该方案编辑权的成员可修改取数配置。'
-              : '权限不足或对象级授权拒绝：当前账号缺少目标部门域的方案管理权限，或仅具备该方案的只读协作权限。',
+              : isFormulaContext
+                ? '权限不足或对象级授权拒绝：当前账号缺少考核公式编辑权限，或仅具备该方案的只读协作权限。'
+                : '权限不足或对象级授权拒绝：当前账号缺少目标部门域的方案管理权限，或仅具备该方案的只读协作权限。',
         isPermissionDenied: true,
       }
     case ErrorCode.NOT_FOUND:
       return {
-        message: '目标考核方案不存在，或当前账号未被授予该方案的对象级访问权限。',
+        message: isFormulaContext
+          ? '目标公式版本或关联暂存文档不存在，或当前账号未被授予该方案的对象级访问权限。'
+          : '目标考核方案不存在，或当前账号未被授予该方案的对象级访问权限。',
         shouldRefresh: true,
         isObjectNotFound: true,
       }
     case ErrorCode.PLAN_LIMIT_EXCEEDED:
       return {
-        message: '当前租户功能套餐未开通考核方案功能，请联系平台管理员升级套餐。',
+        message: '当前租户功能套餐未开通考核方案或 AI 提取配额不足，请联系平台管理员调整套餐。',
       }
     case ErrorCode.ASSESSMENT_STATE_CONFLICT:
       return {
-        message: '当前考核方案状态不允许执行该操作，请刷新后核对最新状态。',
+        message: resolveAssessmentStateConflictMessage(error, options?.context),
         shouldRefresh: true,
+      }
+    case ErrorCode.AI_UNAVAILABLE:
+      return {
+        message: 'AI 提取服务暂不可用，请检查模型配置或稍后重试。',
+      }
+    case ErrorCode.RATE_LIMITED:
+      return {
+        message: '请求过于频繁，请稍后重试。',
       }
     case ErrorCode.VALIDATION_FAILED:
       return {
-        message: '输入参数校验未通过，请核对表单提示后重试。',
+        message: '输入参数校验未通过，请核对表单提示或文档格式后重试。',
       }
     default:
       return {
-        message: '考核方案操作未能完成，请稍后重试。',
+        message: isFormulaContext ? '考核公式操作未能完成，请稍后重试。' : '考核方案操作未能完成，请稍后重试。',
       }
   }
 }

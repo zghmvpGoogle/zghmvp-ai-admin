@@ -1,8 +1,12 @@
 import {
+  AchievementRateStepDirection,
+  AdjustmentStepOperation,
   AssessmentFormulaVersionStatus,
   AssessmentSchemeStatus,
+  FormulaMetricDiffItemChangeType,
   ObjectGrantAccessLevel,
   ObjectGrantGranteeType,
+  PiecewiseScoreStepMode,
 } from '@/api/generated/model'
 import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
 import type { ProSelectOption } from '@/components/common/ProSelect'
@@ -94,4 +98,95 @@ export const ASSESSMENT_FETCH_PREVIEW_LIMIT_OPTIONS: readonly ProSelectOption[] 
   { value: '50', label: '最多 50 行' },
   { value: '100', label: '最多 100 行' },
   { value: '200', label: '最多 200 行' },
+]
+
+export const FORMULA_WORKBENCH_TABS = {
+  confirm: 'confirm',
+  diff: 'diff',
+} as const
+
+export type FormulaWorkbenchTab = (typeof FORMULA_WORKBENCH_TABS)[keyof typeof FORMULA_WORKBENCH_TABS]
+
+export const FORMULA_DOCUMENT_ACCEPTED_TYPES = ['.txt', '.md', '.csv', '.xlsx', '.docx'] as const
+export const FORMULA_EXTRACT_TASK_KIND = 'assessments.extract_formula'
+export const FORMULA_EXTRACTION_POLL_INTERVAL_MS = 2_500
+
+export const FORMULA_DIFF_CHANGE_META: Readonly<
+  Record<FormulaMetricDiffItemChangeType, { label: string; chipColor: ProChipColor; description: string }>
+> = {
+  [FormulaMetricDiffItemChangeType.added]: {
+    label: '新增',
+    chipColor: 'success',
+    description: '较上月基线版本新增的指标',
+  },
+  [FormulaMetricDiffItemChangeType.removed]: {
+    label: '已取消',
+    chipColor: 'danger',
+    description: '上月基线版本包含、本月已取消的指标',
+  },
+  [FormulaMetricDiffItemChangeType.modified]: {
+    label: '已修改',
+    chipColor: 'warning',
+    description: '指标定义存在字段级变更',
+  },
+  [FormulaMetricDiffItemChangeType.unchanged]: {
+    label: '未变更',
+    chipColor: 'default',
+    description: '与上月基线版本完全一致',
+  },
+}
+
+export const FORMULA_DIFF_FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: '指标名称',
+  weight: '指标权重',
+  input_columns: '追踪输入列',
+  steps: '算子计算步骤',
+  precision_scale: '小数精度',
+  source_excerpt: '方案原文出处',
+}
+
+export type OperatorStepKind = 'ratio' | 'achievement_rate' | 'piecewise_score' | 'cap_floor' | 'adjustment' | 'custom'
+
+export const OPERATOR_STEP_LABELS: Readonly<Record<OperatorStepKind, string>> = {
+  ratio: '占比计算',
+  achievement_rate: '达成率计算',
+  piecewise_score: '分段打分',
+  cap_floor: '封顶保底',
+  adjustment: '加减分调整',
+  custom: '自定义算子',
+}
+
+export const OPERATOR_STEP_KIND_OPTIONS: readonly ProSelectOption[] = [
+  { value: 'achievement_rate', label: '达成率计算（实际 / 目标）' },
+  { value: 'ratio', label: '占比计算（分子 / 分母）' },
+  { value: 'piecewise_score', label: '分段打分（阶梯 / 线性插值）' },
+  { value: 'cap_floor', label: '封顶保底（分数上下限）' },
+  { value: 'adjustment', label: '加减分调整（按列加减）' },
+  { value: 'custom', label: '自定义算子' },
+]
+
+export const ACHIEVEMENT_DIRECTION_OPTIONS: readonly ProSelectOption[] = [
+  { value: AchievementRateStepDirection.higher_is_better, label: '正向指标（越高越好）' },
+  { value: AchievementRateStepDirection.lower_is_better, label: '逆向指标（越低越好）' },
+]
+
+export const PIECEWISE_MODE_OPTIONS: readonly ProSelectOption[] = [
+  { value: PiecewiseScoreStepMode.step, label: '阶梯打分（step）' },
+  { value: PiecewiseScoreStepMode.linear, label: '线性插值（linear）' },
+]
+
+export const ADJUSTMENT_OPERATION_OPTIONS: readonly ProSelectOption[] = [
+  { value: AdjustmentStepOperation.add, label: '加分（add）' },
+  { value: AdjustmentStepOperation.subtract, label: '减分（subtract）' },
+]
+
+export const PRECISION_SCALE_OPTIONS: readonly ProSelectOption[] = [
+  { value: '', label: '继承公式默认精度' },
+  { value: '0', label: '0 位小数（取整）' },
+  { value: '1', label: '1 位小数' },
+  { value: '2', label: '2 位小数' },
+  { value: '3', label: '3 位小数' },
+  { value: '4', label: '4 位小数' },
+  { value: '5', label: '5 位小数' },
+  { value: '6', label: '6 位小数' },
 ]
