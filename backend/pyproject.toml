@@ -65,4 +65,4 @@ unused-ignore-comment = "error"
 
 [tool.pytest]
 testpaths = ["tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config", "-n", "auto"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-n", "auto", "--maxprocesses=5"]

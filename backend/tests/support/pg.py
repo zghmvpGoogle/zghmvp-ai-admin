@@ -15,7 +15,7 @@ from sqlalchemy.pool import NullPool
 
 from scripts import _pg_admin
 from scripts._pg_admin import to_psycopg_dsn
-from tests.support.pg_templates import resolve_active_session_template
+from tests.support.pg_templates import replay_template_database_attributes, resolve_active_session_template
 
 type _PgConn = psycopg.Connection[tuple[object, ...]]
 type _AdminTarget = str | URL | _PgConn
@@ -155,6 +155,8 @@ def temporary_tenant_database(
                 else:
                     cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
                 created = True
+            if template_name is not None:
+                replay_template_database_attributes(admin_conn, target_db=db_name, template_db=template_name)
             if comment is not None:
                 _pg_admin.set_database_comment(admin_conn, db_name, comment)
 

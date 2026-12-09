@@ -1,5 +1,7 @@
 """后端测试公共夹具：在真实 PostgreSQL 18 上自建临时平台库、迁移到 head、结束时删除。"""
 
+from __future__ import annotations
+
 import atexit
 import os
 import secrets
@@ -8,7 +10,7 @@ import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 from uuid import uuid4
 
 import pydantic_ai.models
@@ -20,7 +22,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
-from xdist.remote import Producer
 from xdist.scheduler.loadscope import LoadScopeScheduling
 
 from app.core.config_store import ConfigStore, set_default_config_store
@@ -32,13 +33,17 @@ from scripts._git_env import sanitized_git_env
 from tests.support.pg_templates import (
     SESSION_ADMIN_URL_ENV,
     SESSION_RUN_ID_ENV,
-    SESSION_TEMPLATE_MARKER_ENV,
+    bootstrap_audit_cluster_roles,
     cleanup_stale_template_databases,
     drop_session_templates,
     get_worker_id,
     make_session_run_id,
+    replay_template_database_attributes,
     resolve_active_session_template,
 )
+
+if TYPE_CHECKING:
+    from xdist.remote import Producer
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
@@ -49,7 +54,7 @@ _SESSION_STORAGE_TMPDIR = tempfile.TemporaryDirectory(prefix=f"zghmvp-pytest-sto
 atexit.register(_SESSION_STORAGE_TMPDIR.cleanup)
 TEST_STORAGE_ROOT = Path(_SESSION_STORAGE_TMPDIR.name).resolve()
 TEST_CONFIG_ENCRYPTION_KEY = generate_encryption_key()
-_SESSION_TEMPLATE_CLEANUP_STATE: tuple[str, str, Path] | None = None
+_SESSION_TEMPLATE_CLEANUP_STATE: tuple[str, str] | None = None
 
 
 def require_test_pg_admin_url() -> str:
@@ -82,15 +87,14 @@ pydantic_ai.models.ALLOW_MODEL_REQUESTS = False
 
 
 def _cleanup_session_templates_if_needed() -> None:
-    """在主控或串行进程退出时按需删除本次会话创建的模板库（幂等）。"""
+    """在主控或串行进程退出时无条件幂等删除本次会话对应的两个确定性模板库。"""
     global _SESSION_TEMPLATE_CLEANUP_STATE
     state = _SESSION_TEMPLATE_CLEANUP_STATE
     if state is None:
         return
     _SESSION_TEMPLATE_CLEANUP_STATE = None
-    admin_url, run_id, marker_path = state
-    if marker_path.exists():
-        drop_session_templates(admin_url, run_id=run_id)
+    admin_url, run_id = state
+    drop_session_templates(admin_url, run_id=run_id)
 
 
 atexit.register(_cleanup_session_templates_if_needed)
@@ -103,6 +107,7 @@ _SERIAL_TEST_FILE_GROUPS: Final[dict[str, str]] = {
     # dev_env 固定种子化 tenant_alpha / tenant_beta，同实例内不得跨 worker 并发建删同名物理库
     "tests/db/test_dev_env.py": "pg_dev_env_seed_tenants",
     # 维护升级、每日备份与恢复演练共用集群级运维互斥锁 PG_OPS_LOCK_KEY
+    "tests/api/test_v1_audit_p0_regressions.py": "pg_ops_lock",
     "tests/db/test_s7a_maintenance_backup_restore_drills.py": "pg_ops_lock",
     "tests/db/test_v1_audit_m3_ops_regressions.py": "pg_ops_lock",
     # e2e_db 测试包含不带 --run-id 的全局 zghmvp_e2e_ 前缀巡检，需同 worker 串行
@@ -118,11 +123,16 @@ class _GroupedLoadScheduling(LoadScopeScheduling):
         return _SERIAL_TEST_FILE_GROUPS.get(file_path, nodeid)
 
 
-def pytest_xdist_make_scheduler(config: pytest.Config, log: Producer) -> LoadScopeScheduling | None:
-    """在默认 load 分发模式下启用共享资源分组调度；若用户显式指定其他 --dist 模式则交回 xdist 默认实现。"""
-    if config.getvalue("dist") == "load":
-        return _GroupedLoadScheduling(config, log)
-    return None
+def pytest_xdist_make_scheduler(config: pytest.Config, log: Producer) -> LoadScopeScheduling:
+    """仅支持默认 --dist load 分组调度；显式指定其他 --dist 模式立即报错，避免绕过分组隔离或触发失效内置 loadgroup。"""
+    dist_mode = str(config.getvalue("dist"))
+    if dist_mode != "load":
+        raise pytest.UsageError(
+            f"不支持 --dist={dist_mode}：后端测试依赖自定义共享资源分组调度器"
+            "（且 pytest 9.2 下 xdist 内置 loadgroup 已失效），"
+            "请使用默认 --dist=load 并发模式或传 -n0 串行运行。"
+        )
+    return _GroupedLoadScheduling(config, log)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
@@ -142,12 +152,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     admin_url = require_test_pg_admin_url()
     if not is_worker and not session.config.option.collectonly:
         cleanup_stale_template_databases(admin_url)
+        bootstrap_audit_cluster_roles(admin_url)
         run_id = make_session_run_id()
-        marker_path = TEST_STORAGE_ROOT / ".templates_created"
         os.environ[SESSION_RUN_ID_ENV] = run_id
         os.environ[SESSION_ADMIN_URL_ENV] = admin_url
-        os.environ[SESSION_TEMPLATE_MARKER_ENV] = str(marker_path)
-        _SESSION_TEMPLATE_CLEANUP_STATE = (admin_url, run_id, marker_path)
+        _SESSION_TEMPLATE_CLEANUP_STATE = (admin_url, run_id)
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
@@ -289,6 +298,9 @@ def _temporary_database(
             else:
                 admin_conn.execute(text(f'CREATE DATABASE "{temp_db}"'))
             created = True
+
+        if template_name is not None:
+            replay_template_database_attributes(admin_url, target_db=temp_db, template_db=template_name)
 
         target_url = admin_url.set(database=temp_db)
         if template_name is None:
