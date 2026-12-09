@@ -150,7 +150,7 @@ class _MidStreamFailModel(Model):
 
 def test_a1_and_a2_db_constraints_triggers_and_startup_safety() -> None:
     async def _run() -> None:
-        with temporary_platform_database(require_test_pg_admin_url()) as (_db_name, db_url):
+        with temporary_platform_database(require_test_pg_admin_url(), use_template=False) as (_db_name, db_url):
             sample = await build_golden_sample(db_url)
             engine = create_platform_engine(db_url)
             factory = create_platform_session_factory(engine)

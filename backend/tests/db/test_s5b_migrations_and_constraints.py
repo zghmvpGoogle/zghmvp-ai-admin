@@ -27,7 +27,7 @@ def test_a1_s5b_constraints_and_write_once_triggers_real_pg(platform_admin_url: 
     """A1：写一次触发器拒绝修改首次查看/确认时间；确认仅紧急、横幅必有到期、同公告至多一个 active 约束生效。"""
 
     async def _run() -> None:
-        with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, db_url):
             sample = await build_golden_sample(db_url)
             tenant_a = sample.tenants["A"]
             engine = create_platform_engine(db_url)

@@ -35,7 +35,7 @@ def _constraint_name(exc_info: pytest.ExceptionInfo[IntegrityError]) -> str | No
 
 @pytest.fixture(scope="module")
 def tenant_engine_url(platform_admin_url: str) -> Iterator[str]:
-    with temporary_tenant_database(platform_admin_url) as (_db_name, db_url):
+    with temporary_tenant_database(platform_admin_url, use_template=False) as (_db_name, db_url):
         yield db_url
 
 
@@ -407,7 +407,7 @@ def test_temporary_tenant_database_creates_migrates_downgrades_and_drops_cleanly
     admin_engine = create_engine(platform_admin_url, poolclass=NullPool)
     created_name = ""
     try:
-        with temporary_tenant_database(platform_admin_url) as (db_name, db_url):
+        with temporary_tenant_database(platform_admin_url, use_template=False) as (db_name, db_url):
             created_name = db_name
             with admin_engine.connect() as conn:
                 exists_during = conn.execute(

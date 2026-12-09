@@ -92,7 +92,7 @@ def test_platform_migration_creates_expected_tables_enums_and_session_tenant_col
 
 
 def test_platform_migration_supports_clean_downgrade_and_reupgrade(platform_admin_url: str) -> None:
-    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, db_url):
         engine = create_engine(db_url, poolclass=NullPool)
         try:
             with engine.connect() as conn:

@@ -28,6 +28,7 @@
 
 - 迁移：`migrations/platform`、`migrations/tenant` 两套迁移树（`uv run alembic -n platform|tenant …`）各保持单 head 且过 `alembic check`；未合入且未被其他工单依赖的迁移可直接改，已合入 `main` 只增不改。
 - 测试与隔离：库、迁移、租户隔离、权限、发件箱去重跑真实 PostgreSQL（纯权限判定可单测）；每个 worktree 用独立 PG 实例（不同端口），测试自建自删库，`reset` 须核对当前 worktree 独占平台库与租户库后才允许删除。
+- 并发测试与模板库：`uv run pytest` 默认通过 `pytest-xdist`（`-n auto`）多核并发执行，调试或定位偶发问题时用 `uv run pytest -n0 …` 串行运行；`tests/conftest.py`（`_GroupedLoadScheduling`）将共用 PG 集群级固定资源的测试文件（`tests/db/test_dev_env.py`、`tests/db/test_s7a_maintenance_backup_restore_drills.py` + `tests/db/test_v1_audit_m3_ops_regressions.py`、`tests/test_e2e_db_script.py`）归入同 worker 串行，其余用例逐条动态均衡。`temporary_platform_database` / `temporary_tenant_database`（含 `tests/support/pg.py` 的 `migrate=True` 路径）默认按单次测试会话懒建一次预迁移至 `head` 的模板库并 `CREATE DATABASE … TEMPLATE` 克隆（禁止跨会话复用，会话结束自动删除并在下次会话启动时安全清理崩溃残留）；迁移行为测试（`tests/architecture/test_migrations.py`、各 `tests/db/*migration*` 及 `test_platform_queue_plans_tenants.py` / `test_s7a_dual_roles_and_egress_redaction.py` 显式传 `use_template=False`）、所有 `migrate=False` 裸库调用以及开通/迁移器/运维升级/`dev_env`/`e2e_db` 真实链路始终执行完整 Alembic 迁移。
 - 种子：一条命令重建开发环境，种子只调用服务层与开通任务（不直接写表），随功能增量扩充，重复运行保留已改口令，非开发环境拒绝运行。
 
 ## 文档与技能（按需读取）

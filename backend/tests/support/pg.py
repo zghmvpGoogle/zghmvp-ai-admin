@@ -15,6 +15,7 @@ from sqlalchemy.pool import NullPool
 
 from scripts import _pg_admin
 from scripts._pg_admin import to_psycopg_dsn
+from tests.support.pg_templates import resolve_active_session_template
 
 type _PgConn = psycopg.Connection[tuple[object, ...]]
 type _AdminTarget = str | URL | _PgConn
@@ -132,20 +133,32 @@ def temporary_tenant_database(
     db_name: str,
     comment: str | None = None,
     migrate: bool = True,
+    use_template: bool = True,
 ) -> Generator[str]:
     """在真实 PostgreSQL 18 上创建临时租户库，可选写入注释与迁移至 tenant head，退出时强制清理。"""
     parsed_admin_url = make_url(admin_url) if isinstance(admin_url, str) else admin_url
     admin_dsn = to_psycopg_dsn(parsed_admin_url)
+    template_name = (
+        resolve_active_session_template(parsed_admin_url, section="tenant") if (migrate and use_template) else None
+    )
     created = False
     try:
         with psycopg.connect(admin_dsn, autocommit=True) as admin_conn:
             with admin_conn.cursor() as cur:
-                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+                if template_name is not None:
+                    cur.execute(
+                        sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                            sql.Identifier(db_name),
+                            sql.Identifier(template_name),
+                        )
+                    )
+                else:
+                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
                 created = True
             if comment is not None:
                 _pg_admin.set_database_comment(admin_conn, db_name, comment)
 
-        if migrate:
+        if migrate and template_name is None:
             target_engine = create_engine(parsed_admin_url.set(database=db_name), poolclass=NullPool)
             try:
                 with target_engine.connect() as target_conn:

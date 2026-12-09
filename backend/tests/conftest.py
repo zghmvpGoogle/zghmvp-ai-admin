@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 from uuid import uuid4
 
 import pydantic_ai.models
@@ -20,6 +20,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
+from xdist.remote import Producer
+from xdist.scheduler.loadscope import LoadScopeScheduling
 
 from app.core.config_store import ConfigStore, set_default_config_store
 from app.core.secret_box import SecretBox, generate_encryption_key
@@ -27,16 +29,27 @@ from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.main import create_app
 from app.tenancy import bind_migration_database_url, load_alembic_config
 from scripts._git_env import sanitized_git_env
+from tests.support.pg_templates import (
+    SESSION_ADMIN_URL_ENV,
+    SESSION_RUN_ID_ENV,
+    SESSION_TEMPLATE_MARKER_ENV,
+    cleanup_stale_template_databases,
+    drop_session_templates,
+    get_worker_id,
+    make_session_run_id,
+    resolve_active_session_template,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 TEST_PG_ADMIN_URL_ENV = "TEST_POSTGRES_ADMIN_URL"
 REQUIRED_PG_MAJOR_VERSION = 18
 _FORBIDDEN_QUERY_PARAMS = frozenset({"dbname", "database", "service"})
-_SESSION_STORAGE_TMPDIR = tempfile.TemporaryDirectory(prefix="zghmvp-pytest-storage-")
+_SESSION_STORAGE_TMPDIR = tempfile.TemporaryDirectory(prefix=f"zghmvp-pytest-storage-{get_worker_id()}-")
 atexit.register(_SESSION_STORAGE_TMPDIR.cleanup)
 TEST_STORAGE_ROOT = Path(_SESSION_STORAGE_TMPDIR.name).resolve()
 TEST_CONFIG_ENCRYPTION_KEY = generate_encryption_key()
+_SESSION_TEMPLATE_CLEANUP_STATE: tuple[str, str, Path] | None = None
 
 
 def require_test_pg_admin_url() -> str:
@@ -68,20 +81,79 @@ def _validate_admin_url(raw_url: str) -> URL:
 pydantic_ai.models.ALLOW_MODEL_REQUESTS = False
 
 
+def _cleanup_session_templates_if_needed() -> None:
+    """在主控或串行进程退出时按需删除本次会话创建的模板库（幂等）。"""
+    global _SESSION_TEMPLATE_CLEANUP_STATE
+    state = _SESSION_TEMPLATE_CLEANUP_STATE
+    if state is None:
+        return
+    _SESSION_TEMPLATE_CLEANUP_STATE = None
+    admin_url, run_id, marker_path = state
+    if marker_path.exists():
+        drop_session_templates(admin_url, run_id=run_id)
+
+
+atexit.register(_cleanup_session_templates_if_needed)
+
+
+# 共用 PostgreSQL 集群级固定资源的测试文件映射为串行分组（其余全部用例保持逐条动态均衡分发）。
+# 说明：pytest 9.2 将 Item.nodeid 改为基于 _id 属性，pytest-xdist 3.8 内置 loadgroup 写 item._nodeid 失效，
+# 因此通过公开的 pytest_xdist_make_scheduler 钩子按文件前缀稳定归组。
+_SERIAL_TEST_FILE_GROUPS: Final[dict[str, str]] = {
+    # dev_env 固定种子化 tenant_alpha / tenant_beta，同实例内不得跨 worker 并发建删同名物理库
+    "tests/db/test_dev_env.py": "pg_dev_env_seed_tenants",
+    # 维护升级、每日备份与恢复演练共用集群级运维互斥锁 PG_OPS_LOCK_KEY
+    "tests/db/test_s7a_maintenance_backup_restore_drills.py": "pg_ops_lock",
+    "tests/db/test_v1_audit_m3_ops_regressions.py": "pg_ops_lock",
+    # e2e_db 测试包含不带 --run-id 的全局 zghmvp_e2e_ 前缀巡检，需同 worker 串行
+    "tests/test_e2e_db_script.py": "pg_e2e_db_prefix",
+}
+
+
+class _GroupedLoadScheduling(LoadScopeScheduling):
+    """按集群级共享资源分组的 xdist 调度器：固定资源文件归入同组串行，其余用例逐条动态均衡。"""
+
+    def _split_scope(self, nodeid: str) -> str:
+        file_path = nodeid.split("::", 1)[0]
+        return _SERIAL_TEST_FILE_GROUPS.get(file_path, nodeid)
+
+
+def pytest_xdist_make_scheduler(config: pytest.Config, log: Producer) -> LoadScopeScheduling | None:
+    """在默认 load 分发模式下启用共享资源分组调度；若用户显式指定其他 --dist 模式则交回 xdist 默认实现。"""
+    if config.getvalue("dist") == "load":
+        return _GroupedLoadScheduling(config, log)
+    return None
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     """按工单要求在每次测试会话启动时强制校验真实 PostgreSQL 18 管理库连接地址与模型出网禁令。"""
-    _ = session
+    global _SESSION_TEMPLATE_CLEANUP_STATE
     pydantic_ai.models.ALLOW_MODEL_REQUESTS = False
-    os.environ.setdefault("FILE_STORAGE_ROOT", str(TEST_STORAGE_ROOT))
-    os.environ.setdefault("FILE_DELIVERY_MODE", FileDeliveryMode.DIRECT.value)
-    os.environ.setdefault("CONFIG_ENCRYPTION_KEY", TEST_CONFIG_ENCRYPTION_KEY)
-    set_default_config_store(ConfigStore.create_defaults_store(secret_box=SecretBox(TEST_CONFIG_ENCRYPTION_KEY)))
-    require_test_pg_admin_url()
+    is_worker = hasattr(session.config, "workerinput")
+    is_xdist_controller = (not is_worker) and bool(getattr(session.config.option, "numprocesses", None))
+
+    # 主控进程不向 os.environ 写入自身的临时存储目录，避免 xdist worker 继承并共享主控临时目录
+    if not is_xdist_controller:
+        os.environ.setdefault("FILE_STORAGE_ROOT", str(TEST_STORAGE_ROOT))
+        os.environ.setdefault("FILE_DELIVERY_MODE", FileDeliveryMode.DIRECT.value)
+        os.environ.setdefault("CONFIG_ENCRYPTION_KEY", TEST_CONFIG_ENCRYPTION_KEY)
+        set_default_config_store(ConfigStore.create_defaults_store(secret_box=SecretBox(TEST_CONFIG_ENCRYPTION_KEY)))
+
+    admin_url = require_test_pg_admin_url()
+    if not is_worker and not session.config.option.collectonly:
+        cleanup_stale_template_databases(admin_url)
+        run_id = make_session_run_id()
+        marker_path = TEST_STORAGE_ROOT / ".templates_created"
+        os.environ[SESSION_RUN_ID_ENV] = run_id
+        os.environ[SESSION_ADMIN_URL_ENV] = admin_url
+        os.environ[SESSION_TEMPLATE_MARKER_ENV] = str(marker_path)
+        _SESSION_TEMPLATE_CLEANUP_STATE = (admin_url, run_id, marker_path)
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """清理测试会话级临时文件存储根目录。"""
+    """清理测试会话级模板库与临时文件存储根目录。"""
     _ = (session, exitstatus)
+    _cleanup_session_templates_if_needed()
     _SESSION_STORAGE_TMPDIR.cleanup()
 
 
@@ -192,10 +264,11 @@ def _temporary_database(
     raw_admin_url: str,
     *,
     section: Literal["platform", "tenant"],
+    use_template: bool = True,
 ) -> Generator[tuple[str, str]]:
-    """在真实 PostgreSQL 18 上创建临时库、执行指定迁移树到 head，退出时强制删除。"""
+    """在真实 PostgreSQL 18 上创建临时库（默认从会话模板库克隆，或按需全新迁移到 head），退出时强制删除。"""
     admin_url = _validate_admin_url(raw_admin_url)
-    temp_db = f"test_{section}_{uuid4().hex[:12]}"
+    temp_db = f"test_{section}_{get_worker_id()}_{uuid4().hex[:10]}"
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     created = False
     try:
@@ -207,22 +280,30 @@ def _temporary_database(
                     f"测试数据库必须为 PostgreSQL {REQUIRED_PG_MAJOR_VERSION}，"
                     f"当前服务端主版本为 {major_version}（server_version_num={raw_version}），已中止建库"
                 )
-            admin_conn.execute(text(f'CREATE DATABASE "{temp_db}"'))
+
+        template_name = resolve_active_session_template(admin_url, section=section) if use_template else None
+
+        with admin_engine.connect() as admin_conn:
+            if template_name is not None:
+                admin_conn.execute(text(f'CREATE DATABASE "{temp_db}" TEMPLATE "{template_name}"'))
+            else:
+                admin_conn.execute(text(f'CREATE DATABASE "{temp_db}"'))
             created = True
 
         target_url = admin_url.set(database=temp_db)
-        target_engine = create_engine(target_url, poolclass=NullPool)
-        try:
-            with target_engine.connect() as target_conn:
-                actual_db = target_conn.execute(text("SELECT current_database()")).scalar_one()
-                target_conn.commit()
-                if actual_db != temp_db:
-                    raise RuntimeError(f"当前连接数据库为 {actual_db!r}，与临时库 {temp_db!r} 不一致，已中止")
-                cfg = load_alembic_config(ALEMBIC_INI, ini_section=section)
-                cfg.attributes["connection"] = target_conn
-                command.upgrade(cfg, "head")
-        finally:
-            target_engine.dispose()
+        if template_name is None:
+            target_engine = create_engine(target_url, poolclass=NullPool)
+            try:
+                with target_engine.connect() as target_conn:
+                    actual_db = target_conn.execute(text("SELECT current_database()")).scalar_one()
+                    target_conn.commit()
+                    if actual_db != temp_db:
+                        raise RuntimeError(f"当前连接数据库为 {actual_db!r}，与临时库 {temp_db!r} 不一致，已中止")
+                    cfg = load_alembic_config(ALEMBIC_INI, ini_section=section)
+                    cfg.attributes["connection"] = target_conn
+                    command.upgrade(cfg, "head")
+            finally:
+                target_engine.dispose()
 
         yield temp_db, target_url.render_as_string(hide_password=False)
     finally:
@@ -233,19 +314,27 @@ def _temporary_database(
 
 
 @contextmanager
-def temporary_platform_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
-    """在真实 PostgreSQL 18 上创建临时平台库、执行 platform 迁移到 head，退出时强制删除。"""
+def temporary_platform_database(
+    raw_admin_url: str,
+    *,
+    use_template: bool = True,
+) -> Generator[tuple[str, str]]:
+    """在真实 PostgreSQL 18 上创建临时平台库（默认克隆自会话模板库，可选全新迁移到 head），退出时强制删除。"""
     with (
-        _temporary_database(raw_admin_url, section="platform") as (db_name, db_url),
+        _temporary_database(raw_admin_url, section="platform", use_template=use_template) as (db_name, db_url),
         bind_migration_database_url(db_url),
     ):
         yield db_name, db_url
 
 
 @contextmanager
-def temporary_tenant_database(raw_admin_url: str) -> Generator[tuple[str, str]]:
-    """在真实 PostgreSQL 18 上创建临时租户库、执行 tenant 迁移到 head，退出时强制删除。"""
-    with _temporary_database(raw_admin_url, section="tenant") as result:
+def temporary_tenant_database(
+    raw_admin_url: str,
+    *,
+    use_template: bool = True,
+) -> Generator[tuple[str, str]]:
+    """在真实 PostgreSQL 18 上创建临时租户库（默认克隆自会话模板库，可选全新迁移到 head），退出时强制删除。"""
+    with _temporary_database(raw_admin_url, section="tenant", use_template=use_template) as result:
         yield result
 
 

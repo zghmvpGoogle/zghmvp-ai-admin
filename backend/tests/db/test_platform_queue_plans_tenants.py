@@ -300,7 +300,7 @@ def test_s2_platform_schema_enums_unique_indexes_and_partial_downgrade_reupgrade
         engine.dispose()
 
     # 精确回滚本修订到 S1-T2 修订并重新升级，验证无残留且 alembic check 通过
-    with temporary_platform_database(platform_admin_url) as (_db_name, temp_db_url):
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, temp_db_url):
         temp_engine = create_engine(temp_db_url, poolclass=NullPool)
         try:
             with temp_engine.connect() as conn:
@@ -802,7 +802,7 @@ def test_tenants_steps_cascade_and_memberships_constraints(platform_db_url: str)
 
 def test_alembic_check_detects_task_dispatches_procrastinate_job_id_drift(platform_admin_url: str) -> None:
     """回归测试：env.py 仅按 procrastinate_* 表身份排除，不得漏检 task_dispatches.procrastinate_job_id 列漂移。"""
-    with temporary_platform_database(platform_admin_url) as (_db_name, temp_db_url):
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, temp_db_url):
         engine = create_engine(temp_db_url, poolclass=NullPool)
         try:
             with engine.connect() as conn:
