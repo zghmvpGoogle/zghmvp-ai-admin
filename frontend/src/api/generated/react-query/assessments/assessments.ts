@@ -26,6 +26,8 @@ import type {
 import type {
   ApprovalDetail,
   AssessmentCollaboratorsResponse,
+  AssessmentDashboardOptionsResponse,
+  AssessmentDashboardResponse,
   AssessmentFormulaVersionItem,
   AssessmentFormulaVersionListResponse,
   AssessmentResultDetail,
@@ -44,7 +46,9 @@ import type {
   DiffAssessmentFormulaVersionParams,
   ErrorResponse,
   FormulaDiffResponse,
+  GetAssessmentDashboardParams,
   LaunchAssessmentRunRequest,
+  ListAssessmentDashboardOptionsParams,
   ListAssessmentFormulaVersionsParams,
   ListAssessmentResultOptionsParams,
   ListAssessmentResultsParams,
@@ -3173,6 +3177,268 @@ export function useGetAssessmentResultDetail<TData = Awaited<ReturnType<typeof g
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetAssessmentResultDetailQueryOptions(resultId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAssessmentDashboardOptionsResponse200 = {
+  data: AssessmentDashboardOptionsResponse
+  status: 200
+}
+
+export type listAssessmentDashboardOptionsResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type listAssessmentDashboardOptionsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type listAssessmentDashboardOptionsResponseSuccess = (listAssessmentDashboardOptionsResponse200) & {
+  headers: Headers;
+};
+export type listAssessmentDashboardOptionsResponseError = (listAssessmentDashboardOptionsResponse403 | listAssessmentDashboardOptionsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAssessmentDashboardOptionsResponse = (listAssessmentDashboardOptionsResponseSuccess | listAssessmentDashboardOptionsResponseError)
+
+export const getListAssessmentDashboardOptionsUrl = (params?: ListAssessmentDashboardOptionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/dashboard/options?${stringifiedParams}` : `/api/v1/tenant/assessments/dashboard/options`
+}
+
+/**
+ * @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤）
+ */
+export const listAssessmentDashboardOptions = async (params?: ListAssessmentDashboardOptionsParams, options?: RequestInit): Promise<listAssessmentDashboardOptionsResponse> => {
+
+  return apiFetch<listAssessmentDashboardOptionsResponse>(getListAssessmentDashboardOptionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssessmentDashboardOptionsQueryKey = (params?: ListAssessmentDashboardOptionsParams,) => {
+    return [
+    `/api/v1/tenant/assessments/dashboard/options`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAssessmentDashboardOptionsQueryOptions = <TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssessmentDashboardOptionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>> = ({ signal }) => listAssessmentDashboardOptions(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAssessmentDashboardOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>>
+export type ListAssessmentDashboardOptionsQueryError = ErrorResponse
+
+
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params: undefined |  ListAssessmentDashboardOptionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>,
+          TError,
+          Awaited<ReturnType<typeof listAssessmentDashboardOptions>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤） */
+export function useListAssessmentDashboardOptions<TData = Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError = ErrorResponse>(
+ params?: ListAssessmentDashboardOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAssessmentDashboardOptions>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAssessmentDashboardOptionsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getAssessmentDashboardResponse200 = {
+  data: AssessmentDashboardResponse
+  status: 200
+}
+
+export type getAssessmentDashboardResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type getAssessmentDashboardResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403>
+}
+
+export type getAssessmentDashboardResponseSuccess = (getAssessmentDashboardResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentDashboardResponseError = (getAssessmentDashboardResponse403 | getAssessmentDashboardResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentDashboardResponse = (getAssessmentDashboardResponseSuccess | getAssessmentDashboardResponseError)
+
+export const getGetAssessmentDashboardUrl = (params?: GetAssessmentDashboardParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/assessments/dashboard?${stringifiedParams}` : `/api/v1/tenant/assessments/dashboard`
+}
+
+/**
+ * @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势
+ */
+export const getAssessmentDashboard = async (params?: GetAssessmentDashboardParams, options?: RequestInit): Promise<getAssessmentDashboardResponse> => {
+
+  return apiFetch<getAssessmentDashboardResponse>(getGetAssessmentDashboardUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentDashboardQueryKey = (params?: GetAssessmentDashboardParams,) => {
+    return [
+    `/api/v1/tenant/assessments/dashboard`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAssessmentDashboardQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentDashboardQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentDashboard>>> = ({ signal }) => getAssessmentDashboard(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentDashboardQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentDashboard>>>
+export type GetAssessmentDashboardQueryError = ErrorResponse
+
+
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params: undefined |  GetAssessmentDashboardParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentDashboard>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentDashboard>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentDashboard>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentDashboard>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势 */
+export function useGetAssessmentDashboard<TData = Awaited<ReturnType<typeof getAssessmentDashboard>>, TError = ErrorResponse>(
+ params?: GetAssessmentDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentDashboard>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentDashboardQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

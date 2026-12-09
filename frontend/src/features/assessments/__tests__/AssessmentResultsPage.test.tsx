@@ -146,6 +146,12 @@ const FIRST_RESULT_ITEM: AssessmentResultItem = {
   rank: 1,
   department_rank: 1,
   metric_count: 3,
+  recent_trend: [
+    { assessment_month: '2026-09', total_score: 96.5 },
+    { assessment_month: '2026-10', total_score: 101.0 },
+    { assessment_month: '2026-11', total_score: 105.5 },
+    { assessment_month: '2026-12', total_score: 110.0 },
+  ],
   metric_summaries: [
     {
       metric_code: 'sales_achievement',
@@ -655,5 +661,46 @@ describe('AssessmentResultsPage 考核结果查询页', () => {
 
     await user.click(screen.getByRole('button', { name: 'AI 摘要' }))
     expect(onAiSummary).toHaveBeenCalledWith(FIRST_RESULT_ITEM.id)
+  })
+
+  it('结果表默认渲染「近 6 月趋势」列：>=2 期渲染纯 SVG Sparkline，<2 期降级为空破折号', async () => {
+    const singlePointItem: AssessmentResultItem = {
+      ...FIRST_RESULT_ITEM,
+      id: '00000000-0000-4000-8000-000000001099',
+      employee_id: '00000000-0000-4000-8000-000000002099',
+      employee_no: 'E199',
+      employee_name: '陈新员',
+      rank: 2,
+      recent_trend: [{ assessment_month: '2026-12', total_score: 88.0 }],
+    }
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: [FIRST_RESULT_ITEM, singlePointItem],
+          total: 2,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+    )
+
+    renderResultsRoute(['assessment:result:read'])
+
+    await screen.findByText('王旧名')
+    expect(screen.getByText('近 6 月趋势')).toBeInTheDocument()
+
+    const sparkline = screen.getByTestId(`result-trend-sparkline-${FIRST_RESULT_ITEM.id}`)
+    expect(sparkline.tagName.toLowerCase()).toBe('svg')
+    expect(sparkline).toHaveAttribute('role', 'img')
+    expect(sparkline.getAttribute('aria-label')).toContain('王旧名')
+    expect(sparkline.getAttribute('aria-label')).toContain('2026-09')
+    expect(sparkline.getAttribute('aria-label')).toContain('2026-12')
+
+    const emptyTrend = screen.getByTestId(`result-trend-empty-${singlePointItem.id}`)
+    expect(emptyTrend).toHaveTextContent('—')
+    expect(emptyTrend.getAttribute('aria-label')).toContain('陈新员')
   })
 })

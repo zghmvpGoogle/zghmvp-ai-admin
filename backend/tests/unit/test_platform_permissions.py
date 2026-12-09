@@ -19,6 +19,7 @@ from app.auth.permissions import (
     ANNOUNCEMENT_ITEM_READ,
     ANNOUNCEMENT_ITEM_REVOKE,
     APPROVAL_REQUEST_READ,
+    ASSESSMENT_DASHBOARD_READ,
     ASSESSMENT_DATA_SOURCE_MANAGE,
     ASSESSMENT_DATA_SOURCE_READ,
     ASSESSMENT_FORMULA_EDIT,
@@ -259,6 +260,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         ANNOUNCEMENT_ITEM_READ,
         ANNOUNCEMENT_ITEM_REVOKE,
         APPROVAL_REQUEST_READ,
+        ASSESSMENT_DASHBOARD_READ,
         ASSESSMENT_DATA_SOURCE_READ,
         ASSESSMENT_DATA_SOURCE_MANAGE,
         ASSESSMENT_SCHEME_READ,
@@ -331,6 +333,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "announcement:item:read",
         "announcement:item:revoke",
         "approval:request:read",
+        "assessment:dashboard:read",
         "assessment:data_source:read",
         "assessment:data_source:manage",
         "assessment:scheme:read",
@@ -511,6 +514,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.assessment.schemes", "考核方案", "/assessment/schemes"),
         ("tenant.assessment.runs", "计算批次", "/assessment/runs"),
         ("tenant.assessment.results", "考核结果", "/assessment/results"),
+        ("tenant.assessment.dashboard", "考核看板", "/assessment/dashboard"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -578,6 +582,7 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
             module="assessments",
             module_title="考核方案与公式",
             permissions=(
+                PermissionOptionItem(code="assessment:dashboard:read", title="查看考核看板"),
                 PermissionOptionItem(code="assessment:formula:edit", title="编辑与确认考核公式及试算"),
                 PermissionOptionItem(code="assessment:formula:publish_request", title="发起考核公式发布高危审批申请"),
                 PermissionOptionItem(code="assessment:result:read", title="查看考核结果与下钻明细"),

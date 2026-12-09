@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AssessmentEmployeeTrendPoint } from './assessmentEmployeeTrendPoint';
 import type { AssessmentResultMetricSummary } from './assessmentResultMetricSummary';
 import type { FieldPolicyLevel } from './fieldPolicyLevel';
 
@@ -67,6 +68,8 @@ export interface AssessmentResultItem {
   metric_count: number;
   /** 逐指标摘要得分清单 */
   metric_summaries?: AssessmentResultMetricSummary[];
+  /** 该员工在同一方案下截至当前月份的近 6 个月当前生效批次得分序列（按月升序，逐月受数据范围过滤） */
+  recent_trend?: AssessmentEmployeeTrendPoint[];
   /** 结果计算落库时间 */
   calculated_at: string;
 }

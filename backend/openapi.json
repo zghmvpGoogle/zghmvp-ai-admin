@@ -2129,6 +2129,10 @@
                     "module_title": "考核方案与公式",
                     "permissions": [
                       {
+                        "code": "assessment:dashboard:read",
+                        "title": "查看考核看板"
+                      },
+                      {
                         "code": "assessment:formula:edit",
                         "title": "编辑与确认考核公式及试算"
                       },
@@ -33178,6 +33182,32 @@
                           "weighted_score": 40.0
                         }
                       ],
+                      "recent_trend": [
+                        {
+                          "assessment_month": "2026-07",
+                          "total_score": 94.5
+                        },
+                        {
+                          "assessment_month": "2026-08",
+                          "total_score": 97.0
+                        },
+                        {
+                          "assessment_month": "2026-09",
+                          "total_score": 99.2
+                        },
+                        {
+                          "assessment_month": "2026-10",
+                          "total_score": 102.5
+                        },
+                        {
+                          "assessment_month": "2026-11",
+                          "total_score": 105.0
+                        },
+                        {
+                          "assessment_month": "2026-12",
+                          "total_score": 109.0
+                        }
+                      ],
                       "calculated_at": "2026-12-11T10:00:00Z"
                     }
                   ],
@@ -33443,6 +33473,300 @@
         },
         "x-route-category": "tenant",
         "x-permission": "assessment:result:read"
+      }
+    },
+    "/api/v1/tenant/assessments/dashboard/options": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤）",
+        "operationId": "listAssessmentDashboardOptions",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按考核方案编号联动筛选可选月份",
+              "title": "Scheme Id"
+            },
+            "description": "按考核方案编号联动筛选可选月份"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentDashboardOptionsResponse"
+                },
+                "example": {
+                  "schemes": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000951",
+                      "code": "sales_monthly",
+                      "name": "销售部月度绩效考核方案"
+                    }
+                  ],
+                  "months": [
+                    "2026-12",
+                    "2026-11"
+                  ],
+                  "default_scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "default_month": "2026-12"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:dashboard:read"
+      }
+    },
+    "/api/v1/tenant/assessments/dashboard": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势",
+        "operationId": "getAssessmentDashboard",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "考核方案编号（省略时自动选取数据范围内最新有数据的方案）",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号（省略时自动选取数据范围内最新有数据的方案）"
+          },
+          {
+            "name": "assessment_month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "考核月份 YYYY-MM（省略时自动选取该方案最新有当前生效数据的月份）",
+              "title": "Assessment Month"
+            },
+            "description": "考核月份 YYYY-MM（省略时自动选取该方案最新有当前生效数据的月份）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentDashboardResponse"
+                },
+                "example": {
+                  "has_data": true,
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "scheme_code": "sales_monthly",
+                  "scheme_name": "销售部月度绩效考核方案",
+                  "assessment_month": "2026-12",
+                  "batch": {
+                    "id": "00000000-0000-4000-8000-000000000960",
+                    "scheme_id": "00000000-0000-4000-8000-000000000951",
+                    "scheme_code": "sales_monthly",
+                    "scheme_name": "销售部月度绩效考核方案",
+                    "assessment_month": "2026-12",
+                    "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                    "formula_effective_month": "2026-12",
+                    "formula_version_no": 1,
+                    "is_current": true,
+                    "completed_at": "2026-12-11T10:00:00Z",
+                    "created_at": "2026-12-11T10:00:00Z"
+                  },
+                  "kpi": {
+                    "participant_count": 24,
+                    "avg_score": 86.45,
+                    "median_score": 87.2,
+                    "max_score": 109.0,
+                    "min_score": 58.5,
+                    "previous_month": "2026-11",
+                    "previous_participant_count": 22,
+                    "participant_count_delta": 2,
+                    "previous_avg_score": 83.1,
+                    "avg_score_delta": 3.35,
+                    "previous_median_score": 84.0,
+                    "median_score_delta": 3.2,
+                    "previous_max_score": 104.0,
+                    "max_score_delta": 5.0,
+                    "previous_min_score": 56.0,
+                    "min_score_delta": 2.5
+                  },
+                  "score_distribution": [
+                    {
+                      "key": "lt_60",
+                      "label": "60 分以下",
+                      "min_score": null,
+                      "max_score": 60.0,
+                      "count": 1,
+                      "ratio": 0.0417
+                    },
+                    {
+                      "key": "60_69",
+                      "label": "60–69 分",
+                      "min_score": 60.0,
+                      "max_score": 70.0,
+                      "count": 2,
+                      "ratio": 0.0833
+                    },
+                    {
+                      "key": "70_79",
+                      "label": "70–79 分",
+                      "min_score": 70.0,
+                      "max_score": 80.0,
+                      "count": 4,
+                      "ratio": 0.1667
+                    },
+                    {
+                      "key": "80_89",
+                      "label": "80–89 分",
+                      "min_score": 80.0,
+                      "max_score": 90.0,
+                      "count": 9,
+                      "ratio": 0.375
+                    },
+                    {
+                      "key": "90_100",
+                      "label": "90–100 分",
+                      "min_score": 90.0,
+                      "max_score": 100.0,
+                      "count": 6,
+                      "ratio": 0.25
+                    },
+                    {
+                      "key": "gt_100",
+                      "label": "100 分以上",
+                      "min_score": 100.0,
+                      "max_score": null,
+                      "count": 2,
+                      "ratio": 0.0833
+                    }
+                  ],
+                  "department_averages": [
+                    {
+                      "department_id": "00000000-0000-4000-8000-000000000952",
+                      "department_name": "销售一部",
+                      "participant_count": 12,
+                      "avg_score": 90.15,
+                      "max_score": 109.0,
+                      "min_score": 72.0
+                    }
+                  ],
+                  "monthly_trend": [
+                    {
+                      "assessment_month": "2026-11",
+                      "avg_score": 83.1,
+                      "median_score": 84.0,
+                      "participant_count": 22
+                    },
+                    {
+                      "assessment_month": "2026-12",
+                      "avg_score": 86.45,
+                      "median_score": 87.2,
+                      "participant_count": 24
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:dashboard:read"
       }
     },
     "/api/v1/platform/ai/providers": {
@@ -39999,6 +40323,532 @@
         "title": "AssessmentCollaboratorsResponse",
         "description": "考核方案对象级协作者清单响应。"
       },
+      "AssessmentDashboardDepartmentAverage": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "计算时固化的部门编号"
+          },
+          "department_name": {
+            "type": "string",
+            "title": "Department Name",
+            "description": "计算时固化的部门名称"
+          },
+          "participant_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Participant Count",
+            "description": "该部门参评人数"
+          },
+          "avg_score": {
+            "type": "number",
+            "title": "Avg Score",
+            "description": "该部门平均分"
+          },
+          "max_score": {
+            "type": "number",
+            "title": "Max Score",
+            "description": "该部门最高分"
+          },
+          "min_score": {
+            "type": "number",
+            "title": "Min Score",
+            "description": "该部门最低分"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "department_id",
+          "department_name",
+          "participant_count",
+          "avg_score",
+          "max_score",
+          "min_score"
+        ],
+        "title": "AssessmentDashboardDepartmentAverage",
+        "description": "固化部门平均分对比条目（按平均分降序）。"
+      },
+      "AssessmentDashboardKpiSummary": {
+        "properties": {
+          "participant_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Participant Count",
+            "description": "参评人数"
+          },
+          "avg_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Score",
+            "description": "平均分"
+          },
+          "median_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Score",
+            "description": "中位数"
+          },
+          "max_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Score",
+            "description": "最高分"
+          },
+          "min_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Score",
+            "description": "最低分"
+          },
+          "previous_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Month",
+            "description": "环比对照的上月月份（YYYY-MM）"
+          },
+          "previous_participant_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Participant Count",
+            "description": "上月参评人数"
+          },
+          "participant_count_delta": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant Count Delta",
+            "description": "参评人数较上月变化"
+          },
+          "previous_avg_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Avg Score",
+            "description": "上月平均分"
+          },
+          "avg_score_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Score Delta",
+            "description": "平均分较上月变化"
+          },
+          "previous_median_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Median Score",
+            "description": "上月中位数"
+          },
+          "median_score_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Score Delta",
+            "description": "中位数较上月变化"
+          },
+          "previous_max_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Max Score",
+            "description": "上月最高分"
+          },
+          "max_score_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Score Delta",
+            "description": "最高分较上月变化"
+          },
+          "previous_min_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Min Score",
+            "description": "上月最低分"
+          },
+          "min_score_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Score Delta",
+            "description": "最低分较上月变化"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "participant_count"
+        ],
+        "title": "AssessmentDashboardKpiSummary",
+        "description": "考核看板核心指标汇总与上月环比增量（在调用人数据范围内基于当前生效批次计算）。"
+      },
+      "AssessmentDashboardMonthlyTrendPoint": {
+        "properties": {
+          "assessment_month": {
+            "type": "string",
+            "title": "Assessment Month",
+            "description": "考核月份（YYYY-MM）"
+          },
+          "avg_score": {
+            "type": "number",
+            "title": "Avg Score",
+            "description": "当月平均分"
+          },
+          "median_score": {
+            "type": "number",
+            "title": "Median Score",
+            "description": "当月中位数"
+          },
+          "participant_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Participant Count",
+            "description": "当月参评人数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assessment_month",
+          "avg_score",
+          "median_score",
+          "participant_count"
+        ],
+        "title": "AssessmentDashboardMonthlyTrendPoint",
+        "description": "近 12 个月方案平均分趋势节点（逐月严格按调用人数据范围与当前生效批次计算）。"
+      },
+      "AssessmentDashboardOptionsResponse": {
+        "properties": {
+          "schemes": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentResultSchemeOption"
+            },
+            "type": "array",
+            "title": "Schemes",
+            "description": "可选考核方案清单"
+          },
+          "months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Months",
+            "description": "可选考核月份清单（YYYY-MM 降序）"
+          },
+          "default_scheme_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Scheme Id",
+            "description": "默认推荐选中的考核方案编号"
+          },
+          "default_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Month",
+            "description": "默认推荐选中的最新考核月份（YYYY-MM）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AssessmentDashboardOptionsResponse",
+        "description": "考核看板筛选联动选项（受 assessment:dashboard:read 与数据范围过滤）。"
+      },
+      "AssessmentDashboardResponse": {
+        "properties": {
+          "has_data": {
+            "type": "boolean",
+            "title": "Has Data",
+            "description": "所选方案与月份在调用人数据范围内是否存在当前生效批次数据"
+          },
+          "scheme_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme Id",
+            "description": "考核方案编号"
+          },
+          "scheme_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme Code",
+            "description": "考核方案编码"
+          },
+          "scheme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme Name",
+            "description": "考核方案名称"
+          },
+          "assessment_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Month",
+            "description": "考核月份（YYYY-MM）"
+          },
+          "batch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentResultBatchSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当月命中的当前生效计算批次摘要"
+          },
+          "kpi": {
+            "$ref": "#/components/schemas/AssessmentDashboardKpiSummary",
+            "description": "核心指标汇总与较上月环比增量"
+          },
+          "score_distribution": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentDashboardScoreBucket"
+            },
+            "type": "array",
+            "title": "Score Distribution",
+            "description": "得分分布（每 10 分一档，无数据时为空列表）"
+          },
+          "department_averages": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentDashboardDepartmentAverage"
+            },
+            "type": "array",
+            "title": "Department Averages",
+            "description": "各固化部门平均分对比（按平均分降序，无数据时为空列表）"
+          },
+          "monthly_trend": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentDashboardMonthlyTrendPoint"
+            },
+            "type": "array",
+            "title": "Monthly Trend",
+            "description": "截至当前月份近 12 个月平均分趋势（按月升序，无数据时为空列表）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "has_data",
+          "kpi"
+        ],
+        "title": "AssessmentDashboardResponse",
+        "description": "考核看板聚合响应（KPI 汇总与环比、得分分布、部门平均分对比、近 12 个月趋势）。"
+      },
+      "AssessmentDashboardScoreBucket": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "lt_60",
+              "60_69",
+              "70_79",
+              "80_89",
+              "90_100",
+              "gt_100"
+            ],
+            "title": "Key",
+            "description": "分档稳定标识"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "分档中文展示标签"
+          },
+          "min_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Score",
+            "description": "区间下界（不含或含见档位口径，首档为空）"
+          },
+          "max_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Score",
+            "description": "区间上界（末档为空）"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count",
+            "description": "落入该分档的参评人数"
+          },
+          "ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ratio",
+            "description": "该分档人数占当月参评总人数比例（0~1）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "count",
+          "ratio"
+        ],
+        "title": "AssessmentDashboardScoreBucket",
+        "description": "得分分布 10 分一档统计桶（<60 / 60–69 / 70–79 / 80–89 / 90–100 / >100，完整无间隙覆盖全部实数得分）。"
+      },
+      "AssessmentEmployeeTrendPoint": {
+        "properties": {
+          "assessment_month": {
+            "type": "string",
+            "title": "Assessment Month",
+            "description": "考核月份（YYYY-MM）"
+          },
+          "total_score": {
+            "type": "number",
+            "title": "Total Score",
+            "description": "该月当前生效批次综合总分"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assessment_month",
+          "total_score"
+        ],
+        "title": "AssessmentEmployeeTrendPoint",
+        "description": "员工单月考核得分趋势点（按当前生效批次与调用人数据范围严格过滤）。"
+      },
       "AssessmentFetchRequiredColumn": {
         "properties": {
           "column_name": {
@@ -40985,6 +41835,14 @@
             "type": "array",
             "title": "Metric Summaries",
             "description": "逐指标摘要得分清单"
+          },
+          "recent_trend": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentEmployeeTrendPoint"
+            },
+            "type": "array",
+            "title": "Recent Trend",
+            "description": "该员工在同一方案下截至当前月份的近 6 个月当前生效批次得分序列（按月升序，逐月受数据范围过滤）"
           },
           "calculated_at": {
             "type": "string",

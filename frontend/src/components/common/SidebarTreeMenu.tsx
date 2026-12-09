@@ -56,6 +56,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
       'tenant.assessment.schemes',
       'tenant.assessment.runs',
       'tenant.assessment.results',
+      'tenant.assessment.dashboard',
       'tenant.assessment.data_sources',
     ],
   },
@@ -194,6 +195,9 @@ function renderChildMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('assessment.results')) {
     return <Award className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('assessment.dashboard')) {
+    return <BarChart3 className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey.includes('data_source')) {
     return <Database className="size-4 shrink-0" aria-hidden="true" />

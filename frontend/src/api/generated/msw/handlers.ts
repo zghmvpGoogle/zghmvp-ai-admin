@@ -3728,6 +3728,125 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getAssessmentDashboard": {
+    "200": {
+      "has_data": true,
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "scheme_code": "sales_monthly",
+      "scheme_name": "销售部月度绩效考核方案",
+      "assessment_month": "2026-12",
+      "batch": {
+        "id": "00000000-0000-4000-8000-000000000960",
+        "scheme_id": "00000000-0000-4000-8000-000000000951",
+        "scheme_code": "sales_monthly",
+        "scheme_name": "销售部月度绩效考核方案",
+        "assessment_month": "2026-12",
+        "formula_version_id": "00000000-0000-4000-8000-000000000954",
+        "formula_effective_month": "2026-12",
+        "formula_version_no": 1,
+        "is_current": true,
+        "completed_at": "2026-12-11T10:00:00Z",
+        "created_at": "2026-12-11T10:00:00Z"
+      },
+      "kpi": {
+        "participant_count": 24,
+        "avg_score": 86.45,
+        "median_score": 87.2,
+        "max_score": 109,
+        "min_score": 58.5,
+        "previous_month": "2026-11",
+        "previous_participant_count": 22,
+        "participant_count_delta": 2,
+        "previous_avg_score": 83.1,
+        "avg_score_delta": 3.35,
+        "previous_median_score": 84,
+        "median_score_delta": 3.2,
+        "previous_max_score": 104,
+        "max_score_delta": 5,
+        "previous_min_score": 56,
+        "min_score_delta": 2.5
+      },
+      "score_distribution": [
+        {
+          "key": "lt_60",
+          "label": "60 分以下",
+          "min_score": null,
+          "max_score": 60,
+          "count": 1,
+          "ratio": 0.0417
+        },
+        {
+          "key": "60_69",
+          "label": "60–69 分",
+          "min_score": 60,
+          "max_score": 70,
+          "count": 2,
+          "ratio": 0.0833
+        },
+        {
+          "key": "70_79",
+          "label": "70–79 分",
+          "min_score": 70,
+          "max_score": 80,
+          "count": 4,
+          "ratio": 0.1667
+        },
+        {
+          "key": "80_89",
+          "label": "80–89 分",
+          "min_score": 80,
+          "max_score": 90,
+          "count": 9,
+          "ratio": 0.375
+        },
+        {
+          "key": "90_100",
+          "label": "90–100 分",
+          "min_score": 90,
+          "max_score": 100,
+          "count": 6,
+          "ratio": 0.25
+        },
+        {
+          "key": "gt_100",
+          "label": "100 分以上",
+          "min_score": 100,
+          "max_score": null,
+          "count": 2,
+          "ratio": 0.0833
+        }
+      ],
+      "department_averages": [
+        {
+          "department_id": "00000000-0000-4000-8000-000000000952",
+          "department_name": "销售一部",
+          "participant_count": 12,
+          "avg_score": 90.15,
+          "max_score": 109,
+          "min_score": 72
+        }
+      ],
+      "monthly_trend": [
+        {
+          "assessment_month": "2026-11",
+          "avg_score": 83.1,
+          "median_score": 84,
+          "participant_count": 22
+        },
+        {
+          "assessment_month": "2026-12",
+          "avg_score": 86.45,
+          "median_score": 87.2,
+          "participant_count": 24
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    }
+  },
   "getAssessmentFormulaVersion": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000954",
@@ -5816,6 +5935,28 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listAssessmentDashboardOptions": {
+    "200": {
+      "schemes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000951",
+          "code": "sales_monthly",
+          "name": "销售部月度绩效考核方案"
+        }
+      ],
+      "months": [
+        "2026-12",
+        "2026-11"
+      ],
+      "default_scheme_id": "00000000-0000-4000-8000-000000000951",
+      "default_month": "2026-12"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    }
+  },
   "listAssessmentFormulaVersions": {
     "200": {
       "scheme_id": "00000000-0000-4000-8000-000000000951",
@@ -5934,6 +6075,32 @@ export const responseExamples = {
               "final_metric_score": 100,
               "weight": 0.4,
               "weighted_score": 40
+            }
+          ],
+          "recent_trend": [
+            {
+              "assessment_month": "2026-07",
+              "total_score": 94.5
+            },
+            {
+              "assessment_month": "2026-08",
+              "total_score": 97
+            },
+            {
+              "assessment_month": "2026-09",
+              "total_score": 99.2
+            },
+            {
+              "assessment_month": "2026-10",
+              "total_score": 102.5
+            },
+            {
+              "assessment_month": "2026-11",
+              "total_score": 105
+            },
+            {
+              "assessment_month": "2026-12",
+              "total_score": 109
             }
           ],
           "calculated_at": "2026-12-11T10:00:00Z"
@@ -6991,6 +7158,10 @@ export const responseExamples = {
         "module": "assessments",
         "module_title": "考核方案与公式",
         "permissions": [
+          {
+            "code": "assessment:dashboard:read",
+            "title": "查看考核看板"
+          },
           {
             "code": "assessment:formula:edit",
             "title": "编辑与确认考核公式及试算"
@@ -12569,6 +12740,9 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["404"], { status: 404 })),
   },
+  "getAssessmentDashboard": {
+    "403": http.get("*/api/v1/tenant/assessments/dashboard", () => HttpResponse.json(responseExamples["getAssessmentDashboard"]["403"], { status: 403 })),
+  },
   "getAssessmentFormulaVersion": {
     "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAssessmentFormulaVersion"]["404"], { status: 404 })),
   },
@@ -12746,6 +12920,9 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["404"], { status: 404 })),
+  },
+  "listAssessmentDashboardOptions": {
+    "403": http.get("*/api/v1/tenant/assessments/dashboard/options", () => HttpResponse.json(responseExamples["listAssessmentDashboardOptions"]["403"], { status: 403 })),
   },
   "listAssessmentFormulaVersions": {
     "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["listAssessmentFormulaVersions"]["404"], { status: 404 })),
@@ -13365,6 +13542,7 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.get("*/api/v1/tenant/assessments/dashboard/options", () => HttpResponse.json(responseExamples["listAssessmentDashboardOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/results/options", () => HttpResponse.json(responseExamples["listAssessmentResultOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/runs/scheme-options", () => HttpResponse.json(responseExamples["listAssessmentRunSchemeOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
@@ -13469,6 +13647,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/dashboard", () => HttpResponse.json(responseExamples["getAssessmentDashboard"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/results", () => HttpResponse.json(responseExamples["listAssessmentResults"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/runs", () => HttpResponse.json(responseExamples["listAssessmentRuns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/assessments/runs", () => HttpResponse.json(responseExamples["launchAssessmentRun"]["202"], { status: 202 })),

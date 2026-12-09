@@ -699,6 +699,15 @@ class AssessmentResultBatchSummary(BaseModel):
     created_at: datetime = Field(description="批次创建时间")
 
 
+class AssessmentEmployeeTrendPoint(BaseModel):
+    """员工单月考核得分趋势点（按当前生效批次与调用人数据范围严格过滤）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    total_score: float = Field(description="该月当前生效批次综合总分")
+
+
 class AssessmentResultItem(BaseModel):
     """单条月度考核结果列表视图（员工姓名、工号与部门均取计算时固化快照，敏感字段经统一字段策略处理）。"""
 
@@ -731,6 +740,10 @@ class AssessmentResultItem(BaseModel):
     metric_summaries: list[AssessmentResultMetricSummary] = Field(
         default_factory=list,
         description="逐指标摘要得分清单",
+    )
+    recent_trend: list[AssessmentEmployeeTrendPoint] = Field(
+        default_factory=list,
+        description="该员工在同一方案下截至当前月份的近 6 个月当前生效批次得分序列（按月升序，逐月受数据范围过滤）",
     )
     calculated_at: datetime = Field(description="结果计算落库时间")
 
@@ -913,6 +926,106 @@ class AssessmentResultDetail(BaseModel):
     )
 
 
+AssessmentScoreBucketKey = Literal["lt_60", "60_69", "70_79", "80_89", "90_100", "gt_100"]
+
+
+class AssessmentDashboardOptionsResponse(BaseModel):
+    """考核看板筛选联动选项（受 assessment:dashboard:read 与数据范围过滤）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schemes: list[AssessmentResultSchemeOption] = Field(default_factory=list, description="可选考核方案清单")
+    months: list[str] = Field(default_factory=list, description="可选考核月份清单（YYYY-MM 降序）")
+    default_scheme_id: UUID | None = Field(default=None, description="默认推荐选中的考核方案编号")
+    default_month: str | None = Field(default=None, description="默认推荐选中的最新考核月份（YYYY-MM）")
+
+
+class AssessmentDashboardKpiSummary(BaseModel):
+    """考核看板核心指标汇总与上月环比增量（在调用人数据范围内基于当前生效批次计算）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    participant_count: int = Field(ge=0, description="参评人数")
+    avg_score: float | None = Field(default=None, description="平均分")
+    median_score: float | None = Field(default=None, description="中位数")
+    max_score: float | None = Field(default=None, description="最高分")
+    min_score: float | None = Field(default=None, description="最低分")
+    previous_month: str | None = Field(default=None, description="环比对照的上月月份（YYYY-MM）")
+    previous_participant_count: int | None = Field(default=None, ge=0, description="上月参评人数")
+    participant_count_delta: int | None = Field(default=None, description="参评人数较上月变化")
+    previous_avg_score: float | None = Field(default=None, description="上月平均分")
+    avg_score_delta: float | None = Field(default=None, description="平均分较上月变化")
+    previous_median_score: float | None = Field(default=None, description="上月中位数")
+    median_score_delta: float | None = Field(default=None, description="中位数较上月变化")
+    previous_max_score: float | None = Field(default=None, description="上月最高分")
+    max_score_delta: float | None = Field(default=None, description="最高分较上月变化")
+    previous_min_score: float | None = Field(default=None, description="上月最低分")
+    min_score_delta: float | None = Field(default=None, description="最低分较上月变化")
+
+
+class AssessmentDashboardScoreBucket(BaseModel):
+    """得分分布 10 分一档统计桶（<60 / 60–69 / 70–79 / 80–89 / 90–100 / >100，完整无间隙覆盖全部实数得分）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: AssessmentScoreBucketKey = Field(description="分档稳定标识")
+    label: str = Field(description="分档中文展示标签")
+    min_score: float | None = Field(default=None, description="区间下界（不含或含见档位口径，首档为空）")
+    max_score: float | None = Field(default=None, description="区间上界（末档为空）")
+    count: int = Field(ge=0, description="落入该分档的参评人数")
+    ratio: float = Field(ge=0.0, le=1.0, description="该分档人数占当月参评总人数比例（0~1）")
+
+
+class AssessmentDashboardDepartmentAverage(BaseModel):
+    """固化部门平均分对比条目（按平均分降序）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: UUID = Field(description="计算时固化的部门编号")
+    department_name: str = Field(description="计算时固化的部门名称")
+    participant_count: int = Field(ge=0, description="该部门参评人数")
+    avg_score: float = Field(description="该部门平均分")
+    max_score: float = Field(description="该部门最高分")
+    min_score: float = Field(description="该部门最低分")
+
+
+class AssessmentDashboardMonthlyTrendPoint(BaseModel):
+    """近 12 个月方案平均分趋势节点（逐月严格按调用人数据范围与当前生效批次计算）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    avg_score: float = Field(description="当月平均分")
+    median_score: float = Field(description="当月中位数")
+    participant_count: int = Field(ge=0, description="当月参评人数")
+
+
+class AssessmentDashboardResponse(BaseModel):
+    """考核看板聚合响应（KPI 汇总与环比、得分分布、部门平均分对比、近 12 个月趋势）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    has_data: bool = Field(description="所选方案与月份在调用人数据范围内是否存在当前生效批次数据")
+    scheme_id: UUID | None = Field(default=None, description="考核方案编号")
+    scheme_code: str | None = Field(default=None, description="考核方案编码")
+    scheme_name: str | None = Field(default=None, description="考核方案名称")
+    assessment_month: str | None = Field(default=None, description="考核月份（YYYY-MM）")
+    batch: AssessmentResultBatchSummary | None = Field(default=None, description="当月命中的当前生效计算批次摘要")
+    kpi: AssessmentDashboardKpiSummary = Field(description="核心指标汇总与较上月环比增量")
+    score_distribution: list[AssessmentDashboardScoreBucket] = Field(
+        default_factory=list,
+        description="得分分布（每 10 分一档，无数据时为空列表）",
+    )
+    department_averages: list[AssessmentDashboardDepartmentAverage] = Field(
+        default_factory=list,
+        description="各固化部门平均分对比（按平均分降序，无数据时为空列表）",
+    )
+    monthly_trend: list[AssessmentDashboardMonthlyTrendPoint] = Field(
+        default_factory=list,
+        description="截至当前月份近 12 个月平均分趋势（按月升序，无数据时为空列表）",
+    )
+
+
 __all__ = [
     "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
     "ASSESSMENT_RUN_EXECUTE_TASK_NAME",
@@ -921,6 +1034,13 @@ __all__ = [
     "AssessmentCollaboratorInput",
     "AssessmentCollaboratorItem",
     "AssessmentCollaboratorsResponse",
+    "AssessmentDashboardDepartmentAverage",
+    "AssessmentDashboardKpiSummary",
+    "AssessmentDashboardMonthlyTrendPoint",
+    "AssessmentDashboardOptionsResponse",
+    "AssessmentDashboardResponse",
+    "AssessmentDashboardScoreBucket",
+    "AssessmentEmployeeTrendPoint",
     "AssessmentExtractFormulaPayload",
     "AssessmentFetchRequiredColumn",
     "AssessmentFormulaVersionItem",
@@ -954,6 +1074,7 @@ __all__ = [
     "AssessmentSchemeItem",
     "AssessmentSchemeListResponse",
     "AssessmentSchemeStatus",
+    "AssessmentScoreBucketKey",
     "ConfirmFormulaMetricsRequest",
     "CreateAssessmentSchemeRequest",
     "CreateFormulaRevisionRequest",

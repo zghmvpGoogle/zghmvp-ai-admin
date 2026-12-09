@@ -231,6 +231,9 @@ ASSESSMENT_RUN_EXECUTE: Final[str] = "assessment:run:execute"
 # 租户月度考核结果查询与下钻权限码（v2 #214）
 ASSESSMENT_RESULT_READ: Final[str] = "assessment:result:read"
 
+# 租户月度考核看板权限码（v2 #217）
+ASSESSMENT_DASHBOARD_READ: Final[str] = "assessment:dashboard:read"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -1064,6 +1067,14 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="查看考核结果与下钻明细",
         description="按部门数据范围查看当前生效及历史批次考核结果与逐指标得分下钻",
     ),
+    PermissionDescriptor(
+        code=ASSESSMENT_DASHBOARD_READ,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="查看考核看板",
+        description="按部门数据范围查看考核看板指标汇总、得分分布、部门平均分对比与近 12 个月趋势",
+    ),
 )
 
 
@@ -1365,6 +1376,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=ASSESSMENT_RESULT_READ,
         order=83,
     ),
+    MenuDescriptor(
+        key="tenant.assessment.dashboard",
+        title="考核看板",
+        path="/assessment/dashboard",
+        session_type=SessionType.TENANT,
+        permission=ASSESSMENT_DASHBOARD_READ,
+        order=84,
+    ),
 )
 
 
@@ -1549,6 +1568,7 @@ __all__ = [
     "ANNOUNCEMENT_ITEM_READ",
     "ANNOUNCEMENT_ITEM_REVOKE",
     "APPROVAL_REQUEST_READ",
+    "ASSESSMENT_DASHBOARD_READ",
     "ASSESSMENT_DATA_SOURCE_MANAGE",
     "ASSESSMENT_DATA_SOURCE_READ",
     "ASSESSMENT_FORMULA_EDIT",

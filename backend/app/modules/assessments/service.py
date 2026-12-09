@@ -85,6 +85,10 @@ from app.engine.sources import (
 from app.engine.sources.snapshot import write_parquet_snapshot
 from app.modules.ai import service as ai_service
 from app.modules.approvals.schemas import ApprovalDetail
+from app.modules.assessments.dashboard_service import (
+    get_assessment_dashboard,
+    list_assessment_dashboard_options,
+)
 from app.modules.assessments.diff import (
     build_deterministic_extraction_model,
     compute_definition_hash,
@@ -3300,6 +3304,7 @@ __all__ = [
     "execute_assessment_run_task",
     "execute_extract_formula_task",
     "explain_metric_calculation_steps",
+    "get_assessment_dashboard",
     "get_assessment_result_detail",
     "get_assessment_run",
     "get_formula_diff",
@@ -3307,6 +3312,7 @@ __all__ = [
     "get_scheme",
     "get_scheme_collaborators",
     "launch_assessment_run",
+    "list_assessment_dashboard_options",
     "list_assessment_result_options",
     "list_assessment_results",
     "list_assessment_run_scheme_options",

@@ -62,7 +62,9 @@ from app.engine.formulas.models import (
     PiecewiseScoreStep,
     RatioStep,
 )
+from app.modules.assessments.dashboard_service import shift_year_month
 from app.modules.assessments.schemas import (
+    AssessmentEmployeeTrendPoint,
     AssessmentResultBatchOption,
     AssessmentResultBatchSummary,
     AssessmentResultCalculationStep,
@@ -84,6 +86,7 @@ from app.tenancy import open_tenant_session
 _RESULT_SENSITIVE_FIELDS: Final[Mapping[str, str]] = {"employee_phone": FIELD_EMPLOYEE_PHONE}
 _RESULT_NOT_FOUND_MSG: Final[str] = "考核结果不存在"
 _OPERATOR_STEP_ADAPTER: Final[TypeAdapter[OperatorStep]] = TypeAdapter(OperatorStep)
+_EMPLOYEE_TREND_MONTHS: Final[int] = 6
 
 
 def _escape_like_pattern(value: str) -> str:
@@ -243,6 +246,7 @@ def project_assessment_result_row(
     formula_effective_month: str,
     formula_version_no: int,
     raw_phone: str | None,
+    recent_trend: Sequence[AssessmentEmployeeTrendPoint] = (),
 ) -> AssessmentResultItem:
     """按结果固化主部门域逐行应用统一字段策略，显式白名单构造结果列表条目。"""
     domain_id = result.department_id
@@ -289,6 +293,7 @@ def project_assessment_result_row(
         department_rank=int(result.department_rank),
         metric_count=len(summaries),
         metric_summaries=summaries,
+        recent_trend=list(recent_trend),
         calculated_at=result.created_at,
     )
 
@@ -416,6 +421,75 @@ async def _commit_sensitive_viewed_audit(
         )
 
 
+async def _load_recent_employee_trends(
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    page_results: Sequence[AssessmentResult],
+) -> dict[tuple[UUID, UUID, str], list[AssessmentEmployeeTrendPoint]]:
+    """单次批量查询当前页员工在同一方案下的近 6 个月当前生效批次得分序列（逐月严格受调用人数据范围隔离）。"""
+    if not page_results:
+        return {}
+
+    scheme_ids = tuple({res.scheme_id for res in page_results})
+    employee_ids = tuple({res.employee_id for res in page_results})
+    min_window_month = min(
+        shift_year_month(res.assessment_month, -(_EMPLOYEE_TREND_MONTHS - 1)) for res in page_results
+    )
+    max_window_month = max(res.assessment_month for res in page_results)
+
+    scope_expr = scope_filter(
+        ctx,
+        ASSESSMENT_RESULT_READ,
+        domain_column=AssessmentResult.department_id,
+        owner_column=AssessmentResult.employee_id,
+    )
+    trend_rows = (
+        await tenant_session.execute(
+            select(
+                AssessmentResult.scheme_id,
+                AssessmentResult.employee_id,
+                AssessmentResult.assessment_month,
+                AssessmentResult.total_score,
+            )
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .where(
+                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                AssessmentRunBatch.is_current.is_(True),
+                AssessmentResult.scheme_id.in_(scheme_ids),
+                AssessmentResult.employee_id.in_(employee_ids),
+                AssessmentResult.assessment_month >= min_window_month,
+                AssessmentResult.assessment_month <= max_window_month,
+                scope_expr,
+            )
+            .order_by(
+                AssessmentResult.scheme_id.asc(),
+                AssessmentResult.employee_id.asc(),
+                AssessmentResult.assessment_month.asc(),
+            )
+        )
+    ).all()
+
+    grouped_series: dict[tuple[UUID, UUID], list[AssessmentEmployeeTrendPoint]] = {}
+    for sid, eid, month, score in trend_rows:
+        grouped_series.setdefault((sid, eid), []).append(
+            AssessmentEmployeeTrendPoint(
+                assessment_month=str(month),
+                total_score=round(float(score), 2),
+            )
+        )
+
+    result_map: dict[tuple[UUID, UUID, str], list[AssessmentEmployeeTrendPoint]] = {}
+    for res in page_results:
+        key = (res.scheme_id, res.employee_id, res.assessment_month)
+        if key in result_map:
+            continue
+        start_month = shift_year_month(res.assessment_month, -(_EMPLOYEE_TREND_MONTHS - 1))
+        series = grouped_series.get((res.scheme_id, res.employee_id), ())
+        result_map[key] = [pt for pt in series if start_month <= pt.assessment_month <= res.assessment_month]
+    return result_map
+
+
 # 不注册为 AI 工具：结果分页接口供前端表格与后端导出复用；只读 AI 工具与 list_filter 将在 #218 独立注册并匿名化外发。
 async def list_assessment_results(
     ctx: TenantContext,
@@ -457,6 +531,11 @@ async def list_assessment_results(
     ).all()
 
     active_batch = await _resolve_active_batch_summary(tenant_session, ctx=aligned_ctx, query=query)
+    trend_map = await _load_recent_employee_trends(
+        tenant_session,
+        ctx=aligned_ctx,
+        page_results=[row[0] for row in rows],
+    )
 
     items = [
         project_assessment_result_row(
@@ -468,6 +547,7 @@ async def list_assessment_results(
             formula_effective_month=str(formula_eff),
             formula_version_no=int(formula_ver_no),
             raw_phone=str(raw_phone) if raw_phone is not None else None,
+            recent_trend=trend_map.get((res.scheme_id, res.employee_id, res.assessment_month), ()),
         )
         for res, is_current_batch, scheme_code, scheme_name, formula_eff, formula_ver_no, raw_phone in rows
     ]

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Path, Query, status
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
+    ASSESSMENT_DASHBOARD_READ,
     ASSESSMENT_FORMULA_EDIT,
     ASSESSMENT_FORMULA_PUBLISH_REQUEST,
     ASSESSMENT_RESULT_READ,
@@ -31,6 +32,13 @@ from app.modules.assessments.schemas import (
     ApprovalDetail,
     AssessmentCollaboratorItem,
     AssessmentCollaboratorsResponse,
+    AssessmentDashboardDepartmentAverage,
+    AssessmentDashboardKpiSummary,
+    AssessmentDashboardMonthlyTrendPoint,
+    AssessmentDashboardOptionsResponse,
+    AssessmentDashboardResponse,
+    AssessmentDashboardScoreBucket,
+    AssessmentEmployeeTrendPoint,
     AssessmentFetchRequiredColumn,
     AssessmentFormulaVersionItem,
     AssessmentFormulaVersionListResponse,
@@ -499,6 +507,14 @@ _SAMPLE_RESULT_ITEM = AssessmentResultItem(
             weighted_score=40.0,
         ),
     ],
+    recent_trend=[
+        AssessmentEmployeeTrendPoint(assessment_month="2026-07", total_score=94.5),
+        AssessmentEmployeeTrendPoint(assessment_month="2026-08", total_score=97.0),
+        AssessmentEmployeeTrendPoint(assessment_month="2026-09", total_score=99.2),
+        AssessmentEmployeeTrendPoint(assessment_month="2026-10", total_score=102.5),
+        AssessmentEmployeeTrendPoint(assessment_month="2026-11", total_score=105.0),
+        AssessmentEmployeeTrendPoint(assessment_month="2026-12", total_score=109.0),
+    ],
     calculated_at=_SAMPLE_TS,
 )
 _RESULT_LIST_EXAMPLE = AssessmentResultListResponse(
@@ -652,6 +668,88 @@ _RESULT_DETAIL_EXAMPLE = AssessmentResultDetail(
                 ),
             ],
         )
+    ],
+)
+_DASHBOARD_OPTIONS_EXAMPLE = AssessmentDashboardOptionsResponse(
+    schemes=[
+        AssessmentResultSchemeOption(
+            id=_SAMPLE_SCHEME_ID,
+            code="sales_monthly",
+            name="销售部月度绩效考核方案",
+        )
+    ],
+    months=["2026-12", "2026-11"],
+    default_scheme_id=_SAMPLE_SCHEME_ID,
+    default_month="2026-12",
+)
+_DASHBOARD_EXAMPLE = AssessmentDashboardResponse(
+    has_data=True,
+    scheme_id=_SAMPLE_SCHEME_ID,
+    scheme_code="sales_monthly",
+    scheme_name="销售部月度绩效考核方案",
+    assessment_month="2026-12",
+    batch=_SAMPLE_RESULT_BATCH_SUMMARY,
+    kpi=AssessmentDashboardKpiSummary(
+        participant_count=24,
+        avg_score=86.45,
+        median_score=87.2,
+        max_score=109.0,
+        min_score=58.5,
+        previous_month="2026-11",
+        previous_participant_count=22,
+        participant_count_delta=2,
+        previous_avg_score=83.1,
+        avg_score_delta=3.35,
+        previous_median_score=84.0,
+        median_score_delta=3.2,
+        previous_max_score=104.0,
+        max_score_delta=5.0,
+        previous_min_score=56.0,
+        min_score_delta=2.5,
+    ),
+    score_distribution=[
+        AssessmentDashboardScoreBucket(
+            key="lt_60", label="60 分以下", min_score=None, max_score=60.0, count=1, ratio=0.0417
+        ),
+        AssessmentDashboardScoreBucket(
+            key="60_69", label="60–69 分", min_score=60.0, max_score=70.0, count=2, ratio=0.0833
+        ),
+        AssessmentDashboardScoreBucket(
+            key="70_79", label="70–79 分", min_score=70.0, max_score=80.0, count=4, ratio=0.1667
+        ),
+        AssessmentDashboardScoreBucket(
+            key="80_89", label="80–89 分", min_score=80.0, max_score=90.0, count=9, ratio=0.375
+        ),
+        AssessmentDashboardScoreBucket(
+            key="90_100", label="90–100 分", min_score=90.0, max_score=100.0, count=6, ratio=0.25
+        ),
+        AssessmentDashboardScoreBucket(
+            key="gt_100", label="100 分以上", min_score=100.0, max_score=None, count=2, ratio=0.0833
+        ),
+    ],
+    department_averages=[
+        AssessmentDashboardDepartmentAverage(
+            department_id=_SAMPLE_DEPT_ID,
+            department_name="销售一部",
+            participant_count=12,
+            avg_score=90.15,
+            max_score=109.0,
+            min_score=72.0,
+        )
+    ],
+    monthly_trend=[
+        AssessmentDashboardMonthlyTrendPoint(
+            assessment_month="2026-11",
+            avg_score=83.1,
+            median_score=84.0,
+            participant_count=22,
+        ),
+        AssessmentDashboardMonthlyTrendPoint(
+            assessment_month="2026-12",
+            avg_score=86.45,
+            median_score=87.2,
+            participant_count=24,
+        ),
     ],
 )
 
@@ -1360,4 +1458,57 @@ async def get_assessment_result_detail(
         platform_session,
         result_id=result_id,
         clock=clock,
+    )
+
+
+@router.get(
+    "/dashboard/options",
+    operation_id="listAssessmentDashboardOptions",
+    summary="查询考核看板可选方案与月份联动选项（受 assessment:dashboard:read 与数据范围过滤）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DASHBOARD_READ),
+    responses=contract_examples(_DASHBOARD_OPTIONS_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE}),
+)
+async def list_assessment_dashboard_options(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
+    scheme_id: Annotated[UUID | None, Query(description="按考核方案编号联动筛选可选月份")] = None,
+) -> AssessmentDashboardOptionsResponse:
+    return await service.list_assessment_dashboard_options(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+    )
+
+
+@router.get(
+    "/dashboard",
+    operation_id="getAssessmentDashboard",
+    summary="聚合查询考核看板 KPI 汇总、环比增量、得分分布、固化部门平均分对比与近 12 个月趋势",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DASHBOARD_READ),
+    responses=contract_examples(_DASHBOARD_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE}),
+)
+async def get_assessment_dashboard(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
+    scheme_id: Annotated[
+        UUID | None,
+        Query(description="考核方案编号（省略时自动选取数据范围内最新有数据的方案）"),
+    ] = None,
+    assessment_month: Annotated[
+        str | None,
+        Query(
+            pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+            description="考核月份 YYYY-MM（省略时自动选取该方案最新有当前生效数据的月份）",
+        ),
+    ] = None,
+) -> AssessmentDashboardResponse:
+    return await service.get_assessment_dashboard(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        assessment_month=assessment_month,
     )

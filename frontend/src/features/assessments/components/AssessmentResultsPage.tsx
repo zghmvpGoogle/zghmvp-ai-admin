@@ -9,6 +9,7 @@ import {
   type AssessmentResultDetail,
   type AssessmentResultItem,
 } from '@/api/generated/model'
+import { Sparkline } from '@/components/charts/Sparkline'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
@@ -50,6 +51,61 @@ export interface AssessmentResultsPageProps {
 
 function formatScore(value: number): string {
   return formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function AssessmentResultTrendCell({ item }: { item: AssessmentResultItem }) {
+  const trend = item.recent_trend ?? []
+  if (trend.length < 2) {
+    const singlePoint = trend[0]
+    const emptyLabel = singlePoint
+      ? `${item.employee_name}近 6 月仅 1 期数据（${singlePoint.assessment_month} ${formatScore(singlePoint.total_score)} 分），暂无法绘制趋势`
+      : `${item.employee_name}暂无近 6 月趋势数据`
+    const emptyTitle = singlePoint
+      ? `${singlePoint.assessment_month}: ${formatScore(singlePoint.total_score)} 分（不足 2 期）`
+      : '暂无近 6 月趋势数据'
+    return (
+      <span
+        data-testid={`result-trend-empty-${item.id}`}
+        aria-label={emptyLabel}
+        title={emptyTitle}
+        className="inline-flex items-center text-xs text-muted tabular-nums"
+      >
+        {EMPTY_DISPLAY}
+      </span>
+    )
+  }
+
+  const first = trend[0]
+  const last = trend[trend.length - 1]
+  const scores = trend.map((pt) => pt.total_score)
+  const directionText =
+    first !== undefined && last !== undefined
+      ? last.total_score > first.total_score
+        ? '整体上升'
+        : last.total_score < first.total_score
+          ? '整体下降'
+          : '整体持平'
+      : ''
+  const ariaLabel =
+    first !== undefined && last !== undefined
+      ? `${item.employee_name}近 ${String(trend.length)} 个月得分趋势（${first.assessment_month} ${formatScore(first.total_score)} 分至 ${last.assessment_month} ${formatScore(last.total_score)} 分，${directionText}）`
+      : `${item.employee_name}近 6 月得分趋势`
+  const tooltipTitle = trend.map((pt) => `${pt.assessment_month} ${formatScore(pt.total_score)} 分`).join(' → ')
+
+  return (
+    <div className="inline-flex items-center whitespace-nowrap" title={tooltipTitle}>
+      <Sparkline
+        data={scores}
+        width={84}
+        height={24}
+        showArea
+        showEndDot
+        unit="分"
+        ariaLabel={ariaLabel}
+        data-testid={`result-trend-sparkline-${item.id}`}
+      />
+    </div>
+  )
 }
 
 function formatBatchOptionLabel(batch: AssessmentResultBatchOption): string {
@@ -533,13 +589,11 @@ export function AssessmentResultsPage({
       },
     ]
 
-    if (renderTrendCell) {
-      baseCols.push({
-        id: 'trend',
-        header: '近 6 月走势',
-        cell: renderTrendCell,
-      })
-    }
+    baseCols.push({
+      id: 'trend',
+      header: '近 6 月趋势',
+      cell: (item) => (renderTrendCell ? renderTrendCell(item) : <AssessmentResultTrendCell item={item} />),
+    })
 
     baseCols.push({
       id: 'actions',
@@ -709,7 +763,7 @@ export function AssessmentResultsPage({
             })
           },
         }}
-        minTableWidthClassName="min-w-[1040px]"
+        minTableWidthClassName="min-w-[1140px]"
       />
 
       {!onDrillDown ? (

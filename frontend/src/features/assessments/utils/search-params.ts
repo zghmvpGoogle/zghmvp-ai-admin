@@ -3,6 +3,7 @@ import {
   AssessmentSchemeStatus,
   ListAssessmentResultsSortBy,
   ListAssessmentResultsSortOrder,
+  type GetAssessmentDashboardParams,
   type ListAssessmentResultsParams,
   type ListAssessmentRunsParams,
   type ListAssessmentSchemesParams,
@@ -24,6 +25,11 @@ export interface AssessmentSchemesSearchParams {
   page_size: number
 }
 
+export interface AssessmentDashboardSearchParams {
+  scheme_id?: string
+  assessment_month?: string
+}
+
 export interface AssessmentSchemeDetailSearchParams {
   tab?: AssessmentDetailTab
 }
@@ -41,6 +47,11 @@ export interface AssessmentRunsSearchParams {
   page_size: number
 }
 
+export interface AssessmentDashboardSearchParams {
+  scheme_id?: string
+  assessment_month?: string
+}
+
 export interface AssessmentResultsSearchParams {
   scheme_id?: string
   assessment_month?: string
@@ -53,6 +64,11 @@ export interface AssessmentResultsSearchParams {
   sort_order?: ListAssessmentResultsSortOrder
   page: number
   page_size: number
+}
+
+export interface AssessmentDashboardSearchParams {
+  scheme_id?: string
+  assessment_month?: string
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -259,5 +275,27 @@ export function parseProTableResultSortValue(nextSort: string | null): {
   return {
     sort_by: rawField as ListAssessmentResultsSortBy,
     sort_order: isDesc ? ListAssessmentResultsSortOrder.desc : ListAssessmentResultsSortOrder.asc,
+  }
+}
+
+export function validateAssessmentDashboardSearchParams(raw: Record<string, unknown>): AssessmentDashboardSearchParams {
+  const schemeId =
+    typeof raw.scheme_id === 'string' && UUID_REGEX.test(raw.scheme_id.trim()) ? raw.scheme_id.trim() : undefined
+  const assessmentMonth =
+    typeof raw.assessment_month === 'string' && YEAR_MONTH_REGEX.test(raw.assessment_month.trim())
+      ? raw.assessment_month.trim()
+      : undefined
+  return {
+    ...(schemeId ? { scheme_id: schemeId } : {}),
+    ...(assessmentMonth ? { assessment_month: assessmentMonth } : {}),
+  }
+}
+
+export function toGetAssessmentDashboardApiParams(
+  search: AssessmentDashboardSearchParams,
+): GetAssessmentDashboardParams {
+  return {
+    ...(search.scheme_id ? { scheme_id: search.scheme_id } : {}),
+    ...(search.assessment_month ? { assessment_month: search.assessment_month } : {}),
   }
 }

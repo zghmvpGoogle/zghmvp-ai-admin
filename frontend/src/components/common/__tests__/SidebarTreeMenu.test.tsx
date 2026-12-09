@@ -9,6 +9,7 @@ const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.assessment.schemes', title: '考核方案', path: '/assessment/schemes' },
   { key: 'tenant.assessment.runs', title: '计算批次', path: '/assessment/runs' },
   { key: 'tenant.assessment.results', title: '考核结果', path: '/assessment/results' },
+  { key: 'tenant.assessment.dashboard', title: '考核看板', path: '/assessment/dashboard' },
   { key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' },
   { key: 'tenant.org.departments', title: '部门管理', path: '/system/departments' },
   { key: 'tenant.users.employees', title: '用户管理', path: '/system/users' },

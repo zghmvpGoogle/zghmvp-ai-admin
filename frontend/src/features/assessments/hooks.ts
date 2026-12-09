@@ -4,6 +4,8 @@ import { useStore } from 'zustand'
 
 import type {
   DiffAssessmentFormulaVersionParams,
+  GetAssessmentDashboardParams,
+  ListAssessmentDashboardOptionsParams,
   ListAssessmentFormulaVersionsParams,
   ListAssessmentResultOptionsParams,
   ListAssessmentResultsParams,
@@ -15,11 +17,13 @@ import type {
 import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
 import {
   getDiffAssessmentFormulaVersionQueryKey,
+  getGetAssessmentDashboardQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
   getGetAssessmentResultDetailQueryKey,
   getGetAssessmentRunQueryKey,
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
+  getListAssessmentDashboardOptionsQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
   getListAssessmentResultOptionsQueryKey,
   getListAssessmentResultsQueryKey,
@@ -32,12 +36,14 @@ import {
   useCreateAssessmentFormulaVersion,
   useCreateAssessmentScheme,
   useDiffAssessmentFormulaVersion,
+  useGetAssessmentDashboard,
   useGetAssessmentFormulaVersion,
   useGetAssessmentResultDetail,
   useGetAssessmentRun,
   useGetAssessmentScheme,
   useGetAssessmentSchemeFetchConfig,
   useLaunchAssessmentRun,
+  useListAssessmentDashboardOptions,
   useListAssessmentFormulaVersions,
   useListAssessmentResultOptions,
   useListAssessmentResults,
@@ -64,11 +70,13 @@ import { useSseEvent, useSseResync } from '@/lib/sse'
 
 export {
   getDiffAssessmentFormulaVersionQueryKey,
+  getGetAssessmentDashboardQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
   getGetAssessmentResultDetailQueryKey,
   getGetAssessmentRunQueryKey,
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
+  getListAssessmentDashboardOptionsQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
   getListAssessmentResultOptionsQueryKey,
   getListAssessmentResultsQueryKey,
@@ -395,6 +403,37 @@ export function useAssessmentResultDetailQuery(
     query: {
       queryKey: withTenantQueryKey(getGetAssessmentResultDetailQueryKey(resolvedId), tenantId),
       enabled: (options?.enabled ?? true) && tenantId !== null && resolvedId.length > 0,
+      retry: false,
+    },
+  })
+}
+
+export function useAssessmentDashboardOptionsQuery(
+  params?: ListAssessmentDashboardOptionsParams,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useListAssessmentDashboardOptions(params, {
+    query: {
+      queryKey: withTenantQueryKey(getListAssessmentDashboardOptionsQueryKey(params), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null,
+      retry: false,
+    },
+  })
+}
+
+export function useAssessmentDashboardQuery(
+  params?: GetAssessmentDashboardParams,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useGetAssessmentDashboard(params, {
+    query: {
+      queryKey: withTenantQueryKey(getGetAssessmentDashboardQueryKey(params), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null,
+      placeholderData: (previousData) => previousData,
       retry: false,
     },
   })
