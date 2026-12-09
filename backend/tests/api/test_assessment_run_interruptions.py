@@ -5,7 +5,11 @@
    原批次被回收为失败（中文原因 + 通知发起人与方案负责人 + 失败审计），新批次正常计算成功；
 2. 初始化阶段失败（批次取数配置快照损坏）：任务直接把批次落为失败并通知，随后可再次发起；
 3. worker 崩溃：作业停在 doing 且领取它的 worker 心跳仍新鲜时视为仍在执行（409）；
-   心跳超时后再次发起即回收原批次，同步把任务中心记录标记失败。
+   心跳超时后再次发起即回收原批次，同步把任务中心记录标记失败；
+4. 阶段提交围栏（终审第 2 轮）：worker 只是慢、心跳被判超时后批次已被回收，它恢复执行时
+   在计算落库阶段与取数阶段都被围栏中止——旧批次保持失败、零结果行、不绑定快照、不改写当前生效批次、
+   任务中心不回退；
+5. 两个并发发起同时命中同一可回收批次：按方案行锁串行，仅回收一次、仅新建一个批次（另一个 409）。
 """
 
 from __future__ import annotations
@@ -13,33 +17,40 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import polars as pl
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import get_clock
 from app.auth.permissions import ASSESSMENT_RUN_EXECUTE
 from app.auth.tenant_audit import TenantAuditAction
 from app.core.errors import ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
-from app.core.settings import AppEnv
+from app.core.settings import AppEnv, Settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.task_dispatches import TaskDispatch
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.assessments import (
     AssessmentFormulaVersion,
     AssessmentFormulaVersionStatus,
+    AssessmentResult,
     AssessmentRunBatch,
 )
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.employees import Employee
 from app.db.tenant.notifications import Notification
 from app.engine.formulas import FormulaDefinition
+from app.engine.runner import AssessmentRunResult
 from app.main import create_app
+from app.modules.assessments import runs_service
 from app.notifications.templates import TemplateCode
 from app.tasks.app import import_task_modules
 from app.tasks.outbox_relay import relay_tenant_outbox
@@ -189,6 +200,51 @@ async def _insert_draft_formula_version(
         await p_eng.dispose()
 
 
+async def _batch_db_state(platform_url: str, *, tenant_id: UUID, batch_id: UUID) -> dict[str, Any]:
+    """返回批次状态、是否当前生效、结果行数、快照绑定与该批次的审计动作清单。"""
+    p_eng = create_platform_engine(platform_url)
+    p_fac = create_platform_session_factory(p_eng)
+    pool = TenantEnginePool()
+    try:
+        async with (
+            p_fac() as p_sess,
+            open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=pool) as t_sess,
+        ):
+            batch = (
+                await t_sess.execute(select(AssessmentRunBatch).where(AssessmentRunBatch.id == batch_id))
+            ).scalar_one()
+            result_count = (
+                await t_sess.execute(select(func.count()).where(AssessmentResult.batch_id == batch_id))
+            ).scalar_one()
+            actions = list(
+                (
+                    await t_sess.execute(
+                        select(TenantAuditEvent.action).where(TenantAuditEvent.target_id == str(batch_id))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            dispatch = (
+                await p_sess.execute(
+                    select(TaskDispatch.status, TaskDispatch.error_message).where(
+                        TaskDispatch.business_op_id == batch.task_business_op_id
+                    )
+                )
+            ).one_or_none()
+            return {
+                "status": batch.status,
+                "is_current": batch.is_current,
+                "result_count": int(result_count),
+                "input_snapshot_file_id": batch.input_snapshot_file_id,
+                "audit_actions": actions,
+                "dispatch": None if dispatch is None else (str(dispatch[0]), dispatch[1]),
+            }
+    finally:
+        await pool.dispose_all()
+        await p_eng.dispose()
+
+
 async def _failure_side_effects(
     platform_url: str, *, tenant_id: UUID, batch_id: UUID
 ) -> tuple[set[UUID], list[dict[str, object]], str]:
@@ -243,6 +299,7 @@ async def _failure_side_effects(
 def test_interrupted_assessment_runs_are_reclaimed_and_can_be_relaunched(
     platform_admin_url: str,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime(2026, 12, 12, 10, 0, 0, tzinfo=UTC)
     enc_key = generate_encryption_key()
@@ -517,5 +574,164 @@ def test_interrupted_assessment_runs_are_reclaimed_and_can_be_relaunched(
                 assert notified == {op_user.account_id, ta.initial_admin_account_id}
                 assert [a["failed_stage"] for a in audits] == ["fetching"]
                 assert dispatch_status == "failed"
+
+                # 先跑完此前遗留的排队批次（2026-11、2026-12 无业务数据，结果不影响后续断言）
+                asyncio.run(_relay_and_drain(p_url, tenant_id=ta.tenant_id, storage_root=storage_root, enc_key=enc_key))
+                current_oct_id = UUID(str(relaunched["id"]))
+                assert asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=current_oct_id))[
+                    "is_current"
+                ]
+
+                def _stale_all_workers_and_relaunch(month: str) -> dict[str, Any]:
+                    """在慢 worker 执行期间：心跳被判超时 + 操作人重新发起，触发回收（运行在非事件循环线程）。"""
+                    asyncio.run(
+                        _platform_exec(
+                            p_url,
+                            "UPDATE procrastinate_workers SET last_heartbeat = NOW() - INTERVAL '10 minutes'",
+                            {},
+                        )
+                    )
+                    return _launch(month)
+
+                # === 4a) 慢 worker 在计算落库阶段恢复：被围栏中止，不复活、不写结果、不改写当前生效批次 ===
+                slow_calc = _launch("2026-10")
+                slow_calc_id = UUID(str(slow_calc["id"]))
+                asyncio.run(_relay_only(p_url, tenant_id=ta.tenant_id))
+                original_run_assessment = runs_service.run_assessment
+                relaunched_during_calc: list[dict[str, Any]] = []
+
+                def _slow_run_assessment(
+                    formula: FormulaDefinition, snapshot_path: Path, *, expected_sha256: str
+                ) -> AssessmentRunResult:
+                    result = original_run_assessment(formula, snapshot_path, expected_sha256=expected_sha256)
+                    relaunched_during_calc.append(_stale_all_workers_and_relaunch("2026-10"))
+                    return result
+
+                monkeypatch.setattr(runs_service, "run_assessment", _slow_run_assessment)
+                asyncio.run(_drain_only(p_url, storage_root=storage_root, enc_key=enc_key))
+                monkeypatch.setattr(runs_service, "run_assessment", original_run_assessment)
+
+                assert len(relaunched_during_calc) == 1
+                fenced_calc = asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=slow_calc_id))
+                assert fenced_calc["status"] == "failed"
+                assert fenced_calc["is_current"] is False
+                assert fenced_calc["result_count"] == 0
+                assert TenantAuditAction.ASSESSMENT_RUN_BATCH_SUCCEEDED.value not in fenced_calc["audit_actions"]
+                assert fenced_calc["audit_actions"].count(TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED.value) == 1
+                assert fenced_calc["dispatch"] is not None
+                assert fenced_calc["dispatch"][0] == "failed"
+                assert "已中断" in str(fenced_calc["dispatch"][1])
+                assert _batch(slow_calc_id)["validation_issues"][0]["code"] == "run_interrupted"
+                # 原当前生效批次不受影响；回收后新建的批次仍在排队
+                assert asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=current_oct_id))[
+                    "is_current"
+                ]
+                fetch_victim_id = UUID(str(relaunched_during_calc[0]["id"]))
+                assert _batch(fetch_victim_id)["status"] == "queued"
+
+                # === 4b) 慢 worker 在取数阶段恢复（回收后新批次仍在进行中）：被围栏中止，不绑定快照、不覆盖中断原因 ===
+                asyncio.run(_relay_only(p_url, tenant_id=ta.tenant_id))
+                original_fetch = runs_service.data_sources_service.execute_data_source_readonly_fetch_full_internal
+                relaunched_during_fetch: list[dict[str, Any]] = []
+
+                async def _slow_fetch(
+                    tenant_session: AsyncSession,
+                    *,
+                    tenant_id: UUID,
+                    data_source_id: UUID,
+                    fetch_sql: str,
+                    effective_month: str,
+                    secret_box: SecretBox,
+                    settings: Settings | None = None,
+                    platform_database_url: str | None = None,
+                ) -> pl.DataFrame:
+                    frame = await original_fetch(
+                        tenant_session,
+                        tenant_id=tenant_id,
+                        data_source_id=data_source_id,
+                        fetch_sql=fetch_sql,
+                        effective_month=effective_month,
+                        secret_box=secret_box,
+                        settings=settings,
+                        platform_database_url=platform_database_url,
+                    )
+                    relaunched_during_fetch.append(await asyncio.to_thread(_stale_all_workers_and_relaunch, "2026-10"))
+                    return frame
+
+                monkeypatch.setattr(
+                    runs_service.data_sources_service, "execute_data_source_readonly_fetch_full_internal", _slow_fetch
+                )
+                asyncio.run(_drain_only(p_url, storage_root=storage_root, enc_key=enc_key))
+                monkeypatch.setattr(
+                    runs_service.data_sources_service,
+                    "execute_data_source_readonly_fetch_full_internal",
+                    original_fetch,
+                )
+
+                assert len(relaunched_during_fetch) == 1
+                fenced_fetch = asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=fetch_victim_id))
+                assert fenced_fetch["status"] == "failed"
+                assert fenced_fetch["result_count"] == 0
+                assert fenced_fetch["input_snapshot_file_id"] is None
+                assert fenced_fetch["dispatch"] is not None
+                assert fenced_fetch["dispatch"][0] == "failed"
+                assert "已中断" in str(fenced_fetch["dispatch"][1])
+                assert [i["code"] for i in _batch(fetch_victim_id)["validation_issues"]] == ["run_interrupted"]
+
+                # 回收后新建的批次由健康 worker 正常算完并成为当前生效批次
+                newest_id = UUID(str(relaunched_during_fetch[0]["id"]))
+                asyncio.run(_relay_and_drain(p_url, tenant_id=ta.tenant_id, storage_root=storage_root, enc_key=enc_key))
+                newest = asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=newest_id))
+                assert (newest["status"], newest["is_current"]) == ("succeeded", True)
+                assert newest["result_count"] == 4
+                assert not asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=current_oct_id))[
+                    "is_current"
+                ]
+
+                # === 5) 两个并发发起同时命中同一可回收批次：只回收一次、只新建一个批次 ===
+                contested = _launch("2026-10")
+                contested_id = UUID(str(contested["id"]))
+                asyncio.run(_relay_only(p_url, tenant_id=ta.tenant_id))
+                contested_job_id, _, _ = asyncio.run(
+                    _job_row(p_url, business_op_id=UUID(str(contested["task_business_op_id"])))
+                )
+                asyncio.run(
+                    _platform_exec(
+                        p_url,
+                        """
+                        WITH w AS (
+                            INSERT INTO procrastinate_workers (last_heartbeat)
+                            VALUES (NOW() - INTERVAL '10 minutes') RETURNING id
+                        )
+                        UPDATE procrastinate_jobs SET status = 'doing', worker_id = (SELECT id FROM w)
+                        WHERE id = :jid
+                        """,
+                        {"jid": contested_job_id},
+                    )
+                )
+
+                def _post_launch() -> tuple[int, dict[str, Any]]:
+                    r = client.post(
+                        _RUNS_PATH,
+                        headers=_auth(op_tok),
+                        json={"scheme_id": scheme_id, "assessment_month": "2026-10"},
+                    )
+                    return r.status_code, r.json()
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    outcomes = list(pool.map(lambda _: _post_launch(), range(2)))
+                statuses = sorted(code for code, _ in outcomes)
+                assert statuses == [202, 409], outcomes
+                winner = next(body for code, body in outcomes if code == 202)
+                loser = next(body for code, body in outcomes if code == 409)
+                assert loser["detail"]["reason"] == "run_already_in_progress"
+                assert loser["detail"]["existing_batch_id"] == winner["id"]
+                contested_state = asyncio.run(_batch_db_state(p_url, tenant_id=ta.tenant_id, batch_id=contested_id))
+                assert contested_state["status"] == "failed"
+                assert contested_state["audit_actions"].count(TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED.value) == 1
+                notified, _, _ = asyncio.run(
+                    _failure_side_effects(p_url, tenant_id=ta.tenant_id, batch_id=contested_id)
+                )
+                assert notified == {op_user.account_id, ta.initial_admin_account_id}
         finally:
             asyncio.run(cleanup_golden_sample(sample))

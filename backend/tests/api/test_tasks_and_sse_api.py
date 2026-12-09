@@ -370,6 +370,27 @@ def test_c1_c2_c3_task_visibility_progress_failure_and_manual_retry(
                 assert raw_exc_secret not in (failed_body["error_message"] or "")
                 assert failed_body["state_version"] >= 2
 
+                # 终态单调不可逆：已失败记录上再上报进度（即便 force）也不回退为执行中
+                async def _report_progress_after_failed() -> bool:
+                    p_eng = create_platform_engine(db_url)
+                    try:
+                        async with create_platform_session_factory(p_eng)() as ps, ps.begin():
+                            return await report_progress(
+                                ps,
+                                tenant_id=tenant_a.tenant_id,
+                                business_op_id=UUID(str(business_op_id)),
+                                done=1,
+                                stage_label="迟到的进度",
+                                force=True,
+                            )
+                    finally:
+                        await p_eng.dispose()
+
+                assert asyncio.run(_report_progress_after_failed()) is False
+                r_still_failed = client.get(f"/api/v1/me/tasks/{business_op_id}", headers=_auth(chen_a_tok))
+                assert r_still_failed.json()["status"] == TaskStatus.FAILED.value
+                assert r_still_failed.json()["state_version"] == failed_body["state_version"]
+
                 # 他人（admin_a）尝试重试陈静的导出 -> 404 NOT_FOUND
                 r_other_retry = client.post(
                     f"/api/v1/tenant/users/exports/{export_id}/retry",

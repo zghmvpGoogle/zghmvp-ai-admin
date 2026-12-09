@@ -453,13 +453,16 @@ async def report_progress(
     force: bool = False,
     clock: UtcClock = _utc_now,
 ) -> bool:
-    """按节流规则（500 行 / >=5% / 阶段变化）上报任务进度；若命中节流则跳过写库返回 False。"""
+    """按节流规则（500 行 / >=5% / 阶段变化）上报任务进度；若命中节流或记录已终态则跳过写库返回 False。"""
     dispatch = await _find_dispatch_for_update(
         platform_session,
         tenant_id=tenant_id,
         business_op_id=business_op_id,
     )
     if dispatch is None:
+        return False
+    # 终态单调不可逆：已成功或已失败（含被业务层回收）的记录不再回退为执行中
+    if dispatch.status in (TaskStatus.SUCCEEDED.value, TaskStatus.FAILED.value):
         return False
     effective_done = max(0, done)
     effective_total = dispatch.progress_total if total is None else max(0, total)

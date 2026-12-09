@@ -470,6 +470,7 @@ async def _reclaim_interrupted_batch(
         error_message=_RUN_INTERRUPTED_MSG,
         retryable=False,
         stage_label="计算任务已中断",
+        tenant_session=tenant_session,
         only_if_unfinished=True,
     )
     return True
@@ -860,6 +861,7 @@ async def _mark_run_task_failed_safe(
                 error_message=error_message[:500],
                 retryable=False,
                 stage_label=stage_label[:64],
+                only_if_unfinished=True,
             )
     except Exception:
         logger.warning("更新月度考核计算任务中心失败状态时出错，计算批次已标记失败", exc_info=True)
@@ -1191,18 +1193,21 @@ def _compute_snapshotted_ranks_polars(
     return {str(emp_no): (int(overall_r), int(dept_r)) for emp_no, overall_r, dept_r in ranked_df.iter_rows()}
 
 
-async def _persist_calculation_results_and_activate_batch(
-    tenant_session: AsyncSession,
+def _build_result_insert_rows(
     *,
-    batch: AssessmentRunBatch,
+    batch_id: UUID,
+    scheme_id: UUID,
+    assessment_month: str,
+    formula_version_id: UUID,
     formula: FormulaDefinition,
     run_result: AssessmentRunResult,
     active_employees_by_no: Mapping[str, ResolvedMemberEmployee],
     now: datetime,
-) -> int:
-    """落库逐员工考核结果（固化主部门/姓名/工号与逐指标明细）并在同一事务内原子切换当前生效批次。
+) -> list[dict[str, Any]]:
+    """组装逐员工考核结果行（固化主部门/姓名/工号与逐指标明细）。
 
-    不注册为 AI 工具：仅由异步月度考核计算任务在提交事务内调用。
+    纯 CPU 计算，由调用方经 asyncio.to_thread 在写事务之外执行，避免大表结果拼装阻塞 worker 事件循环
+    （阻塞会让同进程的 Procrastinate 心跳停摆，被误判为 worker 已退出）。
     """
     rank_by_emp_no = _compute_snapshotted_ranks_polars(
         run_result,
@@ -1235,10 +1240,10 @@ async def _persist_calculation_results_and_activate_batch(
         insert_rows.append(
             {
                 "id": uuid4(),
-                "batch_id": batch.id,
-                "scheme_id": batch.scheme_id,
-                "assessment_month": batch.assessment_month,
-                "formula_version_id": batch.formula_version_id,
+                "batch_id": batch_id,
+                "scheme_id": scheme_id,
+                "assessment_month": assessment_month,
+                "formula_version_id": formula_version_id,
                 "employee_id": member.employee_id,
                 "employee_no": member.employee_no,
                 "employee_name": member.display_name,
@@ -1251,7 +1256,21 @@ async def _persist_calculation_results_and_activate_batch(
                 "created_at": now,
             }
         )
+    return insert_rows
 
+
+async def _persist_calculation_results_and_activate_batch(
+    tenant_session: AsyncSession,
+    *,
+    batch: AssessmentRunBatch,
+    insert_rows: Sequence[dict[str, Any]],
+    now: datetime,
+) -> int:
+    """落库已组装的逐员工考核结果，并在同一事务内原子切换当前生效批次。
+
+    调用方须已按“方案 → 批次”的锁序锁住方案行与本批次，并核对本批次仍处于 calculating。
+    不注册为 AI 工具：仅由异步月度考核计算任务在提交事务内调用。
+    """
     # 先解除同方案同月份原当前生效批次（保留其历史结果与批次记录），释放唯一部分索引
     await tenant_session.execute(
         sa.update(AssessmentRunBatch)
@@ -1266,13 +1285,41 @@ async def _persist_calculation_results_and_activate_batch(
     await tenant_session.flush()
 
     if insert_rows:
-        await tenant_session.execute(sa.insert(AssessmentResult), insert_rows)
+        await tenant_session.execute(sa.insert(AssessmentResult), list(insert_rows))
 
     batch.status = AssessmentRunBatchStatus.SUCCEEDED.value
     batch.is_current = True
     batch.updated_at = now
     await tenant_session.flush()
     return len(insert_rows)
+
+
+async def _lock_batch_owned_by_stage(
+    tenant_session: AsyncSession,
+    *,
+    batch_id: UUID,
+    expected_status: AssessmentRunBatchStatus,
+) -> AssessmentRunBatch | None:
+    """阶段提交围栏：行锁批次并核对它仍处于本任务推进到的阶段。
+
+    批次已被发起计算时回收为失败（worker 曾被判定丢失但实际只是慢）或已到终态时返回 None，
+    调用方必须回滚并直接结束任务：不写快照绑定、不写结果、不切换当前生效批次、不再上报进度。
+    """
+    batch = (
+        await tenant_session.execute(
+            select(AssessmentRunBatch)
+            .where(AssessmentRunBatch.id == batch_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    if batch.status != expected_status.value:
+        logger.warning(
+            "月度考核计算批次已不再由本任务推进（可能已被回收），任务直接结束",
+            extra={"batch_id": str(batch_id), "expected_status": expected_status.value, "status": batch.status},
+        )
+        return None
+    return batch
 
 
 # 不注册为 AI 工具：后台异步计算流水线由 Procrastinate worker 经租户发件箱触发，不向 AI 智能体开放。
@@ -1408,6 +1455,14 @@ async def execute_assessment_run_task(
                 platform_database_url=platform_database_url,
             )
             parquet_bytes, parquet_sha256 = await asyncio.to_thread(_write_dataframe_to_parquet_bytes, fetched_df)
+            batch_after_fetch = await _lock_batch_owned_by_stage(
+                t_fetch,
+                batch_id=payload.batch_id,
+                expected_status=AssessmentRunBatchStatus.FETCHING,
+            )
+            if batch_after_fetch is None:
+                await t_fetch.rollback()
+                return True
             stored_file, snapshot_path = await files_service.store_generated(
                 t_fetch,
                 p_fetch,
@@ -1431,11 +1486,6 @@ async def execute_assessment_run_task(
             fetching_ms = max(0, int((time.perf_counter() - fetch_started) * 1000))
             stage_timings_ms["fetching"] = fetching_ms
 
-            batch_after_fetch = (
-                await t_fetch.execute(
-                    select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
-                )
-            ).scalar_one()
             batch_after_fetch.input_snapshot_file_id = stored_file.id
             batch_after_fetch.input_snapshot_storage_key = stored_file.storage_key
             batch_after_fetch.input_snapshot_sha256 = snapshot_sha256
@@ -1559,11 +1609,14 @@ async def execute_assessment_run_task(
             ) as t_calc_enter,
         ):
             await p_calc_enter.rollback()
-            batch_calc = (
-                await t_calc_enter.execute(
-                    select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
-                )
-            ).scalar_one()
+            batch_calc = await _lock_batch_owned_by_stage(
+                t_calc_enter,
+                batch_id=payload.batch_id,
+                expected_status=AssessmentRunBatchStatus.VALIDATING,
+            )
+            if batch_calc is None:
+                await t_calc_enter.rollback()
+                return True
             batch_calc.status = AssessmentRunBatchStatus.CALCULATING.value
             batch_calc.input_baseline_summary = baseline_dump
             batch_calc.stage_timings_ms = dict(stage_timings_ms)
@@ -1621,6 +1674,17 @@ async def execute_assessment_run_task(
         stage_timings_ms["total"] = total_ms
 
         done_now = read_clock(clock)
+        insert_rows = await asyncio.to_thread(
+            _build_result_insert_rows,
+            batch_id=payload.batch_id,
+            scheme_id=payload.scheme_id,
+            assessment_month=payload.assessment_month,
+            formula_version_id=formula_version_id,
+            formula=formula,
+            run_result=run_result,
+            active_employees_by_no=active_employees_by_no,
+            now=done_now,
+        )
         async with (
             platform_session_factory() as p_done,
             open_tenant_session(
@@ -1631,17 +1695,22 @@ async def execute_assessment_run_task(
             ) as t_done,
         ):
             await p_done.rollback()
-            batch_done = (
-                await t_done.execute(
-                    select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
-                )
-            ).scalar_one()
+            # 锁序与发起计算一致（方案 → 批次）：与并发发起、回收互斥，切换当前生效批次期间不会被插队
+            await t_done.execute(
+                select(AssessmentScheme.id).where(AssessmentScheme.id == payload.scheme_id).with_for_update()
+            )
+            batch_done = await _lock_batch_owned_by_stage(
+                t_done,
+                batch_id=payload.batch_id,
+                expected_status=AssessmentRunBatchStatus.CALCULATING,
+            )
+            if batch_done is None:
+                await t_done.rollback()
+                return True
             await _persist_calculation_results_and_activate_batch(
                 t_done,
                 batch=batch_done,
-                formula=formula,
-                run_result=run_result,
-                active_employees_by_no=active_employees_by_no,
+                insert_rows=insert_rows,
                 now=done_now,
             )
             batch_done.status = AssessmentRunBatchStatus.SUCCEEDED.value

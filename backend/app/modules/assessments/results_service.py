@@ -2439,7 +2439,7 @@ async def explain_scoped_assessment_indicator(
         aligned_ctx,
         ASSESSMENT_RESULT_READ,
         domain_column=AssessmentScheme.department_id,
-        owner_column=AssessmentScheme.owner_employee_id,
+        owner_column=assessment_result_owner_column(),
     )
     has_visible_result_expr = sa.exists(
         select(sa.literal(1))
