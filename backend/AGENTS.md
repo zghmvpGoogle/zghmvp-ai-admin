@@ -1,6 +1,6 @@
 # AGENTS.md（后端）
 
-本文件「后端开发规则」一节来自《数据分析后台后端技术架构方案》“AI 辅助开发”一节，原样照录；「开发期补充」不是方案原文。根目录 `AGENTS.md` 的规则同样适用。`CLAUDE.md` 引用本文件。
+本文件「后端开发规则」一节来自《数据分析后台后端技术架构方案》“AI 辅助开发”一节（[docs/architecture/backend/13-AI-辅助开发.md](../docs/architecture/backend/13-AI-辅助开发.md)），原样照录；「开发期补充」不是方案原文。根目录 `AGENTS.md` 的规则同样适用。`CLAUDE.md` 引用本文件。
 
 ## 后端开发规则
 - 常用命令：uv sync / uv run pytest / uv run ruff check --fix / uv run ty check
@@ -26,9 +26,9 @@
 
 ## 开发期补充（非方案原文，见 ADR 0012）
 
-- 迁移：`migrations/platform`、`migrations/tenant` 两套迁移树（`uv run alembic -n platform|tenant …`）各保持单 head 且过 `alembic check`；未合入且未被其他切片依赖的迁移可直接改，已合入 `main` 只增不改。
+- 迁移：`migrations/platform`、`migrations/tenant` 两套迁移树（`uv run alembic -n platform|tenant …`）各保持单 head 且过 `alembic check`；未合入且未被其他工单依赖的迁移可直接改，已合入 `main` 只增不改。
 - 测试与隔离：库、迁移、租户隔离、权限、发件箱去重跑真实 PostgreSQL（纯权限判定可单测）；每个 worktree 用独立 PG 实例（不同端口），测试自建自删库，`reset` 须核对当前 worktree 独占平台库与租户库后才允许删除。
-- 种子：一条命令重建开发环境，种子只调用服务层与开通任务（不直接写表），随切片增量扩充，重复运行保留已改口令，非开发环境拒绝运行。
+- 种子：一条命令重建开发环境，种子只调用服务层与开通任务（不直接写表），随功能增量扩充，重复运行保留已改口令，非开发环境拒绝运行。
 
 ## 文档与技能（按需读取）
 

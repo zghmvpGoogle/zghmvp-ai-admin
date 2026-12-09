@@ -44,7 +44,7 @@ def test_object_in_use_and_last_tenant_admin_map_to_409_and_sync_with_openapi_an
     assert "EXPORT_STALE" in error_code_enum
     assert "EXPORT_ROW_LIMIT_EXCEEDED" in error_code_enum
 
-    arch_doc = (REPO_ROOT / "docs" / "architecture" / "数据分析后台后端技术架构方案.md").read_text(encoding="utf-8")
+    arch_doc = (REPO_ROOT / "docs" / "architecture" / "backend" / "03-Web-与接口层.md").read_text(encoding="utf-8")
     assert (
         "| `OBJECT_IN_USE` | 409 | 对象仍被引用，不能删除（`detail.references` 给出各类引用数量） | 提示引用情况 |"
         in arch_doc
