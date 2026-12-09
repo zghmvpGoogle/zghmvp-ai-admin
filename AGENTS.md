@@ -34,12 +34,14 @@
 1. `/grill-with-docs`：需求有歧义时逐条追问，术语写进 `GLOSSARY.md`，决定写进 `docs/adr/`。
 2. `/to-spec`：把讨论结果写成规格，发 GitHub Issue。
 3. `/to-tickets`：把规格拆成竖切工单（每张一个全新上下文能做完，标明阻塞关系），发 GitHub Issues。
-4. `/implement-spec`：所有工单在同一条集成分支上完成，每张工单用 `/tdd` 实现；小改动直接 `/implement`。
+4. `/implement-spec`：所有工单汇总到同一条集成分支，每张工单用 `/tdd` 实现；小改动直接 `/implement`。
 5. 收尾 `/retro`。bug 用 `/diagnosing-bugs`；大而模糊的需求用 `/wayfinder`；PR 正文按 `/pr`。
 
 本项目的约定：
 
-- 子代理一次只跑一个，不并发扇出：`/implement-spec` 的实现子代理按工单逐张串行，`code-review` 的 Standards 与 Spec 两路依次跑。
+- 子代理有限并行（最多同时 5 个；仍禁止 `run_workflow` 与超过 5 个子代理的并发扇出，避免耗尽额度）：
+  - `/implement-spec`：在就绪工单前沿最多同时运行 5 个实现子代理，各自在基于集成分支的独立分支与 git worktree 中开发，并使用独立 PostgreSQL 18 实例与独立端口（后端、前端 dev/preview、Playwright）；完成后由合并子代理合入集成分支，合入时保持两套 Alembic 迁移树各单 head、契约变更时重跑 `pnpm api:generate`，并重跑受影响的安全网测试。
+  - `code-review`：按官方技能约定，Standards 与 Spec 两路子代理并行运行。
 - 开发中只跑类型检查和相关测试文件；提交 PR 前在本机跑一次全量（后端 ruff、ty、pytest，前端 lint、typecheck、vitest、build，迁移与契约检查，全仓 Playwright E2E）。只跑本机测试，不触发 GitHub Actions。`backend/AGENTS.md` 中“每次修改后必须通过 ruff、ty 和全部测试才算完成”的“完成”指提交 PR 前。
 - 自带的 `code-review` 用作开发者自查；合并前再由另一个模型审查一次，禁止同一模型自写自审。
 
