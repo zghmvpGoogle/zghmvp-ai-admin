@@ -4,6 +4,7 @@ import {
   AssessmentFormulaVersionStatus,
   AssessmentRunBatchStatus,
   AssessmentSchemeStatus,
+  FieldPolicyLevel,
   FormulaMetricDiffItemChangeType,
   ObjectGrantAccessLevel,
   ObjectGrantGranteeType,
@@ -19,6 +20,7 @@ export const ASSESSMENT_PERMISSIONS = {
   formulaEdit: 'assessment:formula:edit',
   formulaPublishRequest: 'assessment:formula:publish_request',
   runExecute: 'assessment:run:execute',
+  resultRead: 'assessment:result:read',
   dataSourceRead: 'assessment:data_source:read',
   departmentRead: 'org:department:read',
   employeeRead: 'user:employee:read',
@@ -256,3 +258,11 @@ export const ASSESSMENT_RUN_STAGE_LABELS: Readonly<Record<string, string>> = {
 }
 
 export const ASSESSMENT_RUN_POLLING_INTERVAL_MS = 5000
+
+export const ASSESSMENT_RESULT_PHONE_POLICY_META: Readonly<
+  Record<FieldPolicyLevel, { label: string; chipColor: ProChipColor }>
+> = {
+  [FieldPolicyLevel.plain]: { label: '明文', chipColor: 'default' },
+  [FieldPolicyLevel.mask]: { label: '脱敏', chipColor: 'warning' },
+  [FieldPolicyLevel.hide]: { label: '已隐藏', chipColor: 'default' },
+}

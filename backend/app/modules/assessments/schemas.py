@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from app.auth.field_policy import FieldPolicyLevel
 from app.db.tenant.assessments import (
     AssessmentFormulaVersionStatus,
     AssessmentRunBatchStatus,
@@ -646,6 +647,158 @@ class AssessmentRunBatchListResponse(BaseModel):
     page_size: int = Field(ge=1)
 
 
+AssessmentResultSortBy = Literal["rank", "total_score", "employee_no", "employee_name"]
+AssessmentResultSortOrder = Literal["asc", "desc"]
+
+
+class ListAssessmentResultsQuery(BaseModel):
+    """分页查询月度考核结果入参（经统一数据范围引擎按固化部门过滤）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scheme_id: UUID | None = None
+    assessment_month: str | None = Field(default=None, pattern=EFFECTIVE_MONTH_PATTERN)
+    batch_id: UUID | None = None
+    department_id: UUID | None = None
+    keyword: str | None = Field(default=None, max_length=64)
+    min_score: float | None = None
+    max_score: float | None = None
+    sort_by: AssessmentResultSortBy = "rank"
+    sort_order: AssessmentResultSortOrder = "asc"
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=200)
+
+
+class AssessmentResultMetricSummary(BaseModel):
+    """单条考核结果中单个指标的摘要得分（完整原始值与计算过程由 #215 得分下钻接口提供）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metric_code: str = Field(description="指标编码")
+    metric_name: str = Field(description="指标中文名称")
+    final_metric_score: float = Field(description="最终分项得分")
+    weight: float = Field(description="指标权重")
+    weighted_score: float = Field(description="加权得分")
+
+
+class AssessmentResultBatchSummary(BaseModel):
+    """结果查询命中的计算批次摘要元数据。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="计算批次编号")
+    scheme_id: UUID = Field(description="所属考核方案编号")
+    scheme_code: str = Field(description="考核方案编码")
+    scheme_name: str = Field(description="考核方案名称")
+    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    formula_version_id: UUID = Field(description="所用已发布公式版本编号")
+    formula_effective_month: str = Field(description="公式生效月份（YYYY-MM）")
+    formula_version_no: int = Field(ge=1, description="公式版本号")
+    is_current: bool = Field(description="是否为该方案该月份当前生效批次")
+    completed_at: datetime | None = Field(default=None, description="计算完成时间")
+    created_at: datetime = Field(description="批次创建时间")
+
+
+class AssessmentResultItem(BaseModel):
+    """单条月度考核结果列表视图（员工姓名、工号与部门均取计算时固化快照，敏感字段经统一字段策略处理）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="考核结果记录编号")
+    batch_id: UUID = Field(description="所属计算批次编号")
+    is_current_batch: bool = Field(description="所属批次是否为当前生效批次")
+    scheme_id: UUID = Field(description="所属考核方案编号")
+    scheme_code: str = Field(description="考核方案编码")
+    scheme_name: str = Field(description="考核方案名称")
+    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    formula_version_id: UUID = Field(description="所用已发布公式版本编号")
+    formula_effective_month: str = Field(description="所用公式生效月份（YYYY-MM）")
+    formula_version_no: int = Field(ge=1, description="所用公式版本号")
+    employee_id: UUID = Field(description="员工编号")
+    employee_no: str = Field(description="计算时固化的员工工号")
+    employee_name: str = Field(description="计算时固化的员工姓名")
+    employee_phone: str | None = Field(
+        default=None,
+        description="员工手机号（按固化部门域经统一字段策略处理：明文/脱敏/隐藏）",
+    )
+    employee_phone_level: FieldPolicyLevel = Field(description="手机号字段策略生效级别（plain / mask / hide）")
+    department_id: UUID = Field(description="计算时固化的主部门编号（用于数据范围判定）")
+    department_name: str = Field(description="计算时固化的主部门名称")
+    total_score: float = Field(description="综合总分")
+    rank: int = Field(ge=1, description="批次内全员排名")
+    department_rank: int = Field(ge=1, description="批次内固化部门排名")
+    metric_count: int = Field(ge=0, description="参评指标数量")
+    metric_summaries: list[AssessmentResultMetricSummary] = Field(
+        default_factory=list,
+        description="逐指标摘要得分清单",
+    )
+    calculated_at: datetime = Field(description="结果计算落库时间")
+
+
+class AssessmentResultListResponse(BaseModel):
+    """月度考核结果分页查询响应。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AssessmentResultItem]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+    active_batch: AssessmentResultBatchSummary | None = Field(
+        default=None,
+        description="当前查询锁定或默认命中的单一批次摘要（跨多批次或无可见数据时为空）",
+    )
+
+
+class AssessmentResultSchemeOption(BaseModel):
+    """考核结果页可选考核方案选项（仅含调用人数据范围内有可见结果的方案）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="考核方案编号")
+    code: str = Field(description="考核方案编码")
+    name: str = Field(description="考核方案名称")
+
+
+class AssessmentResultDepartmentOption(BaseModel):
+    """考核结果页可选固化部门选项（仅含调用人数据范围内有可见结果的部门）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: UUID = Field(description="计算时固化的部门编号")
+    department_name: str = Field(description="计算时固化的部门名称")
+
+
+class AssessmentResultBatchOption(BaseModel):
+    """考核结果页可选计算批次选项（用于当前生效批次与历史批次切换）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="计算批次编号")
+    scheme_id: UUID = Field(description="所属考核方案编号")
+    scheme_code: str = Field(description="考核方案编码")
+    scheme_name: str = Field(description="考核方案名称")
+    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    formula_version_id: UUID = Field(description="所用公式版本编号")
+    formula_effective_month: str = Field(description="公式生效月份（YYYY-MM）")
+    formula_version_no: int = Field(ge=1, description="公式版本号")
+    is_current: bool = Field(description="是否为当前生效批次")
+    visible_row_count: int = Field(ge=0, description="当前调用人数据范围内可见的结果人数")
+    completed_at: datetime | None = Field(default=None, description="计算完成时间")
+    created_at: datetime = Field(description="批次创建时间")
+
+
+class AssessmentResultOptionsResponse(BaseModel):
+    """考核结果查询页筛选联动选项（受 assessment:result:read 与数据范围过滤）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schemes: list[AssessmentResultSchemeOption] = Field(default_factory=list, description="可选考核方案清单")
+    months: list[str] = Field(default_factory=list, description="可选考核月份清单（YYYY-MM 降序）")
+    batches: list[AssessmentResultBatchOption] = Field(default_factory=list, description="可选成功计算批次清单")
+    departments: list[AssessmentResultDepartmentOption] = Field(default_factory=list, description="可选固化部门清单")
+
+
 __all__ = [
     "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
     "ASSESSMENT_RUN_EXECUTE_TASK_NAME",
@@ -659,6 +812,16 @@ __all__ = [
     "AssessmentFormulaVersionItem",
     "AssessmentFormulaVersionListResponse",
     "AssessmentFormulaVersionStatus",
+    "AssessmentResultBatchOption",
+    "AssessmentResultBatchSummary",
+    "AssessmentResultDepartmentOption",
+    "AssessmentResultItem",
+    "AssessmentResultListResponse",
+    "AssessmentResultMetricSummary",
+    "AssessmentResultOptionsResponse",
+    "AssessmentResultSchemeOption",
+    "AssessmentResultSortBy",
+    "AssessmentResultSortOrder",
     "AssessmentRunBatchDetail",
     "AssessmentRunBatchItem",
     "AssessmentRunBatchListResponse",
@@ -681,6 +844,7 @@ __all__ = [
     "FormulaMetricFieldChange",
     "InputValidationIssue",
     "LaunchAssessmentRunRequest",
+    "ListAssessmentResultsQuery",
     "ListAssessmentRunsQuery",
     "ListAssessmentSchemesQuery",
     "MetricConfirmationItem",

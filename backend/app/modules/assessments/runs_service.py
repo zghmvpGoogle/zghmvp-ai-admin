@@ -17,11 +17,13 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID, uuid4
 
 import polars as pl
+import sqlalchemy as sa
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -53,16 +55,19 @@ from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.assessments import (
     AssessmentFormulaVersion,
     AssessmentFormulaVersionStatus,
+    AssessmentResult,
     AssessmentRunBatch,
     AssessmentRunBatchStatus,
     AssessmentScheme,
     AssessmentSchemeStatus,
 )
 from app.db.tenant.data_sources import DataSourceStatus, TenantDataSource
+from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.files import FileCategory
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.formulas.models import FormulaDefinition
+from app.engine.operators.builtins import ranking_exprs
 from app.engine.runner import AssessmentRunResult, run_assessment
 from app.engine.sources.snapshot import verify_and_scan_parquet, write_parquet_snapshot
 from app.engine.sources.validator import (
@@ -129,13 +134,14 @@ class AssessmentRunBusinessFailedError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedMemberEmployee:
-    """计算期校验通过的本租户有效成员员工快照（供 #214 部门归属固化直接复用）。"""
+    """计算期校验通过的本租户有效成员员工快照（固化计算时的姓名、工号与主部门）。"""
 
     employee_id: UUID
     account_id: UUID
     employee_no: str
     display_name: str
     primary_department_id: UUID
+    primary_department_name: str
 
 
 async def _rollback_sessions(*sessions: AsyncSession | None) -> None:
@@ -805,7 +811,10 @@ async def _load_active_member_employees_by_no(
                 Employee.employee_no,
                 Employee.display_name,
                 Employee.primary_department_id,
-            ).where(
+                Department.name,
+            )
+            .join(Department, Department.id == Employee.primary_department_id)
+            .where(
                 Employee.employee_type == EmployeeType.MEMBER.value,
                 Employee.account_id.in_(active_account_ids),
                 Employee.employee_no.is_not(None),
@@ -814,7 +823,7 @@ async def _load_active_member_employees_by_no(
         )
     ).all()
     mapping: dict[str, ResolvedMemberEmployee] = {}
-    for emp_id, acc_id, emp_no, display_name, primary_dept_id in emp_rows:
+    for emp_id, acc_id, emp_no, display_name, primary_dept_id, dept_name in emp_rows:
         clean_no = str(emp_no).strip()
         if clean_no and acc_id is not None and primary_dept_id is not None:
             mapping[clean_no] = ResolvedMemberEmployee(
@@ -823,6 +832,7 @@ async def _load_active_member_employees_by_no(
                 employee_no=clean_no,
                 display_name=str(display_name),
                 primary_department_id=primary_dept_id,
+                primary_department_name=str(dept_name),
             )
     return mapping
 
@@ -1019,20 +1029,128 @@ async def _fail_batch_and_notify(
     )
 
 
+def _compute_snapshotted_ranks_polars(
+    run_result: AssessmentRunResult,
+    *,
+    formula: FormulaDefinition,
+    active_employees_by_no: Mapping[str, ResolvedMemberEmployee],
+) -> dict[str, tuple[int, int]]:
+    """用 Polars 向量化表达式基于固化主部门重算全员排名与部门内排名（禁止 Python 逐行算分/排名）。"""
+    if not run_result.records:
+        return {}
+
+    emp_nos: list[str] = []
+    dept_ids: list[str] = []
+    scores: list[float] = []
+    for rec in run_result.records:
+        member = active_employees_by_no.get(rec.employee_no)
+        if member is None:
+            raise RuntimeError(f"计算落库时未找到工号「{rec.employee_no}」对应的系统成员快照")
+        emp_nos.append(rec.employee_no)
+        dept_ids.append(str(member.primary_department_id))
+        scores.append(float(rec.total_score))
+
+    overall_rank_expr, dept_rank_expr = ranking_exprs(
+        "total_score",
+        department_col="department_id",
+        method=formula.total_score.rank_method,
+    )
+    ranked_df = (
+        pl.DataFrame(
+            {
+                "employee_no": emp_nos,
+                "department_id": dept_ids,
+                "total_score": scores,
+            }
+        )
+        .with_columns(overall_rank_expr, dept_rank_expr)
+        .select("employee_no", "overall_rank", "department_rank")
+    )
+    return {str(emp_no): (int(overall_r), int(dept_r)) for emp_no, overall_r, dept_r in ranked_df.iter_rows()}
+
+
 async def _persist_calculation_results_and_activate_batch(
     tenant_session: AsyncSession,
     *,
     batch: AssessmentRunBatch,
+    formula: FormulaDefinition,
     run_result: AssessmentRunResult,
     active_employees_by_no: Mapping[str, ResolvedMemberEmployee],
     now: datetime,
-) -> None:
-    """#214 扩展接缝：落库逐员工考核结果（固化主部门/姓名/工号与逐指标明细）并原子切换当前生效批次 is_current。
+) -> int:
+    """落库逐员工考核结果（固化主部门/姓名/工号与逐指标明细）并在同一事务内原子切换当前生效批次。
 
-    本工单（#213）仅完成取数、输入快照、五维校验、公式引擎计算与问题清单/通知闭环；
-    计算结果表与当前生效批次切换由阻塞工单 #214 在此接缝处实现。
+    不注册为 AI 工具：仅由异步月度考核计算任务在提交事务内调用。
     """
-    _ = (tenant_session, batch, run_result, active_employees_by_no, now)
+    rank_by_emp_no = _compute_snapshotted_ranks_polars(
+        run_result,
+        formula=formula,
+        active_employees_by_no=active_employees_by_no,
+    )
+    metric_def_by_code = {m.code: m for m in formula.metrics}
+
+    insert_rows: list[dict[str, Any]] = []
+    for rec in run_result.records:
+        member = active_employees_by_no[rec.employee_no]
+        overall_rank, dept_rank = rank_by_emp_no[rec.employee_no]
+        metric_details: list[dict[str, Any]] = []
+        for trace in rec.metrics:
+            metric_def = metric_def_by_code.get(trace.metric_code)
+            detail_entry: dict[str, Any] = {
+                "metric_code": trace.metric_code,
+                "metric_name": trace.metric_name,
+                "raw_values": dict(trace.raw_values),
+                "achievement_rate": trace.achievement_rate,
+                "unclamped_score": trace.unclamped_score,
+                "final_metric_score": trace.final_metric_score,
+                "weight": trace.weight,
+                "weighted_score": trace.weighted_score,
+                "source_excerpt": metric_def.source_excerpt if metric_def is not None else None,
+                "steps": [step.model_dump(mode="json") for step in metric_def.steps] if metric_def is not None else [],
+            }
+            metric_details.append(detail_entry)
+
+        insert_rows.append(
+            {
+                "id": uuid4(),
+                "batch_id": batch.id,
+                "scheme_id": batch.scheme_id,
+                "assessment_month": batch.assessment_month,
+                "formula_version_id": batch.formula_version_id,
+                "employee_id": member.employee_id,
+                "employee_no": member.employee_no,
+                "employee_name": member.display_name,
+                "department_id": member.primary_department_id,
+                "department_name": member.primary_department_name,
+                "total_score": Decimal(str(rec.total_score)),
+                "rank": overall_rank,
+                "department_rank": dept_rank,
+                "metric_details": metric_details,
+                "created_at": now,
+            }
+        )
+
+    # 先解除同方案同月份原当前生效批次（保留其历史结果与批次记录），释放唯一部分索引
+    await tenant_session.execute(
+        sa.update(AssessmentRunBatch)
+        .where(
+            AssessmentRunBatch.scheme_id == batch.scheme_id,
+            AssessmentRunBatch.assessment_month == batch.assessment_month,
+            AssessmentRunBatch.is_current.is_(True),
+            AssessmentRunBatch.id != batch.id,
+        )
+        .values(is_current=False, updated_at=now)
+    )
+    await tenant_session.flush()
+
+    if insert_rows:
+        await tenant_session.execute(sa.insert(AssessmentResult), insert_rows)
+
+    batch.status = AssessmentRunBatchStatus.SUCCEEDED.value
+    batch.is_current = True
+    batch.updated_at = now
+    await tenant_session.flush()
+    return len(insert_rows)
 
 
 # 不注册为 AI 工具：后台异步计算流水线由 Procrastinate worker 经租户发件箱触发，不向 AI 智能体开放。
@@ -1373,11 +1491,13 @@ async def execute_assessment_run_task(
             await _persist_calculation_results_and_activate_batch(
                 t_done,
                 batch=batch_done,
+                formula=formula,
                 run_result=run_result,
                 active_employees_by_no=active_employees_by_no,
                 now=done_now,
             )
             batch_done.status = AssessmentRunBatchStatus.SUCCEEDED.value
+            batch_done.is_current = True
             batch_done.stage_timings_ms = dict(stage_timings_ms)
             batch_done.validation_issues = []
             batch_done.error_message = None

@@ -5,6 +5,8 @@ import { useStore } from 'zustand'
 import type {
   DiffAssessmentFormulaVersionParams,
   ListAssessmentFormulaVersionsParams,
+  ListAssessmentResultOptionsParams,
+  ListAssessmentResultsParams,
   ListAssessmentRunsParams,
   ListAssessmentSchemesParams,
   ListDataSourcesParams,
@@ -18,6 +20,8 @@ import {
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
+  getListAssessmentResultOptionsQueryKey,
+  getListAssessmentResultsQueryKey,
   getListAssessmentRunSchemeOptionsQueryKey,
   getListAssessmentRunsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
@@ -33,6 +37,8 @@ import {
   useGetAssessmentSchemeFetchConfig,
   useLaunchAssessmentRun,
   useListAssessmentFormulaVersions,
+  useListAssessmentResultOptions,
+  useListAssessmentResults,
   useListAssessmentRunSchemeOptions,
   useListAssessmentRuns,
   useListAssessmentSchemeCollaborators,
@@ -61,6 +67,8 @@ export {
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
+  getListAssessmentResultOptionsQueryKey,
+  getListAssessmentResultsQueryKey,
   getListAssessmentRunSchemeOptionsQueryKey,
   getListAssessmentRunsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
@@ -342,4 +350,33 @@ export function useAssessmentRunsSseSync(
     },
     { enabled, client: sessionManager.sseClient },
   )
+}
+
+export function useAssessmentResultsListQuery(
+  params: ListAssessmentResultsParams,
+  sessionManager: SessionManager = defaultSessionManager,
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useListAssessmentResults(params, {
+    query: {
+      queryKey: withTenantQueryKey(getListAssessmentResultsQueryKey(params), tenantId),
+      enabled: tenantId !== null,
+      placeholderData: (previousData) => previousData,
+    },
+  })
+}
+
+export function useAssessmentResultOptionsQuery(
+  params?: ListAssessmentResultOptionsParams,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useListAssessmentResultOptions(params, {
+    query: {
+      queryKey: withTenantQueryKey(getListAssessmentResultOptionsQueryKey(params), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null,
+      retry: false,
+    },
+  })
 }

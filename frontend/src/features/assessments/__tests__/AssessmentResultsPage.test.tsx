@@ -1,0 +1,589 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import {
+  FieldPolicyLevel,
+  SessionType,
+  type AssessmentResultBatchOption,
+  type AssessmentResultBatchSummary,
+  type AssessmentResultItem,
+  type AssessmentResultListResponse,
+  type AssessmentResultOptionsResponse,
+  type CurrentSessionResponse,
+} from '@/api/generated/model'
+import { handlers } from '@/api/generated/msw/handlers'
+import { createAppRouter } from '@/app/router'
+import { AssessmentResultsPage } from '@/features/assessments/components/AssessmentResultsPage'
+import { setDefaultApiRuntime } from '@/lib/api-client'
+import { createAppQueryClient } from '@/lib/query-client'
+import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/session-coordinator'
+import { createSessionManager, type SessionManager } from '@/lib/session-manager'
+import { sessionStore } from '@/stores/session-store'
+
+const server = setupServer(...handlers)
+
+const TENANT_ID = '00000000-0000-4000-8000-000000000101'
+const DEPT_S1_ID = '00000000-0000-4000-8000-000000000201'
+const DEPT_S2_ID = '00000000-0000-4000-8000-000000000202'
+const DEPT_FIN_ID = '00000000-0000-4000-8000-000000000203'
+const EMP_MGR_ID = '00000000-0000-4000-8000-000000000301'
+const SCHEME_ID = '00000000-0000-4000-8000-000000000951'
+const FORMULA_VER_ID = '00000000-0000-4000-8000-000000000961'
+const BATCH_CURRENT_ID = '00000000-0000-4000-8000-000000000971'
+const BATCH_HISTORICAL_ID = '00000000-0000-4000-8000-000000000972'
+
+const activeManagers: SessionManager[] = []
+
+function createNoopChannel(): SessionBroadcastChannel {
+  return {
+    postMessage() {},
+    subscribe() {
+      return () => {}
+    },
+    close() {},
+  }
+}
+
+function makeTenantSession(permissions: string[]): CurrentSessionResponse {
+  const menus = []
+  if (permissions.includes('assessment:result:read')) {
+    menus.push({ key: 'tenant.assessment.results', title: '考核结果', path: '/assessment/results' })
+  }
+  return {
+    session_type: SessionType.tenant,
+    session_version: 2,
+    password_change_required: false,
+    can_enter_platform: false,
+    account: {
+      account_id: '00000000-0000-4000-8000-000000000010',
+      username: 'mgr_east',
+      display_name: '华东总监',
+      email: 'east@alpha.example.com',
+    },
+    tenant: {
+      tenant_id: TENANT_ID,
+      code: 'alpha',
+      name: '阿尔法集团',
+    },
+    employee: {
+      employee_id: EMP_MGR_ID,
+      employee_no: 'MGR01',
+      display_name: '华东总监',
+      primary_department: {
+        department_id: DEPT_S1_ID,
+        name: '销售一部',
+      },
+    },
+    menus,
+    permissions,
+  }
+}
+
+const CURRENT_BATCH_SUMMARY: AssessmentResultBatchSummary = {
+  id: BATCH_CURRENT_ID,
+  scheme_id: SCHEME_ID,
+  scheme_code: 'sales_monthly',
+  scheme_name: '销售部月度绩效考核方案',
+  assessment_month: '2026-12',
+  formula_version_id: FORMULA_VER_ID,
+  formula_effective_month: '2026-12',
+  formula_version_no: 2,
+  is_current: true,
+  completed_at: '2026-12-20T08:30:00Z',
+  created_at: '2026-12-20T08:29:00Z',
+}
+
+const HISTORICAL_BATCH_SUMMARY: AssessmentResultBatchSummary = {
+  id: BATCH_HISTORICAL_ID,
+  scheme_id: SCHEME_ID,
+  scheme_code: 'sales_monthly',
+  scheme_name: '销售部月度绩效考核方案',
+  assessment_month: '2026-12',
+  formula_version_id: FORMULA_VER_ID,
+  formula_effective_month: '2026-12',
+  formula_version_no: 1,
+  is_current: false,
+  completed_at: '2026-12-18T06:00:00Z',
+  created_at: '2026-12-18T05:59:00Z',
+}
+
+const BATCH_OPTIONS: AssessmentResultBatchOption[] = [
+  {
+    ...CURRENT_BATCH_SUMMARY,
+    visible_row_count: 3,
+  },
+  {
+    ...HISTORICAL_BATCH_SUMMARY,
+    visible_row_count: 3,
+  },
+]
+
+const FIRST_RESULT_ITEM: AssessmentResultItem = {
+  id: '00000000-0000-4000-8000-000000001001',
+  batch_id: BATCH_CURRENT_ID,
+  is_current_batch: true,
+  scheme_id: SCHEME_ID,
+  scheme_code: 'sales_monthly',
+  scheme_name: '销售部月度绩效考核方案',
+  assessment_month: '2026-12',
+  formula_version_id: FORMULA_VER_ID,
+  formula_effective_month: '2026-12',
+  formula_version_no: 2,
+  employee_id: '00000000-0000-4000-8000-000000002001',
+  employee_no: 'E101',
+  employee_name: '王旧名',
+  employee_phone: '13800130101',
+  employee_phone_level: FieldPolicyLevel.plain,
+  department_id: DEPT_S1_ID,
+  department_name: '销售一部',
+  total_score: 110.0,
+  rank: 1,
+  department_rank: 1,
+  metric_count: 3,
+  metric_summaries: [
+    {
+      metric_code: 'sales_achievement',
+      metric_name: '销售业绩达成',
+      final_metric_score: 120.0,
+      weight: 0.5,
+      weighted_score: 60.0,
+    },
+    {
+      metric_code: 'collection_ratio',
+      metric_name: '回款占比得分',
+      final_metric_score: 100.0,
+      weight: 0.3,
+      weighted_score: 30.0,
+    },
+    {
+      metric_code: 'defect_control',
+      metric_name: '客诉缺陷控制',
+      final_metric_score: 100.0,
+      weight: 0.2,
+      weighted_score: 20.0,
+    },
+  ],
+  calculated_at: '2026-12-20T08:30:00Z',
+}
+
+const SAMPLE_CURRENT_ITEMS: AssessmentResultItem[] = [
+  FIRST_RESULT_ITEM,
+  {
+    id: '00000000-0000-4000-8000-000000001002',
+    batch_id: BATCH_CURRENT_ID,
+    is_current_batch: true,
+    scheme_id: SCHEME_ID,
+    scheme_code: 'sales_monthly',
+    scheme_name: '销售部月度绩效考核方案',
+    assessment_month: '2026-12',
+    formula_version_id: FORMULA_VER_ID,
+    formula_effective_month: '2026-12',
+    formula_version_no: 2,
+    employee_id: '00000000-0000-4000-8000-000000002002',
+    employee_no: 'E201',
+    employee_name: '赵华南',
+    employee_phone: '138****0201',
+    employee_phone_level: FieldPolicyLevel.mask,
+    department_id: DEPT_S2_ID,
+    department_name: '销售二部',
+    total_score: 96.5,
+    rank: 2,
+    department_rank: 1,
+    metric_count: 2,
+    metric_summaries: [
+      {
+        metric_code: 'sales_achievement',
+        metric_name: '销售业绩达成',
+        final_metric_score: 105.0,
+        weight: 0.5,
+        weighted_score: 52.5,
+      },
+    ],
+    calculated_at: '2026-12-20T08:30:00Z',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000001003',
+    batch_id: BATCH_CURRENT_ID,
+    is_current_batch: true,
+    scheme_id: SCHEME_ID,
+    scheme_code: 'sales_monthly',
+    scheme_name: '销售部月度绩效考核方案',
+    assessment_month: '2026-12',
+    formula_version_id: FORMULA_VER_ID,
+    formula_effective_month: '2026-12',
+    formula_version_no: 2,
+    employee_id: '00000000-0000-4000-8000-000000002003',
+    employee_no: 'E301',
+    employee_name: '周财务',
+    employee_phone: null,
+    employee_phone_level: FieldPolicyLevel.hide,
+    department_id: DEPT_FIN_ID,
+    department_name: '财务部',
+    total_score: 79.5,
+    rank: 3,
+    department_rank: 1,
+    metric_count: 1,
+    metric_summaries: [],
+    calculated_at: '2026-12-20T08:30:00Z',
+  },
+]
+
+const SAMPLE_HISTORICAL_ITEMS: AssessmentResultItem[] = [
+  {
+    ...FIRST_RESULT_ITEM,
+    id: '00000000-0000-4000-8000-000000001099',
+    batch_id: BATCH_HISTORICAL_ID,
+    is_current_batch: false,
+    formula_version_no: 1,
+    total_score: 104.25,
+    rank: 1,
+    calculated_at: '2026-12-18T06:00:00Z',
+  },
+]
+
+const SAMPLE_OPTIONS: AssessmentResultOptionsResponse = {
+  schemes: [{ id: SCHEME_ID, code: 'sales_monthly', name: '销售部月度绩效考核方案' }],
+  months: ['2026-12'],
+  batches: BATCH_OPTIONS,
+  departments: [
+    { department_id: DEPT_S1_ID, department_name: '销售一部' },
+    { department_id: DEPT_S2_ID, department_name: '销售二部' },
+    { department_id: DEPT_FIN_ID, department_name: '财务部' },
+  ],
+}
+
+function createReadySessionManager(permissions: string[]): {
+  manager: SessionManager
+  queryClient: ReturnType<typeof createAppQueryClient>
+} {
+  const queryClient = createAppQueryClient()
+  const manager = createSessionManager({
+    store: sessionStore,
+    queryClient,
+    broadcastChannel: createNoopChannel(),
+    lockProvider: createInMemoryLockProvider(),
+  })
+  activeManagers.push(manager)
+  setDefaultApiRuntime(manager.apiRuntime)
+
+  const session = makeTenantSession(permissions)
+  server.use(
+    http.get('*/api/v1/session/me', () => HttpResponse.json(session)),
+    http.get('*/api/v1/announcements/pending', () => HttpResponse.json({ items: [], total: 0 })),
+    http.get('*/api/v1/notifications/unread-count', () => HttpResponse.json({ unread_count: 0 })),
+    http.get('*/api/v1/tasks/my', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+  )
+
+  manager.store.getState().setAccessToken('test-access-token', 600, Date.now(), {
+    sessionType: SessionType.tenant,
+    sessionVersion: 2,
+    tenantId: TENANT_ID,
+  })
+  manager.store.getState().setSession(session)
+  manager.store.getState().setInitialized(true)
+  return { manager, queryClient }
+}
+
+function renderResultsRoute(permissions: string[], initialPath = '/assessment/results') {
+  const { manager, queryClient } = createReadySessionManager(permissions)
+  const router = createAppRouter({
+    queryClient,
+    sessionManager: manager,
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return { router, manager, queryClient }
+}
+
+beforeAll(() => {
+  server.listen()
+})
+
+afterEach(() => {
+  while (activeManagers.length > 0) {
+    activeManagers.pop()?.dispose()
+  }
+  server.resetHandlers()
+  setDefaultApiRuntime(null)
+  act(() => {
+    sessionStore.getState().reset()
+  })
+  window.localStorage.clear()
+})
+
+afterAll(() => {
+  server.close()
+})
+
+describe('AssessmentResultsPage 考核结果查询页', () => {
+  it('展示当前生效批次结果、同页多域字段策略（明文/脱敏/隐藏）与右侧固定操作列及摘要弹窗', async () => {
+    const user = userEvent.setup()
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: SAMPLE_CURRENT_ITEMS,
+          total: SAMPLE_CURRENT_ITEMS.length,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+    )
+
+    renderResultsRoute(['assessment:result:read'])
+
+    await screen.findByText('王旧名')
+    const table = screen.getByRole('grid', { name: '月度考核结果列表' })
+    expect(within(table).getByText('王旧名')).toBeInTheDocument()
+    expect(within(table).getByText('E101')).toBeInTheDocument()
+    expect(within(table).getByText('销售一部')).toBeInTheDocument()
+    expect(within(table).getByText('110.00')).toBeInTheDocument()
+
+    // ADR 0003 同页多域字段策略：明文 + 脱敏 + 隐藏并存，前端绝不统一篡改
+    expect(within(table).getByText('13800130101')).toBeInTheDocument()
+    expect(within(table).getByText('138****0201')).toBeInTheDocument()
+    expect(within(table).getByText('脱敏')).toBeInTheDocument()
+    expect(within(table).getByText('已隐藏')).toBeInTheDocument()
+
+    // 右侧固定操作列与单行横排校验
+    const actionHeader = within(table).getByRole('columnheader', { name: '操作' })
+    expect(actionHeader.className).toContain('sticky')
+    expect(actionHeader.className).toContain('right-0')
+
+    const detailButtons = within(table).getAllByRole('button', { name: '查看明细' })
+    const firstDetailBtn = detailButtons[0]
+    expect(firstDetailBtn).toBeDefined()
+    const firstActionContainer = firstDetailBtn?.parentElement
+    expect(firstActionContainer?.className).toContain('flex-nowrap')
+    expect(firstActionContainer?.className).toContain('whitespace-nowrap')
+
+    // 点击「查看明细」打开居中弹窗展示逐指标得分概览
+    if (firstDetailBtn) {
+      await user.click(firstDetailBtn)
+    }
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('考核结果摘要')).toBeInTheDocument()
+    expect(within(dialog).getByText('逐指标得分概览（3 项）')).toBeInTheDocument()
+    expect(within(dialog).getByText('销售业绩达成')).toBeInTheDocument()
+    expect(within(dialog).getByText('120.00')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
+
+  it('支持切换历史批次、展示历史提示横幅并一键切回当前生效批次', async () => {
+    const user = userEvent.setup()
+    const capturedBatchIds: Array<string | null> = []
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', ({ request }) => {
+        const url = new URL(request.url)
+        const batchId = url.searchParams.get('batch_id')
+        capturedBatchIds.push(batchId)
+        if (batchId === BATCH_HISTORICAL_ID) {
+          return HttpResponse.json<AssessmentResultListResponse>({
+            items: SAMPLE_HISTORICAL_ITEMS,
+            total: 1,
+            page: 1,
+            page_size: 20,
+            active_batch: HISTORICAL_BATCH_SUMMARY,
+          })
+        }
+        return HttpResponse.json<AssessmentResultListResponse>({
+          items: SAMPLE_CURRENT_ITEMS,
+          total: SAMPLE_CURRENT_ITEMS.length,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        })
+      }),
+    )
+
+    renderResultsRoute(['assessment:result:read'], `/assessment/results?batch_id=${BATCH_HISTORICAL_ID}`)
+
+    expect(await screen.findByText('正在查看历史计算批次')).toBeInTheDocument()
+    expect(await screen.findByText('104.25')).toBeInTheDocument()
+    expect(capturedBatchIds).toContain(BATCH_HISTORICAL_ID)
+
+    // 点击「切回当前生效批次」移除 batch_id 并恢复当前生效批次结果
+    await user.click(screen.getByRole('button', { name: '切回当前生效批次' }))
+    await waitFor(() => {
+      expect(screen.queryByText('正在查看历史计算批次')).not.toBeInTheDocument()
+      expect(screen.getByText('110.00')).toBeInTheDocument()
+    })
+  })
+
+  it('支持关键字筛选、分数区间校验、服务端排序与服务端分页', async () => {
+    const user = userEvent.setup()
+    const requests: URLSearchParams[] = []
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', ({ request }) => {
+        const url = new URL(request.url)
+        requests.push(url.searchParams)
+        return HttpResponse.json<AssessmentResultListResponse>({
+          items: SAMPLE_CURRENT_ITEMS,
+          total: 45,
+          page: Number(url.searchParams.get('page') ?? '1'),
+          page_size: Number(url.searchParams.get('page_size') ?? '20'),
+          active_batch: CURRENT_BATCH_SUMMARY,
+        })
+      }),
+    )
+
+    renderResultsRoute(['assessment:result:read'])
+
+    await screen.findByText('王旧名')
+
+    // 1) 输入关键字查询
+    const kwInput = screen.getByLabelText('按员工姓名或工号搜索')
+    await user.type(kwInput, 'E101')
+    await user.click(screen.getByRole('button', { name: '查询' }))
+
+    await waitFor(() => {
+      expect(requests.some((p) => p.get('keyword') === 'E101')).toBe(true)
+    })
+
+    // 2) 展开更多筛选项，输入非法分数区间（最低分 > 最高分）在客户端直接提示且不触发非法请求
+    await user.click(screen.getByRole('button', { name: '展开' }))
+    const minInput = screen.getByLabelText('最低分')
+    const maxInput = screen.getByLabelText('最高分')
+    await user.clear(minInput)
+    await user.type(minInput, '100')
+    await user.clear(maxInput)
+    await user.type(maxInput, '60')
+    await user.click(screen.getByRole('button', { name: '查询' }))
+
+    expect(await screen.findByText('最低分不能大于最高分')).toBeInTheDocument()
+    expect(requests.some((p) => p.get('min_score') === '100' && p.get('max_score') === '60')).toBe(false)
+
+    // 修正分数区间后提交查询
+    await user.clear(minInput)
+    await user.type(minInput, '80')
+    await user.clear(maxInput)
+    await user.type(maxInput, '120')
+    await user.click(screen.getByRole('button', { name: '查询' }))
+
+    await waitFor(() => {
+      expect(requests.some((p) => p.get('min_score') === '80' && p.get('max_score') === '120')).toBe(true)
+    })
+
+    // 3) 点击「综合总分」列头触发服务端排序
+    const scoreSortBtn = screen.getByRole('button', { name: /综合总分/ })
+    await user.click(scoreSortBtn)
+    await waitFor(() => {
+      expect(requests.some((p) => p.get('sort_by') === 'total_score')).toBe(true)
+    })
+
+    // 4) 点击第 2 页触发服务端分页
+    const page2Btn = screen.getByRole('button', { name: '2' })
+    await user.click(page2Btn)
+    await waitFor(() => {
+      expect(requests.some((p) => p.get('page') === '2')).toBe(true)
+    })
+  })
+
+  it('无数据时展示清晰空态文案，筛选空态支持一键清空筛选条件', async () => {
+    const user = userEvent.setup()
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () =>
+        HttpResponse.json<AssessmentResultOptionsResponse>({
+          schemes: [],
+          months: [],
+          batches: [],
+          departments: [],
+        }),
+      ),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+          active_batch: null,
+        }),
+      ),
+    )
+
+    renderResultsRoute(['assessment:result:read'], '/assessment/results?keyword=不存在')
+
+    expect(await screen.findByText('当前筛选条件下暂无匹配的考核结果')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '清空筛选条件' }))
+    expect(await screen.findByText('暂无可查看的考核结果')).toBeInTheDocument()
+  })
+
+  it('缺少 assessment:result:read 权限时由租户布局路由守卫拦截展示无权限访问', async () => {
+    renderResultsRoute(['assessment:scheme:read'])
+
+    expect(await screen.findByRole('heading', { name: '无权限访问' })).toBeInTheDocument()
+  })
+
+  it('预留扩展槽位（#215 下钻、#216 导出、#217 趋势列、#218 AI 筛选与单行摘要）可无缝注入', async () => {
+    const user = userEvent.setup()
+    const onDrillDown = vi.fn()
+    const onAiSummary = vi.fn()
+    const { manager, queryClient } = createReadySessionManager(['assessment:result:read'])
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: [FIRST_RESULT_ITEM],
+          total: 1,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+    )
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AssessmentResultsPage
+          search={{ page: 1, page_size: 20 }}
+          sessionManager={manager}
+          onSearchChange={() => {}}
+          aiFilterSlot={<button type="button">AI 筛选占位</button>}
+          toolbarPrimaryActions={<button type="button">导出结果占位</button>}
+          onDrillDown={onDrillDown}
+          renderExtraRowActions={(item) => [
+            {
+              key: 'ai-summary',
+              label: 'AI 摘要',
+              onPress: () => {
+                onAiSummary(item.id)
+              },
+            },
+          ]}
+          renderTrendCell={() => <span>近6月趋势占位</span>}
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole('button', { name: 'AI 筛选占位' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导出结果占位' })).toBeInTheDocument()
+    expect(await screen.findByText('近6月趋势占位')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '得分下钻' }))
+    expect(onDrillDown).toHaveBeenCalledWith(FIRST_RESULT_ITEM)
+
+    await user.click(screen.getByRole('button', { name: 'AI 摘要' }))
+    expect(onAiSummary).toHaveBeenCalledWith(FIRST_RESULT_ITEM.id)
+  })
+})

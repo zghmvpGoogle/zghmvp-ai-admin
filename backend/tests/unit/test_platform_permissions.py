@@ -23,6 +23,7 @@ from app.auth.permissions import (
     ASSESSMENT_DATA_SOURCE_READ,
     ASSESSMENT_FORMULA_EDIT,
     ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+    ASSESSMENT_RESULT_READ,
     ASSESSMENT_RUN_EXECUTE,
     ASSESSMENT_SCHEME_MANAGE,
     ASSESSMENT_SCHEME_READ,
@@ -264,6 +265,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         ASSESSMENT_SCHEME_MANAGE,
         ASSESSMENT_FORMULA_EDIT,
         ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+        ASSESSMENT_RESULT_READ,
         ASSESSMENT_RUN_EXECUTE,
         AUDIT_LOG_READ,
         AUDIT_LOG_EXPORT,
@@ -335,6 +337,7 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "assessment:scheme:manage",
         "assessment:formula:edit",
         "assessment:formula:publish_request",
+        "assessment:result:read",
         "assessment:run:execute",
         "audit:log:read",
         "audit:log:export",
@@ -507,6 +510,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.assessment.data_sources", "数据源管理", "/assessment/data-sources"),
         ("tenant.assessment.schemes", "考核方案", "/assessment/schemes"),
         ("tenant.assessment.runs", "计算批次", "/assessment/runs"),
+        ("tenant.assessment.results", "考核结果", "/assessment/results"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -576,6 +580,7 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
             permissions=(
                 PermissionOptionItem(code="assessment:formula:edit", title="编辑与确认考核公式及试算"),
                 PermissionOptionItem(code="assessment:formula:publish_request", title="发起考核公式发布高危审批申请"),
+                PermissionOptionItem(code="assessment:result:read", title="查看考核结果与下钻明细"),
                 PermissionOptionItem(code="assessment:run:execute", title="发起月度考核计算与查看批次"),
                 PermissionOptionItem(code="assessment:scheme:manage", title="管理考核方案与对象级协作者授权"),
                 PermissionOptionItem(code="assessment:scheme:read", title="查看考核方案与公式版本"),

@@ -6,10 +6,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Path, Query, status
 
+from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
     ASSESSMENT_FORMULA_EDIT,
     ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+    ASSESSMENT_RESULT_READ,
     ASSESSMENT_RUN_EXECUTE,
     ASSESSMENT_SCHEME_MANAGE,
     ASSESSMENT_SCHEME_READ,
@@ -33,6 +35,16 @@ from app.modules.assessments.schemas import (
     AssessmentFormulaVersionItem,
     AssessmentFormulaVersionListResponse,
     AssessmentFormulaVersionStatus,
+    AssessmentResultBatchOption,
+    AssessmentResultBatchSummary,
+    AssessmentResultDepartmentOption,
+    AssessmentResultItem,
+    AssessmentResultListResponse,
+    AssessmentResultMetricSummary,
+    AssessmentResultOptionsResponse,
+    AssessmentResultSchemeOption,
+    AssessmentResultSortBy,
+    AssessmentResultSortOrder,
     AssessmentRunBatchDetail,
     AssessmentRunBatchItem,
     AssessmentRunBatchListResponse,
@@ -52,6 +64,7 @@ from app.modules.assessments.schemas import (
     FormulaDiffResponse,
     FormulaMetricDiffItem,
     LaunchAssessmentRunRequest,
+    ListAssessmentResultsQuery,
     ListAssessmentRunsQuery,
     ListAssessmentSchemesQuery,
     PreviewAssessmentFetchRequest,
@@ -78,6 +91,7 @@ _SAMPLE_VER_ID = UUID("00000000-0000-4000-8000-000000000954")
 _SAMPLE_OP_ID = UUID("00000000-0000-4000-8000-000000000955")
 _SAMPLE_DS_ID = UUID("00000000-0000-4000-8000-000000000959")
 _SAMPLE_BATCH_ID = UUID("00000000-0000-4000-8000-000000000960")
+_SAMPLE_RESULT_ID = UUID("00000000-0000-4000-8000-000000000962")
 _SAMPLE_TS = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
 _SAMPLE_HASH = "a" * 64
 
@@ -427,6 +441,111 @@ _RUN_CONFLICT_EXAMPLE = ErrorResponse(
     code=ErrorCode.ASSESSMENT_STATE_CONFLICT,
     message="方案「销售部月度绩效考核方案」在 2026-12 已有进行中的计算批次，请等待当前批次完成后再试",
     detail={"reason": "run_already_in_progress", "existing_batch_id": str(_SAMPLE_BATCH_ID)},
+)
+_SAMPLE_RESULT_BATCH_SUMMARY = AssessmentResultBatchSummary(
+    id=_SAMPLE_BATCH_ID,
+    scheme_id=_SAMPLE_SCHEME_ID,
+    scheme_code="sales_monthly",
+    scheme_name="销售部月度绩效考核方案",
+    assessment_month="2026-12",
+    formula_version_id=_SAMPLE_VER_ID,
+    formula_effective_month="2026-12",
+    formula_version_no=1,
+    is_current=True,
+    completed_at=_SAMPLE_TS,
+    created_at=_SAMPLE_TS,
+)
+_SAMPLE_RESULT_ITEM = AssessmentResultItem(
+    id=_SAMPLE_RESULT_ID,
+    batch_id=_SAMPLE_BATCH_ID,
+    is_current_batch=True,
+    scheme_id=_SAMPLE_SCHEME_ID,
+    scheme_code="sales_monthly",
+    scheme_name="销售部月度绩效考核方案",
+    assessment_month="2026-12",
+    formula_version_id=_SAMPLE_VER_ID,
+    formula_effective_month="2026-12",
+    formula_version_no=1,
+    employee_id=_SAMPLE_EMP_ID,
+    employee_no="E101",
+    employee_name="张敏",
+    employee_phone="138****8001",
+    employee_phone_level=FieldPolicyLevel.MASK,
+    department_id=_SAMPLE_DEPT_ID,
+    department_name="销售一部",
+    total_score=109.0,
+    rank=1,
+    department_rank=1,
+    metric_count=2,
+    metric_summaries=[
+        AssessmentResultMetricSummary(
+            metric_code="sales_achievement",
+            metric_name="销售业绩达成",
+            final_metric_score=115.0,
+            weight=0.6,
+            weighted_score=69.0,
+        ),
+        AssessmentResultMetricSummary(
+            metric_code="collection_ratio",
+            metric_name="回款占比得分",
+            final_metric_score=100.0,
+            weight=0.4,
+            weighted_score=40.0,
+        ),
+    ],
+    calculated_at=_SAMPLE_TS,
+)
+_RESULT_LIST_EXAMPLE = AssessmentResultListResponse(
+    items=[_SAMPLE_RESULT_ITEM],
+    total=1,
+    page=1,
+    page_size=20,
+    active_batch=_SAMPLE_RESULT_BATCH_SUMMARY,
+)
+_RESULT_OPTIONS_EXAMPLE = AssessmentResultOptionsResponse(
+    schemes=[
+        AssessmentResultSchemeOption(
+            id=_SAMPLE_SCHEME_ID,
+            code="sales_monthly",
+            name="销售部月度绩效考核方案",
+        )
+    ],
+    months=["2026-12"],
+    batches=[
+        AssessmentResultBatchOption(
+            id=_SAMPLE_BATCH_ID,
+            scheme_id=_SAMPLE_SCHEME_ID,
+            scheme_code="sales_monthly",
+            scheme_name="销售部月度绩效考核方案",
+            assessment_month="2026-12",
+            formula_version_id=_SAMPLE_VER_ID,
+            formula_effective_month="2026-12",
+            formula_version_no=1,
+            is_current=True,
+            visible_row_count=1,
+            completed_at=_SAMPLE_TS,
+            created_at=_SAMPLE_TS,
+        )
+    ],
+    departments=[
+        AssessmentResultDepartmentOption(
+            department_id=_SAMPLE_DEPT_ID,
+            department_name="销售一部",
+        )
+    ],
+)
+_RESULT_RANGE_ERROR_EXAMPLE = ErrorResponse(
+    code=ErrorCode.VALIDATION_FAILED,
+    message="最低分不能大于最高分",
+    detail={
+        "fields": [
+            {
+                "loc": ["query", "min_score"],
+                "code": "invalid_score_range",
+                "message": "最低分不能大于最高分",
+            }
+        ]
+    },
 )
 
 
@@ -1028,4 +1147,84 @@ async def get_assessment_run(
         ctx,
         tenant_session,
         batch_id=batch_id,
+    )
+
+
+@router.get(
+    "/results/options",
+    operation_id="listAssessmentResultOptions",
+    summary="查询考核结果页筛选联动选项（数据范围内可见方案、月份、成功批次与固化部门）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_READ),
+    responses=contract_examples(_RESULT_OPTIONS_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE}),
+)
+async def list_assessment_result_options(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
+    scheme_id: Annotated[UUID | None, Query(description="按考核方案编号联动筛选")] = None,
+    assessment_month: Annotated[
+        str | None,
+        Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="按考核月份 YYYY-MM 联动筛选"),
+    ] = None,
+) -> AssessmentResultOptionsResponse:
+    return await service.list_assessment_result_options(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        assessment_month=assessment_month,
+    )
+
+
+@router.get(
+    "/results",
+    operation_id="listAssessmentResults",
+    summary="服务端分页查询月度考核结果（默认当前生效批次，可切换历史批次，经固化部门数据范围与字段策略过滤）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_READ),
+    responses=contract_examples(
+        _RESULT_LIST_EXAMPLE,
+        errors={403: _FORBIDDEN_EXAMPLE, 422: _RESULT_RANGE_ERROR_EXAMPLE},
+    ),
+)
+async def list_assessment_results(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+    scheme_id: Annotated[UUID | None, Query(description="按考核方案编号筛选")] = None,
+    assessment_month: Annotated[
+        str | None,
+        Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="按考核月份 YYYY-MM 筛选"),
+    ] = None,
+    batch_id: Annotated[UUID | None, Query(description="可选指定历史成功批次编号（不传则查当前生效批次）")] = None,
+    department_id: Annotated[UUID | None, Query(description="按计算时固化的部门编号筛选")] = None,
+    keyword: Annotated[str | None, Query(max_length=64, description="按固化员工姓名或工号关键字筛选")] = None,
+    min_score: Annotated[float | None, Query(description="综合总分下限（含）")] = None,
+    max_score: Annotated[float | None, Query(description="综合总分上限（含）")] = None,
+    sort_by: Annotated[
+        AssessmentResultSortBy,
+        Query(description="排序字段：rank / total_score / employee_no / employee_name"),
+    ] = "rank",
+    sort_order: Annotated[AssessmentResultSortOrder, Query(description="排序方向：asc / desc")] = "asc",
+    page: int = Query(default=1, ge=1, description="页码"),
+    page_size: int = Query(default=20, ge=1, le=200, description="每页条数"),
+) -> AssessmentResultListResponse:
+    return await service.list_assessment_results(
+        ctx,
+        tenant_session,
+        platform_session,
+        ListAssessmentResultsQuery(
+            scheme_id=scheme_id,
+            assessment_month=assessment_month,
+            batch_id=batch_id,
+            department_id=department_id,
+            keyword=keyword,
+            min_score=min_score,
+            max_score=max_score,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size,
+        ),
+        clock=clock,
     )

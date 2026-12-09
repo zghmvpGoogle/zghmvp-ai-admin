@@ -546,7 +546,7 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     ])
     expect(
       responseExamples.listPlanPermissionOptions['200'].reduce((sum, group) => sum + group.permissions.length, 0),
-    ).toBe(68)
+    ).toBe(70)
 
     const created = await createPlan({ code: 'basic', name: '基础套餐' })
     expect(created.status).toBe(201)

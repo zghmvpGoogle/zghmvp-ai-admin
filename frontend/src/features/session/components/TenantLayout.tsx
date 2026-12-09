@@ -26,6 +26,7 @@ type BrandTheme = typeof BRAND_LIGHT | typeof BRAND_DARK
 const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission: string }> = [
   { prefix: '/assessment/schemes', permission: 'assessment:scheme:read' },
   { prefix: '/assessment/runs', permission: 'assessment:run:execute' },
+  { prefix: '/assessment/results', permission: 'assessment:result:read' },
   { prefix: '/assessment/data-sources', permission: 'assessment:data_source:read' },
   { prefix: '/system/departments', permission: 'org:department:read' },
   { prefix: '/system/users', permission: 'user:employee:read' },
