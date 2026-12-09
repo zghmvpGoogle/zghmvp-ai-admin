@@ -67,7 +67,7 @@ Before editing files for a substantial task:
 
 后端方案“前后端契约也提供给 AI”要求：写页面前先从后端 OpenAPI 重新生成接口类型（Orval，输出到 `src/api/generated/`，禁止手改）。
 
-改后端 schema、`operationId` 或错误码枚举时，同一 PR 内运行 `pnpm api:generate` 并修好调用处；CI 重新生成并要求 `backend/openapi.json` 与 `src/api/generated/` 和提交完全一致。
+改后端 schema、`operationId` 或错误码枚举时，同一 PR 内运行 `pnpm api:generate` 并修好调用处；提 PR 前在本机重新生成，确认 `backend/openapi.json` 与 `src/api/generated/` 和提交完全一致（`ci.yml` 只能手动触发，同样做这项检查）。
 
 ## AI 工具清单
 

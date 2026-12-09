@@ -39,8 +39,8 @@
 
 本项目的约定：
 
-- 子代理一次只跑一个，不并发扇出。
-- 开发中只跑类型检查和相关测试文件；提交 PR 前在本机跑一次全量（后端 ruff、ty、pytest，前端 lint、typecheck、vitest、build，迁移与契约检查，全仓 Playwright E2E）。只跑本机测试，不触发 GitHub Actions。
+- 子代理一次只跑一个，不并发扇出：`/implement-spec` 的实现子代理按工单逐张串行，`code-review` 的 Standards 与 Spec 两路依次跑。
+- 开发中只跑类型检查和相关测试文件；提交 PR 前在本机跑一次全量（后端 ruff、ty、pytest，前端 lint、typecheck、vitest、build，迁移与契约检查，全仓 Playwright E2E）。只跑本机测试，不触发 GitHub Actions。`backend/AGENTS.md` 中“每次修改后必须通过 ruff、ty 和全部测试才算完成”的“完成”指提交 PR 前。
 - 自带的 `code-review` 用作开发者自查；合并前再由另一个模型审查一次，禁止同一模型自写自审。
 
 ## Agent skills
