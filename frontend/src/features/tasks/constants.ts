@@ -48,6 +48,7 @@ export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
 export const TASK_KIND_OPTIONS: Readonly<Record<TasksWorkspace, ReadonlyArray<{ value: string; label: string }>>> = {
   tenant: [
     { value: 'exports.generate', label: '数据导出' },
+    { value: 'assessments.export_results', label: '考核结果导出' },
     { value: 'announcements.publish', label: '发布公告' },
   ],
   platform: [

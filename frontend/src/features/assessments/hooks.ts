@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { useStore } from 'zustand'
 
@@ -16,6 +16,8 @@ import type {
 } from '@/api/generated/model'
 import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
 import {
+  downloadAssessmentResultExport,
+  getAssessmentResultExport,
   getDiffAssessmentFormulaVersionQueryKey,
   getGetAssessmentDashboardQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
@@ -34,6 +36,7 @@ import {
   useConfirmAssessmentFormulaMetrics,
   useCreateAssessmentFormulaRevision,
   useCreateAssessmentFormulaVersion,
+  useCreateAssessmentResultExport,
   useCreateAssessmentScheme,
   useDiffAssessmentFormulaVersion,
   useGetAssessmentDashboard,
@@ -63,7 +66,9 @@ import {
 import { getListDataSourcesQueryKey, useListDataSources } from '@/api/generated/react-query/data-sources/data-sources'
 import { getListMyTasksQueryKey } from '@/api/generated/react-query/tasks/tasks'
 import { getListEmployeesQueryKey, useListEmployees } from '@/api/generated/react-query/users/users'
+import type { ExportDownloadPayload } from '@/components/common/ExportDialog'
 import { FORMULA_EXTRACT_TASK_KIND, FORMULA_EXTRACTION_POLL_INTERVAL_MS } from '@/features/assessments/constants'
+import { parseContentDispositionFileName } from '@/features/tasks/utils/task-helpers'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 import { useSseEvent, useSseResync } from '@/lib/sse'
@@ -87,6 +92,7 @@ export {
   useConfirmAssessmentFormulaMetrics,
   useCreateAssessmentFormulaRevision,
   useCreateAssessmentFormulaVersion,
+  useCreateAssessmentResultExport,
   useCreateAssessmentScheme,
   useLaunchAssessmentRun,
   usePreviewAssessmentSchemeFetch,
@@ -435,6 +441,36 @@ export function useAssessmentDashboardQuery(
       enabled: (options?.enabled ?? true) && tenantId !== null,
       placeholderData: (previousData) => previousData,
       retry: false,
+    },
+  })
+}
+
+export function usePollAssessmentResultExportMutation() {
+  return useMutation({
+    mutationKey: ['pollAssessmentResultExport'] as const,
+    mutationFn: async (exportId: string) => {
+      const response = await getAssessmentResultExport(exportId)
+      if (response.status !== 200) {
+        throw new Error('查询考核结果导出任务状态失败')
+      }
+      return response.data
+    },
+  })
+}
+
+export function useDownloadAssessmentResultExportFileMutation() {
+  return useMutation({
+    mutationKey: ['downloadAssessmentResultExportFile'] as const,
+    mutationFn: async (exportId: string): Promise<ExportDownloadPayload> => {
+      const response = await downloadAssessmentResultExport(exportId)
+      if (response.status !== 200) {
+        throw new Error('下载考核结果导出文件失败')
+      }
+      const headerName = parseContentDispositionFileName(response.headers.get('content-disposition'))
+      return {
+        blob: response.data,
+        fileName: headerName,
+      }
     },
   })
 }

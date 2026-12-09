@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { AssessmentResultsPage } from '@/features/assessments/components/AssessmentResultsPage'
 import { validateAssessmentResultsSearchParams } from '@/features/assessments/utils/search-params'
+import { validateTasksSearchParams } from '@/features/tasks/utils/search-params'
 
 function AssessmentResultsRoutePage() {
   const { sessionManager } = Route.useRouteContext()
@@ -14,6 +15,9 @@ function AssessmentResultsRoutePage() {
       sessionManager={sessionManager}
       onSearchChange={(next) => {
         void navigate({ search: () => next })
+      }}
+      onOpenTaskCenter={() => {
+        void navigate({ to: '/tasks', search: validateTasksSearchParams({}) })
       }}
     />
   )

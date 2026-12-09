@@ -985,6 +985,43 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "createAssessmentResultExport": {
+    "201": {
+      "export_id": "00000000-0000-4000-8000-000000000975",
+      "scope": "all_filtered",
+      "status": "ready",
+      "row_count": 2,
+      "file_name": "考核结果_20261211_180005.xlsx",
+      "created_at": "2026-12-11T10:00:00Z",
+      "finished_at": "2026-12-11T10:00:05Z",
+      "expires_at": "2026-12-18T10:00:05Z",
+      "error_message": null
+    },
+    "202": {
+      "export_id": "00000000-0000-4000-8000-000000000975",
+      "scope": "all_filtered",
+      "status": "queued",
+      "row_count": 2500,
+      "file_name": null,
+      "created_at": "2026-12-11T10:00:00Z",
+      "finished_at": null,
+      "expires_at": null,
+      "error_message": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "422": {
+      "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+      "message": "符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+      "detail": {
+        "row_count": 120000,
+        "limit": 100000
+      }
+    }
+  },
   "createAssessmentScheme": {
     "201": {
       "id": "00000000-0000-4000-8000-000000000951",
@@ -3046,6 +3083,26 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "downloadAssessmentResultExport": {
+    "200": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA==",
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "导出任务不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "EXPORT_STALE",
+      "message": "您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+      "detail": {
+        "reason": "authorization_changed"
+      }
+    }
+  },
   "downloadEmployeeExport": {
     "200": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA==",
     "401": {
@@ -3994,6 +4051,29 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "考核结果不存在",
+      "detail": null
+    }
+  },
+  "getAssessmentResultExport": {
+    "200": {
+      "export_id": "00000000-0000-4000-8000-000000000975",
+      "scope": "all_filtered",
+      "status": "ready",
+      "row_count": 2,
+      "file_name": "考核结果_20261211_180005.xlsx",
+      "created_at": "2026-12-11T10:00:00Z",
+      "finished_at": "2026-12-11T10:00:05Z",
+      "expires_at": "2026-12-18T10:00:05Z",
+      "error_message": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "导出任务不存在",
       "detail": null
     }
   },
@@ -7171,6 +7251,10 @@ export const responseExamples = {
             "title": "发起考核公式发布高危审批申请"
           },
           {
+            "code": "assessment:result:export",
+            "title": "导出考核结果"
+          },
+          {
             "code": "assessment:result:read",
             "title": "查看考核结果与下钻明细"
           },
@@ -9287,6 +9371,37 @@ export const responseExamples = {
     }
   },
   "resetTenantAiSceneRoute": {},
+  "retryAssessmentResultExport": {
+    "202": {
+      "export_id": "00000000-0000-4000-8000-000000000975",
+      "scope": "all_filtered",
+      "status": "queued",
+      "row_count": 2500,
+      "file_name": null,
+      "created_at": "2026-12-11T10:00:00Z",
+      "finished_at": null,
+      "expires_at": null,
+      "error_message": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "导出任务不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "TASK_NOT_RETRYABLE",
+      "message": "该任务失败原因不可手动重试，请修正前置条件后重新发起",
+      "detail": {
+        "status": "failed",
+        "reason": "non_retryable"
+      }
+    }
+  },
   "retryEmployeeExport": {
     "202": {
       "export_id": "00000000-0000-4000-8000-000000000601",
@@ -12375,6 +12490,10 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["createAssessmentFormulaVersion"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["createAssessmentFormulaVersion"]["404"], { status: 404 })),
   },
+  "createAssessmentResultExport": {
+    "403": http.post("*/api/v1/tenant/assessments/results/exports", () => HttpResponse.json(responseExamples["createAssessmentResultExport"]["403"], { status: 403 })),
+    "422": http.post("*/api/v1/tenant/assessments/results/exports", () => HttpResponse.json(responseExamples["createAssessmentResultExport"]["422"], { status: 422 })),
+  },
   "createAssessmentScheme": {
     "403": http.post("*/api/v1/tenant/assessments/schemes", () => HttpResponse.json(responseExamples["createAssessmentScheme"]["403"], { status: 403 })),
   },
@@ -12617,6 +12736,11 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementStagedAsset"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/announcements/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementStagedAsset"]["404"], { status: 404 })),
   },
+  "downloadAssessmentResultExport": {
+    "403": http.get("*/api/v1/tenant/assessments/results/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadAssessmentResultExport"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/assessments/results/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadAssessmentResultExport"]["404"], { status: 404 })),
+    "409": http.get("*/api/v1/tenant/assessments/results/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadAssessmentResultExport"]["409"], { status: 409 })),
+  },
   "downloadEmployeeExport": {
     "401": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/users/exports/:export_id/file", () => HttpResponse.json(responseExamples["downloadEmployeeExport"]["403"], { status: 403 })),
@@ -12749,6 +12873,10 @@ export const errorHandlers = {
   "getAssessmentResultDetail": {
     "403": http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["404"], { status: 404 })),
+  },
+  "getAssessmentResultExport": {
+    "403": http.get("*/api/v1/tenant/assessments/results/exports/:export_id", () => HttpResponse.json(responseExamples["getAssessmentResultExport"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/assessments/results/exports/:export_id", () => HttpResponse.json(responseExamples["getAssessmentResultExport"]["404"], { status: 404 })),
   },
   "getAssessmentRun": {
     "403": http.get("*/api/v1/tenant/assessments/runs/:batch_id", () => HttpResponse.json(responseExamples["getAssessmentRun"]["403"], { status: 403 })),
@@ -13210,6 +13338,11 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["404"], { status: 404 })),
   },
+  "retryAssessmentResultExport": {
+    "403": http.post("*/api/v1/tenant/assessments/results/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryAssessmentResultExport"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/results/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryAssessmentResultExport"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/assessments/results/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryAssessmentResultExport"]["409"], { status: 409 })),
+  },
   "retryEmployeeExport": {
     "401": http.post("*/api/v1/tenant/users/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryEmployeeExport"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/users/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryEmployeeExport"]["403"], { status: 403 })),
@@ -13542,7 +13675,11 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.get("*/api/v1/tenant/assessments/results/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAssessmentResultExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
+  http.post("*/api/v1/tenant/assessments/results/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryAssessmentResultExport"]["202"], { status: 202 })),
+  http.get("*/api/v1/tenant/assessments/results/exports/:export_id", () => HttpResponse.json(responseExamples["getAssessmentResultExport"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/dashboard/options", () => HttpResponse.json(responseExamples["listAssessmentDashboardOptions"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/assessments/results/exports", () => HttpResponse.json(responseExamples["createAssessmentResultExport"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/assessments/results/options", () => HttpResponse.json(responseExamples["listAssessmentResultOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/runs/scheme-options", () => HttpResponse.json(responseExamples["listAssessmentRunSchemeOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),

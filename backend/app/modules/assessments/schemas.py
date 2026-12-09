@@ -25,6 +25,12 @@ from app.engine.sources import (
     InputValidationIssue,
 )
 from app.modules.approvals.schemas import ApprovalDetail
+from app.modules.exports.schemas import (
+    XLSX_MEDIA_TYPE,
+    ExportJobResponse,
+    ExportJobStatus,
+    ExportScope,
+)
 from app.tasks.dispatch import TenantTaskPayload
 
 SCHEME_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_-]{1,31}$"
@@ -1026,10 +1032,25 @@ class AssessmentDashboardResponse(BaseModel):
     )
 
 
+class CreateAssessmentResultExportRequest(BaseModel):
+    """发起月度考核结果正式导出请求体（筛选、排序与分页参数与结果列表完全同源）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: ExportScope = Field(
+        description="导出范围：current_page（当前页中同时具导出权的行）或 all_filtered（当前筛选全部同时具导出权的行）",
+    )
+    query: ListAssessmentResultsQuery = Field(
+        default_factory=ListAssessmentResultsQuery,
+        description="与 listAssessmentResults 完全相同的筛选、排序、page 与 page_size 参数",
+    )
+
+
 __all__ = [
     "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
     "ASSESSMENT_RUN_EXECUTE_TASK_NAME",
     "SCHEME_CODE_PATTERN",
+    "XLSX_MEDIA_TYPE",
     "ApprovalDetail",
     "AssessmentCollaboratorInput",
     "AssessmentCollaboratorItem",
@@ -1076,9 +1097,13 @@ __all__ = [
     "AssessmentSchemeStatus",
     "AssessmentScoreBucketKey",
     "ConfirmFormulaMetricsRequest",
+    "CreateAssessmentResultExportRequest",
     "CreateAssessmentSchemeRequest",
     "CreateFormulaRevisionRequest",
     "CreateFormulaVersionRequest",
+    "ExportJobResponse",
+    "ExportJobStatus",
+    "ExportScope",
     "FetchPreviewColumn",
     "FormulaDiffResponse",
     "FormulaMetricDiffItem",

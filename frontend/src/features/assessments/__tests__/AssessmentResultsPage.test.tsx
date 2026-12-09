@@ -7,6 +7,9 @@ import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
+  ErrorCode,
+  ExportJobStatus,
+  ExportScope,
   FieldPolicyLevel,
   SessionType,
   type AssessmentResultBatchOption,
@@ -16,6 +19,7 @@ import {
   type AssessmentResultListResponse,
   type AssessmentResultOptionsResponse,
   type CurrentSessionResponse,
+  type ExportJobResponse,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
@@ -702,5 +706,270 @@ describe('AssessmentResultsPage 考核结果查询页', () => {
     const emptyTrend = screen.getByTestId(`result-trend-empty-${singlePointItem.id}`)
     expect(emptyTrend).toHaveTextContent('—')
     expect(emptyTrend.getAttribute('aria-label')).toContain('陈新员')
+  })
+
+  it('无 assessment:result:export 权限时隐藏导出按钮，有权限时展示并支持选择范围同步导出下载', async () => {
+    const user = userEvent.setup()
+    const capturedBodies: unknown[] = []
+    const triggerDownload = vi.fn()
+    const exportId = '00000000-0000-4000-8000-000000000975'
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: [FIRST_RESULT_ITEM],
+          total: 1,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+      http.post('*/api/v1/tenant/assessments/results/exports', async ({ request }) => {
+        capturedBodies.push(await request.json())
+        return HttpResponse.json<ExportJobResponse>(
+          {
+            export_id: exportId,
+            scope: ExportScope.current_page,
+            status: ExportJobStatus.ready,
+            row_count: 1,
+            file_name: '考核结果_20261211_180005.xlsx',
+            created_at: '2026-12-11T10:00:00Z',
+            finished_at: '2026-12-11T10:00:02Z',
+            expires_at: '2026-12-18T10:00:02Z',
+            error_message: null,
+          },
+          { status: 201 },
+        )
+      }),
+      http.get(`*/api/v1/tenant/assessments/results/exports/${exportId}/file`, () => {
+        return new HttpResponse(new Uint8Array([80, 75, 3, 4]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition':
+              'attachment; filename="assessment_results.xlsx"; filename*=UTF-8\'\'%E8%80%83%E6%A0%B8%E7%BB%93%E6%9E%9C_202612.xlsx',
+          },
+        })
+      }),
+    )
+
+    // 1) 仅 assessment:result:read：不渲染导出结果按钮
+    const readOnly = createReadySessionManager(['assessment:result:read'])
+    const { unmount } = render(
+      <QueryClientProvider client={readOnly.queryClient}>
+        <AssessmentResultsPage
+          search={{ page: 1, page_size: 20 }}
+          sessionManager={readOnly.manager}
+          onSearchChange={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('王旧名')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '导出结果' })).not.toBeInTheDocument()
+    unmount()
+
+    // 2) 具备 assessment:result:export：打开弹窗、切换“当前页”并透传当前筛选条件同步下载
+    const canExport = createReadySessionManager(['assessment:result:read', 'assessment:result:export'])
+    render(
+      <QueryClientProvider client={canExport.queryClient}>
+        <AssessmentResultsPage
+          search={{
+            scheme_id: SCHEME_ID,
+            assessment_month: '2026-12',
+            department_id: DEPT_S1_ID,
+            keyword: '甲一',
+            min_score: 80,
+            max_score: 100,
+            page: 1,
+            page_size: 20,
+          }}
+          sessionManager={canExport.manager}
+          onSearchChange={() => {}}
+          triggerDownload={triggerDownload}
+        />
+      </QueryClientProvider>,
+    )
+
+    const exportBtn = await screen.findByRole('button', { name: '导出结果' })
+    await user.click(exportBtn)
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: '导出考核结果' })).toBeInTheDocument()
+
+    // 选择“当前页”范围
+    await user.click(within(dialog).getByRole('radio', { name: /当前页/ }))
+    await user.click(within(dialog).getByRole('button', { name: '确认导出' }))
+
+    expect(await within(dialog).findByText('导出成功，已开始下载')).toBeInTheDocument()
+    expect(triggerDownload).toHaveBeenCalledTimes(1)
+    expect(triggerDownload.mock.calls[0]?.[0]).toBeInstanceOf(Blob)
+    expect(triggerDownload.mock.calls[0]?.[1]).toBe('考核结果_202612.xlsx')
+
+    expect(capturedBodies).toEqual([
+      {
+        scope: ExportScope.current_page,
+        query: {
+          scheme_id: SCHEME_ID,
+          assessment_month: '2026-12',
+          department_id: DEPT_S1_ID,
+          keyword: '甲一',
+          min_score: 80,
+          max_score: 100,
+          page: 1,
+          page_size: 20,
+        },
+      },
+    ])
+  })
+
+  it('超同步上限返回 202 异步排队时展示等待进度提示与任务中心跳转按钮', async () => {
+    const user = userEvent.setup()
+    const onOpenTaskCenter = vi.fn()
+    const asyncExportId = '00000000-0000-4000-8000-000000000976'
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: [FIRST_RESULT_ITEM],
+          total: 2500,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+      http.post('*/api/v1/tenant/assessments/results/exports', () =>
+        HttpResponse.json<ExportJobResponse>(
+          {
+            export_id: asyncExportId,
+            scope: ExportScope.all_filtered,
+            status: ExportJobStatus.queued,
+            row_count: 2500,
+            file_name: null,
+            created_at: '2026-12-11T10:00:00Z',
+            finished_at: null,
+            expires_at: null,
+            error_message: null,
+          },
+          { status: 202 },
+        ),
+      ),
+    )
+
+    const { manager, queryClient } = createReadySessionManager(['assessment:result:read', 'assessment:result:export'])
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AssessmentResultsPage
+          search={{ page: 1, page_size: 20 }}
+          sessionManager={manager}
+          onSearchChange={() => {}}
+          onOpenTaskCenter={onOpenTaskCenter}
+        />
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: '导出结果' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: '确认导出' }))
+
+    expect(await within(dialog).findByText('正在后台生成导出文件，进度将实时推送…')).toBeInTheDocument()
+    expect(within(dialog).getByText('预计导出 2,500 条记录')).toBeInTheDocument()
+    expect(within(dialog).getByText('异步导出任务已进入任务中心，可前往查看进度并下载。')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: '前往任务中心' }))
+    expect(onOpenTaskCenter).toHaveBeenCalledTimes(1)
+  })
+
+  it('导出遇到 EXPORT_STALE、PERMISSION_DENIED、EXPORT_ROW_LIMIT_EXCEEDED 按稳定错误码展示中文提示', async () => {
+    const user = userEvent.setup()
+    const staleExportId = '00000000-0000-4000-8000-000000000977'
+
+    server.use(
+      http.get('*/api/v1/tenant/assessments/results/options', () => HttpResponse.json(SAMPLE_OPTIONS)),
+      http.get('*/api/v1/tenant/assessments/results', () =>
+        HttpResponse.json<AssessmentResultListResponse>({
+          items: [FIRST_RESULT_ITEM],
+          total: 1,
+          page: 1,
+          page_size: 20,
+          active_batch: CURRENT_BATCH_SUMMARY,
+        }),
+      ),
+      http.post('*/api/v1/tenant/assessments/results/exports', () =>
+        HttpResponse.json(
+          {
+            code: ErrorCode.PERMISSION_DENIED,
+            message: 'raw backend text ignored',
+            detail: null,
+          },
+          { status: 403 },
+        ),
+      ),
+    )
+
+    const { manager, queryClient } = createReadySessionManager(['assessment:result:read', 'assessment:result:export'])
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AssessmentResultsPage search={{ page: 1, page_size: 20 }} sessionManager={manager} onSearchChange={() => {}} />
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: '导出结果' }))
+    const dialog = await screen.findByRole('dialog')
+
+    // 1) PERMISSION_DENIED
+    await user.click(within(dialog).getByRole('button', { name: '确认导出' }))
+    expect(await within(dialog).findByText('无导出权限')).toBeInTheDocument()
+
+    // 2) EXPORT_ROW_LIMIT_EXCEEDED
+    server.use(
+      http.post('*/api/v1/tenant/assessments/results/exports', () =>
+        HttpResponse.json(
+          {
+            code: ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+            message: 'raw backend text ignored',
+            detail: { row_count: 120000, limit: 100000 },
+          },
+          { status: 422 },
+        ),
+      ),
+    )
+    await user.click(within(dialog).getByRole('button', { name: '重新生成导出' }))
+    expect(
+      await within(dialog).findByText('导出数据行数超过单次上限（100,000 条），请缩小筛选条件'),
+    ).toBeInTheDocument()
+
+    // 3) EXPORT_STALE on download
+    server.use(
+      http.post('*/api/v1/tenant/assessments/results/exports', () =>
+        HttpResponse.json<ExportJobResponse>(
+          {
+            export_id: staleExportId,
+            scope: ExportScope.all_filtered,
+            status: ExportJobStatus.ready,
+            row_count: 1,
+            file_name: '考核结果_stale.xlsx',
+            created_at: '2026-12-11T10:00:00Z',
+            finished_at: '2026-12-11T10:00:01Z',
+            expires_at: '2026-12-18T10:00:01Z',
+            error_message: null,
+          },
+          { status: 201 },
+        ),
+      ),
+      http.get(`*/api/v1/tenant/assessments/results/exports/${staleExportId}/file`, () =>
+        HttpResponse.json(
+          {
+            code: ErrorCode.EXPORT_STALE,
+            message: 'raw backend stale message ignored',
+            detail: { reason: 'authorization_changed' },
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+    await user.click(within(dialog).getByRole('button', { name: '重新生成导出' }))
+    expect(await within(dialog).findByText('权限已变化，请重新生成')).toBeInTheDocument()
   })
 })

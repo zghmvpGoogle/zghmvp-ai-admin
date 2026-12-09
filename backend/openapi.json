@@ -2141,6 +2141,10 @@
                         "title": "发起考核公式发布高危审批申请"
                       },
                       {
+                        "code": "assessment:result:export",
+                        "title": "导出考核结果"
+                      },
+                      {
                         "code": "assessment:result:read",
                         "title": "查看考核结果与下钻明细"
                       },
@@ -33287,6 +33291,432 @@
         "x-permission": "assessment:result:read"
       }
     },
+    "/api/v1/tenant/assessments/results/exports": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "发起月度考核结果正式导出（同步返回 201，异步发件箱排队返回 202）",
+        "operationId": "createAssessmentResultExport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAssessmentResultExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000975",
+                  "scope": "all_filtered",
+                  "status": "ready",
+                  "row_count": 2,
+                  "file_name": "考核结果_20261211_180005.xlsx",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "finished_at": "2026-12-11T10:00:05Z",
+                  "expires_at": "2026-12-18T10:00:05Z",
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+                  "message": "符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+                  "detail": {
+                    "row_count": 120000,
+                    "limit": 100000
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "异步导出任务已入队（超过同步阈值但未超异步硬上限）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000975",
+                  "scope": "all_filtered",
+                  "status": "queued",
+                  "row_count": 2500,
+                  "file_name": null,
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "finished_at": null,
+                  "expires_at": null,
+                  "error_message": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "assessment:result:export"
+      }
+    },
+    "/api/v1/tenant/assessments/results/exports/{export_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查询本人发起的考核结果导出任务状态",
+        "operationId": "getAssessmentResultExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "导出任务编号",
+              "title": "Export Id"
+            },
+            "description": "导出任务编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000975",
+                  "scope": "all_filtered",
+                  "status": "ready",
+                  "row_count": 2,
+                  "file_name": "考核结果_20261211_180005.xlsx",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "finished_at": "2026-12-11T10:00:05Z",
+                  "expires_at": "2026-12-18T10:00:05Z",
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:result:export"
+      }
+    },
+    "/api/v1/tenant/assessments/results/exports/{export_id}/retry": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "手动重试失败且可重试的考核结果异步导出任务",
+        "operationId": "retryAssessmentResultExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "导出任务编号",
+              "title": "Export Id"
+            },
+            "description": "导出任务编号"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJobResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000975",
+                  "scope": "all_filtered",
+                  "status": "queued",
+                  "row_count": 2500,
+                  "file_name": null,
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "finished_at": null,
+                  "expires_at": null,
+                  "error_message": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "TASK_NOT_RETRYABLE",
+                  "message": "该任务失败原因不可手动重试，请修正前置条件后重新发起",
+                  "detail": {
+                    "status": "failed",
+                    "reason": "non_retryable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:result:export"
+      }
+    },
+    "/api/v1/tenant/assessments/results/exports/{export_id}/file": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "逐行对称复核当前授权并下载考核结果导出 .xlsx 文件",
+        "operationId": "downloadAssessmentResultExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "导出任务编号",
+              "title": "Export Id"
+            },
+            "description": "导出任务编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "带水印的考核结果导出 .xlsx 二进制文件流",
+            "headers": {
+              "Content-Disposition": {
+                "description": "RFC 5987 中文附件下载头",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA=="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出任务不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "EXPORT_STALE",
+                  "message": "您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+                  "detail": {
+                    "reason": "authorization_changed"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:result:export"
+      }
+    },
     "/api/v1/tenant/assessments/results/{result_id}": {
       "get": {
         "tags": [
@@ -43859,6 +44289,25 @@
         "title": "CreateAnnouncementDraftRequest",
         "description": "新建租户公告草稿请求。"
       },
+      "CreateAssessmentResultExportRequest": {
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/ExportScope",
+            "description": "导出范围：current_page（当前页中同时具导出权的行）或 all_filtered（当前筛选全部同时具导出权的行）"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ListAssessmentResultsQuery",
+            "description": "与 listAssessmentResults 完全相同的筛选、排序、page 与 page_size 参数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "CreateAssessmentResultExportRequest",
+        "description": "发起月度考核结果正式导出请求体（筛选、排序与分页参数与结果列表完全同源）。"
+      },
       "CreateAssessmentSchemeRequest": {
         "properties": {
           "code": {
@@ -49543,6 +49992,129 @@
         ],
         "title": "LinkTarget",
         "description": "前端路由已登记跳转目标枚举（与前端路由映射表同名对齐）。"
+      },
+      "ListAssessmentResultsQuery": {
+        "properties": {
+          "scheme_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme Id"
+          },
+          "assessment_month": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Month"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword"
+          },
+          "min_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Score"
+          },
+          "max_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Score"
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "rank",
+              "total_score",
+              "employee_no",
+              "employee_name"
+            ],
+            "title": "Sort By",
+            "default": "rank"
+          },
+          "sort_order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Sort Order",
+            "default": "asc"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Page Size",
+            "default": 20
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ListAssessmentResultsQuery",
+        "description": "分页查询月度考核结果入参（经统一数据范围引擎按固化部门过滤）。"
       },
       "ListEmployeesQuery": {
         "properties": {

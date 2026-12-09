@@ -261,6 +261,7 @@ export function TasksPage({
       try {
         const fileName = await downloadMutation.mutateAsync({
           exportId,
+          kind: task.kind,
           fallbackName: `${task.title}.xlsx`,
         })
         setFeedback({

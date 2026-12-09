@@ -2543,6 +2543,10 @@ class EmployeeExportDataSource:
         return EMPLOYEE_EXPORT_SOURCE_KEY
 
     @property
+    def task_kind(self) -> str:
+        return "exports.generate"
+
+    @property
     def read_permission(self) -> str:
         return USER_EMPLOYEE_READ
 
@@ -2784,7 +2788,11 @@ class EmployeeExportDataSource:
             )
         ).all()
         return {
-            emp_id: exports_service.ExportObjectLiveState(object_id=emp_id, domain_id=dept_id)
+            emp_id: exports_service.ExportObjectLiveState(
+                object_id=emp_id,
+                domain_id=dept_id,
+                owner_employee_id=emp_id,
+            )
             for emp_id, dept_id in rows
             if dept_id is not None
         }

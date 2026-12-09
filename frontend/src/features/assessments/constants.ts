@@ -21,6 +21,7 @@ export const ASSESSMENT_PERMISSIONS = {
   formulaPublishRequest: 'assessment:formula:publish_request',
   runExecute: 'assessment:run:execute',
   resultRead: 'assessment:result:read',
+  resultExport: 'assessment:result:export',
   dashboardRead: 'assessment:dashboard:read',
   dataSourceRead: 'assessment:data_source:read',
   departmentRead: 'org:department:read',

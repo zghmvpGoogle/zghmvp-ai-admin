@@ -187,6 +187,15 @@ for _builtin_kind in (
         default_visibility=TaskVisibility.LISTED,
         progress_total_known=True,
     ),
+    TaskKindDescriptor(
+        kind="assessments.export_results",
+        kind_label="考核结果导出",
+        workspace=TaskWorkspace.TENANT,
+        default_visibility=TaskVisibility.LISTED,
+        progress_total_known=True,
+        retry_operation="retryAssessmentResultExport",
+        result_action_type="download_export",
+    ),
 ):
     register_task_kind(_builtin_kind)
 

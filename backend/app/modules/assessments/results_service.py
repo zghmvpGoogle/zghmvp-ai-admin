@@ -13,25 +13,31 @@ import contextlib
 import math
 from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
+from fastapi.responses import Response
 from pydantic import TypeAdapter
 from sqlalchemy import ColumnElement, func, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import (
     TenantContext,
     align_read_grants_to_snapshot,
+    allowed_domains,
     apply_field_policy,
+    authorize_record,
     field_level,
     scope_filter,
     scope_filter_all,
 )
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import UtcClock, read_clock, utc_now
-from app.auth.permissions import ASSESSMENT_RESULT_READ
+from app.auth.permissions import ASSESSMENT_RESULT_EXPORT, ASSESSMENT_RESULT_READ
 from app.auth.tenant_admins import TENANT_ADMIN_GUARD_LOCK_TIMEOUT
 from app.auth.tenant_audit import (
     SensitiveViewedSource,
@@ -42,6 +48,7 @@ from app.auth.tenant_audit import (
 )
 from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
+from app.core.settings import FileDeliveryMode
 from app.db.tenant.assessments import (
     AssessmentFormulaVersion,
     AssessmentResult,
@@ -49,7 +56,8 @@ from app.db.tenant.assessments import (
     AssessmentRunBatchStatus,
     AssessmentScheme,
 )
-from app.db.tenant.employees import Employee
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.exports import ExportScope
 from app.engine.formulas.models import (
     AchievementRateStep,
     AdjustmentStep,
@@ -79,14 +87,34 @@ from app.modules.assessments.schemas import (
     AssessmentResultOptionsResponse,
     AssessmentResultRawInputValue,
     AssessmentResultSchemeOption,
+    CreateAssessmentResultExportRequest,
+    ExportJobResponse,
     ListAssessmentResultsQuery,
 )
+from app.modules.exports import service as exports_service
 from app.tenancy import open_tenant_session
 
 _RESULT_SENSITIVE_FIELDS: Final[Mapping[str, str]] = {"employee_phone": FIELD_EMPLOYEE_PHONE}
 _RESULT_NOT_FOUND_MSG: Final[str] = "考核结果不存在"
 _OPERATOR_STEP_ADAPTER: Final[TypeAdapter[OperatorStep]] = TypeAdapter(OperatorStep)
 _EMPLOYEE_TREND_MONTHS: Final[int] = 6
+ASSESSMENT_RESULT_EXPORT_SOURCE_KEY: Final[str] = "assessments.results"
+ASSESSMENT_RESULT_EXPORT_TASK_KIND: Final[str] = "assessments.export_results"
+_ASSESSMENT_RESULT_EXPORT_COLUMNS: Final[tuple[exports_service.ExportColumnSpec, ...]] = (
+    exports_service.ExportColumnSpec(key="rank", header="排名"),
+    exports_service.ExportColumnSpec(key="department_rank", header="部门排名"),
+    exports_service.ExportColumnSpec(key="employee_no", header="工号"),
+    exports_service.ExportColumnSpec(key="employee_name", header="姓名"),
+    exports_service.ExportColumnSpec(key="employee_phone", header="手机号"),
+    exports_service.ExportColumnSpec(key="department_name", header="固化部门"),
+    exports_service.ExportColumnSpec(key="scheme_name", header="考核方案"),
+    exports_service.ExportColumnSpec(key="assessment_month", header="考核月份"),
+    exports_service.ExportColumnSpec(key="batch_type", header="批次类型"),
+    exports_service.ExportColumnSpec(key="formula_version", header="公式版本"),
+    exports_service.ExportColumnSpec(key="total_score", header="综合总分"),
+    exports_service.ExportColumnSpec(key="metric_summaries", header="分项指标得分"),
+    exports_service.ExportColumnSpec(key="calculated_at", header="计算时间"),
+)
 
 
 def _escape_like_pattern(value: str) -> str:
@@ -1425,12 +1453,401 @@ async def get_assessment_result_detail(
     return detail
 
 
+# ===========================================================================
+# 考核结果正式导出（#216；复用导出底座与同源筛选/字段策略）
+# ===========================================================================
+
+
+def _build_assessment_result_base_stmt(
+    filter_clause: ColumnElement[bool],
+) -> sa.Select[AssessmentResult, bool, str, str, str, int, str | None]:
+    return (
+        select(
+            AssessmentResult,
+            AssessmentRunBatch.is_current,
+            AssessmentScheme.code,
+            AssessmentScheme.name,
+            AssessmentFormulaVersion.effective_month,
+            AssessmentFormulaVersion.version_no,
+            Employee.phone,
+        )
+        .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+        .join(AssessmentScheme, AssessmentScheme.id == AssessmentResult.scheme_id)
+        .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentResult.formula_version_id)
+        .outerjoin(Employee, Employee.id == AssessmentResult.employee_id)
+        .where(filter_clause)
+    )
+
+
+def _assessment_result_item_to_export_row(item: AssessmentResultItem) -> exports_service.ExportRowRecord:
+    phone_cell = "" if item.employee_phone_level is FieldPolicyLevel.HIDE else (item.employee_phone or "")
+    batch_type_cell = "当前生效" if item.is_current_batch else "历史批次"
+    formula_cell = f"v{item.formula_version_no}（{item.formula_effective_month}）"
+    metrics_cell = "；".join(
+        f"{m.metric_name}: {m.final_metric_score:.2f}（权重 {m.weight:g}，加权 {m.weighted_score:.2f}）"
+        for m in item.metric_summaries
+    )
+    cells = (
+        str(item.rank),
+        str(item.department_rank),
+        item.employee_no,
+        item.employee_name,
+        phone_cell,
+        item.department_name,
+        item.scheme_name,
+        item.assessment_month,
+        batch_type_cell,
+        formula_cell,
+        f"{item.total_score:.2f}",
+        metrics_cell,
+        exports_service.format_export_datetime(item.calculated_at),
+    )
+    return exports_service.ExportRowRecord(
+        object_id=item.id,
+        domain_id=item.department_id,
+        cells=cells,
+        field_levels={FIELD_EMPLOYEE_PHONE: item.employee_phone_level},
+    )
+
+
+class AssessmentResultExportDataSource:
+    """月度考核结果正式导出数据源实现：100% 复用结果列表筛选、固化部门数据范围、排序与逐行字段策略（ADR 0004）。"""
+
+    @property
+    def source_key(self) -> str:
+        return ASSESSMENT_RESULT_EXPORT_SOURCE_KEY
+
+    @property
+    def task_kind(self) -> str:
+        return ASSESSMENT_RESULT_EXPORT_TASK_KIND
+
+    @property
+    def read_permission(self) -> str:
+        return ASSESSMENT_RESULT_READ
+
+    @property
+    def export_permission(self) -> str:
+        return ASSESSMENT_RESULT_EXPORT
+
+    @property
+    def default_file_stem(self) -> str:
+        return "考核结果"
+
+    @property
+    def ascii_fallback_filename(self) -> str:
+        return "assessment_results.xlsx"
+
+    @property
+    def columns(self) -> tuple[exports_service.ExportColumnSpec, ...]:
+        return _ASSESSMENT_RESULT_EXPORT_COLUMNS
+
+    @property
+    def field_keys(self) -> tuple[str, ...]:
+        return (FIELD_EMPLOYEE_PHONE,)
+
+    def normalize_query(self, query: ListAssessmentResultsQuery) -> dict[str, object]:
+        dumped: dict[str, object] = query.model_dump(mode="json")
+        return dumped
+
+    def parse_query(self, raw: Mapping[str, object]) -> ListAssessmentResultsQuery:
+        return ListAssessmentResultsQuery.model_validate(dict(raw))
+
+    async def has_any_export_domain(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+    ) -> bool:
+        if ctx.is_support_session:
+            return False
+        if allowed_domains(ctx, ASSESSMENT_RESULT_READ) & allowed_domains(ctx, ASSESSMENT_RESULT_EXPORT):
+            return True
+        caller_primary_dept = (
+            await tenant_session.execute(
+                select(Employee.primary_department_id).where(
+                    Employee.id == ctx.employee_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                )
+            )
+        ).scalar_one_or_none()
+        if caller_primary_dept is None:
+            return False
+        return authorize_record(
+            ctx,
+            ASSESSMENT_RESULT_READ,
+            domain_id=caller_primary_dept,
+            owner_employee_id=ctx.employee_id,
+        ) and authorize_record(
+            ctx,
+            ASSESSMENT_RESULT_EXPORT,
+            domain_id=caller_primary_dept,
+            owner_employee_id=ctx.employee_id,
+        )
+
+    async def count_eligible_rows(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+        platform_session: AsyncSession,
+        query: ListAssessmentResultsQuery,
+        *,
+        scope: ExportScope,
+    ) -> int:
+        del platform_session
+        _validate_score_range(query.min_score, query.max_score)
+        if scope is ExportScope.CURRENT_PAGE:
+            page_size = clamp_page_size(query.page_size)
+            filter_clause = build_assessment_result_filter_clause(
+                ctx,
+                query,
+                permission_codes=(ASSESSMENT_RESULT_READ,),
+            )
+            order_cols = _resolve_order_by(query)
+            page_rows = (
+                await tenant_session.execute(
+                    select(AssessmentResult.department_id, AssessmentResult.employee_id)
+                    .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+                    .where(filter_clause)
+                    .order_by(*order_cols)
+                    .limit(page_size)
+                    .offset((query.page - 1) * page_size)
+                )
+            ).all()
+            return sum(
+                1
+                for dept_id, emp_id in page_rows
+                if authorize_record(
+                    ctx,
+                    ASSESSMENT_RESULT_EXPORT,
+                    domain_id=dept_id,
+                    owner_employee_id=emp_id,
+                )
+            )
+
+        filter_clause = build_assessment_result_filter_clause(
+            ctx,
+            query,
+            permission_codes=(ASSESSMENT_RESULT_READ, ASSESSMENT_RESULT_EXPORT),
+        )
+        count_val = (
+            await tenant_session.execute(
+                select(func.count(AssessmentResult.id))
+                .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+                .where(filter_clause)
+            )
+        ).scalar_one()
+        return int(count_val)
+
+    async def fetch_eligible_rows_batch(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+        platform_session: AsyncSession,
+        query: ListAssessmentResultsQuery,
+        *,
+        scope: ExportScope,
+        batch_offset: int,
+        batch_limit: int,
+    ) -> list[exports_service.ExportRowRecord]:
+        del platform_session
+        _validate_score_range(query.min_score, query.max_score)
+        order_cols = _resolve_order_by(query)
+
+        if scope is ExportScope.CURRENT_PAGE:
+            if batch_offset > 0:
+                return []
+            page_size = clamp_page_size(query.page_size)
+            filter_clause = build_assessment_result_filter_clause(
+                ctx,
+                query,
+                permission_codes=(ASSESSMENT_RESULT_READ,),
+            )
+            rows = (
+                await tenant_session.execute(
+                    _build_assessment_result_base_stmt(filter_clause)
+                    .order_by(*order_cols)
+                    .limit(page_size)
+                    .offset((query.page - 1) * page_size)
+                )
+            ).all()
+            records: list[exports_service.ExportRowRecord] = []
+            for res, is_current_batch, scheme_code, scheme_name, formula_eff, formula_ver_no, raw_phone in rows:
+                if not authorize_record(
+                    ctx,
+                    ASSESSMENT_RESULT_EXPORT,
+                    domain_id=res.department_id,
+                    owner_employee_id=res.employee_id,
+                ):
+                    continue
+                item = project_assessment_result_row(
+                    ctx,
+                    res,
+                    is_current_batch=bool(is_current_batch),
+                    scheme_code=str(scheme_code),
+                    scheme_name=str(scheme_name),
+                    formula_effective_month=str(formula_eff),
+                    formula_version_no=int(formula_ver_no),
+                    raw_phone=str(raw_phone) if raw_phone is not None else None,
+                )
+                records.append(_assessment_result_item_to_export_row(item))
+            return records
+
+        filter_clause = build_assessment_result_filter_clause(
+            ctx,
+            query,
+            permission_codes=(ASSESSMENT_RESULT_READ, ASSESSMENT_RESULT_EXPORT),
+        )
+        rows = (
+            await tenant_session.execute(
+                _build_assessment_result_base_stmt(filter_clause)
+                .order_by(*order_cols)
+                .offset(batch_offset)
+                .limit(batch_limit)
+            )
+        ).all()
+        return [
+            _assessment_result_item_to_export_row(
+                project_assessment_result_row(
+                    ctx,
+                    res,
+                    is_current_batch=bool(is_current_batch),
+                    scheme_code=str(scheme_code),
+                    scheme_name=str(scheme_name),
+                    formula_effective_month=str(formula_eff),
+                    formula_version_no=int(formula_ver_no),
+                    raw_phone=str(raw_phone) if raw_phone is not None else None,
+                )
+            )
+            for res, is_current_batch, scheme_code, scheme_name, formula_eff, formula_ver_no, raw_phone in rows
+        ]
+
+    async def load_live_objects_by_ids(
+        self,
+        tenant_session: AsyncSession,
+        object_ids: Sequence[UUID],
+    ) -> dict[UUID, exports_service.ExportObjectLiveState]:
+        if not object_ids:
+            return {}
+        id_array = sa.cast(list(object_ids), ARRAY(PG_UUID(as_uuid=True)))
+        rows = (
+            await tenant_session.execute(
+                select(
+                    AssessmentResult.id,
+                    AssessmentResult.department_id,
+                    AssessmentResult.employee_id,
+                ).where(AssessmentResult.id == sa.any_(id_array))
+            )
+        ).all()
+        return {
+            res_id: exports_service.ExportObjectLiveState(
+                object_id=res_id,
+                domain_id=dept_id,
+                owner_employee_id=emp_id,
+            )
+            for res_id, dept_id, emp_id in rows
+        }
+
+
+ASSESSMENT_RESULT_EXPORT_DATA_SOURCE: Final[AssessmentResultExportDataSource] = AssessmentResultExportDataSource()
+exports_service.register_export_data_source(ASSESSMENT_RESULT_EXPORT_DATA_SOURCE)
+
+
+# 不注册为 AI 工具：签定表禁止 AI 触发正式批量导出文件生成（ADR 0004）。
+async def create_assessment_result_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    payload: CreateAssessmentResultExportRequest,
+    storage_root: Path,
+    clock: UtcClock = utc_now,
+) -> tuple[int, ExportJobResponse]:
+    """创建月度考核结果正式导出任务（委托 exports.service 统一执行资格分流、授权快照与水印生成）。"""
+    return await exports_service.create_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        source=ASSESSMENT_RESULT_EXPORT_DATA_SOURCE,
+        scope=payload.scope,
+        query=payload.query,
+        storage_root=storage_root,
+        clock=clock,
+    )
+
+
+# 不注册为 AI 工具：查询导出任务进度仅供发起人前端与任务中心轮询下载使用。
+async def get_assessment_result_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    export_id: UUID,
+) -> ExportJobResponse:
+    """查询本人发起的考核结果导出任务状态。"""
+    return await exports_service.get_export_job(
+        ctx,
+        tenant_session,
+        source_key=ASSESSMENT_RESULT_EXPORT_SOURCE_KEY,
+        export_id=export_id,
+    )
+
+
+# 不注册为 AI 工具：手动重试失败异步导出任务仅供发起人经任务中心或前端触发。
+async def retry_assessment_result_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    export_id: UUID,
+    clock: UtcClock = utc_now,
+) -> ExportJobResponse:
+    """手动重试失败且可重试的考核结果异步导出任务。"""
+    return await exports_service.retry_export_job(
+        ctx,
+        tenant_session,
+        platform_session,
+        source_key=ASSESSMENT_RESULT_EXPORT_SOURCE_KEY,
+        export_id=export_id,
+        clock=clock,
+    )
+
+
+# 不注册为 AI 工具：下载正式导出文件须经逐行对称授权复核并由文件模块统一下载出口直出，严禁向 AI 开放。
+async def download_assessment_result_export(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    export_id: UUID,
+    storage_root: Path,
+    delivery_mode: FileDeliveryMode = FileDeliveryMode.DIRECT,
+    clock: UtcClock = utc_now,
+) -> Response:
+    """下载考核结果正式导出文件（逐行复核固化部门域的读权、导出权与敏感字段策略）。"""
+    return await exports_service.download_export_file(
+        ctx,
+        tenant_session,
+        platform_session,
+        source=ASSESSMENT_RESULT_EXPORT_DATA_SOURCE,
+        export_id=export_id,
+        storage_root=storage_root,
+        delivery_mode=delivery_mode,
+        clock=clock,
+    )
+
+
 __all__ = [
+    "ASSESSMENT_RESULT_EXPORT_DATA_SOURCE",
+    "ASSESSMENT_RESULT_EXPORT_SOURCE_KEY",
+    "ASSESSMENT_RESULT_EXPORT_TASK_KIND",
+    "AssessmentResultExportDataSource",
     "build_assessment_result_filter_clause",
+    "create_assessment_result_export",
+    "download_assessment_result_export",
     "explain_metric_calculation_steps",
     "get_assessment_result_detail",
+    "get_assessment_result_export",
     "list_assessment_result_options",
     "list_assessment_results",
     "load_scoped_assessment_result_detail",
     "project_assessment_result_row",
+    "retry_assessment_result_export",
 ]

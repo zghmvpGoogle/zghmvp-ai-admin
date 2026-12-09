@@ -25,6 +25,7 @@ export interface ExportDialogProps {
   downloadExport: (exportId: string) => Promise<ExportDownloadPayload>
   triggerBrowserDownload?: (blob: Blob, fileName: string) => void
   onRequestArchiveExport?: () => void
+  onOpenTaskCenter?: () => void
 }
 
 type ExportUiState =
@@ -114,6 +115,7 @@ export function ExportDialog({
   downloadExport,
   triggerBrowserDownload = defaultTriggerBrowserDownload,
   onRequestArchiveExport,
+  onOpenTaskCenter,
 }: ExportDialogProps) {
   const [scope, setScope] = useState<ExportScope>(defaultScope)
   const [uiState, setUiState] = useState<ExportUiState>({ phase: 'idle' })
@@ -391,16 +393,16 @@ export function ExportDialog({
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="w-full max-w-[480px]">
+        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[480px] flex-col overflow-hidden rounded-lg">
           <Modal.CloseTrigger />
-          <Modal.Header>
+          <Modal.Header className="shrink-0">
             <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
               <FileSpreadsheet className="size-5" aria-hidden="true" />
             </Modal.Icon>
             <Modal.Heading>{title}</Modal.Heading>
           </Modal.Header>
 
-          <Modal.Body className="flex flex-col gap-4">
+          <Modal.Body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
             <p className="text-xs leading-5 text-muted">
               正式导出文件由服务端统一按您当前的部门域权限与敏感字段策略生成，并自动嵌入导出水印。
             </p>
@@ -471,6 +473,23 @@ export function ExportDialog({
                     </ProgressBar.Track>
                   </ProgressBar>
                 ) : null}
+
+                {uiState.phase === 'waiting' && onOpenTaskCenter ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-2 text-xs">
+                    <span className="text-muted">异步导出任务已进入任务中心，可前往查看进度并下载。</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onPress={() => {
+                        handleClose()
+                        onOpenTaskCenter()
+                      }}
+                    >
+                      前往任务中心
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -537,7 +556,7 @@ export function ExportDialog({
             ) : null}
           </Modal.Body>
 
-          <Modal.Footer>
+          <Modal.Footer className="shrink-0">
             <Button type="button" size="sm" variant="outline" onPress={handleClose}>
               {uiState.phase === 'completed' ? '完成' : '取消'}
             </Button>

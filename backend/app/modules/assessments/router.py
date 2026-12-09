@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Query, status
+from fastapi.responses import JSONResponse, Response
 
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import ClockDep, TenantContextDep
@@ -12,6 +13,7 @@ from app.auth.permissions import (
     ASSESSMENT_DASHBOARD_READ,
     ASSESSMENT_FORMULA_EDIT,
     ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+    ASSESSMENT_RESULT_EXPORT,
     ASSESSMENT_RESULT_READ,
     ASSESSMENT_RUN_EXECUTE,
     ASSESSMENT_SCHEME_MANAGE,
@@ -29,6 +31,7 @@ from app.core.errors import ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.assessments import service
 from app.modules.assessments.schemas import (
+    XLSX_MEDIA_TYPE,
     ApprovalDetail,
     AssessmentCollaboratorItem,
     AssessmentCollaboratorsResponse,
@@ -71,9 +74,13 @@ from app.modules.assessments.schemas import (
     AssessmentSchemeListResponse,
     AssessmentSchemeStatus,
     ConfirmFormulaMetricsRequest,
+    CreateAssessmentResultExportRequest,
     CreateAssessmentSchemeRequest,
     CreateFormulaRevisionRequest,
     CreateFormulaVersionRequest,
+    ExportJobResponse,
+    ExportJobStatus,
+    ExportScope,
     FetchPreviewColumn,
     FormulaDiffResponse,
     FormulaMetricDiffItem,
@@ -1431,6 +1438,209 @@ async def list_assessment_results(
             page=page,
             page_size=page_size,
         ),
+        clock=clock,
+    )
+
+
+_SAMPLE_RESULT_EXPORT_ID = UUID("00000000-0000-4000-8000-000000000975")
+_SAMPLE_RESULT_EXPORT_FINISHED_AT = datetime(2026, 12, 11, 10, 0, 5, tzinfo=UTC)
+_SAMPLE_RESULT_EXPORT_EXPIRES_AT = datetime(2026, 12, 18, 10, 0, 5, tzinfo=UTC)
+_SAMPLE_RESULT_XLSX_BASE64 = "UEsDBBQAAAAIAAAAIQAAAAAAAAAAAAAAAAAJAAAAdGVzdC54bHN4UEsFBgAAAAABAAEAOwAAADcAAAAAAA=="
+
+_RESULT_EXPORT_READY_EXAMPLE = ExportJobResponse(
+    export_id=_SAMPLE_RESULT_EXPORT_ID,
+    scope=ExportScope.ALL_FILTERED,
+    status=ExportJobStatus.READY,
+    row_count=2,
+    file_name="考核结果_20261211_180005.xlsx",
+    created_at=_SAMPLE_TS,
+    finished_at=_SAMPLE_RESULT_EXPORT_FINISHED_AT,
+    expires_at=_SAMPLE_RESULT_EXPORT_EXPIRES_AT,
+    error_message=None,
+)
+_RESULT_EXPORT_QUEUED_EXAMPLE = ExportJobResponse(
+    export_id=_SAMPLE_RESULT_EXPORT_ID,
+    scope=ExportScope.ALL_FILTERED,
+    status=ExportJobStatus.QUEUED,
+    row_count=2500,
+    file_name=None,
+    created_at=_SAMPLE_TS,
+    finished_at=None,
+    expires_at=None,
+    error_message=None,
+)
+_RESULT_EXPORT_NOT_FOUND_EXAMPLE = ErrorResponse(
+    code=ErrorCode.NOT_FOUND,
+    message="导出任务不存在",
+    detail=None,
+)
+_RESULT_EXPORT_ROW_LIMIT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+    message="符合条件的记录共 120000 行，超过单次导出上限 100000 行，请缩小筛选条件后重试",
+    detail={"row_count": 120000, "limit": 100000},
+)
+_RESULT_EXPORT_STALE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.EXPORT_STALE,
+    message="您的访问或导出权限已变化，旧导出文件不可下载，请按当前权限重新生成",
+    detail={"reason": "authorization_changed"},
+)
+_RESULT_EXPORT_NOT_RETRYABLE_EXAMPLE = ErrorResponse(
+    code=ErrorCode.TASK_NOT_RETRYABLE,
+    message="该任务失败原因不可手动重试，请修正前置条件后重新发起",
+    detail={"status": "failed", "reason": "non_retryable"},
+)
+
+
+@router.post(
+    "/results/exports",
+    operation_id="createAssessmentResultExport",
+    summary="发起月度考核结果正式导出（同步返回 201，异步发件箱排队返回 202）",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ExportJobResponse,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_EXPORT),
+    responses={
+        **contract_examples(
+            _RESULT_EXPORT_READY_EXAMPLE,
+            status_code=status.HTTP_201_CREATED,
+            errors={
+                403: _FORBIDDEN_EXAMPLE,
+                422: _RESULT_EXPORT_ROW_LIMIT_EXAMPLE,
+            },
+        ),
+        202: {
+            "model": ExportJobResponse,
+            "description": "异步导出任务已入队（超过同步阈值但未超异步硬上限）",
+            "content": {"application/json": {"example": _RESULT_EXPORT_QUEUED_EXAMPLE.model_dump(mode="json")}},
+        },
+    },
+)
+async def create_assessment_result_export(
+    payload: CreateAssessmentResultExportRequest,
+    ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    status_code, job = await service.create_assessment_result_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )
+    return JSONResponse(status_code=status_code, content=job.model_dump(mode="json"))
+
+
+@router.get(
+    "/results/exports/{export_id}",
+    operation_id="getAssessmentResultExport",
+    summary="查询本人发起的考核结果导出任务状态",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_EXPORT),
+    responses=contract_examples(
+        _RESULT_EXPORT_READY_EXAMPLE,
+        errors={
+            403: _FORBIDDEN_EXAMPLE,
+            404: _RESULT_EXPORT_NOT_FOUND_EXAMPLE,
+        },
+    ),
+)
+async def get_assessment_result_export(
+    export_id: Annotated[UUID, Path(description="导出任务编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> ExportJobResponse:
+    return await service.get_assessment_result_export(
+        ctx,
+        tenant_session,
+        export_id=export_id,
+    )
+
+
+@router.post(
+    "/results/exports/{export_id}/retry",
+    operation_id="retryAssessmentResultExport",
+    summary="手动重试失败且可重试的考核结果异步导出任务",
+    status_code=status.HTTP_202_ACCEPTED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_EXPORT),
+    responses=contract_examples(
+        _RESULT_EXPORT_QUEUED_EXAMPLE,
+        status_code=status.HTTP_202_ACCEPTED,
+        errors={
+            403: _FORBIDDEN_EXAMPLE,
+            404: _RESULT_EXPORT_NOT_FOUND_EXAMPLE,
+            409: _RESULT_EXPORT_NOT_RETRYABLE_EXAMPLE,
+        },
+    ),
+)
+async def retry_assessment_result_export(
+    export_id: Annotated[UUID, Path(description="导出任务编号")],
+    ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    clock: ClockDep,
+) -> ExportJobResponse:
+    return await service.retry_assessment_result_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        export_id=export_id,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/results/exports/{export_id}/file",
+    operation_id="downloadAssessmentResultExport",
+    summary="逐行对称复核当前授权并下载考核结果导出 .xlsx 文件",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RESULT_EXPORT),
+    responses={
+        200: {
+            "description": "带水印的考核结果导出 .xlsx 二进制文件流",
+            "headers": {
+                "Content-Disposition": {
+                    "description": "RFC 5987 中文附件下载头",
+                    "schema": {"type": "string"},
+                }
+            },
+            "content": {
+                XLSX_MEDIA_TYPE: {
+                    "schema": {"type": "string", "format": "binary"},
+                    "example": _SAMPLE_RESULT_XLSX_BASE64,
+                }
+            },
+        },
+        403: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _FORBIDDEN_EXAMPLE.model_dump(mode="json")}},
+        },
+        404: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _RESULT_EXPORT_NOT_FOUND_EXAMPLE.model_dump(mode="json")}},
+        },
+        409: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _RESULT_EXPORT_STALE_EXAMPLE.model_dump(mode="json")}},
+        },
+    },
+)
+async def download_assessment_result_export(
+    export_id: Annotated[UUID, Path(description="导出任务编号")],
+    ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    return await service.download_assessment_result_export(
+        ctx,
+        tenant_session,
+        platform_session,
+        export_id=export_id,
+        storage_root=settings.file_storage_root,
+        delivery_mode=settings.file_delivery_mode,
         clock=clock,
     )
 

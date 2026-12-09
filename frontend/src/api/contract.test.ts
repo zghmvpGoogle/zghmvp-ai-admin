@@ -7,6 +7,12 @@ import { z } from 'zod'
 
 import { ErrorCode, ExportScope, type ListPlansParams } from '@/api/generated/model'
 import { errorHandlers, handlers, namedResponseExamples, responseExamples } from '@/api/generated/msw/handlers'
+import {
+  createAssessmentResultExport,
+  downloadAssessmentResultExport,
+  getAssessmentResultExport,
+  retryAssessmentResultExport,
+} from '@/api/generated/react-query/assessments/assessments'
 import { getHealth } from '@/api/generated/react-query/health/health'
 import { getOpenEventStreamUrl } from '@/api/generated/react-query/notifications/notifications'
 import { createPlan, listPlanPermissionOptions } from '@/api/generated/react-query/plans/plans'
@@ -520,7 +526,7 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     expect(ListPlansQueryParams.safeParse({}).success).toBe(true)
     expect(ListPlansQueryParams.safeParse({ status: null }).success).toBe(false)
 
-    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回已登记的 18 组 71 项租户权限码，createPlan 返回 201 且 tenant_count=0
+    // 3) 默认 MSW 处理器：listPlanPermissionOptions 返回已登记的 18 组 72 项租户权限码，createPlan 返回 201 且 tenant_count=0
     const permOptions = await listPlanPermissionOptions()
     expect(permOptions.status).toBe(200)
     expect(permOptions.data).toEqual(responseExamples.listPlanPermissionOptions['200'])
@@ -546,7 +552,7 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
     ])
     expect(
       responseExamples.listPlanPermissionOptions['200'].reduce((sum, group) => sum + group.permissions.length, 0),
-    ).toBe(71)
+    ).toBe(72)
 
     const created = await createPlan({ code: 'basic', name: '基础套餐' })
     expect(created.status).toBe(201)
@@ -685,6 +691,45 @@ describe('OpenAPI -> Orval -> 样例 MSW 闭环', () => {
         error.response.detail?.reason === 'authorization_changed'
       )
     })
+
+    // 考核结果正式导出契约与默认 MSW 闭环（201 / 202 / 200 / retry 202 / download 200 / 409 EXPORT_STALE）
+    const resSync = await createAssessmentResultExport({ scope: ExportScope.all_filtered })
+    expect(resSync.status).toBe(201)
+    expect(resSync.data).toEqual(responseExamples.createAssessmentResultExport['201'])
+
+    server.use(
+      http.post('*/api/v1/tenant/assessments/results/exports', () =>
+        HttpResponse.json(responseExamples.createAssessmentResultExport['202'], { status: 202 }),
+      ),
+    )
+    const resAsync = await createAssessmentResultExport({ scope: ExportScope.current_page })
+    expect(resAsync.status).toBe(202)
+    expect(resAsync.data).toEqual(responseExamples.createAssessmentResultExport['202'])
+
+    const resJob = await getAssessmentResultExport('00000000-0000-4000-8000-000000000975')
+    expect(resJob.status).toBe(200)
+    expect(resJob.data).toEqual(responseExamples.getAssessmentResultExport['200'])
+
+    const resRetry = await retryAssessmentResultExport('00000000-0000-4000-8000-000000000975')
+    expect(resRetry.status).toBe(202)
+    expect(resRetry.data).toEqual(responseExamples.retryAssessmentResultExport['202'])
+
+    const resDl = await downloadAssessmentResultExport('00000000-0000-4000-8000-000000000975')
+    expect(resDl.status).toBe(200)
+    expect(resDl.data).toBeInstanceOf(Blob)
+    expect((resDl.data as Blob).size).toBeGreaterThan(0)
+
+    server.use(errorHandlers.downloadAssessmentResultExport['409'])
+    await expect(downloadAssessmentResultExport('00000000-0000-4000-8000-000000000975')).rejects.toSatisfy(
+      (error: unknown) => {
+        return (
+          error instanceof ApiError &&
+          error.status === 409 &&
+          error.code === ErrorCode.EXPORT_STALE &&
+          error.response.detail?.reason === 'authorization_changed'
+        )
+      },
+    )
   })
 
   test('SSE 流入口常量与 OpenAPI 生成的 getOpenEventStreamUrl 完全一致', () => {

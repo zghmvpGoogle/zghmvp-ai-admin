@@ -1,6 +1,7 @@
 import { Alert, Button, Input } from '@heroui/react'
-import { Award, History, RotateCcw } from 'lucide-react'
+import { Award, Download, History, RotateCcw } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
+import { useStore } from 'zustand'
 
 import {
   FieldPolicyLevel,
@@ -10,6 +11,8 @@ import {
   type AssessmentResultItem,
 } from '@/api/generated/model'
 import { Sparkline } from '@/components/charts/Sparkline'
+import { hasPermission } from '@/components/common/Can'
+import { ExportDialog } from '@/components/common/ExportDialog'
 import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
@@ -17,8 +20,18 @@ import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
 import { AssessmentResultDrillDownModal } from '@/features/assessments/components/AssessmentResultDrillDownModal'
-import { ASSESSMENT_DEFAULT_PAGE, ASSESSMENT_PAGE_SIZE_OPTIONS } from '@/features/assessments/constants'
-import { useAssessmentResultOptionsQuery, useAssessmentResultsListQuery } from '@/features/assessments/hooks'
+import {
+  ASSESSMENT_DEFAULT_PAGE,
+  ASSESSMENT_PAGE_SIZE_OPTIONS,
+  ASSESSMENT_PERMISSIONS,
+} from '@/features/assessments/constants'
+import {
+  useAssessmentResultOptionsQuery,
+  useAssessmentResultsListQuery,
+  useCreateAssessmentResultExport,
+  useDownloadAssessmentResultExportFileMutation,
+  usePollAssessmentResultExportMutation,
+} from '@/features/assessments/hooks'
 import { resolveRunPageError } from '@/features/assessments/utils/run-helpers'
 import {
   parseProTableResultSortValue,
@@ -47,6 +60,10 @@ export interface AssessmentResultsPageProps {
   renderExtraRowActions?: (item: AssessmentResultItem) => readonly ProRowActionItem[]
   /** #217 预留：员工近 6 个月得分迷你趋势列渲染 */
   renderTrendCell?: (item: AssessmentResultItem) => ReactNode
+  /** 异步导出等待态跳转任务中心回调 */
+  onOpenTaskCenter?: () => void
+  /** 浏览器文件下载触发器（供测试注入断言） */
+  triggerDownload?: (blob: Blob, fileName: string) => void
 }
 
 function formatScore(value: number): string {
@@ -380,8 +397,14 @@ export function AssessmentResultsPage({
   renderDrillDownAiSlot,
   renderExtraRowActions,
   renderTrendCell,
+  onOpenTaskCenter,
+  triggerDownload,
 }: AssessmentResultsPageProps) {
+  const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
+  const canExport = hasPermission(permissions, ASSESSMENT_PERMISSIONS.resultExport)
+
   const [drillDownItem, setDrillDownItem] = useState<AssessmentResultItem | null>(null)
+  const [isExportOpen, setIsExportOpen] = useState(false)
   const [optionsContext, setOptionsContext] = useState<{ schemeId?: string; assessmentMonth?: string }>({
     schemeId: search.scheme_id,
     assessmentMonth: search.assessment_month,
@@ -396,6 +419,10 @@ export function AssessmentResultsPage({
     },
     sessionManager,
   )
+
+  const createExportMutation = useCreateAssessmentResultExport()
+  const pollExportMutation = usePollAssessmentResultExportMutation()
+  const downloadExportMutation = useDownloadAssessmentResultExportFileMutation()
 
   const listData = listQuery.data?.status === 200 ? listQuery.data.data : undefined
   const items: AssessmentResultItem[] = useMemo(() => listData?.items ?? [], [listData?.items])
@@ -733,7 +760,26 @@ export function AssessmentResultsPage({
           void listQuery.refetch()
           void optionsQuery.refetch()
         }}
-        primaryActions={toolbarPrimaryActions}
+        primaryActions={
+          canExport || toolbarPrimaryActions ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {canExport ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onPress={() => {
+                    setIsExportOpen(true)
+                  }}
+                >
+                  <Download className="size-3.5" aria-hidden="true" />
+                  导出结果
+                </Button>
+              ) : null}
+              {toolbarPrimaryActions}
+            </div>
+          ) : undefined
+        }
         secondaryActions={toolbarSecondaryActions}
         emptyState={emptyState}
         sort={toProTableResultSortValue(search.sort_by, search.sort_order)}
@@ -777,6 +823,32 @@ export function AssessmentResultsPage({
           }}
         />
       ) : null}
+
+      <ExportDialog
+        isOpen={isExportOpen}
+        onClose={() => {
+          setIsExportOpen(false)
+        }}
+        title="导出考核结果"
+        defaultFileName="考核结果.xlsx"
+        sseClient={sessionManager.sseClient}
+        triggerBrowserDownload={triggerDownload}
+        onOpenTaskCenter={onOpenTaskCenter}
+        createExport={async (scope) => {
+          const res = await createExportMutation.mutateAsync({
+            data: {
+              scope,
+              query: apiParams,
+            },
+          })
+          if (res.status !== 201 && res.status !== 202) {
+            throw new Error('创建考核结果导出任务失败')
+          }
+          return res.data
+        }}
+        getExport={(exportId) => pollExportMutation.mutateAsync(exportId)}
+        downloadExport={(exportId) => downloadExportMutation.mutateAsync(exportId)}
+      />
     </div>
   )
 }

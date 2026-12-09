@@ -228,8 +228,9 @@ ASSESSMENT_FORMULA_PUBLISH_REQUEST: Final[str] = "assessment:formula:publish_req
 # 租户月度考核正式计算权限码（v2 #213）
 ASSESSMENT_RUN_EXECUTE: Final[str] = "assessment:run:execute"
 
-# 租户月度考核结果查询与下钻权限码（v2 #214）
+# 租户月度考核结果查询与下钻权限码（v2 #214 / #216）
 ASSESSMENT_RESULT_READ: Final[str] = "assessment:result:read"
+ASSESSMENT_RESULT_EXPORT: Final[str] = "assessment:result:export"
 
 # 租户月度考核看板权限码（v2 #217）
 ASSESSMENT_DASHBOARD_READ: Final[str] = "assessment:dashboard:read"
@@ -1068,6 +1069,14 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="按部门数据范围查看当前生效及历史批次考核结果与逐指标得分下钻",
     ),
     PermissionDescriptor(
+        code=ASSESSMENT_RESULT_EXPORT,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="导出考核结果",
+        description="按部门数据范围与字段策略正式导出带水印的考核结果 Excel 文件",
+    ),
+    PermissionDescriptor(
         code=ASSESSMENT_DASHBOARD_READ,
         scope=PermissionScope.TENANT,
         module="assessments",
@@ -1573,6 +1582,7 @@ __all__ = [
     "ASSESSMENT_DATA_SOURCE_READ",
     "ASSESSMENT_FORMULA_EDIT",
     "ASSESSMENT_FORMULA_PUBLISH_REQUEST",
+    "ASSESSMENT_RESULT_EXPORT",
     "ASSESSMENT_RESULT_READ",
     "ASSESSMENT_RUN_EXECUTE",
     "ASSESSMENT_SCHEME_MANAGE",

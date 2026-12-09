@@ -15,7 +15,7 @@ SERVICE_KEY_PREFIX: Final[str] = "zghk_"
 MAX_ACTIVE_KEYS_PER_SERVICE_ACCOUNT: Final[int] = 10
 MAX_ALLOWED_CIDRS_PER_KEY: Final[int] = 50
 
-# 硬权限天花板：禁止授予服务账号的敏感管理、高危审批、权限复核、数据源凭据、考核公式与正式计算权限前缀
+# 硬权限天花板：禁止授予服务账号的敏感管理、高危审批、权限复核、数据源凭据、考核公式、正式计算与结果导出权限前缀
 SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES: Final[tuple[str, ...]] = (
     "system:service_account:",
     "approval:request:",
@@ -24,6 +24,7 @@ SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES: Final[tuple[str, ...]] = (
     "assessment:scheme:manage",
     "assessment:formula:",
     "assessment:run:",
+    "assessment:result:export",
 )
 
 _TENANT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]{1,29}$")
