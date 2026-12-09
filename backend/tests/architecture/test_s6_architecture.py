@@ -83,7 +83,11 @@ def test_tool_modules_matches_exact_tools_files_on_disk() -> None:
     """C4 架构守卫：TOOL_MODULES 显式清单与磁盘上全部 app/modules/*/tools.py 一一对应，零遗漏零多余。"""
     discovered = tuple(sorted(f"app.modules.{p.parent.name}.tools" for p in (APP_DIR / "modules").glob("*/tools.py")))
     assert tuple(sorted(TOOL_MODULES)) == discovered
-    assert set(TOOL_MODULES) == {"app.modules.users.tools", "app.modules.announcements.tools"}
+    assert set(TOOL_MODULES) == {
+        "app.modules.users.tools",
+        "app.modules.announcements.tools",
+        "app.modules.assessments.tools",
+    }
 
 
 def test_allow_model_requests_globally_false_and_never_re_enabled_in_tests() -> None:
@@ -160,6 +164,8 @@ def test_c4_tool_registry_self_check_and_signed_page_ai_keys() -> None:
         "announcement_list_drafts",
         "announcement_get_draft",
         "announcement_update_draft",
+        "assessment_results_summary",
+        "assessment_indicator_explain",
     }
 
     write_tools = [t for t in tools if t.risk is ToolRisk.CONFIRM_WRITE]
@@ -198,7 +204,7 @@ def test_c4_tool_registry_self_check_and_signed_page_ai_keys() -> None:
         "form_fill": SIGNED_FORM_FILL_KEYS,
         "writing_assist": SIGNED_WRITING_ASSIST_KEYS,
     }
-    assert page_keys["list_filter"] == frozenset({"users.employees"})
-    assert page_keys["record_summary"] == frozenset({"users.employees", "users.employee"})
+    assert page_keys["list_filter"] == frozenset({"users.employees", "assessments.results"})
+    assert page_keys["record_summary"] == frozenset({"users.employees", "users.employee", "assessments.result"})
     assert page_keys["form_fill"] == frozenset({"announcements.edit"})
     assert page_keys["writing_assist"] == frozenset({"announcements.edit"})

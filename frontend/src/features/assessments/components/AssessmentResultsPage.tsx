@@ -1,11 +1,12 @@
 import { Alert, Button, Input } from '@heroui/react'
 import { Award, Download, History, RotateCcw } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
   FieldPolicyLevel,
   ListAssessmentResultsSortBy,
+  ListAssessmentResultsSortOrder,
   type AssessmentResultBatchOption,
   type AssessmentResultDetail,
   type AssessmentResultItem,
@@ -19,6 +20,7 @@ import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
+import { AiFilter } from '@/features/ai/components/AiFilter'
 import { AssessmentResultDrillDownModal } from '@/features/assessments/components/AssessmentResultDrillDownModal'
 import {
   ASSESSMENT_DEFAULT_PAGE,
@@ -123,6 +125,21 @@ function AssessmentResultTrendCell({ item }: { item: AssessmentResultItem }) {
       />
     </div>
   )
+}
+
+const VALID_SORT_BY_VALUES = new Set<string>(Object.values(ListAssessmentResultsSortBy))
+const VALID_SORT_ORDER_VALUES = new Set<string>(Object.values(ListAssessmentResultsSortOrder))
+
+const SORT_BY_LABELS: Readonly<Record<string, string>> = {
+  [ListAssessmentResultsSortBy.rank]: '批次排名',
+  [ListAssessmentResultsSortBy.total_score]: '综合总分',
+  [ListAssessmentResultsSortBy.employee_no]: '员工工号',
+  [ListAssessmentResultsSortBy.employee_name]: '员工姓名',
+}
+
+const SORT_ORDER_LABELS: Readonly<Record<string, string>> = {
+  [ListAssessmentResultsSortOrder.asc]: '升序',
+  [ListAssessmentResultsSortOrder.desc]: '降序',
 }
 
 function formatBatchOptionLabel(batch: AssessmentResultBatchOption): string {
@@ -467,6 +484,136 @@ export function AssessmentResultsPage({
     ]
   }, [optionsData?.departments])
 
+  const currentAiFilter = useMemo<Record<string, unknown>>(
+    () => ({
+      ...(search.scheme_id ? { scheme_id: search.scheme_id } : {}),
+      ...(search.assessment_month ? { assessment_month: search.assessment_month } : {}),
+      ...(search.department_id ? { department_id: search.department_id } : {}),
+      ...(search.keyword ? { keyword: search.keyword } : {}),
+      ...(search.min_score !== undefined ? { min_score: search.min_score } : {}),
+      ...(search.max_score !== undefined ? { max_score: search.max_score } : {}),
+      ...(search.sort_by ? { sort_by: search.sort_by } : {}),
+      ...(search.sort_order ? { sort_order: search.sort_order } : {}),
+    }),
+    [
+      search.assessment_month,
+      search.department_id,
+      search.keyword,
+      search.max_score,
+      search.min_score,
+      search.scheme_id,
+      search.sort_by,
+      search.sort_order,
+    ],
+  )
+
+  const formatAiFilterEntry = useCallback(
+    (key: string, value: unknown): { label: string; value: string } | null => {
+      if (value === null || value === undefined || value === '') {
+        return null
+      }
+      if (key === 'scheme_id' && typeof value === 'string') {
+        const matched = (optionsData?.schemes ?? []).find((s) => s.id === value)
+        return { label: '考核方案', value: matched?.name ?? value }
+      }
+      if (key === 'department_id' && typeof value === 'string') {
+        const matched = (optionsData?.departments ?? []).find((d) => d.department_id === value)
+        return { label: '固化部门', value: matched?.department_name ?? value }
+      }
+      if (key === 'assessment_month' && typeof value === 'string') {
+        return { label: '考核月份', value }
+      }
+      if (key === 'min_score' && typeof value === 'number') {
+        return { label: '最低分', value: `${formatNumber(value)} 分` }
+      }
+      if (key === 'max_score' && typeof value === 'number') {
+        return { label: '最高分', value: `${formatNumber(value)} 分` }
+      }
+      if (key === 'sort_by' && typeof value === 'string') {
+        return { label: '排序字段', value: SORT_BY_LABELS[value] ?? value }
+      }
+      if (key === 'sort_order' && typeof value === 'string') {
+        return { label: '排序方向', value: SORT_ORDER_LABELS[value] ?? value }
+      }
+      if (key === 'keyword' && typeof value === 'string') {
+        return { label: '员工关键字', value }
+      }
+      if (typeof value === 'string' || typeof value === 'number') {
+        return { label: key, value: String(value) }
+      }
+      return null
+    },
+    [optionsData?.departments, optionsData?.schemes],
+  )
+
+  const handleAiFilterApply = useCallback(
+    (proposed: Record<string, unknown>) => {
+      const nextSchemeId =
+        typeof proposed.scheme_id === 'string' && proposed.scheme_id.trim() ? proposed.scheme_id.trim() : undefined
+      const nextMonth =
+        typeof proposed.assessment_month === 'string' &&
+        /^\d{4}-(0[1-9]|1[0-2])$/.test(proposed.assessment_month.trim())
+          ? proposed.assessment_month.trim()
+          : undefined
+      const nextDeptId =
+        typeof proposed.department_id === 'string' && proposed.department_id.trim()
+          ? proposed.department_id.trim()
+          : undefined
+      const nextKeyword =
+        typeof proposed.keyword === 'string' && proposed.keyword.trim()
+          ? proposed.keyword.trim().slice(0, 64)
+          : undefined
+      const nextMinScore =
+        typeof proposed.min_score === 'number' && Number.isFinite(proposed.min_score) ? proposed.min_score : undefined
+      const nextMaxScore =
+        typeof proposed.max_score === 'number' && Number.isFinite(proposed.max_score) ? proposed.max_score : undefined
+      const nextSortBy =
+        typeof proposed.sort_by === 'string' && VALID_SORT_BY_VALUES.has(proposed.sort_by)
+          ? (proposed.sort_by as ListAssessmentResultsSortBy)
+          : undefined
+      const nextSortOrder =
+        typeof proposed.sort_order === 'string' && VALID_SORT_ORDER_VALUES.has(proposed.sort_order)
+          ? (proposed.sort_order as ListAssessmentResultsSortOrder)
+          : undefined
+
+      setOptionsContext({
+        schemeId: nextSchemeId,
+        assessmentMonth: nextMonth,
+      })
+
+      onSearchChange({
+        page: ASSESSMENT_DEFAULT_PAGE,
+        page_size: search.page_size,
+        ...(nextSchemeId ? { scheme_id: nextSchemeId } : {}),
+        ...(nextMonth ? { assessment_month: nextMonth } : {}),
+        ...(nextDeptId ? { department_id: nextDeptId } : {}),
+        ...(nextKeyword ? { keyword: nextKeyword } : {}),
+        ...(nextMinScore !== undefined ? { min_score: nextMinScore } : {}),
+        ...(nextMaxScore !== undefined ? { max_score: nextMaxScore } : {}),
+        ...(nextSortBy ? { sort_by: nextSortBy } : {}),
+        ...(nextSortOrder ? { sort_order: nextSortOrder } : {}),
+      })
+    },
+    [onSearchChange, search.page_size],
+  )
+
+  const effectiveAiFilterSlot =
+    aiFilterSlot !== undefined ? (
+      aiFilterSlot
+    ) : (
+      <AiFilter
+        pageKey="assessments.results"
+        currentFilter={currentAiFilter}
+        requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
+        placeholder="例如：销售一部 80 分以下的人，按总分从低到高排序"
+        helperText="用自然语言描述筛选意图，系统将在您当前可见方案与固化部门范围内生成筛选建议；确认后将应用到列表筛选条件。"
+        applyLabel="应用筛选条件"
+        sessionManager={sessionManager}
+        formatFilterEntry={formatAiFilterEntry}
+        onApply={handleAiFilterApply}
+      />
+    )
+
   const listErrorMessage = useMemo(() => {
     if (!listQuery.isError) {
       return null
@@ -703,7 +850,7 @@ export function AssessmentResultsPage({
         batchFilterOptions={batchFilterOptions}
         departmentFilterOptions={departmentFilterOptions}
         isSubmitting={listQuery.isFetching}
-        aiFilterSlot={aiFilterSlot}
+        aiFilterSlot={effectiveAiFilterSlot}
         onDraftContextChange={setOptionsContext}
         onApply={onSearchChange}
         onReset={() => {

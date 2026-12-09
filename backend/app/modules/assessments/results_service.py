@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import contextlib
 import math
+import statistics
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Final
@@ -32,6 +34,7 @@ from app.auth.authorization import (
     apply_field_policy,
     authorize_record,
     field_level,
+    has_permission_anywhere,
     scope_filter,
     scope_filter_all,
 )
@@ -51,6 +54,7 @@ from app.core.pagination import clamp_page_size
 from app.core.settings import FileDeliveryMode
 from app.db.tenant.assessments import (
     AssessmentFormulaVersion,
+    AssessmentFormulaVersionStatus,
     AssessmentResult,
     AssessmentRunBatch,
     AssessmentRunBatchStatus,
@@ -1834,15 +1838,714 @@ async def download_assessment_result_export(
     )
 
 
+# ===========================================================================
+# 只读 AI 工具业务服务：匿名化结果汇总与指标规则解释（#218）
+# ===========================================================================
+
+_IDENTITY_INPUT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "employee_no",
+        "employee_name",
+        "display_name",
+        "employee_id",
+        "account_id",
+        "phone",
+        "mobile",
+        "employee_phone",
+        "email",
+        "id_card",
+        "username",
+        "login",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedScoreBand:
+    band_label: str
+    count: int
+    ratio: float
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedDepartmentAverage:
+    department_name: str
+    participant_count: int
+    average_score: float
+    min_score: float
+    max_score: float
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedMetricAverage:
+    metric_code: str
+    metric_name: str
+    average_score: float
+    weight: float
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedAnonymousSample:
+    employee_label: str
+    department_name: str
+    total_score: float
+    rank: int
+    department_rank: int
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedAssessmentResultsSummary:
+    scheme_code: str
+    scheme_name: str
+    assessment_month: str
+    department_filter: str | None
+    formula_version_no: int
+    formula_effective_month: str
+    participant_count: int
+    average_score: float
+    median_score: float
+    min_score: float
+    max_score: float
+    score_bands: tuple[ScopedScoreBand, ...]
+    department_averages: tuple[ScopedDepartmentAverage, ...]
+    metric_averages: tuple[ScopedMetricAverage, ...]
+    top_samples: tuple[ScopedAnonymousSample, ...]
+    bottom_samples: tuple[ScopedAnonymousSample, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedIndicatorInputColumn:
+    column_name: str
+    label: str
+    required: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedIndicatorStepExplanation:
+    step_no: int
+    op: str
+    op_label: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedAssessmentIndicatorExplanation:
+    scheme_code: str
+    scheme_name: str
+    formula_version_no: int
+    formula_effective_month: str
+    assessment_month: str | None
+    metric_code: str
+    metric_name: str
+    weight: float
+    precision_scale: int
+    normalize_weights: bool
+    input_columns: tuple[ScopedIndicatorInputColumn, ...]
+    source_excerpt: str | None
+    steps: tuple[ScopedIndicatorStepExplanation, ...]
+    total_score_rule: str
+
+
+def _parse_optional_uuid(raw: str) -> UUID | None:
+    try:
+        return UUID(raw)
+    except ValueError:
+        return None
+
+
+def _match_scheme_candidate(
+    raw_query: str,
+    candidates: Sequence[tuple[UUID, str, str]],
+) -> tuple[UUID, str, str] | None:
+    """仅在当前调用人可见的方案候选中按编号、编码或名称匹配考核方案。"""
+    key = raw_query.strip()
+    if not key:
+        return None
+    parsed_uuid = _parse_optional_uuid(key)
+    if parsed_uuid is not None:
+        for item in candidates:
+            if item[0] == parsed_uuid:
+                return item
+    lower_key = key.lower()
+    for item in candidates:
+        if item[1].lower() == lower_key or item[2].lower() == lower_key:
+            return item
+    fuzzy = [item for item in candidates if lower_key in item[2].lower() or lower_key in item[1].lower()]
+    if len(fuzzy) == 1:
+        return fuzzy[0]
+    return None
+
+
+def _build_score_bands(scores: Sequence[float]) -> tuple[ScopedScoreBand, ...]:
+    total = len(scores)
+    buckets: list[tuple[str, int]] = [
+        ("90 分及以上", sum(1 for s in scores if s >= 90.0)),
+        ("80–89 分", sum(1 for s in scores if 80.0 <= s < 90.0)),
+        ("70–79 分", sum(1 for s in scores if 70.0 <= s < 80.0)),
+        ("60–69 分", sum(1 for s in scores if 60.0 <= s < 70.0)),
+        ("60 分以下", sum(1 for s in scores if s < 60.0)),
+    ]
+    return tuple(
+        ScopedScoreBand(
+            band_label=label,
+            count=cnt,
+            ratio=_round_half_up(cnt / total, 4) if total > 0 else 0.0,
+        )
+        for label, cnt in buckets
+    )
+
+
+# 不注册为 AI 工具：纯函数单指标规则定义中文解释器；供本模块 tools.py 的 assessment_indicator_explain 工具复用。
+def explain_metric_definition_steps(
+    *,
+    steps: Sequence[OperatorStep],
+    input_labels: Mapping[str, str],
+    precision_scale: int = 2,
+) -> list[ScopedIndicatorStepExplanation]:
+    """将指标公式算子定义翻译为不依赖任何员工数据的简体中文规则说明。"""
+    rate_scale = min(6, max(precision_scale + 2, 4))
+    explained: list[ScopedIndicatorStepExplanation] = []
+
+    for idx, step in enumerate(steps, start=1):
+        if isinstance(step, RatioStep):
+            num_label = input_labels.get(step.numerator_column, step.numerator_column)
+            den_label = input_labels.get(step.denominator_column, step.denominator_column)
+            fb = float(step.zero_denominator_fallback)
+            desc = (
+                f"计算「{num_label}」÷「{den_label}」的占比；"
+                f"当分母为 0 或空值时回退取 {_fmt_num(fb, max_decimals=rate_scale)}（{_fmt_pct(fb)}）。"
+            )
+            explained.append(
+                ScopedIndicatorStepExplanation(step_no=idx, op=step.op, op_label="占比计算", description=desc)
+            )
+            continue
+
+        if isinstance(step, AchievementRateStep):
+            act_label = input_labels.get(step.actual_column, step.actual_column)
+            tgt_label = input_labels.get(step.target_column, step.target_column)
+            zero_tgt_fb = float(step.zero_target_fallback)
+            if step.direction == "higher_is_better":
+                fb_txt = f"{_fmt_num(zero_tgt_fb, max_decimals=rate_scale)}（{_fmt_pct(zero_tgt_fb)}）"
+                desc = (
+                    f"计算正向达成率（越高越好）：「{act_label}」÷「{tgt_label}」；当目标值为 0 或空时回退取 {fb_txt}。"
+                )
+            else:
+                zero_act_fb = float(step.zero_actual_lower_is_better_fallback)
+                act_fb_txt = f"{_fmt_num(zero_act_fb, max_decimals=rate_scale)}（{_fmt_pct(zero_act_fb)}）"
+                tgt_fb_txt = f"{_fmt_num(zero_tgt_fb, max_decimals=rate_scale)}（{_fmt_pct(zero_tgt_fb)}）"
+                desc = (
+                    f"计算逆向达成率（越低越好）：「{tgt_label}」÷「{act_label}」；"
+                    f"当实际值为 0（最优/零缺陷）时取 {act_fb_txt}，"
+                    f"当目标上限为 0 或空时回退取 {tgt_fb_txt}。"
+                )
+            explained.append(
+                ScopedIndicatorStepExplanation(step_no=idx, op=step.op, op_label="达成率计算", description=desc)
+            )
+            continue
+
+        if isinstance(step, PiecewiseScoreStep):
+            op_label = "分段线性插值" if step.mode == "linear" else "分段阶梯打分"
+            band_parts: list[str] = []
+            for band in step.bands:
+                interval = _format_band_interval(band)
+                if step.mode == "linear" and band.end_score is not None:
+                    score_txt = (
+                        f"线性插值 {_fmt_num(band.score, max_decimals=precision_scale)}–"
+                        f"{_fmt_num(band.end_score, max_decimals=precision_scale)} 分"
+                    )
+                else:
+                    score_txt = f"得 {_fmt_num(band.score, max_decimals=precision_scale)} 分"
+                band_parts.append(f"区间 {interval} {score_txt}")
+            bands_summary = "；".join(band_parts) if band_parts else "无显式分段区间"
+            desc = (
+                f"按{op_label}规则将前步数值映射为得分：{bands_summary}；"
+                f"未命中任何区间时兜底得 {_fmt_num(step.default_score, max_decimals=precision_scale)} 分。"
+            )
+            explained.append(
+                ScopedIndicatorStepExplanation(step_no=idx, op=step.op, op_label=op_label, description=desc)
+            )
+            continue
+
+        if isinstance(step, AdjustmentStep):
+            col_label = input_labels.get(step.column, step.column)
+            action = "叠加" if step.operation == "add" else "扣减"
+            desc = (
+                f"在当前得分基础上{action}「{col_label}」"
+                f"（该字段为空时默认填充 {_fmt_num(step.null_fill, max_decimals=precision_scale)}）。"
+            )
+            explained.append(
+                ScopedIndicatorStepExplanation(step_no=idx, op=step.op, op_label="加减分调整", description=desc)
+            )
+            continue
+
+        if isinstance(step, CapFloorStep):
+            bounds_text = _format_cap_floor_bounds(step.min_score, step.max_score)
+            desc = f"对当前指标得分应用封顶保底裁剪（{bounds_text}）。"
+            explained.append(
+                ScopedIndicatorStepExplanation(step_no=idx, op=step.op, op_label="封顶保底裁剪", description=desc)
+            )
+            continue
+
+        if isinstance(step, CustomOperatorStep):
+            params_part = (
+                "（参数：" + "，".join(f"{k}={v}" for k, v in step.params.items()) + "）" if step.params else ""
+            )
+            desc = f"执行已登记自定义算子「{step.operator_name}」{params_part}。"
+            explained.append(
+                ScopedIndicatorStepExplanation(step_no=idx, op=step.op, op_label="自定义算子", description=desc)
+            )
+            continue
+
+    return explained
+
+
+# 不注册为 AI 工具：只读 AI 工具 assessment_results_summary 的底层受限汇总服务（全过程经数据范围过滤且零 PII 输出）。
+async def summarize_scoped_assessment_results(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    scheme: str | None = None,
+    assessment_month: str | None = None,
+    department: str | None = None,
+    sample_limit: int = 5,
+) -> ScopedAssessmentResultsSummary:
+    """在当前用户数据范围内汇总当前生效批次考核结果，仅输出统计量与匿名化样例（员工 #1…）。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session, platform_session=platform_session)
+    if not has_permission_anywhere(aligned_ctx, ASSESSMENT_RESULT_READ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权查看考核结果")
+
+    scope_expr = scope_filter(
+        aligned_ctx,
+        ASSESSMENT_RESULT_READ,
+        domain_column=AssessmentResult.department_id,
+        owner_column=AssessmentResult.employee_id,
+    )
+
+    # 1) 查询调用人数据范围内存在当前生效结果的方案清单
+    visible_scheme_rows = (
+        await tenant_session.execute(
+            select(
+                AssessmentScheme.id,
+                AssessmentScheme.code,
+                AssessmentScheme.name,
+                func.max(AssessmentResult.assessment_month).label("latest_month"),
+            )
+            .join(AssessmentResult, AssessmentResult.scheme_id == AssessmentScheme.id)
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .where(
+                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                AssessmentRunBatch.is_current.is_(True),
+                scope_expr,
+            )
+            .group_by(AssessmentScheme.id, AssessmentScheme.code, AssessmentScheme.name)
+            .order_by(func.max(AssessmentResult.assessment_month).desc(), AssessmentScheme.name.asc())
+        )
+    ).all()
+
+    if not visible_scheme_rows:
+        raise AppError(ErrorCode.NOT_FOUND, "当前数据范围内暂无可查看的考核结果")
+
+    scheme_candidates = [(sid, str(scode), str(sname)) for sid, scode, sname, _m in visible_scheme_rows]
+    if scheme is not None and scheme.strip():
+        matched_scheme = _match_scheme_candidate(scheme, scheme_candidates)
+        if matched_scheme is None:
+            raise AppError(ErrorCode.NOT_FOUND, "考核方案不存在或当前无可见结果")
+        target_scheme_id, target_scheme_code, target_scheme_name = matched_scheme
+    else:
+        target_scheme_id, target_scheme_code, target_scheme_name = scheme_candidates[0]
+
+    # 2) 解析目标月份（传入则校验，未传则取该方案可见当前批次的最新月份）
+    if assessment_month is not None and assessment_month.strip():
+        target_month = assessment_month.strip()
+    else:
+        latest_month_row = (
+            await tenant_session.execute(
+                select(func.max(AssessmentResult.assessment_month))
+                .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+                .where(
+                    AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                    AssessmentRunBatch.is_current.is_(True),
+                    AssessmentResult.scheme_id == target_scheme_id,
+                    scope_expr,
+                )
+            )
+        ).scalar_one_or_none()
+        if not latest_month_row:
+            raise AppError(ErrorCode.NOT_FOUND, "该考核方案在当前数据范围内暂无可见月份结果")
+        target_month = str(latest_month_row)
+
+    # 3) 仅拉取聚合所需的非 PII 列（严禁读取 employee_no / employee_name / employee_id / phone）
+    rows = (
+        await tenant_session.execute(
+            select(
+                AssessmentResult.department_id,
+                AssessmentResult.department_name,
+                AssessmentResult.total_score,
+                AssessmentResult.rank,
+                AssessmentResult.department_rank,
+                AssessmentResult.metric_details,
+                AssessmentFormulaVersion.version_no,
+                AssessmentFormulaVersion.effective_month,
+            )
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentResult.formula_version_id)
+            .where(
+                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                AssessmentRunBatch.is_current.is_(True),
+                AssessmentResult.scheme_id == target_scheme_id,
+                AssessmentResult.assessment_month == target_month,
+                scope_expr,
+            )
+            .order_by(AssessmentResult.total_score.desc(), AssessmentResult.rank.asc(), AssessmentResult.id.asc())
+        )
+    ).all()
+
+    if not rows:
+        raise AppError(ErrorCode.NOT_FOUND, "指定方案与月份在当前数据范围内暂无考核结果")
+
+    # 4) 若指定了固化部门，仅在已过数据范围的结果集中匹配；范围外部门直接返回 NOT_FOUND（绝不泄露）
+    department_filter_label: str | None = None
+    filtered_rows = list(rows)
+    if department is not None and department.strip():
+        dept_key = department.strip()
+        dept_uuid = _parse_optional_uuid(dept_key)
+        dept_lower = dept_key.lower()
+        exact_matches = [
+            r for r in rows if (dept_uuid is not None and r[0] == dept_uuid) or str(r[1]).lower() == dept_lower
+        ]
+        if not exact_matches:
+            fuzzy_depts = {str(r[1]) for r in rows if dept_lower in str(r[1]).lower()}
+            if len(fuzzy_depts) == 1:
+                only_name = next(iter(fuzzy_depts))
+                exact_matches = [r for r in rows if str(r[1]) == only_name]
+        if not exact_matches:
+            raise AppError(ErrorCode.NOT_FOUND, "指定部门不在当前数据范围内或暂无考核结果")
+        filtered_rows = exact_matches
+        department_filter_label = str(filtered_rows[0][1])
+
+    formula_version_no = int(filtered_rows[0][6])
+    formula_effective_month = str(filtered_rows[0][7])
+
+    scores = [float(r[2]) for r in filtered_rows]
+    participant_count = len(scores)
+    avg_score = _round_half_up(sum(scores) / participant_count, 2)
+    med_score = _round_half_up(float(statistics.median(scores)), 2)
+    min_score = _round_half_up(min(scores), 2)
+    max_score = _round_half_up(max(scores), 2)
+    score_bands = _build_score_bands(scores)
+
+    # 5) 各部门汇总（按固化部门名称分组）
+    dept_scores: dict[str, list[float]] = {}
+    for r in filtered_rows:
+        dname = str(r[1])
+        dept_scores.setdefault(dname, []).append(float(r[2]))
+    department_averages = tuple(
+        sorted(
+            (
+                ScopedDepartmentAverage(
+                    department_name=dname,
+                    participant_count=len(dvals),
+                    average_score=_round_half_up(sum(dvals) / len(dvals), 2),
+                    min_score=_round_half_up(min(dvals), 2),
+                    max_score=_round_half_up(max(dvals), 2),
+                )
+                for dname, dvals in dept_scores.items()
+            ),
+            key=lambda item: (-item.average_score, item.department_name),
+        )
+    )
+
+    # 6) 逐指标平均分汇总
+    metric_order: list[str] = []
+    metric_meta: dict[str, tuple[str, float]] = {}
+    metric_vals: dict[str, list[float]] = {}
+    for r in filtered_rows:
+        for summary in _parse_metric_summaries(r[5]):
+            if summary.metric_code not in metric_meta:
+                metric_order.append(summary.metric_code)
+                metric_meta[summary.metric_code] = (summary.metric_name, summary.weight)
+            metric_vals.setdefault(summary.metric_code, []).append(summary.final_metric_score)
+    metric_averages = tuple(
+        ScopedMetricAverage(
+            metric_code=code,
+            metric_name=metric_meta[code][0],
+            average_score=_round_half_up(sum(metric_vals[code]) / len(metric_vals[code]), 2),
+            weight=metric_meta[code][1],
+        )
+        for code in metric_order
+    )
+
+    # 7) 匿名化最高分与最低分样例（以“员工 #1”“员工 #2”… 顺序编号，绝不含姓名或工号）
+    safe_limit = max(0, min(int(sample_limit), 10))
+    top_samples: list[ScopedAnonymousSample] = []
+    bottom_samples: list[ScopedAnonymousSample] = []
+    if safe_limit > 0:
+        seq = 0
+        top_slice = filtered_rows[:safe_limit]
+        for r in top_slice:
+            seq += 1
+            top_samples.append(
+                ScopedAnonymousSample(
+                    employee_label=f"员工 #{seq}",
+                    department_name=str(r[1]),
+                    total_score=_round_half_up(float(r[2]), 2),
+                    rank=int(r[3]),
+                    department_rank=int(r[4]),
+                )
+            )
+        remaining = filtered_rows[safe_limit:]
+        if remaining:
+            bottom_slice = list(reversed(remaining[-safe_limit:]))
+            for r in bottom_slice:
+                seq += 1
+                bottom_samples.append(
+                    ScopedAnonymousSample(
+                        employee_label=f"员工 #{seq}",
+                        department_name=str(r[1]),
+                        total_score=_round_half_up(float(r[2]), 2),
+                        rank=int(r[3]),
+                        department_rank=int(r[4]),
+                    )
+                )
+
+    return ScopedAssessmentResultsSummary(
+        scheme_code=target_scheme_code,
+        scheme_name=target_scheme_name,
+        assessment_month=target_month,
+        department_filter=department_filter_label,
+        formula_version_no=formula_version_no,
+        formula_effective_month=formula_effective_month,
+        participant_count=participant_count,
+        average_score=avg_score,
+        median_score=med_score,
+        min_score=min_score,
+        max_score=max_score,
+        score_bands=score_bands,
+        department_averages=department_averages,
+        metric_averages=metric_averages,
+        top_samples=tuple(top_samples),
+        bottom_samples=tuple(bottom_samples),
+    )
+
+
+# 不注册为 AI 工具：只读 AI 工具 assessment_indicator_explain 的底层受限规则解释服务（零员工个人数据）。
+async def explain_scoped_assessment_indicator(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    indicator: str,
+    scheme: str | None = None,
+    assessment_month: str | None = None,
+) -> ScopedAssessmentIndicatorExplanation:
+    """按当前用户数据范围定位可见已发布考核公式中的指定指标，返回中文计算规则说明（不含员工个人数据）。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session, platform_session=platform_session)
+    if not has_permission_anywhere(aligned_ctx, ASSESSMENT_RESULT_READ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权查看考核指标解释")
+
+    result_scope_expr = scope_filter(
+        aligned_ctx,
+        ASSESSMENT_RESULT_READ,
+        domain_column=AssessmentResult.department_id,
+        owner_column=AssessmentResult.employee_id,
+    )
+    scheme_dept_scope_expr = scope_filter(
+        aligned_ctx,
+        ASSESSMENT_RESULT_READ,
+        domain_column=AssessmentScheme.department_id,
+        owner_column=AssessmentScheme.owner_employee_id,
+    )
+    has_visible_result_expr = sa.exists(
+        select(sa.literal(1))
+        .select_from(AssessmentResult)
+        .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+        .where(
+            AssessmentResult.scheme_id == AssessmentScheme.id,
+            AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+            result_scope_expr,
+        )
+    )
+    has_published_formula_expr = sa.exists(
+        select(sa.literal(1)).where(
+            AssessmentFormulaVersion.scheme_id == AssessmentScheme.id,
+            AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+        )
+    )
+
+    visible_schemes = (
+        await tenant_session.execute(
+            select(AssessmentScheme.id, AssessmentScheme.code, AssessmentScheme.name)
+            .where(
+                has_published_formula_expr,
+                or_(has_visible_result_expr, scheme_dept_scope_expr),
+            )
+            .order_by(AssessmentScheme.name.asc(), AssessmentScheme.code.asc())
+        )
+    ).all()
+
+    if not visible_schemes:
+        raise AppError(ErrorCode.NOT_FOUND, "当前范围内暂无已发布公式的考核方案")
+
+    scheme_candidates = [(sid, str(scode), str(sname)) for sid, scode, sname in visible_schemes]
+    if scheme is not None and scheme.strip():
+        matched_scheme = _match_scheme_candidate(scheme, scheme_candidates)
+        if matched_scheme is None:
+            raise AppError(ErrorCode.NOT_FOUND, "考核方案不存在或不在当前可见范围内")
+        target_scheme_id, target_scheme_code, target_scheme_name = matched_scheme
+    else:
+        target_scheme_id, target_scheme_code, target_scheme_name = scheme_candidates[0]
+
+    # 定位目标公式版本：若指定月份且有可见当前批次则优先用批次所依据版本，否则按生效月 <= 指定月取最新已发布版本
+    formula_ver: AssessmentFormulaVersion | None = None
+    clean_month = assessment_month.strip() if assessment_month is not None and assessment_month.strip() else None
+    if clean_month is not None:
+        batch_formula_id = (
+            await tenant_session.execute(
+                select(AssessmentRunBatch.formula_version_id)
+                .join(AssessmentResult, AssessmentResult.batch_id == AssessmentRunBatch.id)
+                .where(
+                    AssessmentRunBatch.scheme_id == target_scheme_id,
+                    AssessmentRunBatch.assessment_month == clean_month,
+                    AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+                    AssessmentRunBatch.is_current.is_(True),
+                    result_scope_expr,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if batch_formula_id is not None:
+            formula_ver = await tenant_session.get(AssessmentFormulaVersion, batch_formula_id)
+        if formula_ver is None:
+            formula_ver = (
+                await tenant_session.execute(
+                    select(AssessmentFormulaVersion)
+                    .where(
+                        AssessmentFormulaVersion.scheme_id == target_scheme_id,
+                        AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+                        AssessmentFormulaVersion.effective_month <= clean_month,
+                    )
+                    .order_by(
+                        AssessmentFormulaVersion.effective_month.desc(),
+                        AssessmentFormulaVersion.version_no.desc(),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    else:
+        formula_ver = (
+            await tenant_session.execute(
+                select(AssessmentFormulaVersion)
+                .where(
+                    AssessmentFormulaVersion.scheme_id == target_scheme_id,
+                    AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+                )
+                .order_by(
+                    AssessmentFormulaVersion.effective_month.desc(),
+                    AssessmentFormulaVersion.version_no.desc(),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    if formula_ver is None:
+        raise AppError(ErrorCode.NOT_FOUND, "未找到该方案对应的已发布公式版本")
+
+    formula_def = _parse_formula_definition_safe(formula_ver.formula_definition)
+    if formula_def is None or not formula_def.metrics:
+        raise AppError(ErrorCode.NOT_FOUND, "已发布公式版本缺少有效指标定义")
+
+    # 在公式指标中按编码或中文名匹配目标指标
+    ind_key = indicator.strip().lower()
+    matched_metric: MetricDefinition | None = None
+    for metric in formula_def.metrics:
+        if metric.code.lower() == ind_key or metric.name.lower() == ind_key:
+            matched_metric = metric
+            break
+    if matched_metric is None:
+        fuzzy_metrics = [
+            metric for metric in formula_def.metrics if ind_key in metric.name.lower() or ind_key in metric.code.lower()
+        ]
+        if len(fuzzy_metrics) == 1:
+            matched_metric = fuzzy_metrics[0]
+
+    if matched_metric is None:
+        available = "、".join(f"{m.name}（{m.code}）" for m in formula_def.metrics)
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"方案「{target_scheme_name}」中未找到指标「{indicator.strip()}」，可选指标：{available}",
+        )
+
+    input_by_col = {inp.column_name: inp for inp in formula_def.inputs}
+    input_labels = {inp.column_name: inp.label for inp in formula_def.inputs}
+    metric_scale = (
+        matched_metric.precision_scale if matched_metric.precision_scale is not None else formula_def.precision_scale
+    )
+
+    input_columns = tuple(
+        ScopedIndicatorInputColumn(
+            column_name=col,
+            label=input_labels.get(col, col),
+            required=input_by_col[col].required if col in input_by_col else True,
+        )
+        for col in matched_metric.input_columns
+        if col.lower() not in _IDENTITY_INPUT_KEYS
+    )
+
+    step_explanations = tuple(
+        explain_metric_definition_steps(
+            steps=matched_metric.steps,
+            input_labels=input_labels,
+            precision_scale=metric_scale,
+        )
+    )
+
+    norm_note = "按有效权重之和归一化" if formula_def.total_score.normalize_weights else "按各指标权重直接加权求和"
+    bounds_note = _format_cap_floor_bounds(
+        formula_def.total_score.min_total_score,
+        formula_def.total_score.max_total_score,
+    )
+    total_score_rule = (
+        f"总分汇总方式：{norm_note}；总分上下界：{bounds_note}；结果保留 {formula_def.precision_scale} 位小数。"
+    )
+
+    return ScopedAssessmentIndicatorExplanation(
+        scheme_code=target_scheme_code,
+        scheme_name=target_scheme_name,
+        formula_version_no=int(formula_ver.version_no),
+        formula_effective_month=str(formula_ver.effective_month),
+        assessment_month=clean_month,
+        metric_code=matched_metric.code,
+        metric_name=matched_metric.name,
+        weight=float(matched_metric.weight),
+        precision_scale=int(metric_scale),
+        normalize_weights=bool(formula_def.total_score.normalize_weights),
+        input_columns=input_columns,
+        source_excerpt=matched_metric.source_excerpt,
+        steps=step_explanations,
+        total_score_rule=total_score_rule,
+    )
+
+
 __all__ = [
     "ASSESSMENT_RESULT_EXPORT_DATA_SOURCE",
     "ASSESSMENT_RESULT_EXPORT_SOURCE_KEY",
     "ASSESSMENT_RESULT_EXPORT_TASK_KIND",
     "AssessmentResultExportDataSource",
+    "ScopedAnonymousSample",
+    "ScopedAssessmentIndicatorExplanation",
+    "ScopedAssessmentResultsSummary",
+    "ScopedDepartmentAverage",
+    "ScopedIndicatorInputColumn",
+    "ScopedIndicatorStepExplanation",
+    "ScopedMetricAverage",
+    "ScopedScoreBand",
     "build_assessment_result_filter_clause",
     "create_assessment_result_export",
     "download_assessment_result_export",
     "explain_metric_calculation_steps",
+    "explain_metric_definition_steps",
+    "explain_scoped_assessment_indicator",
     "get_assessment_result_detail",
     "get_assessment_result_export",
     "list_assessment_result_options",
@@ -1850,4 +2553,5 @@ __all__ = [
     "load_scoped_assessment_result_detail",
     "project_assessment_result_row",
     "retry_assessment_result_export",
+    "summarize_scoped_assessment_results",
 ]

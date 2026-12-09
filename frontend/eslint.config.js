@@ -44,6 +44,8 @@ const PAGE_AI_ALLOWED_FILES = [
   'src/features/users/components/UsersPage.tsx',
   'src/features/users/components/EmployeeDetailModal.tsx',
   'src/features/announcements/components/AnnouncementEditorPage.tsx',
+  'src/features/assessments/components/AssessmentResultsPage.tsx',
+  'src/features/assessments/components/AssessmentResultDrillDownModal.tsx',
 ]
 
 const GLOBAL_SIDEBAR_ALLOWED_FILES = ['src/features/session/components/TenantLayout.tsx']

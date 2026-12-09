@@ -21,6 +21,8 @@ import {
   type AssessmentResultMetricDetail,
 } from '@/api/generated/model'
 import { ProChip } from '@/components/common/ProChip'
+import { AiSummary } from '@/features/ai/components/AiSummary'
+import { ASSESSMENT_PERMISSIONS } from '@/features/assessments/constants'
 import { useAssessmentResultDetailQuery } from '@/features/assessments/hooks'
 import { ApiError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber, formatPercent } from '@/lib/format'
@@ -588,7 +590,23 @@ export function AssessmentResultDrillDownModal({
   const headerFormulaVersionNo = detail?.formula_version.version_no ?? initialItem?.formula_version_no ?? null
 
   const renderedAiSlot =
-    typeof aiSummarySlot === 'function' ? (detail ? aiSummarySlot(detail) : null) : (aiSummarySlot ?? null)
+    aiSummarySlot !== undefined ? (
+      typeof aiSummarySlot === 'function' ? (
+        detail ? (
+          aiSummarySlot(detail)
+        ) : null
+      ) : (
+        aiSummarySlot
+      )
+    ) : detail ? (
+      <AiSummary
+        pageKey="assessments.result"
+        target={{ record_id: detail.id }}
+        requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
+        label="AI 解读摘要"
+        sessionManager={sessionManager}
+      />
+    ) : null
 
   return (
     <Modal.Backdrop
