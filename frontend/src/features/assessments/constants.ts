@@ -79,7 +79,19 @@ export const COLLABORATOR_ACCESS_LEVEL_OPTIONS: readonly ProSelectOption[] = [
 
 export const ASSESSMENT_DETAIL_TABS = {
   overview: 'overview',
+  fetchConfig: 'fetch-config',
   collaborators: 'collaborators',
 } as const
 
 export type AssessmentDetailTab = (typeof ASSESSMENT_DETAIL_TABS)[keyof typeof ASSESSMENT_DETAIL_TABS]
+
+export const ASSESSMENT_FETCH_MONTH_PARAMETER = '$effective_month'
+export const ASSESSMENT_FETCH_PREVIEW_DEFAULT_LIMIT = 50
+export const ASSESSMENT_FETCH_PREVIEW_DEFAULT_TIMEOUT_SECONDS = 10
+
+export const ASSESSMENT_FETCH_PREVIEW_LIMIT_OPTIONS: readonly ProSelectOption[] = [
+  { value: '20', label: '最多 20 行' },
+  { value: '50', label: '最多 50 行' },
+  { value: '100', label: '最多 100 行' },
+  { value: '200', label: '最多 200 行' },
+]

@@ -45,7 +45,7 @@ export function resolveAssessmentActionError(
   error: unknown,
   options?: {
     expectedVersion?: number
-    context?: 'scheme' | 'collaborators'
+    context?: 'scheme' | 'collaborators' | 'fetch-config'
   },
 ): ResolvedAssessmentError | null {
   if (isGloballyHandledClientError(error)) {
@@ -106,7 +106,9 @@ export function resolveAssessmentActionError(
         message:
           options?.context === 'collaborators'
             ? '对象级授权拒绝：仅考核方案负责人或具备目标部门域方案管理权限的管理员可维护协作者。'
-            : '权限不足或对象级授权拒绝：当前账号缺少目标部门域的方案管理权限，或仅具备该方案的只读协作权限。',
+            : options?.context === 'fetch-config'
+              ? '权限不足或对象级授权拒绝：仅具备方案管理权限且拥有该方案编辑权的成员可修改取数配置。'
+              : '权限不足或对象级授权拒绝：当前账号缺少目标部门域的方案管理权限，或仅具备该方案的只读协作权限。',
         isPermissionDenied: true,
       }
     case ErrorCode.NOT_FOUND:
@@ -168,5 +170,197 @@ export function resolveAssessmentPageLoadError(error: unknown): {
     kind: 'generic',
     title: '加载考核方案详情失败',
     description: '获取考核方案信息时发生异常，请检查网络后点击重试。',
+  }
+}
+
+export interface ResolvedFetchPreviewError {
+  kind:
+    | 'missing_columns'
+    | 'timeout'
+    | 'invalid_sql'
+    | 'not_configured'
+    | 'data_source'
+    | 'query_failed'
+    | 'permission'
+    | 'generic'
+  title: string
+  description: string
+  missingColumns: string[]
+  returnedColumns: string[]
+  missingKeyColumn: boolean
+  keyColumn: string | null
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+}
+
+export function resolveFetchPreviewError(error: unknown): ResolvedFetchPreviewError | null {
+  if (isGloballyHandledClientError(error)) {
+    return null
+  }
+  if (!(error instanceof ApiError)) {
+    return {
+      kind: 'generic',
+      title: '取数预览请求失败',
+      description: '网络连接异常，未能完成取数预览，请检查网络后重试。',
+      missingColumns: [],
+      returnedColumns: [],
+      missingKeyColumn: false,
+      keyColumn: null,
+    }
+  }
+
+  if (
+    error.code === ErrorCode.AUTH_REQUIRED ||
+    error.code === ErrorCode.AUTH_TOKEN_EXPIRED ||
+    error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+    error.code === ErrorCode.AUTH_SESSION_STALE ||
+    error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+    error.code === ErrorCode.TENANT_SELECTION_REQUIRED ||
+    error.code === ErrorCode.TENANT_UNAVAILABLE ||
+    error.code === ErrorCode.TENANT_MAINTENANCE ||
+    error.code === ErrorCode.SYSTEM_MAINTENANCE ||
+    error.code === ErrorCode.ANNOUNCEMENT_ACK_REQUIRED
+  ) {
+    return null
+  }
+
+  if (error.code === ErrorCode.PERMISSION_DENIED) {
+    return {
+      kind: 'permission',
+      title: '无权执行取数预览',
+      description: '当前账号无权覆盖未保存的取数配置，或当前会话不允许连接外部业务库执行预览。',
+      missingColumns: [],
+      returnedColumns: [],
+      missingKeyColumn: false,
+      keyColumn: null,
+    }
+  }
+
+  if (error.code === ErrorCode.NOT_FOUND) {
+    return {
+      kind: 'generic',
+      title: '考核方案不存在或无访问权限',
+      description: '请刷新页面确认方案是否存在或当前账号是否具备访问权限。',
+      missingColumns: [],
+      returnedColumns: [],
+      missingKeyColumn: false,
+      keyColumn: null,
+    }
+  }
+
+  if (error.code === ErrorCode.VALIDATION_FAILED) {
+    const detail = error.detail && typeof error.detail === 'object' ? error.detail : null
+    const reason = detail && typeof detail.reason === 'string' ? detail.reason : null
+    const parsedFields = parseValidationDetail(error)
+    const firstFieldMsg = parsedFields.items[0]?.message ?? null
+
+    if (reason === 'missing_required_columns') {
+      const missingColumns = readStringArray(detail?.missing_columns)
+      const returnedColumns = readStringArray(detail?.returned_columns)
+      const missingKeyColumn = detail?.missing_key_column === true
+      const keyColumn = typeof detail?.key_column === 'string' ? detail.key_column : null
+      return {
+        kind: 'missing_columns',
+        title: missingKeyColumn ? '取数结果缺少员工工号列或公式必填列' : '取数结果缺少已发布公式必填输入列',
+        description: firstFieldMsg ?? '请在取数 SQL 的 SELECT 列清单中补齐下方缺失列后重新预览。',
+        missingColumns,
+        returnedColumns,
+        missingKeyColumn,
+        keyColumn,
+      }
+    }
+
+    if (reason === 'fetch_query_timeout') {
+      const timeoutSeconds = typeof detail?.timeout_seconds === 'number' ? detail.timeout_seconds : null
+      return {
+        kind: 'timeout',
+        title: '取数查询执行超时',
+        description:
+          timeoutSeconds !== null
+            ? `查询超过 ${formatNumber(timeoutSeconds)} 秒上限已自动中止。建议在 WHERE 子句中使用 $effective_month 缩小数据范围，或减少不必要的全表关联。`
+            : '取数查询执行超时已自动中止，请优化 SQL 筛选条件后重试。',
+        missingColumns: [],
+        returnedColumns: [],
+        missingKeyColumn: false,
+        keyColumn: null,
+      }
+    }
+
+    if (reason === 'invalid_readonly_sql') {
+      return {
+        kind: 'invalid_sql',
+        title: '只读 SQL 校验未通过',
+        description: firstFieldMsg ?? '仅允许单条只读 SELECT / WITH 查询语句，禁止写入语句、多语句及未支持的命名参数。',
+        missingColumns: [],
+        returnedColumns: [],
+        missingKeyColumn: false,
+        keyColumn: null,
+      }
+    }
+
+    if (reason === 'fetch_config_not_configured') {
+      return {
+        kind: 'not_configured',
+        title: '尚未配置取数数据源与 SQL',
+        description: '请先选择只读业务数据源并填写取数 SQL，再执行按月预览。',
+        missingColumns: [],
+        returnedColumns: [],
+        missingKeyColumn: false,
+        keyColumn: null,
+      }
+    }
+
+    if (
+      reason === 'data_source_disabled' ||
+      reason === 'data_source_no_allowed_tables' ||
+      reason === 'data_source_not_found'
+    ) {
+      return {
+        kind: 'data_source',
+        title: '业务数据源不可用',
+        description: firstFieldMsg ?? '所选业务数据源不存在、已停用或尚未配置白名单表，请先检查业务数据源设置。',
+        missingColumns: [],
+        returnedColumns: [],
+        missingKeyColumn: false,
+        keyColumn: null,
+      }
+    }
+
+    if (reason === 'fetch_query_failed') {
+      return {
+        kind: 'query_failed',
+        title: '取数 SQL 执行失败',
+        description: firstFieldMsg ?? '请检查 SQL 语法、表名是否已加入数据源白名单以及数据库连接状态。',
+        missingColumns: [],
+        returnedColumns: [],
+        missingKeyColumn: false,
+        keyColumn: null,
+      }
+    }
+
+    return {
+      kind: 'generic',
+      title: '预览参数校验未通过',
+      description: firstFieldMsg ?? '请检查预览月份（YYYY-MM）与参数配置后重试。',
+      missingColumns: [],
+      returnedColumns: [],
+      missingKeyColumn: false,
+      keyColumn: null,
+    }
+  }
+
+  return {
+    kind: 'generic',
+    title: '取数预览执行失败',
+    description: '执行取数预览时发生异常，请稍后重试。',
+    missingColumns: [],
+    returnedColumns: [],
+    missingKeyColumn: false,
+    keyColumn: null,
   }
 }

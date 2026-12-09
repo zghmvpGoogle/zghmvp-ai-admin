@@ -184,6 +184,7 @@ def _build_minimal_payload(
     tb_emp = tenant_b_ids["employee_id"]
     tb_role = tenant_b_ids["role_id"]
     tb_file = tenant_b_ids["file_id"]
+    tb_ds = tenant_b_ids["data_source_id"]
 
     custom: dict[str, dict[str, Any]] = {
         # 含对象引用的跨租户探测载荷
@@ -318,6 +319,16 @@ def _build_minimal_payload(
         "updateAssessmentScheme": {
             "expected_version": 1,
             "name": "跨租户篡改考核方案",
+        },
+        "updateAssessmentSchemeFetchConfig": {
+            "expected_version": 1,
+            "data_source_id": tb_ds,
+            "fetch_sql": "SELECT employee_no FROM monthly_sales WHERE effective_month = $effective_month",
+        },
+        "previewAssessmentSchemeFetch": {
+            "effective_month": "2026-10",
+            "limit": 10,
+            "timeout_seconds": 5,
         },
         "updateAssessmentSchemeCollaborators": {
             "grants": [{"grantee_type": "employee", "grantee_id": tb_emp, "access_level": "read"}],

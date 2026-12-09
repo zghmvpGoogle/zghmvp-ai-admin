@@ -16,6 +16,7 @@ from app.auth.permissions import (
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import (
     PlatformSessionDep,
+    SecretBoxDep,
     SettingsDep,
     TenantReadSession,
     TenantWriteSession,
@@ -27,9 +28,11 @@ from app.modules.assessments.schemas import (
     ApprovalDetail,
     AssessmentCollaboratorItem,
     AssessmentCollaboratorsResponse,
+    AssessmentFetchRequiredColumn,
     AssessmentFormulaVersionItem,
     AssessmentFormulaVersionListResponse,
     AssessmentFormulaVersionStatus,
+    AssessmentSchemeFetchConfigResponse,
     AssessmentSchemeItem,
     AssessmentSchemeListResponse,
     AssessmentSchemeStatus,
@@ -37,9 +40,12 @@ from app.modules.assessments.schemas import (
     CreateAssessmentSchemeRequest,
     CreateFormulaRevisionRequest,
     CreateFormulaVersionRequest,
+    FetchPreviewColumn,
     FormulaDiffResponse,
     FormulaMetricDiffItem,
     ListAssessmentSchemesQuery,
+    PreviewAssessmentFetchRequest,
+    PreviewAssessmentFetchResponse,
     RequestFormulaPublishRequest,
     TrialRunEmployeeComparison,
     TrialRunFormulaRequest,
@@ -48,6 +54,7 @@ from app.modules.assessments.schemas import (
     TriggerFormulaExtractionRequest,
     TriggerFormulaExtractionResponse,
     UpdateAssessmentCollaboratorsRequest,
+    UpdateAssessmentSchemeFetchConfigRequest,
     UpdateAssessmentSchemeRequest,
     UpdateFormulaDraftRequest,
 )
@@ -59,6 +66,7 @@ _SAMPLE_DEPT_ID = UUID("00000000-0000-4000-8000-000000000952")
 _SAMPLE_EMP_ID = UUID("00000000-0000-4000-8000-000000000953")
 _SAMPLE_VER_ID = UUID("00000000-0000-4000-8000-000000000954")
 _SAMPLE_OP_ID = UUID("00000000-0000-4000-8000-000000000955")
+_SAMPLE_DS_ID = UUID("00000000-0000-4000-8000-000000000959")
 _SAMPLE_TS = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
 _SAMPLE_HASH = "a" * 64
 
@@ -259,6 +267,88 @@ _STATE_CONFLICT_EXAMPLE = ErrorResponse(
     message="已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
     detail={"status": "published", "reason": "published_immutable"},
 )
+_FETCH_CONFIG_EXAMPLE = AssessmentSchemeFetchConfigResponse(
+    scheme_id=_SAMPLE_SCHEME_ID,
+    configured=True,
+    data_source_id=_SAMPLE_DS_ID,
+    effective_data_source_id=_SAMPLE_DS_ID,
+    data_source_code="sales_dw",
+    data_source_name="销售业绩只读库",
+    fetch_sql=(
+        "SELECT employee_no, department_code, sales_actual, sales_target "
+        "FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC"
+    ),
+    month_parameter_name="$effective_month",
+    scheme_version=2,
+    can_edit=True,
+    updated_at=_SAMPLE_TS,
+    updated_by_employee_id=_SAMPLE_EMP_ID,
+    latest_published_formula_version_id=_SAMPLE_VER_ID,
+    latest_published_effective_month="2026-10",
+    latest_published_version_no=1,
+    key_column="employee_no",
+    required_columns=[
+        AssessmentFetchRequiredColumn(
+            column_name="employee_no",
+            label="员工工号",
+            data_type="string",
+            is_key_column=True,
+        ),
+        AssessmentFetchRequiredColumn(
+            column_name="sales_actual",
+            label="实际销售额",
+            data_type="float",
+            is_key_column=False,
+        ),
+    ],
+)
+_FETCH_PREVIEW_EXAMPLE = PreviewAssessmentFetchResponse(
+    scheme_id=_SAMPLE_SCHEME_ID,
+    data_source_id=_SAMPLE_DS_ID,
+    effective_month="2026-10",
+    columns=[
+        FetchPreviewColumn(name="employee_no", data_type="String"),
+        FetchPreviewColumn(name="department_code", data_type="String"),
+        FetchPreviewColumn(name="sales_actual", data_type="Float64"),
+        FetchPreviewColumn(name="sales_target", data_type="Float64"),
+    ],
+    rows=[
+        {
+            "employee_no": "E101",
+            "department_code": "SALES_NORTH",
+            "sales_actual": 125000.0,
+            "sales_target": 100000.0,
+        }
+    ],
+    returned_row_count=1,
+    limit=50,
+    truncated=False,
+    elapsed_ms=28,
+    key_column="employee_no",
+    checked_formula_version_id=_SAMPLE_VER_ID,
+    checked_formula_effective_month="2026-10",
+    checked_formula_version_no=1,
+    required_columns=["employee_no", "department_code", "sales_actual", "sales_target"],
+)
+_FETCH_VALIDATION_ERROR_EXAMPLE = ErrorResponse(
+    code=ErrorCode.VALIDATION_FAILED,
+    message="取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」",
+    detail={
+        "reason": "missing_required_columns",
+        "key_column": "employee_no",
+        "missing_key_column": False,
+        "missing_columns": ["collected_amount"],
+        "returned_columns": ["employee_no", "department_code", "sales_actual", "sales_target"],
+        "formula_version_id": str(_SAMPLE_VER_ID),
+        "fields": [
+            {
+                "loc": ["body", "fetch_sql"],
+                "code": "missing_required_columns",
+                "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」",
+            }
+        ],
+    },
+)
 
 
 @router.get(
@@ -398,6 +488,86 @@ async def update_assessment_scheme_collaborators(
         scheme_id=scheme_id,
         payload=payload,
         clock=clock,
+    )
+
+
+@router.get(
+    "/schemes/{scheme_id}/fetch-config",
+    operation_id="getAssessmentSchemeFetchConfig",
+    summary="查看考核方案级取数配置与公式必填列提示",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_FETCH_CONFIG_EXAMPLE, errors={404: _NOT_FOUND_EXAMPLE}),
+)
+async def get_assessment_scheme_fetch_config(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> AssessmentSchemeFetchConfigResponse:
+    return await service.get_scheme_fetch_config(ctx, tenant_session, scheme_id=scheme_id)
+
+
+@router.put(
+    "/schemes/{scheme_id}/fetch-config",
+    operation_id="updateAssessmentSchemeFetchConfig",
+    summary="保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_MANAGE),
+    responses=contract_examples(
+        _FETCH_CONFIG_EXAMPLE,
+        errors={
+            403: _FORBIDDEN_EXAMPLE,
+            404: _NOT_FOUND_EXAMPLE,
+            409: _STATE_CONFLICT_EXAMPLE,
+            422: _FETCH_VALIDATION_ERROR_EXAMPLE,
+        },
+    ),
+)
+async def update_assessment_scheme_fetch_config(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    payload: UpdateAssessmentSchemeFetchConfigRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentSchemeFetchConfigResponse:
+    return await service.update_scheme_fetch_config(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/schemes/{scheme_id}/fetch-preview",
+    operation_id="previewAssessmentSchemeFetch",
+    summary="按月份执行考核方案只读取数预览（限行、限时并校验必填列）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(
+        _FETCH_PREVIEW_EXAMPLE,
+        errors={
+            403: _FORBIDDEN_EXAMPLE,
+            404: _NOT_FOUND_EXAMPLE,
+            422: _FETCH_VALIDATION_ERROR_EXAMPLE,
+        },
+    ),
+)
+async def preview_assessment_scheme_fetch(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    payload: PreviewAssessmentFetchRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    secret_box: SecretBoxDep,
+    settings: SettingsDep,
+) -> PreviewAssessmentFetchResponse:
+    return await service.preview_scheme_fetch(
+        ctx,
+        tenant_session,
+        scheme_id=scheme_id,
+        payload=payload,
+        secret_box=secret_box,
+        settings=settings,
     )
 
 

@@ -36,10 +36,18 @@ from app.db.tenant.data_sources import (
     DataSourceStatus,
     TenantDataSource,
 )
+from app.engine.sources import (
+    DuckDBQueryTimeoutError,
+    DuckDBSourceError,
+    FetchPreviewExecutionResult,
+    execute_readonly_fetch_preview,
+)
 from app.modules.data_sources.connector import (
     BusinessPgTarget,
+    _format_safe_pg_error,
     assert_safe_target_static,
     inspect_allowlisted_tables_sync,
+    open_verified_readonly_pg_connection,
     probe_readonly_connection_sync,
 )
 from app.modules.data_sources.schemas import (
@@ -833,3 +841,171 @@ async def inspect_data_source_tables(
         secret_box=secret_box,
         settings=settings,
     )
+
+
+# 不注册为 AI 工具：只读取数会解密外部业务数据源连接凭据并按方案 SQL 访问业务库数据，严禁直接开放给 AI 智能体。
+async def execute_data_source_readonly_fetch_preview_internal(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    data_source_id: UUID,
+    fetch_sql: str,
+    effective_month: str,
+    limit: int,
+    timeout_seconds: float,
+    secret_box: SecretBox,
+    settings: Settings,
+) -> FetchPreviewExecutionResult:
+    """内部只读执行方案取数预览（解密目标数据源凭据、走反内部库/白名单表连接器并在沙箱 DuckDB 限时限行执行）。"""
+    row = (
+        await tenant_session.execute(select(TenantDataSource).where(TenantDataSource.id == data_source_id))
+    ).scalar_one_or_none()
+    if row is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "关联业务数据源不存在",
+            detail={
+                "reason": "data_source_not_found",
+                "fields": [
+                    {
+                        "loc": ["body", "data_source_id"],
+                        "code": "data_source_not_found",
+                        "message": "关联业务数据源不存在",
+                    }
+                ],
+            },
+        )
+    if row.status != DataSourceStatus.ENABLED.value:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "关联业务数据源已停用，请先启用后再执行取数预览",
+            detail={
+                "reason": "data_source_disabled",
+                "fields": [
+                    {
+                        "loc": ["body", "data_source_id"],
+                        "code": "data_source_disabled",
+                        "message": "关联业务数据源已停用，请先启用后再执行取数预览",
+                    }
+                ],
+            },
+        )
+
+    allowed_tables = list(row.allowed_tables or [])
+    if not allowed_tables:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "所选业务数据源未配置白名单表，请先在业务数据源管理中配置允许访问的表",
+            detail={
+                "reason": "data_source_no_allowed_tables",
+                "fields": [
+                    {
+                        "loc": ["body", "data_source_id"],
+                        "code": "data_source_no_allowed_tables",
+                        "message": "所选业务数据源未配置白名单表，请先在业务数据源管理中配置允许访问的表",
+                    }
+                ],
+            },
+        )
+
+    plaintext_password = _decrypt_password(secret_box, tenant_id=tenant_id, row=row)
+    target = BusinessPgTarget(
+        host=row.host,
+        port=int(row.port),
+        database_name=row.database_name,
+        schema_name=row.schema_name,
+        username=row.username,
+        password=plaintext_password,
+        ssl_mode=row.ssl_mode,
+    )
+    platform_db_name = _resolve_platform_database_name(settings)
+    timeout_ms = max(500, int(timeout_seconds * 1000))
+
+    def _run_sync() -> FetchPreviewExecutionResult:
+        try:
+            with open_verified_readonly_pg_connection(
+                target,
+                platform_database_name=platform_db_name,
+                statement_timeout_ms=timeout_ms,
+            ) as (pg_conn, _server_version):
+                return execute_readonly_fetch_preview(
+                    fetch_sql=fetch_sql,
+                    effective_month=effective_month,
+                    limit=limit,
+                    timeout_seconds=timeout_seconds,
+                    pg_conn=pg_conn,
+                    schema_name=target.schema_name,
+                    allowed_tables=allowed_tables,
+                )
+        except AppError:
+            raise
+        except DuckDBQueryTimeoutError as exc:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                str(exc),
+                detail={
+                    "reason": "fetch_query_timeout",
+                    "timeout_seconds": timeout_seconds,
+                    "fields": [
+                        {
+                            "loc": ["body", "fetch_sql"],
+                            "code": "fetch_query_timeout",
+                            "message": str(exc),
+                        }
+                    ],
+                },
+            ) from None
+        except DuckDBSourceError as exc:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                str(exc),
+                detail={
+                    "reason": "fetch_query_failed",
+                    "fields": [
+                        {
+                            "loc": ["body", "fetch_sql"],
+                            "code": "fetch_query_failed",
+                            "message": str(exc),
+                        }
+                    ],
+                },
+            ) from None
+        except psycopg_errors.QueryCanceled as exc:
+            msg = f"取数查询在业务库执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                msg,
+                detail={
+                    "reason": "fetch_query_timeout",
+                    "timeout_seconds": timeout_seconds,
+                    "fields": [
+                        {
+                            "loc": ["body", "fetch_sql"],
+                            "code": "fetch_query_timeout",
+                            "message": msg,
+                        }
+                    ],
+                },
+            ) from exc
+        except Exception as exc:
+            import psycopg
+
+            if isinstance(exc, (psycopg.Error, OSError)):
+                safe_msg = _format_safe_pg_error(exc, password=plaintext_password)
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    safe_msg,
+                    detail={
+                        "reason": "fetch_query_failed",
+                        "fields": [
+                            {
+                                "loc": ["body", "data_source_id"],
+                                "code": "fetch_query_failed",
+                                "message": safe_msg,
+                            }
+                        ],
+                    },
+                ) from None
+            raise
+
+    return await asyncio.to_thread(_run_sync)

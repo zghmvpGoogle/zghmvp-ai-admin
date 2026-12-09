@@ -12,6 +12,12 @@ from app.db.tenant.assessments import AssessmentFormulaVersionStatus, Assessment
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.formulas.models import EFFECTIVE_MONTH_PATTERN, METRIC_CODE_PATTERN, FormulaDefinition
 from app.engine.runner import AssessmentRunResult
+from app.engine.sources import (
+    FETCH_MONTH_PLACEHOLDER,
+    MAX_FETCH_PREVIEW_LIMIT,
+    MAX_FETCH_SQL_LENGTH,
+    FetchPreviewColumn,
+)
 from app.modules.approvals.schemas import ApprovalDetail
 from app.tasks.dispatch import TenantTaskPayload
 
@@ -141,6 +147,123 @@ class AssessmentSchemeListResponse(BaseModel):
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     page_size: int = Field(ge=1)
+
+
+class AssessmentFetchRequiredColumn(BaseModel):
+    """方案取数结果必须包含的列元数据提示。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column_name: str = Field(description="要求返回的列名")
+    label: str = Field(description="字段中文名称")
+    data_type: str = Field(description="期望逻辑类型")
+    is_key_column: bool = Field(default=False, description="是否为公式校验规则中的员工工号主键列")
+
+
+class AssessmentSchemeFetchConfigResponse(BaseModel):
+    """考核方案级取数配置视图（包含月份参数约定与最新已发布公式必填列提示）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scheme_id: UUID = Field(description="考核方案编号")
+    configured: bool = Field(description="是否已保存取数配置")
+    data_source_id: UUID | None = Field(default=None, description="已保存的取数业务数据源编号")
+    effective_data_source_id: UUID | None = Field(
+        default=None,
+        description="默认建议使用的业务数据源编号（已保存数据源优先，否则回退方案默认数据源）",
+    )
+    data_source_code: str | None = Field(default=None, description="当前取数数据源编码")
+    data_source_name: str | None = Field(default=None, description="当前取数数据源名称")
+    fetch_sql: str | None = Field(default=None, description="已保存的只读取数 SQL")
+    month_parameter_name: str = Field(
+        default=FETCH_MONTH_PLACEHOLDER,
+        description="取数 SQL 约定的考核月份命名参数占位符（固定为 $effective_month，格式 YYYY-MM）",
+    )
+    scheme_version: int = Field(ge=1, description="考核方案当前乐观锁版本号")
+    can_edit: bool = Field(description="当前账号是否可修改该方案的取数配置")
+    updated_at: datetime | None = Field(default=None, description="取数配置最近更新时间")
+    updated_by_employee_id: UUID | None = Field(default=None, description="取数配置最近修改人员工编号")
+    latest_published_formula_version_id: UUID | None = Field(
+        default=None,
+        description="当前方案最新已发布公式版本编号（供核对必填输入列）",
+    )
+    latest_published_effective_month: str | None = Field(
+        default=None,
+        description="最新已发布公式版本的生效月份（YYYY-MM）",
+    )
+    latest_published_version_no: int | None = Field(default=None, description="最新已发布公式版本号")
+    key_column: str = Field(default="employee_no", description="校验规则要求的员工工号列名")
+    required_columns: list[AssessmentFetchRequiredColumn] = Field(
+        default_factory=list,
+        description="取数 SQL 必须返回的工号列与已发布公式必填输入列清单",
+    )
+
+
+class UpdateAssessmentSchemeFetchConfigRequest(BaseModel):
+    """保存或更新考核方案级取数配置请求体（乐观锁 + 只读 SQL 校验）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1, description="考核方案乐观锁版本号")
+    data_source_id: UUID = Field(description="取数使用的只读业务数据源编号")
+    fetch_sql: str = Field(
+        min_length=1,
+        max_length=MAX_FETCH_SQL_LENGTH,
+        description="只读取数 SQL（仅允许单条 SELECT/WITH，月份参数为 $effective_month，格式 YYYY-MM）",
+    )
+
+
+class PreviewAssessmentFetchRequest(BaseModel):
+    """按月份执行考核方案取数预览请求体（支持限行与超时；临时覆盖数据源/SQL 仅限具编辑权成员）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    effective_month: str = Field(pattern=EFFECTIVE_MONTH_PATTERN, description="预览考核月份（YYYY-MM）")
+    data_source_id: UUID | None = Field(
+        default=None,
+        description="可选临时覆盖业务数据源编号（用于保存前试跑，仅具编辑权成员可用）",
+    )
+    fetch_sql: str | None = Field(
+        default=None,
+        max_length=MAX_FETCH_SQL_LENGTH,
+        description="可选临时覆盖只读取数 SQL（用于保存前试跑，仅具编辑权成员可用）",
+    )
+    limit: int = Field(
+        default=50,
+        ge=1,
+        le=MAX_FETCH_PREVIEW_LIMIT,
+        description="最多返回预览行数（默认 50，上限 200）",
+    )
+    timeout_seconds: int = Field(
+        default=10,
+        ge=1,
+        le=30,
+        description="取数查询超时上限（秒，默认 10，上限 30）",
+    )
+
+
+class PreviewAssessmentFetchResponse(BaseModel):
+    """按月份执行考核方案取数预览响应（列清单、样例行与公式必填列核验结果）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scheme_id: UUID = Field(description="考核方案编号")
+    data_source_id: UUID = Field(description="本次预览使用的业务数据源编号")
+    effective_month: str = Field(description="本次预览的考核月份（YYYY-MM）")
+    columns: list[FetchPreviewColumn] = Field(description="SQL 返回的列清单（含列名与数据类型）")
+    rows: list[dict[str, JsonValue]] = Field(description="前若干行预览数据记录")
+    returned_row_count: int = Field(ge=0, description="本次返回的行数")
+    limit: int = Field(ge=1, description="本次生效的行数上限")
+    truncated: bool = Field(description="源结果集是否超过行数上限而被截断")
+    elapsed_ms: int = Field(ge=0, description="本次预览查询耗时（毫秒）")
+    key_column: str = Field(description="本次核验的员工工号主键列名")
+    checked_formula_version_id: UUID | None = Field(
+        default=None,
+        description="本次核验所依据的已发布公式版本编号（生效月份不晚于预览月份的最新已发布版本）",
+    )
+    checked_formula_effective_month: str | None = Field(default=None, description="所依据已发布公式的生效月份")
+    checked_formula_version_no: int | None = Field(default=None, description="所依据已发布公式的版本号")
+    required_columns: list[str] = Field(default_factory=list, description="本次已核验通过的必填列名清单")
 
 
 class CreateFormulaVersionRequest(BaseModel):
@@ -400,9 +523,11 @@ __all__ = [
     "AssessmentCollaboratorItem",
     "AssessmentCollaboratorsResponse",
     "AssessmentExtractFormulaPayload",
+    "AssessmentFetchRequiredColumn",
     "AssessmentFormulaVersionItem",
     "AssessmentFormulaVersionListResponse",
     "AssessmentFormulaVersionStatus",
+    "AssessmentSchemeFetchConfigResponse",
     "AssessmentSchemeItem",
     "AssessmentSchemeListResponse",
     "AssessmentSchemeStatus",
@@ -410,11 +535,14 @@ __all__ = [
     "CreateAssessmentSchemeRequest",
     "CreateFormulaRevisionRequest",
     "CreateFormulaVersionRequest",
+    "FetchPreviewColumn",
     "FormulaDiffResponse",
     "FormulaMetricDiffItem",
     "FormulaMetricFieldChange",
     "ListAssessmentSchemesQuery",
     "MetricConfirmationItem",
+    "PreviewAssessmentFetchRequest",
+    "PreviewAssessmentFetchResponse",
     "RequestFormulaPublishRequest",
     "TrialRunEmployeeComparison",
     "TrialRunExpectation",
@@ -425,6 +553,7 @@ __all__ = [
     "TriggerFormulaExtractionRequest",
     "TriggerFormulaExtractionResponse",
     "UpdateAssessmentCollaboratorsRequest",
+    "UpdateAssessmentSchemeFetchConfigRequest",
     "UpdateAssessmentSchemeRequest",
     "UpdateFormulaDraftRequest",
 ]

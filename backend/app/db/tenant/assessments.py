@@ -58,9 +58,19 @@ class AssessmentScheme(TenantBase):
         ),
         CheckConstraint("status IN ('active', 'archived')", name="status"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint(
+            "fetch_sql IS NULL OR (btrim(fetch_sql) <> '' AND char_length(fetch_sql) <= 20000)",
+            name="fetch_sql_not_blank",
+        ),
+        CheckConstraint(
+            "(fetch_data_source_id IS NULL AND fetch_sql IS NULL) OR "
+            "(fetch_data_source_id IS NOT NULL AND fetch_sql IS NOT NULL)",
+            name="fetch_config_pair",
+        ),
         Index("ix_assessment_schemes_department_id", "department_id"),
         Index("ix_assessment_schemes_owner_employee_id", "owner_employee_id"),
         Index("ix_assessment_schemes_status", "status"),
+        Index("ix_assessment_schemes_fetch_data_source_id", "fetch_data_source_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -80,6 +90,18 @@ class AssessmentScheme(TenantBase):
     default_data_source_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("tenant_data_sources.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    fetch_data_source_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tenant_data_sources.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    fetch_sql: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fetch_config_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fetch_config_updated_by_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
         nullable=True,
     )
     status: Mapped[str] = mapped_column(

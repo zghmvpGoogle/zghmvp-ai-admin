@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import tempfile
 from collections.abc import Sequence
@@ -76,6 +77,11 @@ from app.db.tenant.object_grants import (
 )
 from app.engine.formulas.models import FormulaDefinition, InputColumnType
 from app.engine.runner import AssessmentRunResult, run_assessment
+from app.engine.sources import (
+    FETCH_MONTH_PLACEHOLDER,
+    DuckDBSourceError,
+    validate_readonly_fetch_sql,
+)
 from app.engine.sources.snapshot import write_parquet_snapshot
 from app.modules.ai import service as ai_service
 from app.modules.approvals.schemas import ApprovalDetail
@@ -95,8 +101,10 @@ from app.modules.assessments.schemas import (
     AssessmentCollaboratorItem,
     AssessmentCollaboratorsResponse,
     AssessmentExtractFormulaPayload,
+    AssessmentFetchRequiredColumn,
     AssessmentFormulaVersionItem,
     AssessmentFormulaVersionListResponse,
+    AssessmentSchemeFetchConfigResponse,
     AssessmentSchemeItem,
     AssessmentSchemeListResponse,
     ConfirmFormulaMetricsRequest,
@@ -106,6 +114,8 @@ from app.modules.assessments.schemas import (
     FormulaDiffResponse,
     ListAssessmentSchemesQuery,
     MetricConfirmationItem,
+    PreviewAssessmentFetchRequest,
+    PreviewAssessmentFetchResponse,
     RequestFormulaPublishRequest,
     TrialRunEmployeeComparison,
     TrialRunFormulaRequest,
@@ -114,6 +124,7 @@ from app.modules.assessments.schemas import (
     TriggerFormulaExtractionRequest,
     TriggerFormulaExtractionResponse,
     UpdateAssessmentCollaboratorsRequest,
+    UpdateAssessmentSchemeFetchConfigRequest,
     UpdateAssessmentSchemeRequest,
     UpdateFormulaDraftRequest,
 )
@@ -974,6 +985,423 @@ async def update_scheme_collaborators(
     except BaseException:
         await _rollback_sessions(tenant_session, platform_session)
         raise
+
+
+# ===========================================================================
+# 1b. 方案级取数配置与只读取数预览（v2 #212）
+# ===========================================================================
+
+
+async def _find_applicable_published_formula_version(
+    tenant_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+    effective_month: str | None = None,
+) -> AssessmentFormulaVersion | None:
+    """查找生效月份不晚于目标月份的最新已发布公式版本；若无则回退至该方案最新已发布版本。"""
+    base_stmt = select(AssessmentFormulaVersion).where(
+        AssessmentFormulaVersion.scheme_id == scheme_id,
+        AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+    )
+    if effective_month is not None:
+        matched = (
+            await tenant_session.execute(
+                base_stmt.where(AssessmentFormulaVersion.effective_month <= effective_month)
+                .order_by(
+                    AssessmentFormulaVersion.effective_month.desc(),
+                    AssessmentFormulaVersion.version_no.desc(),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if matched is not None:
+            return matched
+
+    return (
+        await tenant_session.execute(
+            base_stmt.order_by(
+                AssessmentFormulaVersion.effective_month.desc(),
+                AssessmentFormulaVersion.version_no.desc(),
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+def _extract_required_fetch_columns(
+    formula_ver: AssessmentFormulaVersion | None,
+) -> tuple[str, list[AssessmentFetchRequiredColumn]]:
+    """提取取数宽表必须返回的工号列与已发布公式必填输入列清单。"""
+    if formula_ver is None or formula_ver.formula_definition is None:
+        return (
+            "employee_no",
+            [
+                AssessmentFetchRequiredColumn(
+                    column_name="employee_no",
+                    label="员工工号",
+                    data_type=InputColumnType.STRING.value,
+                    is_key_column=True,
+                )
+            ],
+        )
+
+    formula = FormulaDefinition.model_validate(formula_ver.formula_definition)
+    key_col = formula.validation.key_column
+    spec_by_name = {spec.column_name: spec for spec in formula.inputs}
+
+    required: list[AssessmentFetchRequiredColumn] = []
+    key_spec = spec_by_name.get(key_col)
+    required.append(
+        AssessmentFetchRequiredColumn(
+            column_name=key_col,
+            label=key_spec.label if key_spec is not None else "员工工号",
+            data_type=key_spec.data_type.value if key_spec is not None else InputColumnType.STRING.value,
+            is_key_column=True,
+        )
+    )
+    for spec in formula.inputs:
+        if spec.column_name == key_col or not spec.required:
+            continue
+        required.append(
+            AssessmentFetchRequiredColumn(
+                column_name=spec.column_name,
+                label=spec.label,
+                data_type=spec.data_type.value,
+                is_key_column=False,
+            )
+        )
+    return key_col, required
+
+
+async def _can_manage_and_edit_scheme(
+    tenant_session: AsyncSession,
+    ctx: TenantContext,
+    scheme: AssessmentScheme,
+) -> bool:
+    """判断当前账号是否同时满足 assessment:scheme:manage 与该方案对象级编辑权。"""
+    if ctx.is_support_session or ctx.account_id is None:
+        return False
+    if not has_permission_anywhere(ctx, ASSESSMENT_SCHEME_MANAGE):
+        return False
+    try:
+        await _check_scheme_access(
+            tenant_session,
+            ctx,
+            scheme,
+            permission_for_scope=ASSESSMENT_SCHEME_MANAGE,
+            require_edit=True,
+        )
+    except AppError:
+        return False
+    return True
+
+
+async def _build_fetch_config_response(
+    tenant_session: AsyncSession,
+    scheme: AssessmentScheme,
+    *,
+    can_edit: bool,
+) -> AssessmentSchemeFetchConfigResponse:
+    effective_ds_id = scheme.fetch_data_source_id or scheme.default_data_source_id
+    ds_code: str | None = None
+    ds_name: str | None = None
+    if effective_ds_id is not None:
+        ds_row = (
+            await tenant_session.execute(
+                select(TenantDataSource.code, TenantDataSource.name).where(TenantDataSource.id == effective_ds_id)
+            )
+        ).one_or_none()
+        if ds_row is not None:
+            ds_code = str(ds_row[0])
+            ds_name = str(ds_row[1])
+
+    latest_published = await _find_applicable_published_formula_version(
+        tenant_session,
+        scheme_id=scheme.id,
+        effective_month=None,
+    )
+    key_col, required_cols = _extract_required_fetch_columns(latest_published)
+
+    return AssessmentSchemeFetchConfigResponse(
+        scheme_id=scheme.id,
+        configured=scheme.fetch_data_source_id is not None and scheme.fetch_sql is not None,
+        data_source_id=scheme.fetch_data_source_id,
+        effective_data_source_id=effective_ds_id,
+        data_source_code=ds_code,
+        data_source_name=ds_name,
+        fetch_sql=scheme.fetch_sql,
+        month_parameter_name=FETCH_MONTH_PLACEHOLDER,
+        scheme_version=scheme.version,
+        can_edit=can_edit,
+        updated_at=scheme.fetch_config_updated_at,
+        updated_by_employee_id=scheme.fetch_config_updated_by_employee_id,
+        latest_published_formula_version_id=latest_published.id if latest_published is not None else None,
+        latest_published_effective_month=latest_published.effective_month if latest_published is not None else None,
+        latest_published_version_no=latest_published.version_no if latest_published is not None else None,
+        key_column=key_col,
+        required_columns=required_cols,
+    )
+
+
+# 不注册为 AI 工具：方案取数配置包含内部业务库表名与 SQL 逻辑，不在已签定只读 AI 工具清单内。
+async def get_scheme_fetch_config(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+) -> AssessmentSchemeFetchConfigResponse:
+    """查询考核方案的取数配置、月份参数约定及最新已发布公式的必填列提示。"""
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    scheme = (
+        await tenant_session.execute(select(AssessmentScheme).where(AssessmentScheme.id == scheme_id))
+    ).scalar_one_or_none()
+    if scheme is None:
+        raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
+    await _check_scheme_access(
+        tenant_session,
+        aligned_ctx,
+        scheme,
+        permission_for_scope=ASSESSMENT_SCHEME_READ,
+        require_edit=False,
+    )
+    can_edit_fetch = await _can_manage_and_edit_scheme(tenant_session, aligned_ctx, scheme)
+    return await _build_fetch_config_response(tenant_session, scheme, can_edit=can_edit_fetch)
+
+
+# 不注册为 AI 工具：修改方案取数配置会影响月度正式计算的数据来源，仅允许人工管理员经权限与对象级编辑校验修改。
+async def update_scheme_fetch_config(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+    payload: UpdateAssessmentSchemeFetchConfigRequest,
+    clock: UtcClock = utc_now,
+) -> AssessmentSchemeFetchConfigResponse:
+    """保存考核方案取数配置（要求 assessment:scheme:manage 与编辑权，乐观锁、只读 SQL 校验与审计）。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_WRITE_FORBIDDEN_MSG)
+    now = read_clock(clock)
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ASSESSMENT_SCHEME_MANAGE,
+            clock=lambda: now,
+        )
+        fresh_ctx = guard.ctx
+        actor_account_id = fresh_ctx.require_human_account_id(_SERVICE_ACCOUNT_WRITE_FORBIDDEN_MSG)
+
+        scheme = (
+            await tenant_session.execute(
+                select(AssessmentScheme)
+                .where(AssessmentScheme.id == scheme_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if scheme is None:
+            raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
+
+        await _check_scheme_access(
+            tenant_session,
+            fresh_ctx,
+            scheme,
+            permission_for_scope=ASSESSMENT_SCHEME_MANAGE,
+            require_edit=True,
+        )
+        if scheme.version != payload.expected_version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "考核方案已被他人修改，请刷新后重试",
+                detail={"current_version": scheme.version},
+            )
+
+        ds = await _validate_data_source_exists(tenant_session, payload.data_source_id)
+        assert ds is not None
+
+        cleaned_sql = payload.fetch_sql.strip()
+        try:
+            validate_readonly_fetch_sql(cleaned_sql)
+        except DuckDBSourceError as exc:
+            _raise_field_error(("body", "fetch_sql"), "invalid_readonly_sql", str(exc))
+
+        sql_sha256 = hashlib.sha256(cleaned_sql.encode("utf-8")).hexdigest()
+        scheme.fetch_data_source_id = ds.id
+        scheme.fetch_sql = cleaned_sql
+        scheme.fetch_config_updated_at = now
+        scheme.fetch_config_updated_by_employee_id = fresh_ctx.employee_id
+        scheme.version += 1
+        scheme.updated_at = now
+        await tenant_session.flush()
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.ASSESSMENT_SCHEME_FETCH_CONFIG_UPDATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="assessment_scheme",
+            target_id=scheme.id,
+            detail={
+                "code": scheme.code,
+                "data_source_id": str(ds.id),
+                "data_source_code": ds.code,
+                "fetch_sql_sha256": sql_sha256,
+                "fetch_sql_length": len(cleaned_sql),
+            },
+        )
+        await tenant_session.refresh(scheme)
+        response = await _build_fetch_config_response(tenant_session, scheme, can_edit=True)
+        await tenant_session.commit()
+        return response
+    except BaseException:
+        await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
+# 不注册为 AI 工具：取数预览会解密外部业务数据源凭据并返回原始员工宽表数据，禁止向外部大模型外发或由 AI 智能体直接调用。
+async def preview_scheme_fetch(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+    payload: PreviewAssessmentFetchRequest,
+    secret_box: SecretBox,
+    settings: Settings,
+) -> PreviewAssessmentFetchResponse:
+    """按月份在沙箱中只读执行取数预览，限制行数与超时，并核验工号列及已发布公式全部必填输入列。"""
+    ctx.require_human_account_id("服务账号禁止执行考核方案取数预览")
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话禁止连接外部业务库执行取数预览")
+
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    scheme = (
+        await tenant_session.execute(select(AssessmentScheme).where(AssessmentScheme.id == scheme_id))
+    ).scalar_one_or_none()
+    if scheme is None:
+        raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
+
+    has_override = payload.data_source_id is not None or payload.fetch_sql is not None
+    if has_override:
+        if not has_permission_anywhere(aligned_ctx, ASSESSMENT_SCHEME_MANAGE):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "仅具备方案管理与编辑权限的成员可临时修改取数配置进行预览")
+        await _check_scheme_access(
+            tenant_session,
+            aligned_ctx,
+            scheme,
+            permission_for_scope=ASSESSMENT_SCHEME_MANAGE,
+            require_edit=True,
+        )
+    else:
+        await _check_scheme_access(
+            tenant_session,
+            aligned_ctx,
+            scheme,
+            permission_for_scope=ASSESSMENT_SCHEME_READ,
+            require_edit=False,
+        )
+
+    effective_ds_id = payload.data_source_id if payload.data_source_id is not None else scheme.fetch_data_source_id
+    effective_sql = payload.fetch_sql if payload.fetch_sql is not None else scheme.fetch_sql
+    if effective_ds_id is None or effective_sql is None or not effective_sql.strip():
+        msg = "当前考核方案尚未配置取数数据源与取数 SQL，请先配置后再执行预览"
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            msg,
+            detail={
+                "reason": "fetch_config_not_configured",
+                "fields": [{"loc": ["body", "fetch_sql"], "code": "fetch_config_not_configured", "message": msg}],
+            },
+        )
+
+    cleaned_sql = effective_sql.strip()
+    try:
+        validate_readonly_fetch_sql(cleaned_sql)
+    except DuckDBSourceError as exc:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            str(exc),
+            detail={
+                "reason": "invalid_readonly_sql",
+                "fields": [{"loc": ["body", "fetch_sql"], "code": "invalid_readonly_sql", "message": str(exc)}],
+            },
+        ) from None
+
+    exec_result = await data_sources_service.execute_data_source_readonly_fetch_preview_internal(
+        tenant_session,
+        tenant_id=aligned_ctx.tenant_id,
+        data_source_id=effective_ds_id,
+        fetch_sql=cleaned_sql,
+        effective_month=payload.effective_month,
+        limit=payload.limit,
+        timeout_seconds=float(payload.timeout_seconds),
+        secret_box=secret_box,
+        settings=settings,
+    )
+
+    matched_ver = await _find_applicable_published_formula_version(
+        tenant_session,
+        scheme_id=scheme.id,
+        effective_month=payload.effective_month,
+    )
+    key_col, required_specs = _extract_required_fetch_columns(matched_ver)
+    returned_col_names = [col.name for col in exec_result.columns]
+    returned_col_set = set(returned_col_names)
+    missing_specs = [spec for spec in required_specs if spec.column_name not in returned_col_set]
+
+    if missing_specs:
+        missing_key = key_col not in returned_col_set
+        missing_names: list[JsonValue] = [spec.column_name for spec in missing_specs]
+        returned_col_values: list[JsonValue] = list(returned_col_names)
+        formatted_items = [
+            (f"员工工号列「{spec.column_name}」" if spec.is_key_column else f"「{spec.label}（{spec.column_name}）」")
+            for spec in missing_specs
+        ]
+        if matched_ver is None:
+            msg = f"取数结果缺少{formatted_items[0]}，请在取数 SQL 中返回该列"
+        else:
+            msg = (
+                f"取数结果缺少必填列（依据已发布公式 {matched_ver.effective_month} v{matched_ver.version_no}）："
+                f"{'、'.join(formatted_items)}"
+            )
+        detail: dict[str, JsonValue] = {
+            "reason": "missing_required_columns",
+            "key_column": key_col,
+            "missing_key_column": missing_key,
+            "missing_columns": missing_names,
+            "returned_columns": returned_col_values,
+            "formula_version_id": str(matched_ver.id) if matched_ver is not None else None,
+            "fields": [
+                {
+                    "loc": ["body", "fetch_sql"],
+                    "code": "missing_required_columns",
+                    "message": msg,
+                }
+            ],
+        }
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            msg,
+            detail=detail,
+        )
+
+    return PreviewAssessmentFetchResponse(
+        scheme_id=scheme.id,
+        data_source_id=effective_ds_id,
+        effective_month=payload.effective_month,
+        columns=exec_result.columns,
+        rows=exec_result.rows,
+        returned_row_count=exec_result.returned_row_count,
+        limit=exec_result.limit,
+        truncated=exec_result.truncated,
+        elapsed_ms=exec_result.elapsed_ms,
+        key_column=key_col,
+        checked_formula_version_id=matched_ver.id if matched_ver is not None else None,
+        checked_formula_effective_month=matched_ver.effective_month if matched_ver is not None else None,
+        checked_formula_version_no=matched_ver.version_no if matched_ver is not None else None,
+        required_columns=[spec.column_name for spec in required_specs],
+    )
 
 
 # ===========================================================================

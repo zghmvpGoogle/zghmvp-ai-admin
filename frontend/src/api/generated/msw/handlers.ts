@@ -3781,6 +3781,45 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getAssessmentSchemeFetchConfig": {
+    "200": {
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "configured": true,
+      "data_source_id": "00000000-0000-4000-8000-000000000959",
+      "effective_data_source_id": "00000000-0000-4000-8000-000000000959",
+      "data_source_code": "sales_dw",
+      "data_source_name": "销售业绩只读库",
+      "fetch_sql": "SELECT employee_no, department_code, sales_actual, sales_target FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC",
+      "month_parameter_name": "$effective_month",
+      "scheme_version": 2,
+      "can_edit": true,
+      "updated_at": "2026-12-11T10:00:00Z",
+      "updated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "latest_published_formula_version_id": "00000000-0000-4000-8000-000000000954",
+      "latest_published_effective_month": "2026-10",
+      "latest_published_version_no": 1,
+      "key_column": "employee_no",
+      "required_columns": [
+        {
+          "column_name": "employee_no",
+          "label": "员工工号",
+          "data_type": "string",
+          "is_key_column": true
+        },
+        {
+          "column_name": "sales_actual",
+          "label": "实际销售额",
+          "data_type": "float",
+          "is_key_column": false
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    }
+  },
   "getCurrentSession": {
     "200": {
       "session_type": "pending_tenant",
@@ -8008,6 +8047,92 @@ export const responseExamples = {
       }
     }
   },
+  "previewAssessmentSchemeFetch": {
+    "200": {
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "data_source_id": "00000000-0000-4000-8000-000000000959",
+      "effective_month": "2026-10",
+      "columns": [
+        {
+          "name": "employee_no",
+          "data_type": "String"
+        },
+        {
+          "name": "department_code",
+          "data_type": "String"
+        },
+        {
+          "name": "sales_actual",
+          "data_type": "Float64"
+        },
+        {
+          "name": "sales_target",
+          "data_type": "Float64"
+        }
+      ],
+      "rows": [
+        {
+          "employee_no": "E101",
+          "department_code": "SALES_NORTH",
+          "sales_actual": 125000,
+          "sales_target": 100000
+        }
+      ],
+      "returned_row_count": 1,
+      "limit": 50,
+      "truncated": false,
+      "elapsed_ms": 28,
+      "key_column": "employee_no",
+      "checked_formula_version_id": "00000000-0000-4000-8000-000000000954",
+      "checked_formula_effective_month": "2026-10",
+      "checked_formula_version_no": 1,
+      "required_columns": [
+        "employee_no",
+        "department_code",
+        "sales_actual",
+        "sales_target"
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」",
+      "detail": {
+        "reason": "missing_required_columns",
+        "key_column": "employee_no",
+        "missing_key_column": false,
+        "missing_columns": [
+          "collected_amount"
+        ],
+        "returned_columns": [
+          "employee_no",
+          "department_code",
+          "sales_actual",
+          "sales_target"
+        ],
+        "formula_version_id": "00000000-0000-4000-8000-000000000954",
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "fetch_sql"
+            ],
+            "code": "missing_required_columns",
+            "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」"
+          }
+        ]
+      }
+    }
+  },
   "previewDataSourceConnection": {
     "200": {
       "ok": true,
@@ -9877,6 +10002,87 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "考核方案或公式版本不存在",
       "detail": null
+    }
+  },
+  "updateAssessmentSchemeFetchConfig": {
+    "200": {
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "configured": true,
+      "data_source_id": "00000000-0000-4000-8000-000000000959",
+      "effective_data_source_id": "00000000-0000-4000-8000-000000000959",
+      "data_source_code": "sales_dw",
+      "data_source_name": "销售业绩只读库",
+      "fetch_sql": "SELECT employee_no, department_code, sales_actual, sales_target FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC",
+      "month_parameter_name": "$effective_month",
+      "scheme_version": 2,
+      "can_edit": true,
+      "updated_at": "2026-12-11T10:00:00Z",
+      "updated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "latest_published_formula_version_id": "00000000-0000-4000-8000-000000000954",
+      "latest_published_effective_month": "2026-10",
+      "latest_published_version_no": 1,
+      "key_column": "employee_no",
+      "required_columns": [
+        {
+          "column_name": "employee_no",
+          "label": "员工工号",
+          "data_type": "string",
+          "is_key_column": true
+        },
+        {
+          "column_name": "sales_actual",
+          "label": "实际销售额",
+          "data_type": "float",
+          "is_key_column": false
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」",
+      "detail": {
+        "reason": "missing_required_columns",
+        "key_column": "employee_no",
+        "missing_key_column": false,
+        "missing_columns": [
+          "collected_amount"
+        ],
+        "returned_columns": [
+          "employee_no",
+          "department_code",
+          "sales_actual",
+          "sales_target"
+        ],
+        "formula_version_id": "00000000-0000-4000-8000-000000000954",
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "fetch_sql"
+            ],
+            "code": "missing_required_columns",
+            "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」"
+          }
+        ]
+      }
     }
   },
   "updateDataSource": {
@@ -11939,6 +12145,9 @@ export const errorHandlers = {
   "getAssessmentScheme": {
     "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["getAssessmentScheme"]["404"], { status: 404 })),
   },
+  "getAssessmentSchemeFetchConfig": {
+    "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["getAssessmentSchemeFetchConfig"]["404"], { status: 404 })),
+  },
   "getCurrentSession": {
     "401": http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["401"], { status: 401 })),
   },
@@ -12288,6 +12497,11 @@ export const errorHandlers = {
     "429": http.get("*/api/v1/events/stream", () => HttpResponse.json(responseExamples["openEventStream"]["429"], { status: 429 })),
     "503": http.get("*/api/v1/events/stream", () => HttpResponse.json(responseExamples["openEventStream"]["503"], { status: 503 })),
   },
+  "previewAssessmentSchemeFetch": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-preview", () => HttpResponse.json(responseExamples["previewAssessmentSchemeFetch"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-preview", () => HttpResponse.json(responseExamples["previewAssessmentSchemeFetch"]["404"], { status: 404 })),
+    "422": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-preview", () => HttpResponse.json(responseExamples["previewAssessmentSchemeFetch"]["422"], { status: 422 })),
+  },
   "previewDataSourceConnection": {
     "403": http.post("*/api/v1/tenant/data-sources/preview-connection", () => HttpResponse.json(responseExamples["previewDataSourceConnection"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/tenant/data-sources/preview-connection", () => HttpResponse.json(responseExamples["previewDataSourceConnection"]["404"], { status: 404 })),
@@ -12526,6 +12740,12 @@ export const errorHandlers = {
     "403": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["403"], { status: 403 })),
     "404": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["404"], { status: 404 })),
   },
+  "updateAssessmentSchemeFetchConfig": {
+    "403": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["updateAssessmentSchemeFetchConfig"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["updateAssessmentSchemeFetchConfig"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["updateAssessmentSchemeFetchConfig"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["updateAssessmentSchemeFetchConfig"]["422"], { status: 422 })),
+  },
   "updateDataSource": {
     "403": http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["403"], { status: 403 })),
     "404": http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["404"], { status: 404 })),
@@ -12711,6 +12931,9 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["listAssessmentSchemeCollaborators"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["getAssessmentSchemeFetchConfig"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["updateAssessmentSchemeFetchConfig"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-preview", () => HttpResponse.json(responseExamples["previewAssessmentSchemeFetch"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["listAssessmentFormulaVersions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["createAssessmentFormulaVersion"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),

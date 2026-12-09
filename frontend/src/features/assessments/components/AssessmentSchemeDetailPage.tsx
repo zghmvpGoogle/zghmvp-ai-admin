@@ -9,6 +9,7 @@ import { AssessmentSchemeStatus, DataSourceStatus } from '@/api/generated/model'
 import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
 import { AssessmentCollaboratorsSection } from '@/features/assessments/components/AssessmentCollaboratorsSection'
+import { AssessmentFetchConfigSection } from '@/features/assessments/components/AssessmentFetchConfigSection'
 import { AssessmentSchemeFormModal } from '@/features/assessments/components/AssessmentSchemeFormModal'
 import { AssessmentSchemeOverviewSection } from '@/features/assessments/components/AssessmentSchemeOverviewSection'
 import {
@@ -20,6 +21,7 @@ import {
   type AssessmentDetailTab,
 } from '@/features/assessments/constants'
 import {
+  getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
@@ -105,6 +107,7 @@ export function AssessmentSchemeDetailPage({
   const refreshAll = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: getGetAssessmentSchemeQueryKey(schemeId) }),
+      queryClient.invalidateQueries({ queryKey: getGetAssessmentSchemeFetchConfigQueryKey(schemeId) }),
       queryClient.invalidateQueries({ queryKey: getListAssessmentFormulaVersionsQueryKey(schemeId) }),
       queryClient.invalidateQueries({ queryKey: getListAssessmentSchemeCollaboratorsQueryKey(schemeId) }),
       queryClient.invalidateQueries({ queryKey: getListAssessmentSchemesQueryKey() }),
@@ -123,9 +126,11 @@ export function AssessmentSchemeDetailPage({
 
   const handleSelectTab = (key: string) => {
     const nextTab: AssessmentDetailTab =
-      key === ASSESSMENT_DETAIL_TABS.collaborators
-        ? ASSESSMENT_DETAIL_TABS.collaborators
-        : ASSESSMENT_DETAIL_TABS.overview
+      key === ASSESSMENT_DETAIL_TABS.fetchConfig
+        ? ASSESSMENT_DETAIL_TABS.fetchConfig
+        : key === ASSESSMENT_DETAIL_TABS.collaborators
+          ? ASSESSMENT_DETAIL_TABS.collaborators
+          : ASSESSMENT_DETAIL_TABS.overview
     setLocalTab(nextTab)
     onTabChange?.(nextTab)
   }
@@ -322,6 +327,10 @@ export function AssessmentSchemeDetailPage({
                 概览与公式版本
                 <Tabs.Indicator />
               </Tabs.Tab>
+              <Tabs.Tab id={ASSESSMENT_DETAIL_TABS.fetchConfig}>
+                取数配置
+                <Tabs.Indicator />
+              </Tabs.Tab>
               <Tabs.Tab id={ASSESSMENT_DETAIL_TABS.collaborators}>
                 协作者管理
                 <Tabs.Indicator />
@@ -344,6 +353,19 @@ export function AssessmentSchemeDetailPage({
             versionsErrorMessage={versionsErrorMessage}
             onRefreshVersions={() => {
               void versionsQuery.refetch()
+            }}
+          />
+        </Tabs.Panel>
+
+        <Tabs.Panel id={ASSESSMENT_DETAIL_TABS.fetchConfig} className="pt-3">
+          <AssessmentFetchConfigSection
+            scheme={scheme}
+            canManageScheme={canManage}
+            canReadDataSources={canReadDataSources}
+            dataSourceOptions={dataSourceCatalog.options}
+            sessionManager={sessionManager}
+            onSchemeUpdated={() => {
+              void refreshAll()
             }}
           />
         </Tabs.Panel>

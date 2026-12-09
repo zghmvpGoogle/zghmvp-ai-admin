@@ -178,6 +178,7 @@ class TenantAuditAction(StrEnum):
     DATA_SOURCE_CONNECTION_TESTED = "data_source.connection_tested"
     ASSESSMENT_SCHEME_CREATED = "assessment_scheme.created"
     ASSESSMENT_SCHEME_UPDATED = "assessment_scheme.updated"
+    ASSESSMENT_SCHEME_FETCH_CONFIG_UPDATED = "assessment_scheme.fetch_config_updated"
     ASSESSMENT_SCHEME_COLLABORATORS_UPDATED = "assessment_scheme.collaborators_updated"
     ASSESSMENT_FORMULA_CREATED = "assessment_formula.created"
     ASSESSMENT_FORMULA_EXTRACT_REQUESTED = "assessment_formula.extract_requested"
@@ -1672,6 +1673,19 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "code": str,
                     "name": str,
                     "status": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ASSESSMENT_SCHEME_FETCH_CONFIG_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "code": str,
+                    "data_source_id": str,
+                    "data_source_code": str,
+                    "fetch_sql_sha256": str,
+                    "fetch_sql_length": int,
                 }
             ),
         ),

@@ -7,17 +7,21 @@ import type {
   ListEmployeesParams,
 } from '@/api/generated/model'
 import {
+  getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
   getListAssessmentSchemesQueryKey,
   useCreateAssessmentScheme,
   useGetAssessmentScheme,
+  useGetAssessmentSchemeFetchConfig,
   useListAssessmentFormulaVersions,
   useListAssessmentSchemeCollaborators,
   useListAssessmentSchemes,
+  usePreviewAssessmentSchemeFetch,
   useUpdateAssessmentScheme,
   useUpdateAssessmentSchemeCollaborators,
+  useUpdateAssessmentSchemeFetchConfig,
 } from '@/api/generated/react-query/assessments/assessments'
 import { getListDataSourcesQueryKey, useListDataSources } from '@/api/generated/react-query/data-sources/data-sources'
 import { getListEmployeesQueryKey, useListEmployees } from '@/api/generated/react-query/users/users'
@@ -25,13 +29,16 @@ import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
 export {
+  getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
   getListAssessmentSchemesQueryKey,
   useCreateAssessmentScheme,
+  usePreviewAssessmentSchemeFetch,
   useUpdateAssessmentScheme,
   useUpdateAssessmentSchemeCollaborators,
+  useUpdateAssessmentSchemeFetchConfig,
 }
 
 export function useAssessmentSchemesListQuery(
@@ -87,6 +94,21 @@ export function useAssessmentSchemeCollaboratorsQuery(
   return useListAssessmentSchemeCollaborators(schemeId, {
     query: {
       queryKey: withTenantQueryKey(getListAssessmentSchemeCollaboratorsQueryKey(schemeId), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null && schemeId.length > 0,
+      retry: false,
+    },
+  })
+}
+
+export function useAssessmentSchemeFetchConfigQuery(
+  schemeId: string,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useGetAssessmentSchemeFetchConfig(schemeId, {
+    query: {
+      queryKey: withTenantQueryKey(getGetAssessmentSchemeFetchConfigQueryKey(schemeId), tenantId),
       enabled: (options?.enabled ?? true) && tenantId !== null && schemeId.length > 0,
       retry: false,
     },

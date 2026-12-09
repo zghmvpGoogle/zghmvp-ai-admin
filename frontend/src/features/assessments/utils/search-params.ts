@@ -66,7 +66,11 @@ export function toListAssessmentSchemesApiParams(search: AssessmentSchemesSearch
 export function validateAssessmentSchemeDetailSearchParams(
   raw: Record<string, unknown>,
 ): AssessmentSchemeDetailSearchParams {
-  if (raw.tab === ASSESSMENT_DETAIL_TABS.overview || raw.tab === ASSESSMENT_DETAIL_TABS.collaborators) {
+  if (
+    raw.tab === ASSESSMENT_DETAIL_TABS.overview ||
+    raw.tab === ASSESSMENT_DETAIL_TABS.fetchConfig ||
+    raw.tab === ASSESSMENT_DETAIL_TABS.collaborators
+  ) {
     return { tab: raw.tab }
   }
   return {}

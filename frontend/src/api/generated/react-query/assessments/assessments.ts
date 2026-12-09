@@ -28,6 +28,7 @@ import type {
   AssessmentCollaboratorsResponse,
   AssessmentFormulaVersionItem,
   AssessmentFormulaVersionListResponse,
+  AssessmentSchemeFetchConfigResponse,
   AssessmentSchemeItem,
   AssessmentSchemeListResponse,
   ConfirmFormulaMetricsRequest,
@@ -39,12 +40,15 @@ import type {
   FormulaDiffResponse,
   ListAssessmentFormulaVersionsParams,
   ListAssessmentSchemesParams,
+  PreviewAssessmentFetchRequest,
+  PreviewAssessmentFetchResponse,
   RequestFormulaPublishRequest,
   TrialRunFormulaRequest,
   TrialRunFormulaResponse,
   TriggerFormulaExtractionRequest,
   TriggerFormulaExtractionResponse,
   UpdateAssessmentCollaboratorsRequest,
+  UpdateAssessmentSchemeFetchConfigRequest,
   UpdateAssessmentSchemeRequest,
   UpdateFormulaDraftRequest
 } from '../../model';
@@ -771,6 +775,347 @@ export const useUpdateAssessmentSchemeCollaborators = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getUpdateAssessmentSchemeCollaboratorsMutationOptions(options), queryClient);
+    }
+    export type getAssessmentSchemeFetchConfigResponse200 = {
+  data: AssessmentSchemeFetchConfigResponse
+  status: 200
+}
+
+export type getAssessmentSchemeFetchConfigResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAssessmentSchemeFetchConfigResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 404>
+}
+
+export type getAssessmentSchemeFetchConfigResponseSuccess = (getAssessmentSchemeFetchConfigResponse200) & {
+  headers: Headers;
+};
+export type getAssessmentSchemeFetchConfigResponseError = (getAssessmentSchemeFetchConfigResponse404 | getAssessmentSchemeFetchConfigResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAssessmentSchemeFetchConfigResponse = (getAssessmentSchemeFetchConfigResponseSuccess | getAssessmentSchemeFetchConfigResponseError)
+
+export const getGetAssessmentSchemeFetchConfigUrl = (schemeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-config`
+}
+
+/**
+ * @summary 查看考核方案级取数配置与公式必填列提示
+ */
+export const getAssessmentSchemeFetchConfig = async (schemeId: string, options?: RequestInit): Promise<getAssessmentSchemeFetchConfigResponse> => {
+
+  return apiFetch<getAssessmentSchemeFetchConfigResponse>(getGetAssessmentSchemeFetchConfigUrl(schemeId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssessmentSchemeFetchConfigQueryKey = (schemeId: string,) => {
+    return [
+    `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-config`
+    ] as const;
+    }
+
+
+export const getGetAssessmentSchemeFetchConfigQueryOptions = <TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssessmentSchemeFetchConfigQueryKey(schemeId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>> = ({ signal }) => getAssessmentSchemeFetchConfig(schemeId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: schemeId !== null && schemeId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAssessmentSchemeFetchConfigQueryResult = NonNullable<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>>
+export type GetAssessmentSchemeFetchConfigQueryError = ErrorResponse
+
+
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看考核方案级取数配置与公式必填列提示 */
+export function useGetAssessmentSchemeFetchConfig<TData = Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError = ErrorResponse>(
+ schemeId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAssessmentSchemeFetchConfig>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAssessmentSchemeFetchConfigQueryOptions(schemeId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type updateAssessmentSchemeFetchConfigResponse200 = {
+  data: AssessmentSchemeFetchConfigResponse
+  status: 200
+}
+
+export type updateAssessmentSchemeFetchConfigResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type updateAssessmentSchemeFetchConfigResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type updateAssessmentSchemeFetchConfigResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type updateAssessmentSchemeFetchConfigResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type updateAssessmentSchemeFetchConfigResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422>
+}
+
+export type updateAssessmentSchemeFetchConfigResponseSuccess = (updateAssessmentSchemeFetchConfigResponse200) & {
+  headers: Headers;
+};
+export type updateAssessmentSchemeFetchConfigResponseError = (updateAssessmentSchemeFetchConfigResponse403 | updateAssessmentSchemeFetchConfigResponse404 | updateAssessmentSchemeFetchConfigResponse409 | updateAssessmentSchemeFetchConfigResponse422 | updateAssessmentSchemeFetchConfigResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateAssessmentSchemeFetchConfigResponse = (updateAssessmentSchemeFetchConfigResponseSuccess | updateAssessmentSchemeFetchConfigResponseError)
+
+export const getUpdateAssessmentSchemeFetchConfigUrl = (schemeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-config`
+}
+
+/**
+ * @summary 保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计）
+ */
+export const updateAssessmentSchemeFetchConfig = async (schemeId: string,
+    updateAssessmentSchemeFetchConfigRequest: UpdateAssessmentSchemeFetchConfigRequest, options?: RequestInit): Promise<updateAssessmentSchemeFetchConfigResponse> => {
+
+  return apiFetch<updateAssessmentSchemeFetchConfigResponse>(getUpdateAssessmentSchemeFetchConfigUrl(schemeId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateAssessmentSchemeFetchConfigRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateAssessmentSchemeFetchConfigMutationKey = () => ['updateAssessmentSchemeFetchConfig'] as const;
+
+export const getUpdateAssessmentSchemeFetchConfigMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, TError,UpdateAssessmentSchemeFetchConfigMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, TError,UpdateAssessmentSchemeFetchConfigMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAssessmentSchemeFetchConfigMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, UpdateAssessmentSchemeFetchConfigMutationVariables> = (props) => {
+          const {schemeId,data} = props ?? {};
+
+          return  updateAssessmentSchemeFetchConfig(schemeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAssessmentSchemeFetchConfigMutationResult = NonNullable<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>>
+    export type UpdateAssessmentSchemeFetchConfigMutationBody = UpdateAssessmentSchemeFetchConfigRequest
+    export type UpdateAssessmentSchemeFetchConfigMutationError = ErrorResponse
+    export type UpdateAssessmentSchemeFetchConfigMutationVariables = {schemeId: string;data: UpdateAssessmentSchemeFetchConfigRequest}
+
+    /** @summary 保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计） */
+export const useUpdateAssessmentSchemeFetchConfig = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>, TError,UpdateAssessmentSchemeFetchConfigMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAssessmentSchemeFetchConfig>>,
+        TError,
+        UpdateAssessmentSchemeFetchConfigMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAssessmentSchemeFetchConfigMutationOptions(options), queryClient);
+    }
+    export type previewAssessmentSchemeFetchResponse200 = {
+  data: PreviewAssessmentFetchResponse
+  status: 200
+}
+
+export type previewAssessmentSchemeFetchResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type previewAssessmentSchemeFetchResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type previewAssessmentSchemeFetchResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type previewAssessmentSchemeFetchResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 422>
+}
+
+export type previewAssessmentSchemeFetchResponseSuccess = (previewAssessmentSchemeFetchResponse200) & {
+  headers: Headers;
+};
+export type previewAssessmentSchemeFetchResponseError = (previewAssessmentSchemeFetchResponse403 | previewAssessmentSchemeFetchResponse404 | previewAssessmentSchemeFetchResponse422 | previewAssessmentSchemeFetchResponseDefault) & {
+  headers: Headers;
+};
+
+export type previewAssessmentSchemeFetchResponse = (previewAssessmentSchemeFetchResponseSuccess | previewAssessmentSchemeFetchResponseError)
+
+export const getPreviewAssessmentSchemeFetchUrl = (schemeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/assessments/schemes/${schemeId}/fetch-preview`
+}
+
+/**
+ * @summary 按月份执行考核方案只读取数预览（限行、限时并校验必填列）
+ */
+export const previewAssessmentSchemeFetch = async (schemeId: string,
+    previewAssessmentFetchRequest: PreviewAssessmentFetchRequest, options?: RequestInit): Promise<previewAssessmentSchemeFetchResponse> => {
+
+  return apiFetch<previewAssessmentSchemeFetchResponse>(getPreviewAssessmentSchemeFetchUrl(schemeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(previewAssessmentFetchRequest)
+  }
+);}
+
+
+
+
+
+export const getPreviewAssessmentSchemeFetchMutationKey = () => ['previewAssessmentSchemeFetch'] as const;
+
+export const getPreviewAssessmentSchemeFetchMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, TError,PreviewAssessmentSchemeFetchMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, TError,PreviewAssessmentSchemeFetchMutationVariables, TContext> => {
+
+const mutationKey = getPreviewAssessmentSchemeFetchMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, PreviewAssessmentSchemeFetchMutationVariables> = (props) => {
+          const {schemeId,data} = props ?? {};
+
+          return  previewAssessmentSchemeFetch(schemeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewAssessmentSchemeFetchMutationResult = NonNullable<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>>
+    export type PreviewAssessmentSchemeFetchMutationBody = PreviewAssessmentFetchRequest
+    export type PreviewAssessmentSchemeFetchMutationError = ErrorResponse
+    export type PreviewAssessmentSchemeFetchMutationVariables = {schemeId: string;data: PreviewAssessmentFetchRequest}
+
+    /** @summary 按月份执行考核方案只读取数预览（限行、限时并校验必填列） */
+export const usePreviewAssessmentSchemeFetch = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>, TError,PreviewAssessmentSchemeFetchMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewAssessmentSchemeFetch>>,
+        TError,
+        PreviewAssessmentSchemeFetchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewAssessmentSchemeFetchMutationOptions(options), queryClient);
     }
     export type listAssessmentFormulaVersionsResponse200 = {
   data: AssessmentFormulaVersionListResponse

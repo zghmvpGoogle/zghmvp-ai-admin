@@ -30444,6 +30444,460 @@
         "x-permission": "assessment:scheme:manage"
       }
     },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/fetch-config": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查看考核方案级取数配置与公式必填列提示",
+        "operationId": "getAssessmentSchemeFetchConfig",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSchemeFetchConfigResponse"
+                },
+                "example": {
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "configured": true,
+                  "data_source_id": "00000000-0000-4000-8000-000000000959",
+                  "effective_data_source_id": "00000000-0000-4000-8000-000000000959",
+                  "data_source_code": "sales_dw",
+                  "data_source_name": "销售业绩只读库",
+                  "fetch_sql": "SELECT employee_no, department_code, sales_actual, sales_target FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC",
+                  "month_parameter_name": "$effective_month",
+                  "scheme_version": 2,
+                  "can_edit": true,
+                  "updated_at": "2026-12-11T10:00:00Z",
+                  "updated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "latest_published_formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "latest_published_effective_month": "2026-10",
+                  "latest_published_version_no": 1,
+                  "key_column": "employee_no",
+                  "required_columns": [
+                    {
+                      "column_name": "employee_no",
+                      "label": "员工工号",
+                      "data_type": "string",
+                      "is_key_column": true
+                    },
+                    {
+                      "column_name": "sales_actual",
+                      "label": "实际销售额",
+                      "data_type": "float",
+                      "is_key_column": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      },
+      "put": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "保存或更新考核方案级取数配置（只读 SQL 校验、乐观锁与审计）",
+        "operationId": "updateAssessmentSchemeFetchConfig",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAssessmentSchemeFetchConfigRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSchemeFetchConfigResponse"
+                },
+                "example": {
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "configured": true,
+                  "data_source_id": "00000000-0000-4000-8000-000000000959",
+                  "effective_data_source_id": "00000000-0000-4000-8000-000000000959",
+                  "data_source_code": "sales_dw",
+                  "data_source_name": "销售业绩只读库",
+                  "fetch_sql": "SELECT employee_no, department_code, sales_actual, sales_target FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC",
+                  "month_parameter_name": "$effective_month",
+                  "scheme_version": 2,
+                  "can_edit": true,
+                  "updated_at": "2026-12-11T10:00:00Z",
+                  "updated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "latest_published_formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "latest_published_effective_month": "2026-10",
+                  "latest_published_version_no": 1,
+                  "key_column": "employee_no",
+                  "required_columns": [
+                    {
+                      "column_name": "employee_no",
+                      "label": "员工工号",
+                      "data_type": "string",
+                      "is_key_column": true
+                    },
+                    {
+                      "column_name": "sales_actual",
+                      "label": "实际销售额",
+                      "data_type": "float",
+                      "is_key_column": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」",
+                  "detail": {
+                    "reason": "missing_required_columns",
+                    "key_column": "employee_no",
+                    "missing_key_column": false,
+                    "missing_columns": [
+                      "collected_amount"
+                    ],
+                    "returned_columns": [
+                      "employee_no",
+                      "department_code",
+                      "sales_actual",
+                      "sales_target"
+                    ],
+                    "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "fetch_sql"
+                        ],
+                        "code": "missing_required_columns",
+                        "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:manage"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/fetch-preview": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "按月份执行考核方案只读取数预览（限行、限时并校验必填列）",
+        "operationId": "previewAssessmentSchemeFetch",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewAssessmentFetchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewAssessmentFetchResponse"
+                },
+                "example": {
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "data_source_id": "00000000-0000-4000-8000-000000000959",
+                  "effective_month": "2026-10",
+                  "columns": [
+                    {
+                      "name": "employee_no",
+                      "data_type": "String"
+                    },
+                    {
+                      "name": "department_code",
+                      "data_type": "String"
+                    },
+                    {
+                      "name": "sales_actual",
+                      "data_type": "Float64"
+                    },
+                    {
+                      "name": "sales_target",
+                      "data_type": "Float64"
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "employee_no": "E101",
+                      "department_code": "SALES_NORTH",
+                      "sales_actual": 125000.0,
+                      "sales_target": 100000.0
+                    }
+                  ],
+                  "returned_row_count": 1,
+                  "limit": 50,
+                  "truncated": false,
+                  "elapsed_ms": 28,
+                  "key_column": "employee_no",
+                  "checked_formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "checked_formula_effective_month": "2026-10",
+                  "checked_formula_version_no": 1,
+                  "required_columns": [
+                    "employee_no",
+                    "department_code",
+                    "sales_actual",
+                    "sales_target"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」",
+                  "detail": {
+                    "reason": "missing_required_columns",
+                    "key_column": "employee_no",
+                    "missing_key_column": false,
+                    "missing_columns": [
+                      "collected_amount"
+                    ],
+                    "returned_columns": [
+                      "employee_no",
+                      "department_code",
+                      "sales_actual",
+                      "sales_target"
+                    ],
+                    "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "fetch_sql"
+                        ],
+                        "code": "missing_required_columns",
+                        "message": "取数结果缺少必填列（依据已发布公式 2026-10 v1）：「回款金额（collected_amount）」"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      }
+    },
     "/api/v1/tenant/assessments/schemes/{scheme_id}/versions": {
       "get": {
         "tags": [
@@ -38388,6 +38842,40 @@
         "title": "AssessmentCollaboratorsResponse",
         "description": "考核方案对象级协作者清单响应。"
       },
+      "AssessmentFetchRequiredColumn": {
+        "properties": {
+          "column_name": {
+            "type": "string",
+            "title": "Column Name",
+            "description": "要求返回的列名"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字段中文名称"
+          },
+          "data_type": {
+            "type": "string",
+            "title": "Data Type",
+            "description": "期望逻辑类型"
+          },
+          "is_key_column": {
+            "type": "boolean",
+            "title": "Is Key Column",
+            "description": "是否为公式校验规则中的员工工号主键列",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column_name",
+          "label",
+          "data_type"
+        ],
+        "title": "AssessmentFetchRequiredColumn",
+        "description": "方案取数结果必须包含的列元数据提示。"
+      },
       "AssessmentFormulaVersionItem": {
         "properties": {
           "id": {
@@ -38683,6 +39171,187 @@
         ],
         "title": "AssessmentRunResult",
         "description": "单次考核计算完整结果输出。"
+      },
+      "AssessmentSchemeFetchConfigResponse": {
+        "properties": {
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id",
+            "description": "考核方案编号"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "description": "是否已保存取数配置"
+          },
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id",
+            "description": "已保存的取数业务数据源编号"
+          },
+          "effective_data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Data Source Id",
+            "description": "默认建议使用的业务数据源编号（已保存数据源优先，否则回退方案默认数据源）"
+          },
+          "data_source_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Code",
+            "description": "当前取数数据源编码"
+          },
+          "data_source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Name",
+            "description": "当前取数数据源名称"
+          },
+          "fetch_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Sql",
+            "description": "已保存的只读取数 SQL"
+          },
+          "month_parameter_name": {
+            "type": "string",
+            "title": "Month Parameter Name",
+            "description": "取数 SQL 约定的考核月份命名参数占位符（固定为 $effective_month，格式 YYYY-MM）",
+            "default": "$effective_month"
+          },
+          "scheme_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Scheme Version",
+            "description": "考核方案当前乐观锁版本号"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "description": "当前账号是否可修改该方案的取数配置"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "取数配置最近更新时间"
+          },
+          "updated_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Employee Id",
+            "description": "取数配置最近修改人员工编号"
+          },
+          "latest_published_formula_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Published Formula Version Id",
+            "description": "当前方案最新已发布公式版本编号（供核对必填输入列）"
+          },
+          "latest_published_effective_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Published Effective Month",
+            "description": "最新已发布公式版本的生效月份（YYYY-MM）"
+          },
+          "latest_published_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Published Version No",
+            "description": "最新已发布公式版本号"
+          },
+          "key_column": {
+            "type": "string",
+            "title": "Key Column",
+            "description": "校验规则要求的员工工号列名",
+            "default": "employee_no"
+          },
+          "required_columns": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentFetchRequiredColumn"
+            },
+            "type": "array",
+            "title": "Required Columns",
+            "description": "取数 SQL 必须返回的工号列与已发布公式必填输入列清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme_id",
+          "configured",
+          "scheme_version",
+          "can_edit"
+        ],
+        "title": "AssessmentSchemeFetchConfigResponse",
+        "description": "考核方案级取数配置视图（包含月份参数约定与最新已发布公式必填列提示）。"
       },
       "AssessmentSchemeItem": {
         "properties": {
@@ -44140,6 +44809,28 @@
         "title": "ExportTenantAuditEventsRequest",
         "description": "同步导出租户审计日志筛选参数。"
       },
+      "FetchPreviewColumn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "列名"
+          },
+          "data_type": {
+            "type": "string",
+            "title": "Data Type",
+            "description": "逻辑数据类型描述"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "data_type"
+        ],
+        "title": "FetchPreviewColumn",
+        "description": "取数预览结果单列元数据。"
+      },
       "FieldPolicyLevel": {
         "type": "string",
         "enum": [
@@ -49082,6 +49773,194 @@
           "items"
         ],
         "title": "PlatformSettingsResponse"
+      },
+      "PreviewAssessmentFetchRequest": {
+        "properties": {
+          "effective_month": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "title": "Effective Month",
+            "description": "预览考核月份（YYYY-MM）"
+          },
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id",
+            "description": "可选临时覆盖业务数据源编号（用于保存前试跑，仅具编辑权成员可用）"
+          },
+          "fetch_sql": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Sql",
+            "description": "可选临时覆盖只读取数 SQL（用于保存前试跑，仅具编辑权成员可用）"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "description": "最多返回预览行数（默认 50，上限 200）",
+            "default": 50
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds",
+            "description": "取数查询超时上限（秒，默认 10，上限 30）",
+            "default": 10
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "effective_month"
+        ],
+        "title": "PreviewAssessmentFetchRequest",
+        "description": "按月份执行考核方案取数预览请求体（支持限行与超时；临时覆盖数据源/SQL 仅限具编辑权成员）。"
+      },
+      "PreviewAssessmentFetchResponse": {
+        "properties": {
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id",
+            "description": "考核方案编号"
+          },
+          "data_source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Data Source Id",
+            "description": "本次预览使用的业务数据源编号"
+          },
+          "effective_month": {
+            "type": "string",
+            "title": "Effective Month",
+            "description": "本次预览的考核月份（YYYY-MM）"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/FetchPreviewColumn"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "SQL 返回的列清单（含列名与数据类型）"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "前若干行预览数据记录"
+          },
+          "returned_row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Returned Row Count",
+            "description": "本次返回的行数"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Limit",
+            "description": "本次生效的行数上限"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "description": "源结果集是否超过行数上限而被截断"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Elapsed Ms",
+            "description": "本次预览查询耗时（毫秒）"
+          },
+          "key_column": {
+            "type": "string",
+            "title": "Key Column",
+            "description": "本次核验的员工工号主键列名"
+          },
+          "checked_formula_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Formula Version Id",
+            "description": "本次核验所依据的已发布公式版本编号（生效月份不晚于预览月份的最新已发布版本）"
+          },
+          "checked_formula_effective_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Formula Effective Month",
+            "description": "所依据已发布公式的生效月份"
+          },
+          "checked_formula_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Formula Version No",
+            "description": "所依据已发布公式的版本号"
+          },
+          "required_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Required Columns",
+            "description": "本次已核验通过的必填列名清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme_id",
+          "data_source_id",
+          "effective_month",
+          "columns",
+          "rows",
+          "returned_row_count",
+          "limit",
+          "truncated",
+          "elapsed_ms",
+          "key_column"
+        ],
+        "title": "PreviewAssessmentFetchResponse",
+        "description": "按月份执行考核方案取数预览响应（列清单、样例行与公式必填列核验结果）。"
       },
       "PreviewDataSourceConnectionRequest": {
         "properties": {
@@ -54591,6 +55470,38 @@
         "type": "object",
         "title": "UpdateAssessmentCollaboratorsRequest",
         "description": "整体更新考核方案对象级协作者请求体。"
+      },
+      "UpdateAssessmentSchemeFetchConfigRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "考核方案乐观锁版本号"
+          },
+          "data_source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Data Source Id",
+            "description": "取数使用的只读业务数据源编号"
+          },
+          "fetch_sql": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Fetch Sql",
+            "description": "只读取数 SQL（仅允许单条 SELECT/WITH，月份参数为 $effective_month，格式 YYYY-MM）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version",
+          "data_source_id",
+          "fetch_sql"
+        ],
+        "title": "UpdateAssessmentSchemeFetchConfigRequest",
+        "description": "保存或更新考核方案级取数配置请求体（乐观锁 + 只读 SQL 校验）。"
       },
       "UpdateAssessmentSchemeRequest": {
         "properties": {
