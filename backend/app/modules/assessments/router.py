@@ -10,6 +10,7 @@ from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
     ASSESSMENT_FORMULA_EDIT,
     ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+    ASSESSMENT_RUN_EXECUTE,
     ASSESSMENT_SCHEME_MANAGE,
     ASSESSMENT_SCHEME_READ,
 )
@@ -32,6 +33,13 @@ from app.modules.assessments.schemas import (
     AssessmentFormulaVersionItem,
     AssessmentFormulaVersionListResponse,
     AssessmentFormulaVersionStatus,
+    AssessmentRunBatchDetail,
+    AssessmentRunBatchItem,
+    AssessmentRunBatchListResponse,
+    AssessmentRunBatchStatus,
+    AssessmentRunFetchConfigSnapshot,
+    AssessmentRunSchemeOption,
+    AssessmentRunSchemeOptionsResponse,
     AssessmentSchemeFetchConfigResponse,
     AssessmentSchemeItem,
     AssessmentSchemeListResponse,
@@ -43,6 +51,8 @@ from app.modules.assessments.schemas import (
     FetchPreviewColumn,
     FormulaDiffResponse,
     FormulaMetricDiffItem,
+    LaunchAssessmentRunRequest,
+    ListAssessmentRunsQuery,
     ListAssessmentSchemesQuery,
     PreviewAssessmentFetchRequest,
     PreviewAssessmentFetchResponse,
@@ -67,6 +77,7 @@ _SAMPLE_EMP_ID = UUID("00000000-0000-4000-8000-000000000953")
 _SAMPLE_VER_ID = UUID("00000000-0000-4000-8000-000000000954")
 _SAMPLE_OP_ID = UUID("00000000-0000-4000-8000-000000000955")
 _SAMPLE_DS_ID = UUID("00000000-0000-4000-8000-000000000959")
+_SAMPLE_BATCH_ID = UUID("00000000-0000-4000-8000-000000000960")
 _SAMPLE_TS = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
 _SAMPLE_HASH = "a" * 64
 
@@ -348,6 +359,74 @@ _FETCH_VALIDATION_ERROR_EXAMPLE = ErrorResponse(
             }
         ],
     },
+)
+_RUN_SCHEME_OPTIONS_EXAMPLE = AssessmentRunSchemeOptionsResponse(
+    items=[
+        AssessmentRunSchemeOption(
+            id=_SAMPLE_SCHEME_ID,
+            code="sales_monthly",
+            name="销售部月度绩效考核方案",
+            status=AssessmentSchemeStatus.ACTIVE,
+            fetch_configured=True,
+            latest_published_effective_month="2026-10",
+            latest_published_version_no=1,
+        )
+    ]
+)
+_SAMPLE_RUN_BATCH_ITEM = AssessmentRunBatchItem(
+    id=_SAMPLE_BATCH_ID,
+    scheme_id=_SAMPLE_SCHEME_ID,
+    scheme_code="sales_monthly",
+    scheme_name="销售部月度绩效考核方案",
+    assessment_month="2026-12",
+    formula_version_id=_SAMPLE_VER_ID,
+    formula_effective_month="2026-10",
+    formula_version_no=1,
+    status=AssessmentRunBatchStatus.SUCCEEDED,
+    is_current=False,
+    input_row_count=36,
+    input_snapshot_sha256=_SAMPLE_HASH,
+    issue_count=0,
+    error_message=None,
+    stage_timings_ms={"fetching": 120, "validating": 45, "calculating": 38, "total": 203},
+    initiated_by_employee_id=_SAMPLE_EMP_ID,
+    initiator_name="张敏",
+    task_business_op_id=_SAMPLE_OP_ID,
+    progress_current=4,
+    progress_total=4,
+    stage_label="计算完成",
+    started_at=_SAMPLE_TS,
+    completed_at=_SAMPLE_TS,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_RUN_BATCH_DETAIL = AssessmentRunBatchDetail(
+    **_SAMPLE_RUN_BATCH_ITEM.model_dump(),
+    fetch_config_snapshot=AssessmentRunFetchConfigSnapshot(
+        data_source_id=_SAMPLE_DS_ID,
+        data_source_code="sales_dw",
+        data_source_name="销售业绩只读库",
+        fetch_sql=(
+            "SELECT employee_no, department_code, sales_actual, sales_target "
+            "FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC"
+        ),
+        fetch_sql_sha256=_SAMPLE_HASH,
+    ),
+    input_snapshot_storage_key=(
+        "tenants/00000000-0000-4000-8000-000000000958/business_attachment/2026/12/00000000-0000-4000-8000-000000000961"
+    ),
+    validation_issues=[],
+)
+_RUN_LIST_EXAMPLE = AssessmentRunBatchListResponse(
+    items=[_SAMPLE_RUN_BATCH_ITEM],
+    total=1,
+    page=1,
+    page_size=20,
+)
+_RUN_CONFLICT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.ASSESSMENT_STATE_CONFLICT,
+    message="方案「销售部月度绩效考核方案」在 2026-12 已有进行中的计算批次，请等待当前批次完成后再试",
+    detail={"reason": "run_already_in_progress", "existing_batch_id": str(_SAMPLE_BATCH_ID)},
 )
 
 
@@ -850,4 +929,103 @@ async def create_assessment_formula_revision(
         payload=payload,
         storage_root=settings.file_storage_root,
         clock=clock,
+    )
+
+
+@router.get(
+    "/runs/scheme-options",
+    operation_id="listAssessmentRunSchemeOptions",
+    summary="查询可用于发起计算与筛选的考核方案选项清单",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RUN_EXECUTE),
+    responses=contract_examples(_RUN_SCHEME_OPTIONS_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE}),
+)
+async def list_assessment_run_scheme_options(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> AssessmentRunSchemeOptionsResponse:
+    return await service.list_assessment_run_scheme_options(ctx, tenant_session)
+
+
+@router.get(
+    "/runs",
+    operation_id="listAssessmentRuns",
+    summary="分页查询月度考核计算批次列表（含实时阶段进度与问题计数）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RUN_EXECUTE),
+    responses=contract_examples(_RUN_LIST_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE}),
+)
+async def list_assessment_runs(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    scheme_id: Annotated[UUID | None, Query(description="按考核方案编号筛选")] = None,
+    assessment_month: Annotated[
+        str | None,
+        Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="按考核月份 YYYY-MM 筛选"),
+    ] = None,
+    status_filter: Annotated[
+        AssessmentRunBatchStatus | None,
+        Query(alias="status", description="按计算状态筛选"),
+    ] = None,
+    page: int = Query(default=1, ge=1, description="页码"),
+    page_size: int = Query(default=20, ge=1, le=200, description="每页条数"),
+) -> AssessmentRunBatchListResponse:
+    return await service.list_assessment_runs(
+        ctx,
+        tenant_session,
+        ListAssessmentRunsQuery(
+            scheme_id=scheme_id,
+            assessment_month=assessment_month,
+            status=status_filter,
+            page=page,
+            page_size=page_size,
+        ),
+    )
+
+
+@router.post(
+    "/runs",
+    operation_id="launchAssessmentRun",
+    summary="发起月度考核正式计算（经租户发件箱投递异步取数、快照与校验任务）",
+    status_code=status.HTTP_202_ACCEPTED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RUN_EXECUTE),
+    responses=contract_examples(
+        _SAMPLE_RUN_BATCH_DETAIL,
+        status_code=status.HTTP_202_ACCEPTED,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _RUN_CONFLICT_EXAMPLE},
+    ),
+)
+async def launch_assessment_run(
+    payload: LaunchAssessmentRunRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentRunBatchDetail:
+    return await service.launch_assessment_run(
+        ctx,
+        tenant_session,
+        platform_session,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/runs/{batch_id}",
+    operation_id="getAssessmentRun",
+    summary="查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_RUN_EXECUTE),
+    responses=contract_examples(
+        _SAMPLE_RUN_BATCH_DETAIL,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE},
+    ),
+)
+async def get_assessment_run(
+    batch_id: Annotated[UUID, Path(description="计算批次编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> AssessmentRunBatchDetail:
+    return await service.get_assessment_run(
+        ctx,
+        tenant_session,
+        batch_id=batch_id,
     )

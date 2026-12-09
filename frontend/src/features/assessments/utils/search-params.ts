@@ -1,4 +1,9 @@
-import { AssessmentSchemeStatus, type ListAssessmentSchemesParams } from '@/api/generated/model'
+import {
+  AssessmentRunBatchStatus,
+  AssessmentSchemeStatus,
+  type ListAssessmentRunsParams,
+  type ListAssessmentSchemesParams,
+} from '@/api/generated/model'
 import {
   ASSESSMENT_DEFAULT_PAGE,
   ASSESSMENT_DEFAULT_PAGE_SIZE,
@@ -24,7 +29,18 @@ export interface AssessmentFormulaWorkbenchSearchParams {
   tab?: FormulaWorkbenchTab
 }
 
+export interface AssessmentRunsSearchParams {
+  scheme_id?: string
+  assessment_month?: string
+  status?: AssessmentRunBatchStatus
+  batch_id?: string
+  page: number
+  page_size: number
+}
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const YEAR_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/
+const VALID_RUN_STATUSES = new Set<string>(Object.values(AssessmentRunBatchStatus))
 
 function parsePositiveInt(value: unknown, fallback: number): number {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 1) {
@@ -89,4 +105,38 @@ export function validateAssessmentFormulaWorkbenchSearchParams(
     return { tab: raw.tab }
   }
   return {}
+}
+
+export function validateAssessmentRunsSearchParams(raw: Record<string, unknown>): AssessmentRunsSearchParams {
+  const schemeId =
+    typeof raw.scheme_id === 'string' && UUID_REGEX.test(raw.scheme_id.trim()) ? raw.scheme_id.trim() : undefined
+  const assessmentMonth =
+    typeof raw.assessment_month === 'string' && YEAR_MONTH_REGEX.test(raw.assessment_month.trim())
+      ? raw.assessment_month.trim()
+      : undefined
+  const status =
+    typeof raw.status === 'string' && VALID_RUN_STATUSES.has(raw.status)
+      ? (raw.status as AssessmentRunBatchStatus)
+      : undefined
+  const batchId =
+    typeof raw.batch_id === 'string' && UUID_REGEX.test(raw.batch_id.trim()) ? raw.batch_id.trim() : undefined
+
+  return {
+    ...(schemeId ? { scheme_id: schemeId } : {}),
+    ...(assessmentMonth ? { assessment_month: assessmentMonth } : {}),
+    ...(status ? { status } : {}),
+    ...(batchId ? { batch_id: batchId } : {}),
+    page: parsePositiveInt(raw.page, ASSESSMENT_DEFAULT_PAGE),
+    page_size: parsePositiveInt(raw.page_size, ASSESSMENT_DEFAULT_PAGE_SIZE),
+  }
+}
+
+export function toListAssessmentRunsApiParams(search: AssessmentRunsSearchParams): ListAssessmentRunsParams {
+  return {
+    ...(search.scheme_id ? { scheme_id: search.scheme_id } : {}),
+    ...(search.assessment_month ? { assessment_month: search.assessment_month } : {}),
+    ...(search.status ? { status: search.status } : {}),
+    page: search.page,
+    page_size: search.page_size,
+  }
 }

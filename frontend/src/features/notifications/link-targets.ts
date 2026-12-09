@@ -58,6 +58,19 @@ export const NOTIFICATION_LINK_TARGET_REGISTRY: Readonly<Record<LinkTarget, Link
       return `/system/access-reviews?campaign_id=${encodeURIComponent(campaignId)}`
     },
   },
+  [LinkTarget.assessment_runsdetail]: {
+    requiredParams: ['batch_id'],
+    buildHref: (params: Readonly<Record<string, string>>, workspace: NotificationsWorkspace) => {
+      if (workspace !== 'tenant') {
+        return null
+      }
+      const batchId = readUuidParam(params, 'batch_id')
+      if (batchId === null) {
+        return null
+      }
+      return `/assessment/runs?batch_id=${encodeURIComponent(batchId)}`
+    },
+  },
 }
 
 export function resolveNotificationLinkHref(

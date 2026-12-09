@@ -2137,6 +2137,10 @@
                         "title": "发起考核公式发布高危审批申请"
                       },
                       {
+                        "code": "assessment:run:execute",
+                        "title": "发起月度考核计算与查看批次"
+                      },
+                      {
                         "code": "assessment:scheme:manage",
                         "title": "管理考核方案与对象级协作者授权"
                       },
@@ -32288,6 +32292,507 @@
         "x-permission": "assessment:formula:edit"
       }
     },
+    "/api/v1/tenant/assessments/runs/scheme-options": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查询可用于发起计算与筛选的考核方案选项清单",
+        "operationId": "listAssessmentRunSchemeOptions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentRunSchemeOptionsResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000951",
+                      "code": "sales_monthly",
+                      "name": "销售部月度绩效考核方案",
+                      "status": "active",
+                      "fetch_configured": true,
+                      "latest_published_effective_month": "2026-10",
+                      "latest_published_version_no": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "assessment:run:execute"
+      }
+    },
+    "/api/v1/tenant/assessments/runs": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "分页查询月度考核计算批次列表（含实时阶段进度与问题计数）",
+        "operationId": "listAssessmentRuns",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按考核方案编号筛选",
+              "title": "Scheme Id"
+            },
+            "description": "按考核方案编号筛选"
+          },
+          {
+            "name": "assessment_month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按考核月份 YYYY-MM 筛选",
+              "title": "Assessment Month"
+            },
+            "description": "按考核月份 YYYY-MM 筛选"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AssessmentRunBatchStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按计算状态筛选",
+              "title": "Status"
+            },
+            "description": "按计算状态筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentRunBatchListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000960",
+                      "scheme_id": "00000000-0000-4000-8000-000000000951",
+                      "scheme_code": "sales_monthly",
+                      "scheme_name": "销售部月度绩效考核方案",
+                      "assessment_month": "2026-12",
+                      "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                      "formula_effective_month": "2026-10",
+                      "formula_version_no": 1,
+                      "status": "succeeded",
+                      "is_current": false,
+                      "input_row_count": 36,
+                      "input_snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "issue_count": 0,
+                      "error_message": null,
+                      "stage_timings_ms": {
+                        "fetching": 120,
+                        "validating": 45,
+                        "calculating": 38,
+                        "total": 203
+                      },
+                      "initiated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                      "initiator_name": "张敏",
+                      "task_business_op_id": "00000000-0000-4000-8000-000000000955",
+                      "progress_current": 4,
+                      "progress_total": 4,
+                      "stage_label": "计算完成",
+                      "started_at": "2026-12-11T10:00:00Z",
+                      "completed_at": "2026-12-11T10:00:00Z",
+                      "created_at": "2026-12-11T10:00:00Z",
+                      "updated_at": "2026-12-11T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:run:execute"
+      },
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "发起月度考核正式计算（经租户发件箱投递异步取数、快照与校验任务）",
+        "operationId": "launchAssessmentRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchAssessmentRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentRunBatchDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000960",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "scheme_code": "sales_monthly",
+                  "scheme_name": "销售部月度绩效考核方案",
+                  "assessment_month": "2026-12",
+                  "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "formula_effective_month": "2026-10",
+                  "formula_version_no": 1,
+                  "status": "succeeded",
+                  "is_current": false,
+                  "input_row_count": 36,
+                  "input_snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "issue_count": 0,
+                  "error_message": null,
+                  "stage_timings_ms": {
+                    "fetching": 120,
+                    "validating": 45,
+                    "calculating": 38,
+                    "total": 203
+                  },
+                  "initiated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "initiator_name": "张敏",
+                  "task_business_op_id": "00000000-0000-4000-8000-000000000955",
+                  "progress_current": 4,
+                  "progress_total": 4,
+                  "stage_label": "计算完成",
+                  "started_at": "2026-12-11T10:00:00Z",
+                  "completed_at": "2026-12-11T10:00:00Z",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z",
+                  "fetch_config_snapshot": {
+                    "data_source_id": "00000000-0000-4000-8000-000000000959",
+                    "data_source_code": "sales_dw",
+                    "data_source_name": "销售业绩只读库",
+                    "fetch_sql": "SELECT employee_no, department_code, sales_actual, sales_target FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC",
+                    "fetch_sql_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "input_snapshot_storage_key": "tenants/00000000-0000-4000-8000-000000000958/business_attachment/2026/12/00000000-0000-4000-8000-000000000961",
+                  "validation_issues": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "方案「销售部月度绩效考核方案」在 2026-12 已有进行中的计算批次，请等待当前批次完成后再试",
+                  "detail": {
+                    "reason": "run_already_in_progress",
+                    "existing_batch_id": "00000000-0000-4000-8000-000000000960"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:run:execute"
+      }
+    },
+    "/api/v1/tenant/assessments/runs/{batch_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查看单个计算批次详情、各阶段耗时、快照校验值与结构化问题清单",
+        "operationId": "getAssessmentRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "计算批次编号",
+              "title": "Batch Id"
+            },
+            "description": "计算批次编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentRunBatchDetail"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000960",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "scheme_code": "sales_monthly",
+                  "scheme_name": "销售部月度绩效考核方案",
+                  "assessment_month": "2026-12",
+                  "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "formula_effective_month": "2026-10",
+                  "formula_version_no": 1,
+                  "status": "succeeded",
+                  "is_current": false,
+                  "input_row_count": 36,
+                  "input_snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "issue_count": 0,
+                  "error_message": null,
+                  "stage_timings_ms": {
+                    "fetching": 120,
+                    "validating": 45,
+                    "calculating": 38,
+                    "total": 203
+                  },
+                  "initiated_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "initiator_name": "张敏",
+                  "task_business_op_id": "00000000-0000-4000-8000-000000000955",
+                  "progress_current": 4,
+                  "progress_total": 4,
+                  "stage_label": "计算完成",
+                  "started_at": "2026-12-11T10:00:00Z",
+                  "completed_at": "2026-12-11T10:00:00Z",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z",
+                  "fetch_config_snapshot": {
+                    "data_source_id": "00000000-0000-4000-8000-000000000959",
+                    "data_source_code": "sales_dw",
+                    "data_source_name": "销售业绩只读库",
+                    "fetch_sql": "SELECT employee_no, department_code, sales_actual, sales_target FROM monthly_sales WHERE effective_month = $effective_month ORDER BY employee_no ASC",
+                    "fetch_sql_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "input_snapshot_storage_key": "tenants/00000000-0000-4000-8000-000000000958/business_attachment/2026/12/00000000-0000-4000-8000-000000000961",
+                  "validation_issues": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:run:execute"
+      }
+    },
     "/api/v1/platform/ai/providers": {
       "get": {
         "tags": [
@@ -39121,6 +39626,543 @@
         "title": "AssessmentFormulaVersionStatus",
         "description": "考核公式版本 6 步治理状态机。"
       },
+      "AssessmentRunBatchDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "计算批次编号"
+          },
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id",
+            "description": "所属考核方案编号"
+          },
+          "scheme_code": {
+            "type": "string",
+            "title": "Scheme Code",
+            "description": "考核方案编码"
+          },
+          "scheme_name": {
+            "type": "string",
+            "title": "Scheme Name",
+            "description": "考核方案名称"
+          },
+          "assessment_month": {
+            "type": "string",
+            "title": "Assessment Month",
+            "description": "计算考核月份（YYYY-MM）"
+          },
+          "formula_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Formula Version Id",
+            "description": "所用已发布公式版本编号"
+          },
+          "formula_effective_month": {
+            "type": "string",
+            "title": "Formula Effective Month",
+            "description": "所用公式版本生效月份（YYYY-MM）"
+          },
+          "formula_version_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Formula Version No",
+            "description": "所用公式版本号"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentRunBatchStatus",
+            "description": "计算批次状态"
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "是否为当前生效批次"
+          },
+          "input_row_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Row Count",
+            "description": "输入快照行数"
+          },
+          "input_snapshot_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Snapshot Sha256",
+            "description": "输入快照 SHA-256 摘要"
+          },
+          "issue_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Issue Count",
+            "description": "校验或失败问题条数"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败中文摘要说明"
+          },
+          "stage_timings_ms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Stage Timings Ms",
+            "description": "各执行阶段耗时（毫秒）"
+          },
+          "initiated_by_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Initiated By Employee Id",
+            "description": "发起人员工编号"
+          },
+          "initiator_name": {
+            "type": "string",
+            "title": "Initiator Name",
+            "description": "发起人显示姓名"
+          },
+          "task_business_op_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Business Op Id",
+            "description": "关联异步任务操作编号"
+          },
+          "progress_current": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Progress Current",
+            "description": "当前阶段进度值",
+            "default": 0
+          },
+          "progress_total": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Progress Total",
+            "description": "总阶段进度值",
+            "default": 4
+          },
+          "stage_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Label",
+            "description": "当前阶段中文描述"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "后台开始执行时间"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At",
+            "description": "完成或失败时间"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "批次发起时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          },
+          "fetch_config_snapshot": {
+            "$ref": "#/components/schemas/AssessmentRunFetchConfigSnapshot",
+            "description": "发起时固化的取数配置快照"
+          },
+          "input_snapshot_storage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Snapshot Storage Key",
+            "description": "租户命名空间内输入快照存储键"
+          },
+          "validation_issues": {
+            "items": {
+              "$ref": "#/components/schemas/InputValidationIssue"
+            },
+            "type": "array",
+            "title": "Validation Issues",
+            "description": "结构化中文输入校验与计算问题清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "scheme_id",
+          "scheme_code",
+          "scheme_name",
+          "assessment_month",
+          "formula_version_id",
+          "formula_effective_month",
+          "formula_version_no",
+          "status",
+          "is_current",
+          "issue_count",
+          "initiated_by_employee_id",
+          "initiator_name",
+          "task_business_op_id",
+          "created_at",
+          "updated_at",
+          "fetch_config_snapshot"
+        ],
+        "title": "AssessmentRunBatchDetail",
+        "description": "月度考核计算批次详情视图（含取数快照、输入快照路径与完整结构化校验问题清单）。"
+      },
+      "AssessmentRunBatchItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "计算批次编号"
+          },
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id",
+            "description": "所属考核方案编号"
+          },
+          "scheme_code": {
+            "type": "string",
+            "title": "Scheme Code",
+            "description": "考核方案编码"
+          },
+          "scheme_name": {
+            "type": "string",
+            "title": "Scheme Name",
+            "description": "考核方案名称"
+          },
+          "assessment_month": {
+            "type": "string",
+            "title": "Assessment Month",
+            "description": "计算考核月份（YYYY-MM）"
+          },
+          "formula_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Formula Version Id",
+            "description": "所用已发布公式版本编号"
+          },
+          "formula_effective_month": {
+            "type": "string",
+            "title": "Formula Effective Month",
+            "description": "所用公式版本生效月份（YYYY-MM）"
+          },
+          "formula_version_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Formula Version No",
+            "description": "所用公式版本号"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentRunBatchStatus",
+            "description": "计算批次状态"
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "是否为当前生效批次"
+          },
+          "input_row_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Row Count",
+            "description": "输入快照行数"
+          },
+          "input_snapshot_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Snapshot Sha256",
+            "description": "输入快照 SHA-256 摘要"
+          },
+          "issue_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Issue Count",
+            "description": "校验或失败问题条数"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败中文摘要说明"
+          },
+          "stage_timings_ms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Stage Timings Ms",
+            "description": "各执行阶段耗时（毫秒）"
+          },
+          "initiated_by_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Initiated By Employee Id",
+            "description": "发起人员工编号"
+          },
+          "initiator_name": {
+            "type": "string",
+            "title": "Initiator Name",
+            "description": "发起人显示姓名"
+          },
+          "task_business_op_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Business Op Id",
+            "description": "关联异步任务操作编号"
+          },
+          "progress_current": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Progress Current",
+            "description": "当前阶段进度值",
+            "default": 0
+          },
+          "progress_total": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Progress Total",
+            "description": "总阶段进度值",
+            "default": 4
+          },
+          "stage_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Label",
+            "description": "当前阶段中文描述"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "后台开始执行时间"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At",
+            "description": "完成或失败时间"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "批次发起时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "最近更新时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "scheme_id",
+          "scheme_code",
+          "scheme_name",
+          "assessment_month",
+          "formula_version_id",
+          "formula_effective_month",
+          "formula_version_no",
+          "status",
+          "is_current",
+          "issue_count",
+          "initiated_by_employee_id",
+          "initiator_name",
+          "task_business_op_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssessmentRunBatchItem",
+        "description": "月度考核计算批次列表条目视图。"
+      },
+      "AssessmentRunBatchListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentRunBatchItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "AssessmentRunBatchListResponse",
+        "description": "月度考核计算批次分页列表响应。"
+      },
+      "AssessmentRunBatchStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "fetching",
+          "validating",
+          "calculating",
+          "succeeded",
+          "failed"
+        ],
+        "title": "AssessmentRunBatchStatus",
+        "description": "月度考核正式计算批次状态机。"
+      },
+      "AssessmentRunFetchConfigSnapshot": {
+        "properties": {
+          "data_source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Data Source Id",
+            "description": "业务数据源编号"
+          },
+          "data_source_code": {
+            "type": "string",
+            "title": "Data Source Code",
+            "description": "业务数据源编码"
+          },
+          "data_source_name": {
+            "type": "string",
+            "title": "Data Source Name",
+            "description": "业务数据源名称"
+          },
+          "fetch_sql": {
+            "type": "string",
+            "title": "Fetch Sql",
+            "description": "只读取数 SQL 快照"
+          },
+          "fetch_sql_sha256": {
+            "type": "string",
+            "title": "Fetch Sql Sha256",
+            "description": "取数 SQL SHA-256 摘要"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_source_id",
+          "data_source_code",
+          "data_source_name",
+          "fetch_sql",
+          "fetch_sql_sha256"
+        ],
+        "title": "AssessmentRunFetchConfigSnapshot",
+        "description": "计算批次发起时固化的方案取数配置快照。"
+      },
       "AssessmentRunResult": {
         "properties": {
           "formula_code": {
@@ -39171,6 +40213,88 @@
         ],
         "title": "AssessmentRunResult",
         "description": "单次考核计算完整结果输出。"
+      },
+      "AssessmentRunSchemeOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "考核方案编号"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "考核方案编码"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "考核方案名称"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentSchemeStatus",
+            "description": "方案状态"
+          },
+          "fetch_configured": {
+            "type": "boolean",
+            "title": "Fetch Configured",
+            "description": "是否已配置取数数据源与只读 SQL"
+          },
+          "latest_published_effective_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Published Effective Month",
+            "description": "最新已发布公式生效月份（YYYY-MM）"
+          },
+          "latest_published_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Published Version No",
+            "description": "最新已发布公式版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "status",
+          "fetch_configured"
+        ],
+        "title": "AssessmentRunSchemeOption",
+        "description": "计算批次页与发起计算弹窗可用的考核方案选项。"
+      },
+      "AssessmentRunSchemeOptionsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentRunSchemeOption"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AssessmentRunSchemeOptionsResponse",
+        "description": "发起计算与筛选可用的考核方案选项清单。"
       },
       "AssessmentSchemeFetchConfigResponse": {
         "properties": {
@@ -45773,14 +46897,93 @@
         "title": "InputColumnType",
         "description": "输入数据列逻辑数据类型。"
       },
+      "InputValidationIssue": {
+        "properties": {
+          "dimension": {
+            "$ref": "#/components/schemas/ValidationDimension",
+            "description": "命中的校验维度"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "稳定机器问题码"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column",
+            "description": "涉及的列名"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "面向数据清洗员的简体中文问题说明"
+          },
+          "affected_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Affected Count",
+            "description": "受影响行数或差异计数",
+            "default": 0
+          },
+          "sample_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sample Keys",
+            "description": "受影响员工工号样例（最多 5 条）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dimension",
+          "code",
+          "message"
+        ],
+        "title": "InputValidationIssue",
+        "description": "单条结构化中文数据校验问题。"
+      },
       "JsonValue": {},
+      "LaunchAssessmentRunRequest": {
+        "properties": {
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id",
+            "description": "考核方案编号"
+          },
+          "assessment_month": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "title": "Assessment Month",
+            "description": "考核月份（YYYY-MM）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme_id",
+          "assessment_month"
+        ],
+        "title": "LaunchAssessmentRunRequest",
+        "description": "发起月度考核正式计算请求体。"
+      },
       "LinkTarget": {
         "type": "string",
         "enum": [
           "tasks.detail",
           "tasks.list",
           "approvals.detail",
-          "access_reviews.detail"
+          "access_reviews.detail",
+          "assessment_runs.detail"
         ],
         "title": "LinkTarget",
         "description": "前端路由已登记跳转目标枚举（与前端路由映射表同名对齐）。"
@@ -57104,6 +58307,18 @@
         ],
         "title": "UserGroupListResponse",
         "description": "用户组分页列表响应。"
+      },
+      "ValidationDimension": {
+        "type": "string",
+        "enum": [
+          "schema",
+          "value_bounds",
+          "duplicate_key",
+          "mom_drift",
+          "employee_match"
+        ],
+        "title": "ValidationDimension",
+        "description": "输入数据校验维度枚举（四维基础校验 + 成员工号匹配校验）。"
       },
       "ValidationRuleSpec": {
         "properties": {

@@ -225,6 +225,9 @@ ASSESSMENT_SCHEME_MANAGE: Final[str] = "assessment:scheme:manage"
 ASSESSMENT_FORMULA_EDIT: Final[str] = "assessment:formula:edit"
 ASSESSMENT_FORMULA_PUBLISH_REQUEST: Final[str] = "assessment:formula:publish_request"
 
+# 租户月度考核正式计算权限码（v2 #213）
+ASSESSMENT_RUN_EXECUTE: Final[str] = "assessment:run:execute"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -1042,6 +1045,14 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="发起考核公式发布高危审批申请",
         description="对已完成逐条确认与样本试算的考核公式版本发起双人高危审批发布申请（支持与编辑权配置职责分离）",
     ),
+    PermissionDescriptor(
+        code=ASSESSMENT_RUN_EXECUTE,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="发起月度考核计算与查看批次",
+        description="选择考核方案和月份发起正式计算或重算，查看计算批次状态、进度与输入校验问题清单",
+    ),
 )
 
 
@@ -1327,6 +1338,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=ASSESSMENT_SCHEME_READ,
         order=81,
     ),
+    MenuDescriptor(
+        key="tenant.assessment.runs",
+        title="计算批次",
+        path="/assessment/runs",
+        session_type=SessionType.TENANT,
+        permission=ASSESSMENT_RUN_EXECUTE,
+        order=82,
+    ),
 )
 
 
@@ -1515,6 +1534,7 @@ __all__ = [
     "ASSESSMENT_DATA_SOURCE_READ",
     "ASSESSMENT_FORMULA_EDIT",
     "ASSESSMENT_FORMULA_PUBLISH_REQUEST",
+    "ASSESSMENT_RUN_EXECUTE",
     "ASSESSMENT_SCHEME_MANAGE",
     "ASSESSMENT_SCHEME_READ",
     "AUTH_ACCESS_REVIEW_DECIDE",

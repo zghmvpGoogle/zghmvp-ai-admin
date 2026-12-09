@@ -36,6 +36,7 @@ import { Route as PlatformPlatformSupportAccessRouteImport } from './routes/_pla
 import { Route as PlatformPlatformTasksRouteImport } from './routes/_platform/platform/tasks'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
 import { Route as TenantAssessmentDataSourcesRouteImport } from './routes/_tenant/assessment/data-sources'
+import { Route as TenantAssessmentRunsRouteImport } from './routes/_tenant/assessment/runs'
 import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
 import { Route as TenantSystemAccessReviewsRouteImport } from './routes/_tenant/system/access-reviews'
 import { Route as TenantSystemAiSettingsRouteImport } from './routes/_tenant/system/ai-settings'
@@ -206,6 +207,11 @@ const TenantAssessmentDataSourcesRoute =
     path: '/assessment/data-sources',
     getParentRoute: () => TenantRouteRoute,
   } as any)
+const TenantAssessmentRunsRoute = TenantAssessmentRunsRouteImport.update({
+  id: '/assessment/runs',
+  path: '/assessment/runs',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
 const TenantMeDelegationsRoute = TenantMeDelegationsRouteImport.update({
   id: '/me/delegations',
   path: '/me/delegations',
@@ -400,6 +406,7 @@ export interface FileRoutesByFullPath {
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/assessment/data-sources': typeof TenantAssessmentDataSourcesRoute
+  '/assessment/runs': typeof TenantAssessmentRunsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
   '/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -456,6 +463,7 @@ export interface FileRoutesByTo {
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/assessment/data-sources': typeof TenantAssessmentDataSourcesRoute
+  '/assessment/runs': typeof TenantAssessmentRunsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
   '/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -516,6 +524,7 @@ export interface FileRoutesById {
   '/_platform/platform/tasks': typeof PlatformPlatformTasksRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/_tenant/assessment/data-sources': typeof TenantAssessmentDataSourcesRoute
+  '/_tenant/assessment/runs': typeof TenantAssessmentRunsRoute
   '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
   '/_tenant/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/_tenant/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -574,6 +583,7 @@ export interface FileRouteTypes {
     | '/platform/tasks'
     | '/platform/tenants'
     | '/assessment/data-sources'
+    | '/assessment/runs'
     | '/me/delegations'
     | '/system/access-reviews'
     | '/system/ai-settings'
@@ -630,6 +640,7 @@ export interface FileRouteTypes {
     | '/platform/tasks'
     | '/platform/tenants'
     | '/assessment/data-sources'
+    | '/assessment/runs'
     | '/me/delegations'
     | '/system/access-reviews'
     | '/system/ai-settings'
@@ -689,6 +700,7 @@ export interface FileRouteTypes {
     | '/_platform/platform/tasks'
     | '/_platform/platform/tenants'
     | '/_tenant/assessment/data-sources'
+    | '/_tenant/assessment/runs'
     | '/_tenant/me/delegations'
     | '/_tenant/system/access-reviews'
     | '/_tenant/system/ai-settings'
@@ -917,6 +929,13 @@ declare module '@tanstack/react-router' {
       path: '/assessment/data-sources'
       fullPath: '/assessment/data-sources'
       preLoaderRoute: typeof TenantAssessmentDataSourcesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/assessment/runs': {
+      id: '/_tenant/assessment/runs'
+      path: '/assessment/runs'
+      fullPath: '/assessment/runs'
+      preLoaderRoute: typeof TenantAssessmentRunsRouteImport
       parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/me/delegations': {
@@ -1207,6 +1226,7 @@ interface TenantRouteRouteChildren {
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
   TenantAssessmentDataSourcesRoute: typeof TenantAssessmentDataSourcesRoute
+  TenantAssessmentRunsRoute: typeof TenantAssessmentRunsRoute
   TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
   TenantSystemAccessReviewsRoute: typeof TenantSystemAccessReviewsRoute
   TenantSystemAiSettingsRoute: typeof TenantSystemAiSettingsRoute
@@ -1241,6 +1261,7 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
   TenantAssessmentDataSourcesRoute: TenantAssessmentDataSourcesRoute,
+  TenantAssessmentRunsRoute: TenantAssessmentRunsRoute,
   TenantMeDelegationsRoute: TenantMeDelegationsRoute,
   TenantSystemAccessReviewsRoute: TenantSystemAccessReviewsRoute,
   TenantSystemAiSettingsRoute: TenantSystemAiSettingsRoute,

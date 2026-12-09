@@ -76,7 +76,7 @@ export const ListMyNotifications200Response = zod.object({
   "title": zod.string().describe('渲染后纯文本标题'),
   "body": zod.string().describe('渲染后纯文本正文'),
   "link": zod.union([zod.object({
-  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail']).describe('已登记跳转目标枚举键'),
+  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail', 'assessment_runs.detail']).describe('已登记跳转目标枚举键'),
   "params": zod.record(zod.string(), zod.string()).optional().describe('跳转目标参数键值对')
 }).describe('结构化通知跳转目标（禁止任意 URL）。'),zod.null()]).optional().describe('已登记跳转目标（无跳转时为 null）'),
   "created_at": zod.iso.datetime({"offset":true}).describe('创建时间（UTC）'),
@@ -124,7 +124,7 @@ export const GetMyNotificationSummary200Response = zod.object({
   "title": zod.string().describe('渲染后纯文本标题'),
   "body": zod.string().describe('渲染后纯文本正文'),
   "link": zod.union([zod.object({
-  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail']).describe('已登记跳转目标枚举键'),
+  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail', 'assessment_runs.detail']).describe('已登记跳转目标枚举键'),
   "params": zod.record(zod.string(), zod.string()).optional().describe('跳转目标参数键值对')
 }).describe('结构化通知跳转目标（禁止任意 URL）。'),zod.null()]).optional().describe('已登记跳转目标（无跳转时为 null）'),
   "created_at": zod.iso.datetime({"offset":true}).describe('创建时间（UTC）'),
@@ -140,7 +140,7 @@ export const GetMyNotificationSummary200Response = zod.object({
   "title": zod.string().describe('渲染后纯文本标题'),
   "body": zod.string().describe('渲染后纯文本正文'),
   "link": zod.union([zod.object({
-  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail']).describe('已登记跳转目标枚举键'),
+  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail', 'assessment_runs.detail']).describe('已登记跳转目标枚举键'),
   "params": zod.record(zod.string(), zod.string()).optional().describe('跳转目标参数键值对')
 }).describe('结构化通知跳转目标（禁止任意 URL）。'),zod.null()]).optional().describe('已登记跳转目标（无跳转时为 null）'),
   "created_at": zod.iso.datetime({"offset":true}).describe('创建时间（UTC）'),
@@ -156,7 +156,7 @@ export const GetMyNotificationSummary200Response = zod.object({
   "title": zod.string().describe('渲染后纯文本标题'),
   "body": zod.string().describe('渲染后纯文本正文'),
   "link": zod.union([zod.object({
-  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail']).describe('已登记跳转目标枚举键'),
+  "target": zod.enum(['tasks.detail', 'tasks.list', 'approvals.detail', 'access_reviews.detail', 'assessment_runs.detail']).describe('已登记跳转目标枚举键'),
   "params": zod.record(zod.string(), zod.string()).optional().describe('跳转目标参数键值对')
 }).describe('结构化通知跳转目标（禁止任意 URL）。'),zod.null()]).optional().describe('已登记跳转目标（无跳转时为 null）'),
   "created_at": zod.iso.datetime({"offset":true}).describe('创建时间（UTC）'),

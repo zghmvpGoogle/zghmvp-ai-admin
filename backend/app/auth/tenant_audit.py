@@ -188,6 +188,9 @@ class TenantAuditAction(StrEnum):
     ASSESSMENT_FORMULA_TRIAL_RUN = "assessment_formula.trial_run"
     ASSESSMENT_FORMULA_PUBLISHED = "assessment_formula.published"
     ASSESSMENT_FORMULA_REVISION_CREATED = "assessment_formula.revision_created"
+    ASSESSMENT_RUN_BATCH_CREATED = "assessment_run.batch_created"
+    ASSESSMENT_RUN_BATCH_SUCCEEDED = "assessment_run.batch_succeeded"
+    ASSESSMENT_RUN_BATCH_FAILED = "assessment_run.batch_failed"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1798,6 +1801,46 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "effective_month": str,
                     "from_version": int,
                     "to_version": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ASSESSMENT_RUN_BATCH_CREATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "scheme_id": str,
+                    "assessment_month": str,
+                    "formula_version_id": str,
+                    "formula_version_no": int,
+                    "task_business_op_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ASSESSMENT_RUN_BATCH_SUCCEEDED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "scheme_id": str,
+                    "assessment_month": str,
+                    "formula_version_id": str,
+                    "input_row_count": int,
+                    "input_snapshot_sha256": str,
+                    "total_ms": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "scheme_id": str,
+                    "assessment_month": str,
+                    "formula_version_id": str,
+                    "failed_stage": str,
+                    "issue_count": int,
                 }
             ),
         ),

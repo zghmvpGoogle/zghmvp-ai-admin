@@ -295,6 +295,25 @@ describe('跳转目标 1:1 映射表与 api-client 强制门禁拦截', () => {
         'tenant',
       ),
     ).toBeNull()
+
+    expect(
+      resolveNotificationLinkHref(
+        { target: LinkTarget.assessment_runsdetail, params: { batch_id: TASK_ID } },
+        'tenant',
+      ),
+    ).toBe(`/assessment/runs?batch_id=${TASK_ID}`)
+    expect(
+      resolveNotificationLinkHref(
+        { target: LinkTarget.assessment_runsdetail, params: { batch_id: TASK_ID } },
+        'platform',
+      ),
+    ).toBeNull()
+    expect(
+      resolveNotificationLinkHref(
+        { target: LinkTarget.assessment_runsdetail, params: { batch_id: 'invalid' } },
+        'tenant',
+      ),
+    ).toBeNull()
   })
 
   it('api-client 统一拦截 ANNOUNCEMENT_ACK_REQUIRED：触发提醒中心拉取并拒绝原请求且不自动重放', async () => {

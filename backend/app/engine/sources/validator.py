@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from enum import StrEnum
 
 import polars as pl
@@ -14,15 +15,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.engine.formulas.models import FormulaDefinition, InputBindingSpec, InputColumnType
 
 _MAX_SAMPLE_KEYS = 5
+_MAX_UNMATCHED_EMPLOYEE_KEYS = 500
+_MAX_UNMATCHED_MESSAGE_KEYS = 20
 
 
 class ValidationDimension(StrEnum):
-    """输入数据四维校验维度枚举。"""
+    """输入数据校验维度枚举（四维基础校验 + 成员工号匹配校验）。"""
 
     SCHEMA = "schema"
     VALUE_BOUNDS = "value_bounds"
     DUPLICATE_KEY = "duplicate_key"
     MOM_DRIFT = "mom_drift"
+    EMPLOYEE_MATCH = "employee_match"
 
 
 class InputValidationIssue(BaseModel):
@@ -209,8 +213,9 @@ def validate_assessment_input(
     formula: FormulaDefinition,
     *,
     previous_baseline: MonthlyBaselineSummary | None = None,
+    active_employee_nos: Collection[str] | None = None,
 ) -> InputValidationReport:
-    """执行考核输入数据四维校验（结构与类型、数值范围与有限性、重复主键、环比异常波动）。"""
+    """执行考核输入数据五维校验（结构与类型、数值范围与有限性、重复主键、环比异常波动、工号匹配系统成员员工）。"""
     lf = data.lazy() if isinstance(data, pl.DataFrame) else data
     schema = lf.collect_schema()
     row_count = int(lf.select(pl.len().alias("_cnt")).collect()["_cnt"][0])
@@ -361,6 +366,47 @@ def validate_assessment_input(
                         affected_count=row_count,
                     )
                 )
+
+    # 维度 5：员工工号匹配系统有效成员员工（主人拍板 A：对不上的工号列入问题清单并停止计算）
+    if active_employee_nos is not None and has_key_col:
+        normalized_known = sorted({str(no).strip() for no in active_employee_nos if str(no).strip()})
+        known_series = pl.Series("_known_employee_nos", normalized_known, dtype=pl.String)
+        stripped_key = pl.col(key_col_name).cast(pl.String).str.strip_chars()
+        unmatched_lf = lf.filter(
+            pl.col(key_col_name).is_not_null() & (stripped_key != "") & (~stripped_key.is_in(known_series.implode()))
+        )
+        unmatched_stats = unmatched_lf.select(pl.len().alias("_cnt")).collect()
+        unmatched_row_count = int(unmatched_stats["_cnt"][0])
+        if unmatched_row_count > 0:
+            unmatched_keys_df = (
+                unmatched_lf.select(stripped_key.alias("_emp_no"))
+                .unique()
+                .sort("_emp_no")
+                .head(_MAX_UNMATCHED_EMPLOYEE_KEYS)
+                .collect()
+            )
+            unmatched_keys = [str(v) for v in unmatched_keys_df["_emp_no"].to_list()]
+            total_distinct = int(
+                unmatched_lf.select(stripped_key.n_unique().alias("_distinct")).collect()["_distinct"][0]
+            )
+            preview_keys = "、".join(unmatched_keys[:_MAX_UNMATCHED_MESSAGE_KEYS])
+            if total_distinct > _MAX_UNMATCHED_MESSAGE_KEYS:
+                keys_desc = f"{preview_keys} 等共 {total_distinct} 个工号"
+            else:
+                keys_desc = f"{preview_keys}（共 {total_distinct} 个工号）"
+            issues.append(
+                InputValidationIssue(
+                    dimension=ValidationDimension.EMPLOYEE_MATCH,
+                    code="unmatched_employee_no",
+                    column=key_col_name,
+                    message=(
+                        f"输入数据中有 {unmatched_row_count} 条记录的员工工号未匹配到本租户启用中的成员员工："
+                        f"{keys_desc}，请核对工号或先在用户管理中补齐员工资料后重试"
+                    ),
+                    affected_count=unmatched_row_count,
+                    sample_keys=unmatched_keys,
+                )
+            )
 
     return InputValidationReport(
         ok=len(issues) == 0,

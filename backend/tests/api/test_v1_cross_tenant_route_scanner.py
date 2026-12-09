@@ -51,6 +51,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "announcement_id",
         "approval_id",
         "assignment_id",
+        "batch_id",
         "campaign_id",
         "confirmation_id",
         "conversation_id",
@@ -397,6 +398,10 @@ def _build_minimal_payload(
             "reason": "跨租户探测发布申请",
         },
         "createAssessmentFormulaRevision": {},
+        "launchAssessmentRun": {
+            "scheme_id": tenant_b_ids["scheme_id"],
+            "assessment_month": "2026-12",
+        },
     }
     if op_id in custom:
         return custom[op_id]
@@ -622,6 +627,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
                     "assignment_id": str(uuid4()),
+                    "batch_id": str(uuid4()),
                     "campaign_id": tb_campaign_id,
                     "confirmation_id": str(uuid4()),
                     "conversation_id": tb_conv_id,

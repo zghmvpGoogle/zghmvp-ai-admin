@@ -5,16 +5,21 @@ import { useStore } from 'zustand'
 import type {
   DiffAssessmentFormulaVersionParams,
   ListAssessmentFormulaVersionsParams,
+  ListAssessmentRunsParams,
   ListAssessmentSchemesParams,
   ListDataSourcesParams,
   ListEmployeesParams,
 } from '@/api/generated/model'
+import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
 import {
   getDiffAssessmentFormulaVersionQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
+  getGetAssessmentRunQueryKey,
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
+  getListAssessmentRunSchemeOptionsQueryKey,
+  getListAssessmentRunsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
   getListAssessmentSchemesQueryKey,
   useConfirmAssessmentFormulaMetrics,
@@ -22,9 +27,13 @@ import {
   useCreateAssessmentScheme,
   useDiffAssessmentFormulaVersion,
   useGetAssessmentFormulaVersion,
+  useGetAssessmentRun,
   useGetAssessmentScheme,
   useGetAssessmentSchemeFetchConfig,
+  useLaunchAssessmentRun,
   useListAssessmentFormulaVersions,
+  useListAssessmentRunSchemeOptions,
+  useListAssessmentRuns,
   useListAssessmentSchemeCollaborators,
   useListAssessmentSchemes,
   usePreviewAssessmentSchemeFetch,
@@ -45,14 +54,18 @@ import { useSseEvent, useSseResync } from '@/lib/sse'
 export {
   getDiffAssessmentFormulaVersionQueryKey,
   getGetAssessmentFormulaVersionQueryKey,
+  getGetAssessmentRunQueryKey,
   getGetAssessmentSchemeFetchConfigQueryKey,
   getGetAssessmentSchemeQueryKey,
   getListAssessmentFormulaVersionsQueryKey,
+  getListAssessmentRunSchemeOptionsQueryKey,
+  getListAssessmentRunsQueryKey,
   getListAssessmentSchemeCollaboratorsQueryKey,
   getListAssessmentSchemesQueryKey,
   useConfirmAssessmentFormulaMetrics,
   useCreateAssessmentFormulaVersion,
   useCreateAssessmentScheme,
+  useLaunchAssessmentRun,
   usePreviewAssessmentSchemeFetch,
   useTriggerAssessmentFormulaExtraction,
   useUpdateAssessmentFormulaDraft,
@@ -239,4 +252,88 @@ export function useAssessmentEmployeeSearchQuery(
       retry: false,
     },
   })
+}
+
+export function useAssessmentRunsListQuery(
+  params: ListAssessmentRunsParams,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { refetchInterval?: number | false },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useListAssessmentRuns(params, {
+    query: {
+      queryKey: withTenantQueryKey(getListAssessmentRunsQueryKey(params), tenantId),
+      enabled: tenantId !== null,
+      placeholderData: (previousData) => previousData,
+      refetchInterval: options?.refetchInterval,
+    },
+  })
+}
+
+export function useAssessmentRunDetailQuery(
+  batchId: string | null,
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean; refetchInterval?: number | false },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  const resolvedId = batchId ?? ''
+  return useGetAssessmentRun(resolvedId, {
+    query: {
+      queryKey: withTenantQueryKey(getGetAssessmentRunQueryKey(resolvedId), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null && resolvedId.length > 0,
+      retry: false,
+      refetchInterval: options?.refetchInterval,
+    },
+  })
+}
+
+export function useAssessmentRunSchemeOptionsQuery(
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean },
+) {
+  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  return useListAssessmentRunSchemeOptions({
+    query: {
+      queryKey: withTenantQueryKey(getListAssessmentRunSchemeOptionsQueryKey(), tenantId),
+      enabled: (options?.enabled ?? true) && tenantId !== null,
+      retry: false,
+    },
+  })
+}
+
+export function useAssessmentRunsSseSync(
+  sessionManager: SessionManager = defaultSessionManager,
+  options?: { enabled?: boolean; activeBatchId?: string | null },
+): void {
+  const queryClient = useQueryClient()
+  const enabled = options?.enabled ?? true
+  const activeBatchId = options?.activeBatchId ?? null
+
+  const invalidateRuns = () => {
+    if (
+      sessionManager.store.getState().announcementAckBlocked ||
+      queryClient.isFetching({ queryKey: getListPendingAnnouncementsQueryKey() }) > 0
+    ) {
+      return
+    }
+    void queryClient.invalidateQueries({ queryKey: getListAssessmentRunsQueryKey() })
+    if (activeBatchId) {
+      void queryClient.invalidateQueries({ queryKey: getGetAssessmentRunQueryKey(activeBatchId) })
+    }
+  }
+
+  useSseEvent(
+    'task.updated',
+    () => {
+      invalidateRuns()
+    },
+    { enabled, client: sessionManager.sseClient },
+  )
+
+  useSseResync(
+    () => {
+      invalidateRuns()
+    },
+    { enabled, client: sessionManager.sseClient },
+  )
 }

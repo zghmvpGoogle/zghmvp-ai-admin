@@ -8,7 +8,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from app.db.tenant.assessments import AssessmentFormulaVersionStatus, AssessmentSchemeStatus
+from app.db.tenant.assessments import (
+    AssessmentFormulaVersionStatus,
+    AssessmentRunBatchStatus,
+    AssessmentSchemeStatus,
+)
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.formulas.models import EFFECTIVE_MONTH_PATTERN, METRIC_CODE_PATTERN, FormulaDefinition
 from app.engine.runner import AssessmentRunResult
@@ -17,12 +21,14 @@ from app.engine.sources import (
     MAX_FETCH_PREVIEW_LIMIT,
     MAX_FETCH_SQL_LENGTH,
     FetchPreviewColumn,
+    InputValidationIssue,
 )
 from app.modules.approvals.schemas import ApprovalDetail
 from app.tasks.dispatch import TenantTaskPayload
 
 SCHEME_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_-]{1,31}$"
 ASSESSMENT_EXTRACT_FORMULA_TASK_NAME: Final[str] = "assessments.extract_formula"
+ASSESSMENT_RUN_EXECUTE_TASK_NAME: Final[str] = "assessments.run_monthly_calculation"
 
 
 class AssessmentExtractFormulaPayload(TenantTaskPayload):
@@ -30,6 +36,16 @@ class AssessmentExtractFormulaPayload(TenantTaskPayload):
 
     formula_version_id: UUID = Field(description="目标考核公式版本编号")
     scheme_id: UUID = Field(description="所属考核方案编号")
+    initiator_account_id: UUID = Field(description="发起人平台账号编号")
+    initiator_employee_id: UUID = Field(description="发起人租户员工编号")
+
+
+class AssessmentRunExecutePayload(TenantTaskPayload):
+    """月度考核正式计算异步任务参数（v1）。"""
+
+    batch_id: UUID = Field(description="目标计算批次编号")
+    scheme_id: UUID = Field(description="所属考核方案编号")
+    assessment_month: str = Field(pattern=EFFECTIVE_MONTH_PATTERN, description="计算考核月份（YYYY-MM）")
     initiator_account_id: UUID = Field(description="发起人平台账号编号")
     initiator_employee_id: UUID = Field(description="发起人租户员工编号")
 
@@ -515,8 +531,124 @@ class AssessmentFormulaVersionListResponse(BaseModel):
     total: int = Field(ge=0)
 
 
+class AssessmentRunSchemeOption(BaseModel):
+    """计算批次页与发起计算弹窗可用的考核方案选项。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="考核方案编号")
+    code: str = Field(description="考核方案编码")
+    name: str = Field(description="考核方案名称")
+    status: AssessmentSchemeStatus = Field(description="方案状态")
+    fetch_configured: bool = Field(description="是否已配置取数数据源与只读 SQL")
+    latest_published_effective_month: str | None = Field(
+        default=None,
+        description="最新已发布公式生效月份（YYYY-MM）",
+    )
+    latest_published_version_no: int | None = Field(
+        default=None,
+        description="最新已发布公式版本号",
+    )
+
+
+class AssessmentRunSchemeOptionsResponse(BaseModel):
+    """发起计算与筛选可用的考核方案选项清单。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AssessmentRunSchemeOption]
+
+
+class LaunchAssessmentRunRequest(BaseModel):
+    """发起月度考核正式计算请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scheme_id: UUID = Field(description="考核方案编号")
+    assessment_month: str = Field(pattern=EFFECTIVE_MONTH_PATTERN, description="考核月份（YYYY-MM）")
+
+
+class AssessmentRunFetchConfigSnapshot(BaseModel):
+    """计算批次发起时固化的方案取数配置快照。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    data_source_id: UUID = Field(description="业务数据源编号")
+    data_source_code: str = Field(description="业务数据源编码")
+    data_source_name: str = Field(description="业务数据源名称")
+    fetch_sql: str = Field(description="只读取数 SQL 快照")
+    fetch_sql_sha256: str = Field(description="取数 SQL SHA-256 摘要")
+
+
+class ListAssessmentRunsQuery(BaseModel):
+    """分页查询计算批次列表入参。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scheme_id: UUID | None = None
+    assessment_month: str | None = Field(default=None, pattern=EFFECTIVE_MONTH_PATTERN)
+    status: AssessmentRunBatchStatus | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=200)
+
+
+class AssessmentRunBatchItem(BaseModel):
+    """月度考核计算批次列表条目视图。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID = Field(description="计算批次编号")
+    scheme_id: UUID = Field(description="所属考核方案编号")
+    scheme_code: str = Field(description="考核方案编码")
+    scheme_name: str = Field(description="考核方案名称")
+    assessment_month: str = Field(description="计算考核月份（YYYY-MM）")
+    formula_version_id: UUID = Field(description="所用已发布公式版本编号")
+    formula_effective_month: str = Field(description="所用公式版本生效月份（YYYY-MM）")
+    formula_version_no: int = Field(ge=1, description="所用公式版本号")
+    status: AssessmentRunBatchStatus = Field(description="计算批次状态")
+    is_current: bool = Field(description="是否为当前生效批次")
+    input_row_count: int | None = Field(default=None, ge=0, description="输入快照行数")
+    input_snapshot_sha256: str | None = Field(default=None, description="输入快照 SHA-256 摘要")
+    issue_count: int = Field(ge=0, description="校验或失败问题条数")
+    error_message: str | None = Field(default=None, description="失败中文摘要说明")
+    stage_timings_ms: dict[str, int] = Field(default_factory=dict, description="各执行阶段耗时（毫秒）")
+    initiated_by_employee_id: UUID = Field(description="发起人员工编号")
+    initiator_name: str = Field(description="发起人显示姓名")
+    task_business_op_id: UUID = Field(description="关联异步任务操作编号")
+    progress_current: int = Field(default=0, ge=0, description="当前阶段进度值")
+    progress_total: int = Field(default=4, ge=1, description="总阶段进度值")
+    stage_label: str | None = Field(default=None, description="当前阶段中文描述")
+    started_at: datetime | None = Field(default=None, description="后台开始执行时间")
+    completed_at: datetime | None = Field(default=None, description="完成或失败时间")
+    created_at: datetime = Field(description="批次发起时间")
+    updated_at: datetime = Field(description="最近更新时间")
+
+
+class AssessmentRunBatchDetail(AssessmentRunBatchItem):
+    """月度考核计算批次详情视图（含取数快照、输入快照路径与完整结构化校验问题清单）。"""
+
+    fetch_config_snapshot: AssessmentRunFetchConfigSnapshot = Field(description="发起时固化的取数配置快照")
+    input_snapshot_storage_key: str | None = Field(default=None, description="租户命名空间内输入快照存储键")
+    validation_issues: list[InputValidationIssue] = Field(
+        default_factory=list,
+        description="结构化中文输入校验与计算问题清单",
+    )
+
+
+class AssessmentRunBatchListResponse(BaseModel):
+    """月度考核计算批次分页列表响应。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AssessmentRunBatchItem]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+
+
 __all__ = [
     "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
+    "ASSESSMENT_RUN_EXECUTE_TASK_NAME",
     "SCHEME_CODE_PATTERN",
     "ApprovalDetail",
     "AssessmentCollaboratorInput",
@@ -527,6 +659,14 @@ __all__ = [
     "AssessmentFormulaVersionItem",
     "AssessmentFormulaVersionListResponse",
     "AssessmentFormulaVersionStatus",
+    "AssessmentRunBatchDetail",
+    "AssessmentRunBatchItem",
+    "AssessmentRunBatchListResponse",
+    "AssessmentRunBatchStatus",
+    "AssessmentRunExecutePayload",
+    "AssessmentRunFetchConfigSnapshot",
+    "AssessmentRunSchemeOption",
+    "AssessmentRunSchemeOptionsResponse",
     "AssessmentSchemeFetchConfigResponse",
     "AssessmentSchemeItem",
     "AssessmentSchemeListResponse",
@@ -539,6 +679,9 @@ __all__ = [
     "FormulaDiffResponse",
     "FormulaMetricDiffItem",
     "FormulaMetricFieldChange",
+    "InputValidationIssue",
+    "LaunchAssessmentRunRequest",
+    "ListAssessmentRunsQuery",
     "ListAssessmentSchemesQuery",
     "MetricConfirmationItem",
     "PreviewAssessmentFetchRequest",

@@ -314,3 +314,33 @@ def test_execute_readonly_fetch_preview_limit_truncation_and_timeout() -> None:
             timeout_seconds=0.15,
             tables={"monthly_sales": sales_df},
         )
+
+
+def test_validator_catches_unmatched_employee_nos() -> None:
+    """第五维校验：工号对不上本租户系统成员员工时，逐一列出对不上的工号并停止计算。"""
+    formula = _load_oct_formula()
+    df = pl.DataFrame(
+        {
+            "employee_no": ["E001", "E999", "E888"],
+            "department_code": ["SALES", "SALES", "SALES"],
+            "sales_actual": [100.0, 110.0, 90.0],
+            "sales_target": [100.0, 100.0, 100.0],
+            "collected_amount": [95.0, 95.0, 95.0],
+            "billed_amount": [100.0, 100.0, 100.0],
+            "bonus_points": [0.0, 0.0, 0.0],
+        }
+    )
+    report = validate_assessment_input(df, formula, active_employee_nos=["E001"])
+    assert report.ok is False
+    emp_issues = [i for i in report.issues if i.dimension is ValidationDimension.EMPLOYEE_MATCH]
+    assert len(emp_issues) == 1
+    assert emp_issues[0].code == "unmatched_employee_no"
+    assert emp_issues[0].column == "employee_no"
+    assert emp_issues[0].affected_count == 2
+    assert emp_issues[0].sample_keys == ["E888", "E999"]
+    assert "E888" in emp_issues[0].message
+    assert "E999" in emp_issues[0].message
+
+    ok_report = validate_assessment_input(df, formula, active_employee_nos=["E001", "E888", "E999"])
+    assert ok_report.ok is True
+    assert ok_report.issues == []

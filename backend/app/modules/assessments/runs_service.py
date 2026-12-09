@@ -1,0 +1,1451 @@
+"""月度考核正式计算批次服务与异步执行流水线（v2 #213）。
+
+不注册为 AI 工具：
+- 发起正式计算会触发外部只读业务库全量取数、写租户 Parquet 快照与变更计算批次状态，不在已签定只读 AI 工具清单内；
+- 计算批次列表、详情与方案选项仅面向具备 assessment:run:execute 权限的运维/考核计算专员；
+- 面向管理者的只读考核结果摘要与指标解释 AI 工具将在后续工单 #218 中按 assessment:result:read 独立实现。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import tempfile
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Final
+from uuid import UUID, uuid4
+
+import polars as pl
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.auth.authorization import (
+    TenantContext,
+    align_read_grants_to_snapshot,
+    authorize_record,
+    denied_domains,
+    has_permission_anywhere,
+    is_permission_denied_in_domain,
+    scope_filter,
+)
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
+from app.auth.object_access import check_object_access, list_granted_object_ids
+from app.auth.permissions import ASSESSMENT_RUN_EXECUTE
+from app.auth.tenant_audit import (
+    TenantAuditAction,
+    TenantAuditActorType,
+    TenantAuditOutcome,
+    write_tenant_audit,
+)
+from app.core.config_store import ensure_tenant_config_loaded
+from app.core.errors import AppError, ErrorCode
+from app.core.pagination import clamp_page_size
+from app.core.secret_box import SecretBox
+from app.core.settings import Settings
+from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
+from app.db.tenant.assessments import (
+    AssessmentFormulaVersion,
+    AssessmentFormulaVersionStatus,
+    AssessmentRunBatch,
+    AssessmentRunBatchStatus,
+    AssessmentScheme,
+    AssessmentSchemeStatus,
+)
+from app.db.tenant.data_sources import DataSourceStatus, TenantDataSource
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.files import FileCategory
+from app.db.tenant.object_grants import ObjectGrantObjectType
+from app.engine.formulas.models import FormulaDefinition
+from app.engine.runner import AssessmentRunResult, run_assessment
+from app.engine.sources.snapshot import verify_and_scan_parquet, write_parquet_snapshot
+from app.engine.sources.validator import (
+    InputValidationIssue,
+    MonthlyBaselineSummary,
+    ValidationDimension,
+    build_baseline_summary,
+    validate_assessment_input,
+)
+from app.modules.assessments.schemas import (
+    ASSESSMENT_RUN_EXECUTE_TASK_NAME,
+    AssessmentRunBatchDetail,
+    AssessmentRunBatchItem,
+    AssessmentRunBatchListResponse,
+    AssessmentRunExecutePayload,
+    AssessmentRunFetchConfigSnapshot,
+    AssessmentRunSchemeOption,
+    AssessmentRunSchemeOptionsResponse,
+    LaunchAssessmentRunRequest,
+    ListAssessmentRunsQuery,
+)
+from app.modules.data_sources import service as data_sources_service
+from app.modules.files import service as files_service
+from app.notifications.links import LinkTarget, NotificationLink
+from app.notifications.notify import EmployeeRecipient, notify
+from app.notifications.templates import TemplateCode
+from app.tasks.dispatch import (
+    TaskCenterMeta,
+    enqueue_tenant_task,
+    mark_failed,
+    report_progress,
+)
+from app.tenancy import TenantEnginePool, open_tenant_session
+
+logger = logging.getLogger(__name__)
+
+_SCHEME_NOT_FOUND_MSG: Final[str] = "考核方案不存在"
+_BATCH_NOT_FOUND_MSG: Final[str] = "计算批次不存在"
+_SERVICE_ACCOUNT_RUN_FORBIDDEN_MSG: Final[str] = "服务账号禁止发起或查询月度考核计算批次"
+_SUPPORT_SESSION_RUN_FORBIDDEN_MSG: Final[str] = "排障会话禁止发起或操作月度考核计算批次"
+_BOUND_OBJECT_TYPE_RUN_BATCH: Final[str] = "assessment_run_batch"
+_TOTAL_PROGRESS_STEPS: Final[int] = 4
+
+_IN_PROGRESS_STATUSES: Final[tuple[str, ...]] = (
+    AssessmentRunBatchStatus.QUEUED.value,
+    AssessmentRunBatchStatus.FETCHING.value,
+    AssessmentRunBatchStatus.VALIDATING.value,
+    AssessmentRunBatchStatus.CALCULATING.value,
+)
+
+_DEFAULT_PROGRESS_BY_STATUS: Final[dict[str, tuple[int, str]]] = {
+    AssessmentRunBatchStatus.QUEUED.value: (0, "已排队，等待开始取数"),
+    AssessmentRunBatchStatus.FETCHING.value: (1, "正在从业务数据源取数并生成输入快照"),
+    AssessmentRunBatchStatus.VALIDATING.value: (2, "正在执行输入数据五维校验与工号匹配"),
+    AssessmentRunBatchStatus.CALCULATING.value: (3, "正在执行公式引擎计算"),
+    AssessmentRunBatchStatus.SUCCEEDED.value: (4, "计算完成"),
+    AssessmentRunBatchStatus.FAILED.value: (0, "计算失败"),
+}
+
+
+class AssessmentRunBusinessFailedError(RuntimeError):
+    """月度考核正式计算在取数、输入校验或公式计算阶段因业务/数据问题终止（由任务包装层映射为不可自动重试）。"""
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedMemberEmployee:
+    """计算期校验通过的本租户有效成员员工快照（供 #214 部门归属固化直接复用）。"""
+
+    employee_id: UUID
+    account_id: UUID
+    employee_no: str
+    display_name: str
+    primary_department_id: UUID
+
+
+async def _rollback_sessions(*sessions: AsyncSession | None) -> None:
+    for sess in sessions:
+        if sess is not None and sess.in_transaction():
+            with contextlib.suppress(Exception):
+                await sess.rollback()
+
+
+async def _build_run_scheme_visibility_clause(
+    tenant_session: AsyncSession,
+    ctx: TenantContext,
+) -> ColumnElement[bool]:
+    """构造 assessment:run:execute 的方案可见条件（部门域 scope_filter ∪ 对象级协作者授权，拒绝域排除）。"""
+    scope_clause = scope_filter(
+        ctx,
+        ASSESSMENT_RUN_EXECUTE,
+        domain_column=AssessmentScheme.department_id,
+        owner_column=AssessmentScheme.owner_employee_id,
+    )
+    granted_ids = await list_granted_object_ids(
+        tenant_session,
+        ctx=ctx,
+        object_type=ObjectGrantObjectType.ASSESSMENT_SCHEME,
+        manage_permission=None,
+    )
+    clauses: list[ColumnElement[bool]] = [scope_clause]
+    if granted_ids and has_permission_anywhere(ctx, ASSESSMENT_RUN_EXECUTE):
+        grant_clause = AssessmentScheme.id.in_(tuple(granted_ids))
+        denied = denied_domains(ctx, ASSESSMENT_RUN_EXECUTE)
+        if denied:
+            grant_clause = grant_clause & AssessmentScheme.department_id.notin_(tuple(denied))
+        clauses.append(grant_clause)
+    return or_(*clauses)
+
+
+async def _assert_scheme_accessible_for_run(
+    tenant_session: AsyncSession,
+    ctx: TenantContext,
+    scheme: AssessmentScheme,
+) -> None:
+    """核验调用人在该考核方案所属部门域或对象级协作者授权下持有 assessment:run:execute，否则返回 404 防存在性探测。"""
+    in_domain = authorize_record(
+        ctx,
+        ASSESSMENT_RUN_EXECUTE,
+        domain_id=scheme.department_id,
+        owner_employee_id=scheme.owner_employee_id,
+    )
+    if in_domain:
+        return
+    raw_obj = await check_object_access(
+        tenant_session,
+        ctx=ctx,
+        object_type=ObjectGrantObjectType.ASSESSMENT_SCHEME,
+        object_id=scheme.id,
+        owner_employee_id=scheme.owner_employee_id,
+        manage_permission=None,
+    )
+    if (
+        raw_obj.can_read
+        and has_permission_anywhere(ctx, ASSESSMENT_RUN_EXECUTE)
+        and not is_permission_denied_in_domain(ctx, ASSESSMENT_RUN_EXECUTE, domain_id=scheme.department_id)
+    ):
+        return
+    raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
+
+
+async def _find_published_formula_for_month(
+    tenant_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+    assessment_month: str,
+) -> AssessmentFormulaVersion | None:
+    """按规格选取该方案生效月份不晚于计算月份的最新已发布公式版本。"""
+    return (
+        await tenant_session.execute(
+            select(AssessmentFormulaVersion)
+            .where(
+                AssessmentFormulaVersion.scheme_id == scheme_id,
+                AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+                AssessmentFormulaVersion.effective_month <= assessment_month,
+            )
+            .order_by(
+                AssessmentFormulaVersion.effective_month.desc(),
+                AssessmentFormulaVersion.version_no.desc(),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+def _parse_validation_issues(raw: object) -> list[InputValidationIssue]:
+    if not isinstance(raw, list):
+        return []
+    parsed: list[InputValidationIssue] = []
+    for item in raw:
+        if isinstance(item, dict):
+            with contextlib.suppress(Exception):
+                parsed.append(InputValidationIssue.model_validate(item))
+    return parsed
+
+
+def _parse_stage_timings(raw: object) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = max(0, int(v))
+    return out
+
+
+def _resolve_progress_fields(
+    batch: AssessmentRunBatch,
+) -> tuple[int, int, str | None]:
+    default_cur, default_label = _DEFAULT_PROGRESS_BY_STATUS.get(batch.status, (0, None))
+    if batch.status == AssessmentRunBatchStatus.SUCCEEDED.value:
+        return _TOTAL_PROGRESS_STEPS, _TOTAL_PROGRESS_STEPS, "计算完成"
+    if batch.status == AssessmentRunBatchStatus.FAILED.value:
+        timings = batch.stage_timings_ms or {}
+        completed_stages = sum(1 for k in ("fetching", "validating", "calculating") if k in timings)
+        return completed_stages, _TOTAL_PROGRESS_STEPS, default_label
+    return default_cur, _TOTAL_PROGRESS_STEPS, default_label
+
+
+def _serialize_batch_item(
+    batch: AssessmentRunBatch,
+    *,
+    scheme_code: str,
+    scheme_name: str,
+    formula_effective_month: str,
+    formula_version_no: int,
+    initiator_name: str,
+) -> AssessmentRunBatchItem:
+    issues = _parse_validation_issues(batch.validation_issues)
+    progress_cur, progress_total, stage_label = _resolve_progress_fields(batch)
+    return AssessmentRunBatchItem(
+        id=batch.id,
+        scheme_id=batch.scheme_id,
+        scheme_code=scheme_code,
+        scheme_name=scheme_name,
+        assessment_month=batch.assessment_month,
+        formula_version_id=batch.formula_version_id,
+        formula_effective_month=formula_effective_month,
+        formula_version_no=formula_version_no,
+        status=AssessmentRunBatchStatus(batch.status),
+        is_current=bool(batch.is_current),
+        input_row_count=batch.input_row_count,
+        input_snapshot_sha256=batch.input_snapshot_sha256,
+        issue_count=len(issues),
+        error_message=batch.error_message,
+        stage_timings_ms=_parse_stage_timings(batch.stage_timings_ms),
+        initiated_by_employee_id=batch.initiated_by_employee_id,
+        initiator_name=initiator_name,
+        task_business_op_id=batch.task_business_op_id,
+        progress_current=progress_cur,
+        progress_total=progress_total,
+        stage_label=stage_label,
+        started_at=batch.started_at,
+        completed_at=batch.completed_at,
+        created_at=batch.created_at,
+        updated_at=batch.updated_at,
+    )
+
+
+def _serialize_batch_detail(
+    batch: AssessmentRunBatch,
+    *,
+    scheme_code: str,
+    scheme_name: str,
+    formula_effective_month: str,
+    formula_version_no: int,
+    initiator_name: str,
+) -> AssessmentRunBatchDetail:
+    base = _serialize_batch_item(
+        batch,
+        scheme_code=scheme_code,
+        scheme_name=scheme_name,
+        formula_effective_month=formula_effective_month,
+        formula_version_no=formula_version_no,
+        initiator_name=initiator_name,
+    )
+    snapshot_model = AssessmentRunFetchConfigSnapshot.model_validate(batch.fetch_config_snapshot)
+    issues = _parse_validation_issues(batch.validation_issues)
+    return AssessmentRunBatchDetail(
+        **base.model_dump(),
+        fetch_config_snapshot=snapshot_model,
+        input_snapshot_storage_key=batch.input_snapshot_storage_key,
+        validation_issues=issues,
+    )
+
+
+# 不注册为 AI 工具：方案选项仅供计算批次页发起计算与筛选使用，受 assessment:run:execute 约束。
+async def list_assessment_run_scheme_options(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+) -> AssessmentRunSchemeOptionsResponse:
+    """列出当前调用人在 assessment:run:execute 授权范围内可见的考核方案选项及配置就绪提示。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_RUN_FORBIDDEN_MSG)
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, _SUPPORT_SESSION_RUN_FORBIDDEN_MSG)
+
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    visibility = await _build_run_scheme_visibility_clause(tenant_session, aligned_ctx)
+    schemes = list(
+        (
+            await tenant_session.execute(
+                select(AssessmentScheme)
+                .where(visibility)
+                .order_by(AssessmentScheme.status.asc(), AssessmentScheme.updated_at.desc(), AssessmentScheme.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not schemes:
+        return AssessmentRunSchemeOptionsResponse(items=[])
+
+    scheme_ids = tuple(s.id for s in schemes)
+    published_rows = (
+        await tenant_session.execute(
+            select(
+                AssessmentFormulaVersion.scheme_id,
+                AssessmentFormulaVersion.effective_month,
+                AssessmentFormulaVersion.version_no,
+            )
+            .where(
+                AssessmentFormulaVersion.scheme_id.in_(scheme_ids),
+                AssessmentFormulaVersion.status == AssessmentFormulaVersionStatus.PUBLISHED.value,
+            )
+            .order_by(
+                AssessmentFormulaVersion.scheme_id.asc(),
+                AssessmentFormulaVersion.effective_month.desc(),
+                AssessmentFormulaVersion.version_no.desc(),
+            )
+        )
+    ).all()
+    latest_by_scheme: dict[UUID, tuple[str, int]] = {}
+    for s_id, eff_month, ver_no in published_rows:
+        if s_id not in latest_by_scheme:
+            latest_by_scheme[s_id] = (str(eff_month), int(ver_no))
+
+    items = [
+        AssessmentRunSchemeOption(
+            id=s.id,
+            code=s.code,
+            name=s.name,
+            status=AssessmentSchemeStatus(s.status),
+            fetch_configured=s.fetch_data_source_id is not None and bool(s.fetch_sql and s.fetch_sql.strip()),
+            latest_published_effective_month=latest_by_scheme[s.id][0] if s.id in latest_by_scheme else None,
+            latest_published_version_no=latest_by_scheme[s.id][1] if s.id in latest_by_scheme else None,
+        )
+        for s in schemes
+    ]
+    return AssessmentRunSchemeOptionsResponse(items=items)
+
+
+# 不注册为 AI 工具：发起月度正式计算会触发外部只读业务库取数、落盘快照并产生正式计算批次，禁止由 AI 智能体触发。
+async def launch_assessment_run(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    payload: LaunchAssessmentRunRequest,
+    clock: UtcClock = utc_now,
+) -> AssessmentRunBatchDetail:
+    """发起月度考核正式计算批次：校验方案、取数配置、已发布公式与并发互斥，经租户发件箱投递异步任务。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_RUN_FORBIDDEN_MSG)
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, _SUPPORT_SESSION_RUN_FORBIDDEN_MSG)
+    now = read_clock(clock)
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ASSESSMENT_RUN_EXECUTE,
+            clock=lambda: now,
+        )
+        fresh_ctx = guard.ctx
+        actor_account_id = fresh_ctx.require_human_account_id(_SERVICE_ACCOUNT_RUN_FORBIDDEN_MSG)
+
+        # 行锁考核方案，防止并发发起同方案同月份竞争或并发修改取数配置
+        scheme = (
+            await tenant_session.execute(
+                select(AssessmentScheme)
+                .where(AssessmentScheme.id == payload.scheme_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if scheme is None:
+            raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
+        await _assert_scheme_accessible_for_run(tenant_session, fresh_ctx, scheme)
+
+        if scheme.status != AssessmentSchemeStatus.ACTIVE.value:
+            raise AppError(
+                ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                "考核方案已归档，无法发起月度正式计算",
+                detail={"reason": "scheme_archived", "scheme_id": str(scheme.id)},
+            )
+
+        if scheme.fetch_data_source_id is None or scheme.fetch_sql is None or not scheme.fetch_sql.strip():
+            raise AppError(
+                ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                "该考核方案尚未保存取数配置，请先配置业务数据源与只读取数 SQL 后再发起计算",
+                detail={"reason": "fetch_config_not_configured", "scheme_id": str(scheme.id)},
+            )
+
+        ds = (
+            await tenant_session.execute(
+                select(TenantDataSource).where(TenantDataSource.id == scheme.fetch_data_source_id)
+            )
+        ).scalar_one_or_none()
+        if ds is None:
+            raise AppError(
+                ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                "该考核方案取数配置关联的业务数据源不存在，请重新配置后再发起计算",
+                detail={"reason": "data_source_not_found", "scheme_id": str(scheme.id)},
+            )
+        if ds.status != DataSourceStatus.ENABLED.value:
+            raise AppError(
+                ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                f"取数数据源「{ds.name}」已停用，请先启用数据源或更换取数配置后再发起计算",
+                detail={"reason": "data_source_disabled", "data_source_id": str(ds.id)},
+            )
+
+        formula_ver = await _find_published_formula_for_month(
+            tenant_session,
+            scheme_id=scheme.id,
+            assessment_month=payload.assessment_month,
+        )
+        if formula_ver is None or formula_ver.formula_definition is None:
+            raise AppError(
+                ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                f"当前考核方案在 {payload.assessment_month} 及之前没有已发布的公式版本，无法发起正式计算",
+                detail={
+                    "reason": "no_published_formula",
+                    "scheme_id": str(scheme.id),
+                    "assessment_month": payload.assessment_month,
+                },
+            )
+
+        existing_in_progress = (
+            await tenant_session.execute(
+                select(AssessmentRunBatch.id, AssessmentRunBatch.status)
+                .where(
+                    AssessmentRunBatch.scheme_id == scheme.id,
+                    AssessmentRunBatch.assessment_month == payload.assessment_month,
+                    AssessmentRunBatch.status.in_(_IN_PROGRESS_STATUSES),
+                )
+                .limit(1)
+            )
+        ).one_or_none()
+        if existing_in_progress is not None:
+            raise AppError(
+                ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                f"方案「{scheme.name}」在 {payload.assessment_month} 已有进行中的计算批次，请等待当前批次完成后再试",
+                detail={
+                    "reason": "run_already_in_progress",
+                    "existing_batch_id": str(existing_in_progress[0]),
+                    "existing_status": str(existing_in_progress[1]),
+                },
+            )
+
+        cleaned_sql = scheme.fetch_sql.strip()
+        fetch_snapshot = AssessmentRunFetchConfigSnapshot(
+            data_source_id=ds.id,
+            data_source_code=ds.code,
+            data_source_name=ds.name,
+            fetch_sql=cleaned_sql,
+            fetch_sql_sha256=hashlib.sha256(cleaned_sql.encode("utf-8")).hexdigest(),
+        )
+        batch_id = uuid4()
+        business_op_id = uuid4()
+        batch = AssessmentRunBatch(
+            id=batch_id,
+            scheme_id=scheme.id,
+            assessment_month=payload.assessment_month,
+            formula_version_id=formula_ver.id,
+            fetch_config_snapshot=fetch_snapshot.model_dump(mode="json"),
+            initiated_by_employee_id=fresh_ctx.employee_id,
+            task_business_op_id=business_op_id,
+            status=AssessmentRunBatchStatus.QUEUED.value,
+            stage_timings_ms={},
+            validation_issues=[],
+            error_message=None,
+            is_current=False,
+            created_at=now,
+            updated_at=now,
+        )
+        tenant_session.add(batch)
+        try:
+            await tenant_session.flush()
+        except IntegrityError as exc:
+            orig_str = str(exc.orig or exc)
+            if "uq_assessment_run_batches_one_in_progress" in orig_str:
+                raise AppError(
+                    ErrorCode.ASSESSMENT_STATE_CONFLICT,
+                    (
+                        f"方案「{scheme.name}」在 {payload.assessment_month} 已有进行中的计算批次，"
+                        "请等待当前批次完成后再试"
+                    ),
+                    detail={"reason": "run_already_in_progress"},
+                ) from None
+            raise
+
+        await enqueue_tenant_task(
+            tenant_session,
+            task=ASSESSMENT_RUN_EXECUTE_TASK_NAME,
+            payload=AssessmentRunExecutePayload(
+                payload_version=1,
+                tenant_id=fresh_ctx.tenant_id,
+                batch_id=batch.id,
+                scheme_id=scheme.id,
+                assessment_month=payload.assessment_month,
+                initiator_account_id=actor_account_id,
+                initiator_employee_id=fresh_ctx.employee_id,
+            ),
+            business_op_id=business_op_id,
+            meta=TaskCenterMeta(
+                kind=ASSESSMENT_RUN_EXECUTE_TASK_NAME,
+                title=f"月度考核计算：{scheme.name}（{payload.assessment_month}）",
+                initiator_account_id=actor_account_id,
+                initiator_employee_id=fresh_ctx.employee_id,
+                subject_type=_BOUND_OBJECT_TYPE_RUN_BATCH,
+                subject_id=str(batch.id),
+                progress_total=_TOTAL_PROGRESS_STEPS,
+                stage_label="已排队，等待开始取数",
+            ),
+        )
+
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.ASSESSMENT_RUN_BATCH_CREATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type=_BOUND_OBJECT_TYPE_RUN_BATCH,
+            target_id=batch.id,
+            detail={
+                "scheme_id": str(scheme.id),
+                "assessment_month": payload.assessment_month,
+                "formula_version_id": str(formula_ver.id),
+                "formula_version_no": formula_ver.version_no,
+                "task_business_op_id": str(business_op_id),
+            },
+        )
+
+        initiator_name = (
+            await tenant_session.execute(select(Employee.display_name).where(Employee.id == fresh_ctx.employee_id))
+        ).scalar_one_or_none() or "当前成员"
+
+        await tenant_session.refresh(batch)
+        detail = _serialize_batch_detail(
+            batch,
+            scheme_code=scheme.code,
+            scheme_name=scheme.name,
+            formula_effective_month=formula_ver.effective_month,
+            formula_version_no=formula_ver.version_no,
+            initiator_name=str(initiator_name),
+        )
+        await tenant_session.commit()
+        return detail
+    except BaseException:
+        await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
+# 不注册为 AI 工具：计算批次列表面向具备 assessment:run:execute 的计算发起/排障角色，不作为通用 AI 工具暴露。
+async def list_assessment_runs(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    query: ListAssessmentRunsQuery,
+) -> AssessmentRunBatchListResponse:
+    """分页查询授权可见方案的月度考核计算批次列表（关联实时任务进度）。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_RUN_FORBIDDEN_MSG)
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, _SUPPORT_SESSION_RUN_FORBIDDEN_MSG)
+
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    page_size = clamp_page_size(query.page_size)
+    visibility = await _build_run_scheme_visibility_clause(tenant_session, aligned_ctx)
+
+    stmt = (
+        select(
+            AssessmentRunBatch,
+            AssessmentScheme.code,
+            AssessmentScheme.name,
+            AssessmentFormulaVersion.effective_month,
+            AssessmentFormulaVersion.version_no,
+            Employee.display_name,
+        )
+        .join(AssessmentScheme, AssessmentScheme.id == AssessmentRunBatch.scheme_id)
+        .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentRunBatch.formula_version_id)
+        .join(Employee, Employee.id == AssessmentRunBatch.initiated_by_employee_id)
+        .where(visibility)
+    )
+    if query.scheme_id is not None:
+        stmt = stmt.where(AssessmentRunBatch.scheme_id == query.scheme_id)
+    if query.assessment_month is not None:
+        stmt = stmt.where(AssessmentRunBatch.assessment_month == query.assessment_month)
+    if query.status is not None:
+        stmt = stmt.where(AssessmentRunBatch.status == query.status.value)
+
+    total = int((await tenant_session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one())
+    rows = (
+        await tenant_session.execute(
+            stmt.order_by(AssessmentRunBatch.created_at.desc(), AssessmentRunBatch.id.desc())
+            .limit(page_size)
+            .offset((query.page - 1) * page_size)
+        )
+    ).all()
+
+    items = [
+        _serialize_batch_item(
+            batch,
+            scheme_code=str(scheme_code),
+            scheme_name=str(scheme_name),
+            formula_effective_month=str(formula_eff),
+            formula_version_no=int(formula_ver_no),
+            initiator_name=str(initiator_name),
+        )
+        for batch, scheme_code, scheme_name, formula_eff, formula_ver_no, initiator_name in rows
+    ]
+    return AssessmentRunBatchListResponse(items=items, total=total, page=query.page, page_size=page_size)
+
+
+# 不注册为 AI 工具：计算批次详情包含取数 SQL 快照、物理存储键与原始校验工号清单，禁止向外部大模型外发。
+async def get_assessment_run(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    batch_id: UUID,
+) -> AssessmentRunBatchDetail:
+    """查看单个计算批次详情（含阶段耗时、输入快照摘要与完整结构化校验问题清单）。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_RUN_FORBIDDEN_MSG)
+    if ctx.is_support_session:
+        raise AppError(ErrorCode.PERMISSION_DENIED, _SUPPORT_SESSION_RUN_FORBIDDEN_MSG)
+
+    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
+    row = (
+        await tenant_session.execute(
+            select(
+                AssessmentRunBatch,
+                AssessmentScheme,
+                AssessmentFormulaVersion.effective_month,
+                AssessmentFormulaVersion.version_no,
+                Employee.display_name,
+            )
+            .join(AssessmentScheme, AssessmentScheme.id == AssessmentRunBatch.scheme_id)
+            .join(AssessmentFormulaVersion, AssessmentFormulaVersion.id == AssessmentRunBatch.formula_version_id)
+            .join(Employee, Employee.id == AssessmentRunBatch.initiated_by_employee_id)
+            .where(AssessmentRunBatch.id == batch_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, _BATCH_NOT_FOUND_MSG)
+
+    batch, scheme, formula_eff, formula_ver_no, initiator_name = row
+    try:
+        await _assert_scheme_accessible_for_run(tenant_session, aligned_ctx, scheme)
+    except AppError as exc:
+        if exc.code is ErrorCode.NOT_FOUND:
+            raise AppError(ErrorCode.NOT_FOUND, _BATCH_NOT_FOUND_MSG) from None
+        raise
+
+    return _serialize_batch_detail(
+        batch,
+        scheme_code=scheme.code,
+        scheme_name=scheme.name,
+        formula_effective_month=str(formula_eff),
+        formula_version_no=int(formula_ver_no),
+        initiator_name=str(initiator_name),
+    )
+
+
+# ===========================================================================
+# 异步计算流水线执行体（取数 → Parquet 快照 → 五维校验 → 公式引擎计算 → 通知与审计）
+# ===========================================================================
+
+
+async def _update_run_task_progress_safe(
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    *,
+    tenant_id: UUID,
+    business_op_id: UUID | None,
+    progress_current: int,
+    stage_label: str,
+) -> None:
+    if business_op_id is None:
+        return
+    try:
+        async with platform_session_factory() as p_sess, p_sess.begin():
+            await report_progress(
+                p_sess,
+                tenant_id=tenant_id,
+                business_op_id=business_op_id,
+                done=progress_current,
+                total=_TOTAL_PROGRESS_STEPS,
+                stage_label=stage_label,
+                force=True,
+            )
+    except Exception:
+        logger.debug("更新月度考核计算任务进度失败，忽略次生错误", exc_info=True)
+
+
+async def _mark_run_task_failed_safe(
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    *,
+    tenant_id: UUID,
+    business_op_id: UUID | None,
+    error_message: str,
+    stage_label: str,
+) -> None:
+    if business_op_id is None:
+        return
+    try:
+        async with platform_session_factory() as p_sess, p_sess.begin():
+            await mark_failed(
+                p_sess,
+                tenant_id=tenant_id,
+                business_op_id=business_op_id,
+                error_message=error_message[:500],
+                retryable=False,
+                stage_label=stage_label[:64],
+            )
+    except Exception:
+        logger.debug("更新月度考核计算任务失败状态时出错，忽略次生错误", exc_info=True)
+
+
+def _extract_platform_engine(
+    platform_session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncEngine | None:
+    bind = platform_session_factory.kw.get("bind")
+    return bind if isinstance(bind, AsyncEngine) else None
+
+
+async def _load_active_member_employees_by_no(
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+) -> dict[str, ResolvedMemberEmployee]:
+    """查询本租户平台成员关系为 active 且具备员工工号的成员员工映射（工号 -> 员工与主部门快照）。"""
+    active_account_ids = tuple(
+        (
+            await platform_session.execute(
+                select(TenantMembership.account_id).where(
+                    TenantMembership.tenant_id == tenant_id,
+                    TenantMembership.status == TenantMembershipStatus.ACTIVE,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not active_account_ids:
+        return {}
+
+    emp_rows = (
+        await tenant_session.execute(
+            select(
+                Employee.id,
+                Employee.account_id,
+                Employee.employee_no,
+                Employee.display_name,
+                Employee.primary_department_id,
+            ).where(
+                Employee.employee_type == EmployeeType.MEMBER.value,
+                Employee.account_id.in_(active_account_ids),
+                Employee.employee_no.is_not(None),
+                Employee.primary_department_id.is_not(None),
+            )
+        )
+    ).all()
+    mapping: dict[str, ResolvedMemberEmployee] = {}
+    for emp_id, acc_id, emp_no, display_name, primary_dept_id in emp_rows:
+        clean_no = str(emp_no).strip()
+        if clean_no and acc_id is not None and primary_dept_id is not None:
+            mapping[clean_no] = ResolvedMemberEmployee(
+                employee_id=emp_id,
+                account_id=acc_id,
+                employee_no=clean_no,
+                display_name=str(display_name),
+                primary_department_id=primary_dept_id,
+            )
+    return mapping
+
+
+async def _load_previous_month_baseline(
+    tenant_session: AsyncSession,
+    *,
+    scheme_id: UUID,
+    assessment_month: str,
+    formula: FormulaDefinition,
+    tenant_id: UUID,
+    storage_root: Path,
+) -> MonthlyBaselineSummary | None:
+    """加载上月最近一次成功计算批次的输入基线摘要，供环比人数与关键指标总量异常波动校验使用。"""
+    prev_batch = (
+        await tenant_session.execute(
+            select(AssessmentRunBatch)
+            .where(
+                AssessmentRunBatch.scheme_id == scheme_id,
+                AssessmentRunBatch.assessment_month < assessment_month,
+                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
+            )
+            .order_by(
+                AssessmentRunBatch.assessment_month.desc(),
+                AssessmentRunBatch.is_current.desc(),
+                AssessmentRunBatch.completed_at.desc().nullslast(),
+                AssessmentRunBatch.created_at.desc(),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if prev_batch is None:
+        return None
+    if isinstance(prev_batch.input_baseline_summary, dict):
+        with contextlib.suppress(Exception):
+            return MonthlyBaselineSummary.model_validate(prev_batch.input_baseline_summary)
+    if prev_batch.input_snapshot_file_id is not None and prev_batch.input_snapshot_sha256 is not None:
+        prev_file = await files_service.get_stored_file_by_id(tenant_session, prev_batch.input_snapshot_file_id)
+        if prev_file is not None:
+            snapshot_bytes = await asyncio.to_thread(
+                files_service.read_tenant_file_bytes,
+                prev_file,
+                tenant_id=tenant_id,
+                storage_root=storage_root,
+            )
+            with tempfile.TemporaryDirectory(prefix="zghmvp-prev-baseline-") as tmp_dir:
+                tmp_path = Path(tmp_dir) / "prev.parquet"
+                tmp_path.write_bytes(snapshot_bytes)
+                lazy_prev = verify_and_scan_parquet(tmp_path, expected_sha256=prev_batch.input_snapshot_sha256)
+                return await asyncio.to_thread(build_baseline_summary, lazy_prev, formula)
+    return None
+
+
+def _write_dataframe_to_parquet_bytes(df: pl.DataFrame) -> tuple[bytes, str]:
+    with tempfile.TemporaryDirectory(prefix="zghmvp-run-snap-") as tmp_dir:
+        tmp_file = Path(tmp_dir) / "input_snapshot.parquet"
+        artifact = write_parquet_snapshot(df, tmp_file)
+        return Path(artifact.snapshot_path).read_bytes(), artifact.sha256
+
+
+async def _resolve_failure_notification_recipients(
+    tenant_session: AsyncSession,
+    *,
+    initiator_employee_id: UUID,
+    initiator_account_id: UUID,
+    scheme_owner_employee_id: UUID,
+) -> list[EmployeeRecipient]:
+    """解析失败通知收件人清单（发起人 + 方案负责人，同一人由 notify() 自动去重）。"""
+    recipients: list[EmployeeRecipient] = [
+        EmployeeRecipient(employee_id=initiator_employee_id, account_id=initiator_account_id)
+    ]
+    if scheme_owner_employee_id != initiator_employee_id:
+        owner_account_id = (
+            await tenant_session.execute(
+                select(Employee.account_id).where(
+                    Employee.id == scheme_owner_employee_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                    Employee.account_id.is_not(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if owner_account_id is not None:
+            recipients.append(EmployeeRecipient(employee_id=scheme_owner_employee_id, account_id=owner_account_id))
+    return recipients
+
+
+def _build_failure_summary(issues: Sequence[InputValidationIssue], fallback: str) -> str:
+    if not issues:
+        return fallback[:500]
+    first = issues[0].message.strip()
+    if len(issues) == 1:
+        return first[:500]
+    return f"共发现 {len(issues)} 项问题，首项：{first}"[:500]
+
+
+async def _fail_batch_and_notify(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    payload: AssessmentRunExecutePayload,
+    engine_pool: TenantEnginePool | None,
+    business_op_id: UUID | None,
+    scheme_name: str,
+    scheme_owner_employee_id: UUID,
+    formula_version_id: UUID,
+    failed_stage: str,
+    stage_label: str,
+    stage_timings_ms: dict[str, int],
+    issues: Sequence[InputValidationIssue],
+    error_summary: str,
+    total_started: float,
+    clock: UtcClock,
+) -> None:
+    """将计算批次标记为失败、落盘中文问题清单、不触碰原当前生效批次、向发起人与方案负责人发送站内通知。"""
+    fail_now = read_clock(clock)
+    timings = dict(stage_timings_ms)
+    timings["total"] = max(0, int((time.perf_counter() - total_started) * 1000))
+    serialized_issues = [issue.model_dump(mode="json") for issue in issues]
+    clean_summary = error_summary.strip()[:500] or "月度考核计算未通过，请查看问题清单"
+    platform_engine = _extract_platform_engine(platform_session_factory)
+
+    async with (
+        platform_session_factory() as p_fail,
+        open_tenant_session(
+            payload.tenant_id,
+            platform_session=p_fail,
+            engine_pool=engine_pool,
+            now=fail_now,
+        ) as t_fail,
+    ):
+        await p_fail.rollback()
+        batch_row = (
+            await t_fail.execute(
+                select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if batch_row is not None and batch_row.status in _IN_PROGRESS_STATUSES:
+            batch_row.status = AssessmentRunBatchStatus.FAILED.value
+            batch_row.validation_issues = serialized_issues
+            batch_row.error_message = clean_summary
+            batch_row.stage_timings_ms = timings
+            batch_row.completed_at = fail_now
+            batch_row.updated_at = fail_now
+            await t_fail.flush()
+
+            recipients = await _resolve_failure_notification_recipients(
+                t_fail,
+                initiator_employee_id=payload.initiator_employee_id,
+                initiator_account_id=payload.initiator_account_id,
+                scheme_owner_employee_id=scheme_owner_employee_id,
+            )
+            await notify(
+                t_fail,
+                recipients=recipients,
+                template=TemplateCode.ASSESSMENT_RUN_FAILED,
+                variables={
+                    "scheme_name": scheme_name[:120],
+                    "assessment_month": payload.assessment_month,
+                    "issue_count": len(issues),
+                    "error_summary": clean_summary,
+                },
+                dedupe_key=f"assessment_run_failed:{payload.batch_id}",
+                link=NotificationLink(
+                    target=LinkTarget.ASSESSMENT_RUNS_DETAIL,
+                    params={"batch_id": str(payload.batch_id)},
+                ),
+                tenant_id=payload.tenant_id,
+                platform_engine=platform_engine,
+                now=fail_now,
+            )
+
+            await write_tenant_audit(
+                t_fail,
+                action=TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED,
+                actor_type=TenantAuditActorType.SYSTEM,
+                outcome=TenantAuditOutcome.ALLOWED,
+                target_type=_BOUND_OBJECT_TYPE_RUN_BATCH,
+                target_id=payload.batch_id,
+                detail={
+                    "scheme_id": str(payload.scheme_id),
+                    "assessment_month": payload.assessment_month,
+                    "formula_version_id": str(formula_version_id),
+                    "failed_stage": failed_stage,
+                    "issue_count": len(issues),
+                },
+            )
+            await t_fail.commit()
+
+    await _mark_run_task_failed_safe(
+        platform_session_factory,
+        tenant_id=payload.tenant_id,
+        business_op_id=business_op_id,
+        error_message=clean_summary,
+        stage_label=stage_label,
+    )
+
+
+async def _persist_calculation_results_and_activate_batch(
+    tenant_session: AsyncSession,
+    *,
+    batch: AssessmentRunBatch,
+    run_result: AssessmentRunResult,
+    active_employees_by_no: Mapping[str, ResolvedMemberEmployee],
+    now: datetime,
+) -> None:
+    """#214 扩展接缝：落库逐员工考核结果（固化主部门/姓名/工号与逐指标明细）并原子切换当前生效批次 is_current。
+
+    本工单（#213）仅完成取数、输入快照、五维校验、公式引擎计算与问题清单/通知闭环；
+    计算结果表与当前生效批次切换由阻塞工单 #214 在此接缝处实现。
+    """
+    _ = (tenant_session, batch, run_result, active_employees_by_no, now)
+
+
+# 不注册为 AI 工具：后台异步计算流水线由 Procrastinate worker 经租户发件箱触发，不向 AI 智能体开放。
+async def execute_assessment_run_task(
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    payload: AssessmentRunExecutePayload,
+    storage_root: Path,
+    secret_box: SecretBox,
+    settings: Settings | None = None,
+    platform_database_url: str | None = None,
+    engine_pool: TenantEnginePool | None = None,
+    business_op_id: UUID | None = None,
+    clock: UtcClock = utc_now,
+) -> bool:
+    """Procrastinate 异步任务执行体：取数 -> Parquet 快照 -> 五维输入校验 -> 公式计算 -> (#214 落库接缝)。"""
+    total_started = time.perf_counter()
+    start_now = read_clock(clock)
+    stage_timings_ms: dict[str, int] = {}
+
+    # 1) 加载批次、方案与公式版本并切入 fetching 状态
+    async with (
+        platform_session_factory() as p_init,
+        open_tenant_session(
+            payload.tenant_id,
+            platform_session=p_init,
+            engine_pool=engine_pool,
+            now=start_now,
+        ) as t_init,
+    ):
+        await p_init.rollback()
+        await ensure_tenant_config_loaded(payload.tenant_id, tenant_session=t_init)
+        batch = (
+            await t_init.execute(
+                select(AssessmentRunBatch)
+                .where(
+                    AssessmentRunBatch.id == payload.batch_id,
+                    AssessmentRunBatch.scheme_id == payload.scheme_id,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if batch is None:
+            raise AssessmentRunBusinessFailedError("目标计算批次不存在，任务中止")
+        if batch.status in (AssessmentRunBatchStatus.SUCCEEDED.value, AssessmentRunBatchStatus.FAILED.value):
+            return True
+
+        scheme = (
+            await t_init.execute(select(AssessmentScheme).where(AssessmentScheme.id == batch.scheme_id))
+        ).scalar_one_or_none()
+        formula_ver = (
+            await t_init.execute(
+                select(AssessmentFormulaVersion).where(AssessmentFormulaVersion.id == batch.formula_version_id)
+            )
+        ).scalar_one_or_none()
+        if scheme is None or formula_ver is None or formula_ver.formula_definition is None:
+            raise AssessmentRunBusinessFailedError("计算批次关联的考核方案或已发布公式版本不存在，任务中止")
+
+        effective_op_id = business_op_id or batch.task_business_op_id
+        scheme_code = scheme.code
+        scheme_name = scheme.name
+        scheme_owner_employee_id = scheme.owner_employee_id
+        formula_version_id = formula_ver.id
+        formula = FormulaDefinition.model_validate(formula_ver.formula_definition)
+        fetch_snapshot = AssessmentRunFetchConfigSnapshot.model_validate(batch.fetch_config_snapshot)
+
+        batch.status = AssessmentRunBatchStatus.FETCHING.value
+        batch.started_at = start_now
+        batch.updated_at = start_now
+        await t_init.commit()
+
+    await _update_run_task_progress_safe(
+        platform_session_factory,
+        tenant_id=payload.tenant_id,
+        business_op_id=effective_op_id,
+        progress_current=1,
+        stage_label="正在从业务数据源取数并生成输入快照",
+    )
+
+    # 2) Stage 1: 只读取数 + 落盘租户命名空间 Parquet 输入快照
+    fetch_started = time.perf_counter()
+    snapshot_path: Path
+    snapshot_sha256: str
+    input_row_count: int
+    try:
+        fetch_now = read_clock(clock)
+        async with (
+            platform_session_factory() as p_fetch,
+            open_tenant_session(
+                payload.tenant_id,
+                platform_session=p_fetch,
+                engine_pool=engine_pool,
+                now=fetch_now,
+            ) as t_fetch,
+        ):
+            fetched_df = await data_sources_service.execute_data_source_readonly_fetch_full_internal(
+                t_fetch,
+                tenant_id=payload.tenant_id,
+                data_source_id=fetch_snapshot.data_source_id,
+                fetch_sql=fetch_snapshot.fetch_sql,
+                effective_month=payload.assessment_month,
+                secret_box=secret_box,
+                settings=settings,
+                platform_database_url=platform_database_url,
+            )
+            parquet_bytes, parquet_sha256 = await asyncio.to_thread(_write_dataframe_to_parquet_bytes, fetched_df)
+            stored_file, snapshot_path = await files_service.store_generated(
+                t_fetch,
+                p_fetch,
+                tenant_id=payload.tenant_id,
+                category=FileCategory.BUSINESS_ATTACHMENT,
+                owner_account_id=payload.initiator_account_id,
+                owner_employee_id=payload.initiator_employee_id,
+                filename=f"assessment_input_{scheme_code}_{payload.assessment_month}_{payload.batch_id.hex[:8]}.parquet",
+                mime_type="application/vnd.apache.parquet",
+                data=parquet_bytes,
+                storage_root=storage_root,
+                bound_object_type=_BOUND_OBJECT_TYPE_RUN_BATCH,
+                bound_object_id=str(payload.batch_id),
+                now=fetch_now,
+            )
+            if stored_file.sha256 != parquet_sha256:
+                raise RuntimeError("输入快照文件落盘 SHA-256 校验不一致")
+
+            snapshot_sha256 = stored_file.sha256
+            input_row_count = fetched_df.height
+            fetching_ms = max(0, int((time.perf_counter() - fetch_started) * 1000))
+            stage_timings_ms["fetching"] = fetching_ms
+
+            batch_after_fetch = (
+                await t_fetch.execute(
+                    select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
+                )
+            ).scalar_one()
+            batch_after_fetch.input_snapshot_file_id = stored_file.id
+            batch_after_fetch.input_snapshot_storage_key = stored_file.storage_key
+            batch_after_fetch.input_snapshot_sha256 = snapshot_sha256
+            batch_after_fetch.input_row_count = input_row_count
+            batch_after_fetch.stage_timings_ms = dict(stage_timings_ms)
+            batch_after_fetch.status = AssessmentRunBatchStatus.VALIDATING.value
+            batch_after_fetch.updated_at = fetch_now
+            await t_fetch.commit()
+    except Exception as exc:
+        stage_timings_ms["fetching"] = max(0, int((time.perf_counter() - fetch_started) * 1000))
+        msg = exc.message if isinstance(exc, AppError) else f"取数或写入输入快照失败：{type(exc).__name__}"
+        issue = InputValidationIssue(
+            dimension=ValidationDimension.SCHEMA,
+            code="fetch_failed",
+            column=None,
+            message=msg,
+            affected_count=0,
+        )
+        await _fail_batch_and_notify(
+            platform_session_factory=platform_session_factory,
+            payload=payload,
+            engine_pool=engine_pool,
+            business_op_id=effective_op_id,
+            scheme_name=scheme_name,
+            scheme_owner_employee_id=scheme_owner_employee_id,
+            formula_version_id=formula_version_id,
+            failed_stage="fetching",
+            stage_label="取数或快照生成失败",
+            stage_timings_ms=stage_timings_ms,
+            issues=[issue],
+            error_summary=msg,
+            total_started=total_started,
+            clock=clock,
+        )
+        raise AssessmentRunBusinessFailedError(msg) from None
+
+    await _update_run_task_progress_safe(
+        platform_session_factory,
+        tenant_id=payload.tenant_id,
+        business_op_id=effective_op_id,
+        progress_current=2,
+        stage_label="正在执行输入数据五维校验与工号匹配",
+    )
+
+    # 3) Stage 2: 输入五维校验（结构/类型、范围/空值/有限性、重复工号、环比波动、工号匹配系统成员员工）
+    validate_started = time.perf_counter()
+    active_employees_by_no: dict[str, ResolvedMemberEmployee]
+    baseline_dump: dict[str, Any] | None = None
+    try:
+        val_now = read_clock(clock)
+        async with (
+            platform_session_factory() as p_val,
+            open_tenant_session(
+                payload.tenant_id,
+                platform_session=p_val,
+                engine_pool=engine_pool,
+                now=val_now,
+            ) as t_val,
+        ):
+            previous_baseline = await _load_previous_month_baseline(
+                t_val,
+                scheme_id=payload.scheme_id,
+                assessment_month=payload.assessment_month,
+                formula=formula,
+                tenant_id=payload.tenant_id,
+                storage_root=storage_root,
+            )
+            active_employees_by_no = await _load_active_member_employees_by_no(
+                t_val,
+                p_val,
+                tenant_id=payload.tenant_id,
+            )
+            await p_val.rollback()
+            await t_val.rollback()
+
+        def _run_validation_sync() -> tuple[bool, list[InputValidationIssue], MonthlyBaselineSummary | None]:
+            lazy_input = verify_and_scan_parquet(snapshot_path, expected_sha256=snapshot_sha256)
+            report = validate_assessment_input(
+                lazy_input,
+                formula,
+                previous_baseline=previous_baseline,
+                active_employee_nos=active_employees_by_no.keys(),
+            )
+            return report.ok, report.issues, report.summary
+
+        validation_ok, validation_issues, summary = await asyncio.to_thread(_run_validation_sync)
+        stage_timings_ms["validating"] = max(0, int((time.perf_counter() - validate_started) * 1000))
+
+        if not validation_ok:
+            summary_msg = _build_failure_summary(validation_issues, "输入数据校验未通过，已停止计算")
+            await _fail_batch_and_notify(
+                platform_session_factory=platform_session_factory,
+                payload=payload,
+                engine_pool=engine_pool,
+                business_op_id=effective_op_id,
+                scheme_name=scheme_name,
+                scheme_owner_employee_id=scheme_owner_employee_id,
+                formula_version_id=formula_version_id,
+                failed_stage="validating",
+                stage_label="输入数据校验未通过",
+                stage_timings_ms=stage_timings_ms,
+                issues=validation_issues,
+                error_summary=summary_msg,
+                total_started=total_started,
+                clock=clock,
+            )
+            raise AssessmentRunBusinessFailedError(summary_msg)
+
+        if summary is not None:
+            baseline_dump = MonthlyBaselineSummary(
+                effective_month=payload.assessment_month,
+                headcount=summary.headcount,
+                metric_sums=summary.metric_sums,
+            ).model_dump(mode="json")
+
+        calc_enter_now = read_clock(clock)
+        async with (
+            platform_session_factory() as p_calc_enter,
+            open_tenant_session(
+                payload.tenant_id,
+                platform_session=p_calc_enter,
+                engine_pool=engine_pool,
+                now=calc_enter_now,
+            ) as t_calc_enter,
+        ):
+            await p_calc_enter.rollback()
+            batch_calc = (
+                await t_calc_enter.execute(
+                    select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
+                )
+            ).scalar_one()
+            batch_calc.status = AssessmentRunBatchStatus.CALCULATING.value
+            batch_calc.input_baseline_summary = baseline_dump
+            batch_calc.stage_timings_ms = dict(stage_timings_ms)
+            batch_calc.updated_at = calc_enter_now
+            await t_calc_enter.commit()
+    except AssessmentRunBusinessFailedError:
+        raise
+    except Exception as exc:
+        stage_timings_ms["validating"] = max(0, int((time.perf_counter() - validate_started) * 1000))
+        msg = exc.message if isinstance(exc, AppError) else f"输入数据校验发生异常：{type(exc).__name__}"
+        issue = InputValidationIssue(
+            dimension=ValidationDimension.SCHEMA,
+            code="validation_runtime_error",
+            column=None,
+            message=msg,
+            affected_count=0,
+        )
+        await _fail_batch_and_notify(
+            platform_session_factory=platform_session_factory,
+            payload=payload,
+            engine_pool=engine_pool,
+            business_op_id=effective_op_id,
+            scheme_name=scheme_name,
+            scheme_owner_employee_id=scheme_owner_employee_id,
+            formula_version_id=formula_version_id,
+            failed_stage="validating",
+            stage_label="输入校验异常",
+            stage_timings_ms=stage_timings_ms,
+            issues=[issue],
+            error_summary=msg,
+            total_started=total_started,
+            clock=clock,
+        )
+        raise AssessmentRunBusinessFailedError(msg) from None
+
+    await _update_run_task_progress_safe(
+        platform_session_factory,
+        tenant_id=payload.tenant_id,
+        business_op_id=effective_op_id,
+        progress_current=3,
+        stage_label="正在执行公式引擎计算",
+    )
+
+    # 4) Stage 3: 公式引擎执行 + #214 落库接缝
+    calc_started = time.perf_counter()
+    try:
+        run_result = await asyncio.to_thread(
+            run_assessment,
+            formula,
+            snapshot_path,
+            expected_sha256=snapshot_sha256,
+        )
+        stage_timings_ms["calculating"] = max(0, int((time.perf_counter() - calc_started) * 1000))
+        total_ms = max(0, int((time.perf_counter() - total_started) * 1000))
+        stage_timings_ms["total"] = total_ms
+
+        done_now = read_clock(clock)
+        async with (
+            platform_session_factory() as p_done,
+            open_tenant_session(
+                payload.tenant_id,
+                platform_session=p_done,
+                engine_pool=engine_pool,
+                now=done_now,
+            ) as t_done,
+        ):
+            await p_done.rollback()
+            batch_done = (
+                await t_done.execute(
+                    select(AssessmentRunBatch).where(AssessmentRunBatch.id == payload.batch_id).with_for_update()
+                )
+            ).scalar_one()
+            await _persist_calculation_results_and_activate_batch(
+                t_done,
+                batch=batch_done,
+                run_result=run_result,
+                active_employees_by_no=active_employees_by_no,
+                now=done_now,
+            )
+            batch_done.status = AssessmentRunBatchStatus.SUCCEEDED.value
+            batch_done.stage_timings_ms = dict(stage_timings_ms)
+            batch_done.validation_issues = []
+            batch_done.error_message = None
+            batch_done.completed_at = done_now
+            batch_done.updated_at = done_now
+            await t_done.flush()
+
+            await write_tenant_audit(
+                t_done,
+                action=TenantAuditAction.ASSESSMENT_RUN_BATCH_SUCCEEDED,
+                actor_type=TenantAuditActorType.SYSTEM,
+                outcome=TenantAuditOutcome.ALLOWED,
+                target_type=_BOUND_OBJECT_TYPE_RUN_BATCH,
+                target_id=payload.batch_id,
+                detail={
+                    "scheme_id": str(payload.scheme_id),
+                    "assessment_month": payload.assessment_month,
+                    "formula_version_id": str(formula_version_id),
+                    "input_row_count": input_row_count,
+                    "input_snapshot_sha256": snapshot_sha256,
+                    "total_ms": total_ms,
+                },
+            )
+            await t_done.commit()
+    except Exception as exc:
+        stage_timings_ms["calculating"] = max(0, int((time.perf_counter() - calc_started) * 1000))
+        msg = exc.message if isinstance(exc, AppError) else f"公式引擎计算失败：{exc}"
+        issue = InputValidationIssue(
+            dimension=ValidationDimension.VALUE_BOUNDS,
+            code="calculation_failed",
+            column=None,
+            message=msg[:500],
+            affected_count=input_row_count,
+        )
+        await _fail_batch_and_notify(
+            platform_session_factory=platform_session_factory,
+            payload=payload,
+            engine_pool=engine_pool,
+            business_op_id=effective_op_id,
+            scheme_name=scheme_name,
+            scheme_owner_employee_id=scheme_owner_employee_id,
+            formula_version_id=formula_version_id,
+            failed_stage="calculating",
+            stage_label="公式引擎计算失败",
+            stage_timings_ms=stage_timings_ms,
+            issues=[issue],
+            error_summary=msg,
+            total_started=total_started,
+            clock=clock,
+        )
+        raise AssessmentRunBusinessFailedError(msg) from None
+
+    await _update_run_task_progress_safe(
+        platform_session_factory,
+        tenant_id=payload.tenant_id,
+        business_op_id=effective_op_id,
+        progress_current=_TOTAL_PROGRESS_STEPS,
+        stage_label="计算完成",
+    )
+    return True
+
+
+__all__ = [
+    "AssessmentRunBusinessFailedError",
+    "ResolvedMemberEmployee",
+    "execute_assessment_run_task",
+    "get_assessment_run",
+    "launch_assessment_run",
+    "list_assessment_run_scheme_options",
+    "list_assessment_runs",
+]

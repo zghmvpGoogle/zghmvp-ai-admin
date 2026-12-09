@@ -225,6 +225,9 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ASSESSMENT_FORMULA_TRIAL_RUN: "执行考核公式标准答案试算",
         TenantAuditAction.ASSESSMENT_FORMULA_PUBLISHED: "双人审批发布考核公式版本",
         TenantAuditAction.ASSESSMENT_FORMULA_REVISION_CREATED: "新建考核公式修订版本",
+        TenantAuditAction.ASSESSMENT_RUN_BATCH_CREATED: "发起月度考核计算批次",
+        TenantAuditAction.ASSESSMENT_RUN_BATCH_SUCCEEDED: "完成月度考核计算批次",
+        TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED: "月度考核计算批次失败",
     }
 )
 
@@ -603,6 +606,15 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "sample_count": "试算样本人数",
         "trial_passed": "标准答案试算是否通过",
         "superseded_version_no": "被替代的旧生效版本号",
+        "assessment_month": "考核月份",
+        "formula_version_id": "公式版本编号",
+        "formula_version_no": "公式版本号",
+        "task_business_op_id": "异步任务操作编号",
+        "input_row_count": "输入快照行数",
+        "input_snapshot_sha256": "输入快照 SHA-256 摘要",
+        "total_ms": "总耗时（毫秒）",
+        "failed_stage": "失败阶段",
+        "issue_count": "问题条目数",
     }
 )
 

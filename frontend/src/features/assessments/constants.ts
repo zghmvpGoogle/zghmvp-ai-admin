@@ -2,11 +2,13 @@ import {
   AchievementRateStepDirection,
   AdjustmentStepOperation,
   AssessmentFormulaVersionStatus,
+  AssessmentRunBatchStatus,
   AssessmentSchemeStatus,
   FormulaMetricDiffItemChangeType,
   ObjectGrantAccessLevel,
   ObjectGrantGranteeType,
   PiecewiseScoreStepMode,
+  ValidationDimension,
 } from '@/api/generated/model'
 import type { ProChipColor, ProStatusTone } from '@/components/common/ProChip'
 import type { ProSelectOption } from '@/components/common/ProSelect'
@@ -16,6 +18,7 @@ export const ASSESSMENT_PERMISSIONS = {
   schemeManage: 'assessment:scheme:manage',
   formulaEdit: 'assessment:formula:edit',
   formulaPublishRequest: 'assessment:formula:publish_request',
+  runExecute: 'assessment:run:execute',
   dataSourceRead: 'assessment:data_source:read',
   departmentRead: 'org:department:read',
   employeeRead: 'user:employee:read',
@@ -190,3 +193,63 @@ export const PRECISION_SCALE_OPTIONS: readonly ProSelectOption[] = [
   { value: '5', label: '5 位小数' },
   { value: '6', label: '6 位小数' },
 ]
+
+export const ASSESSMENT_RUN_STATUS_META: Readonly<
+  Record<AssessmentRunBatchStatus, { label: string; tone: ProStatusTone; chipColor: ProChipColor; isActive: boolean }>
+> = {
+  [AssessmentRunBatchStatus.queued]: { label: '排队中', tone: 'muted', chipColor: 'default', isActive: true },
+  [AssessmentRunBatchStatus.fetching]: { label: '取数中', tone: 'accent', chipColor: 'accent', isActive: true },
+  [AssessmentRunBatchStatus.validating]: { label: '校验中', tone: 'accent', chipColor: 'accent', isActive: true },
+  [AssessmentRunBatchStatus.calculating]: { label: '计算中', tone: 'accent', chipColor: 'accent', isActive: true },
+  [AssessmentRunBatchStatus.succeeded]: { label: '已完成', tone: 'success', chipColor: 'success', isActive: false },
+  [AssessmentRunBatchStatus.failed]: { label: '已失败', tone: 'danger', chipColor: 'danger', isActive: false },
+}
+
+export const ASSESSMENT_RUN_STATUS_FILTER_OPTIONS: readonly ProSelectOption[] = [
+  { value: '', label: '全部状态' },
+  { value: AssessmentRunBatchStatus.queued, label: '排队中' },
+  { value: AssessmentRunBatchStatus.fetching, label: '取数中' },
+  { value: AssessmentRunBatchStatus.validating, label: '校验中' },
+  { value: AssessmentRunBatchStatus.calculating, label: '计算中' },
+  { value: AssessmentRunBatchStatus.succeeded, label: '已完成' },
+  { value: AssessmentRunBatchStatus.failed, label: '已失败' },
+]
+
+export const VALIDATION_DIMENSION_META: Readonly<
+  Record<ValidationDimension, { label: string; chipColor: ProChipColor; guidance: string }>
+> = {
+  [ValidationDimension.schema]: {
+    label: '必填列与类型',
+    chipColor: 'danger',
+    guidance: '请在考核方案详情「取数配置」中检查 SELECT 列清单与字段类型，确保覆盖已发布公式所需全部输入列。',
+  },
+  [ValidationDimension.value_bounds]: {
+    label: '数值边界',
+    chipColor: 'warning',
+    guidance: '请在源业务库排查缺失值、负值或超出合理边界的异常记录，清洗修正后重新发起计算。',
+  },
+  [ValidationDimension.duplicate_key]: {
+    label: '员工重复记录',
+    chipColor: 'danger',
+    guidance: '同一员工在同一考核月份出现多条记录，请检查取数 SQL 的分组聚合或去重条件后再发起计算。',
+  },
+  [ValidationDimension.mom_drift]: {
+    label: '环比异常波动',
+    chipColor: 'warning',
+    guidance: '本月指标与上月已保存快照相比波动超过阈值，请核实源库数据是否存在漏导、重复导入或口径变更。',
+  },
+  [ValidationDimension.employee_match]: {
+    label: '员工工号匹配',
+    chipColor: 'danger',
+    guidance: '以下工号未命中本单位活跃成员档案，请在源库修正工号或在「用户管理」维护成员档案后重新发起计算。',
+  },
+}
+
+export const ASSESSMENT_RUN_STAGE_LABELS: Readonly<Record<string, string>> = {
+  fetching: '只读取数与快照落盘',
+  validating: '五维输入数据校验',
+  calculating: '向量化公式计算',
+  total: '总耗时',
+}
+
+export const ASSESSMENT_RUN_POLLING_INTERVAL_MS = 5000

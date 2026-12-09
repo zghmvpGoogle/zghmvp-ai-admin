@@ -44,6 +44,17 @@ class AssessmentFormulaVersionStatus(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class AssessmentRunBatchStatus(StrEnum):
+    """月度考核正式计算批次状态机。"""
+
+    QUEUED = "queued"
+    FETCHING = "fetching"
+    VALIDATING = "validating"
+    CALCULATING = "calculating"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
 class AssessmentScheme(TenantBase):
     """租户考核方案主表：按归属部门域与对象级协作者（assessment_scheme）双重隔离访问。"""
 
@@ -282,10 +293,125 @@ class AssessmentFormulaMetricConfirmation(TenantBase):
     )
 
 
+class AssessmentRunBatch(TenantBase):
+    """租户月度考核正式计算批次表：同一方案同一月份同时至多一个进行中批次，保留完整输入快照与问题清单。"""
+
+    __tablename__ = "assessment_run_batches"
+    __table_args__ = (
+        UniqueConstraint("task_business_op_id", name="uq_assessment_run_batches_task_business_op_id"),
+        Index(
+            "uq_assessment_run_batches_one_in_progress",
+            "scheme_id",
+            "assessment_month",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'fetching', 'validating', 'calculating')"),
+        ),
+        Index(
+            "uq_assessment_run_batches_one_current",
+            "scheme_id",
+            "assessment_month",
+            unique=True,
+            postgresql_where=text("is_current = true"),
+        ),
+        Index("ix_assessment_run_batches_scheme_month_created", "scheme_id", "assessment_month", "created_at"),
+        Index("ix_assessment_run_batches_status_created", "status", "created_at"),
+        Index("ix_assessment_run_batches_initiated_by", "initiated_by_employee_id"),
+        CheckConstraint("assessment_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'", name="assessment_month_format"),
+        CheckConstraint(
+            "status IN ('queued', 'fetching', 'validating', 'calculating', 'succeeded', 'failed')",
+            name="status",
+        ),
+        CheckConstraint("jsonb_typeof(fetch_config_snapshot) = 'object'", name="fetch_config_snapshot_object"),
+        CheckConstraint("jsonb_typeof(stage_timings_ms) = 'object'", name="stage_timings_ms_object"),
+        CheckConstraint("jsonb_typeof(validation_issues) = 'array'", name="validation_issues_array"),
+        CheckConstraint(
+            "input_snapshot_sha256 IS NULL OR input_snapshot_sha256 ~ '^[0-9a-f]{64}$'",
+            name="input_snapshot_sha256_hex64",
+        ),
+        CheckConstraint(
+            "input_row_count IS NULL OR input_row_count >= 0",
+            name="input_row_count_non_negative",
+        ),
+        CheckConstraint(
+            "is_current = false OR status = 'succeeded'",
+            name="current_requires_succeeded",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    scheme_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assessment_schemes.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    assessment_month: Mapped[str] = mapped_column(String(7), nullable=False)
+    formula_version_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assessment_formula_versions.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    fetch_config_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    input_snapshot_file_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    input_snapshot_storage_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    input_snapshot_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    input_row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_baseline_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    initiated_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    task_business_op_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AssessmentRunBatchStatus.QUEUED.value,
+        server_default=text("'queued'"),
+    )
+    stage_timings_ms: Mapped[dict[str, int]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    validation_issues: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_current: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 __all__ = [
     "AssessmentFormulaMetricConfirmation",
     "AssessmentFormulaVersion",
     "AssessmentFormulaVersionStatus",
+    "AssessmentRunBatch",
+    "AssessmentRunBatchStatus",
     "AssessmentScheme",
     "AssessmentSchemeStatus",
 ]

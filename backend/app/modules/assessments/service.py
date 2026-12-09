@@ -96,6 +96,15 @@ from app.modules.assessments.document_parser import (
     SUPPORTED_SCHEME_DOCUMENT_EXTENSIONS,
     extract_document_text,
 )
+from app.modules.assessments.runs_service import (
+    AssessmentRunBusinessFailedError,
+    ResolvedMemberEmployee,
+    execute_assessment_run_task,
+    get_assessment_run,
+    launch_assessment_run,
+    list_assessment_run_scheme_options,
+    list_assessment_runs,
+)
 from app.modules.assessments.schemas import (
     ASSESSMENT_EXTRACT_FORMULA_TASK_NAME,
     AssessmentCollaboratorItem,
@@ -3272,15 +3281,22 @@ async def create_formula_revision(
 
 
 __all__ = [
+    "AssessmentRunBusinessFailedError",
+    "ResolvedMemberEmployee",
     "confirm_formula_metrics",
     "create_formula_revision",
     "create_formula_version",
     "create_scheme",
+    "execute_assessment_run_task",
     "execute_extract_formula_task",
+    "get_assessment_run",
     "get_formula_diff",
     "get_formula_version",
     "get_scheme",
     "get_scheme_collaborators",
+    "launch_assessment_run",
+    "list_assessment_run_scheme_options",
+    "list_assessment_runs",
     "list_formula_versions",
     "list_schemes",
     "prepare_formula_publish_approval",

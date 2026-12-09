@@ -180,6 +180,13 @@ for _builtin_kind in (
         default_visibility=TaskVisibility.LISTED,
         progress_total_known=True,
     ),
+    TaskKindDescriptor(
+        kind="assessments.run_monthly_calculation",
+        kind_label="月度考核计算",
+        workspace=TaskWorkspace.TENANT,
+        default_visibility=TaskVisibility.LISTED,
+        progress_total_known=True,
+    ),
 ):
     register_task_kind(_builtin_kind)
 

@@ -11,8 +11,10 @@ from collections.abc import Sequence
 from typing import Final, NoReturn
 from uuid import UUID, uuid4
 
+import polars as pl
 from psycopg import errors as psycopg_errors
 from sqlalchemy import func, or_, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +42,7 @@ from app.engine.sources import (
     DuckDBQueryTimeoutError,
     DuckDBSourceError,
     FetchPreviewExecutionResult,
+    execute_readonly_fetch_full,
     execute_readonly_fetch_preview,
 )
 from app.modules.data_sources.connector import (
@@ -1005,6 +1008,114 @@ async def execute_data_source_readonly_fetch_preview_internal(
                             }
                         ],
                     },
+                ) from None
+            raise
+
+    return await asyncio.to_thread(_run_sync)
+
+
+# 不注册为 AI 工具：全量只读取数会解密外部业务库凭据并拉取全部员工绩效输入明细，仅供后台异步计算任务内部调用。
+async def execute_data_source_readonly_fetch_full_internal(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    data_source_id: UUID,
+    fetch_sql: str,
+    effective_month: str,
+    timeout_seconds: float = 120.0,
+    secret_box: SecretBox,
+    settings: Settings | None = None,
+    platform_database_url: str | None = None,
+) -> pl.DataFrame:
+    """内部全量只读执行考核方案取数 SQL（走反内部库/白名单表连接器与沙箱 DuckDB，返回完整 Polars DataFrame）。"""
+    row = (
+        await tenant_session.execute(select(TenantDataSource).where(TenantDataSource.id == data_source_id))
+    ).scalar_one_or_none()
+    if row is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "取数配置关联的业务数据源不存在或已被移除",
+            detail={"reason": "data_source_not_found"},
+        )
+    if row.status != DataSourceStatus.ENABLED.value:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "取数配置关联的业务数据源已停用，无法执行正式取数",
+            detail={"reason": "data_source_disabled"},
+        )
+
+    allowed_tables = list(row.allowed_tables or [])
+    if not allowed_tables:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "所选业务数据源未配置白名单表，无法执行正式取数",
+            detail={"reason": "data_source_no_allowed_tables"},
+        )
+
+    plaintext_password = _decrypt_password(secret_box, tenant_id=tenant_id, row=row)
+    target = BusinessPgTarget(
+        host=row.host,
+        port=int(row.port),
+        database_name=row.database_name,
+        schema_name=row.schema_name,
+        username=row.username,
+        password=plaintext_password,
+        ssl_mode=row.ssl_mode,
+    )
+    if settings is not None:
+        platform_db_name = _resolve_platform_database_name(settings)
+    elif platform_database_url is not None:
+        parsed_url = make_url(platform_database_url)
+        platform_db_name = (parsed_url.database or "").strip() or None
+    else:
+        platform_db_name = None
+    timeout_ms = max(500, int(timeout_seconds * 1000))
+
+    def _run_sync() -> pl.DataFrame:
+        try:
+            with open_verified_readonly_pg_connection(
+                target,
+                platform_database_name=platform_db_name,
+                statement_timeout_ms=timeout_ms,
+            ) as (pg_conn, _server_version):
+                return execute_readonly_fetch_full(
+                    fetch_sql=fetch_sql,
+                    effective_month=effective_month,
+                    timeout_seconds=timeout_seconds,
+                    pg_conn=pg_conn,
+                    schema_name=target.schema_name,
+                    allowed_tables=allowed_tables,
+                )
+        except AppError:
+            raise
+        except DuckDBQueryTimeoutError as exc:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                str(exc),
+                detail={"reason": "fetch_query_timeout", "timeout_seconds": timeout_seconds},
+            ) from None
+        except DuckDBSourceError as exc:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                str(exc),
+                detail={"reason": "fetch_query_failed"},
+            ) from None
+        except psycopg_errors.QueryCanceled as exc:
+            msg = f"取数查询在业务库执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                msg,
+                detail={"reason": "fetch_query_timeout", "timeout_seconds": timeout_seconds},
+            ) from exc
+        except Exception as exc:
+            import psycopg
+
+            if isinstance(exc, (psycopg.Error, OSError)):
+                safe_msg = _format_safe_pg_error(exc, password=plaintext_password)
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    safe_msg,
+                    detail={"reason": "fetch_query_failed"},
                 ) from None
             raise
 
