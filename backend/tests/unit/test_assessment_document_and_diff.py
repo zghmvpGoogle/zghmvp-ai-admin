@@ -170,17 +170,29 @@ def test_extract_document_text_blocks_zip_bombs_entry_flood_xxe_and_bad_ext() ->
     assert flood_exc.value.detail is not None
     assert flood_exc.value.detail.get("reason") == "zip_entry_limit_exceeded"
 
-    # 3) XML 实体炸弹 / DOCTYPE 拦截
-    xxe_buf = io.BytesIO()
-    with zipfile.ZipFile(xxe_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(
-            "word/document.xml",
-            b'<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><w:document/>',
-        )
-    with pytest.raises(AppError) as xxe_exc:
-        extract_document_text(xxe_buf.getvalue(), extension="docx")
-    assert xxe_exc.value.code is ErrorCode.VALIDATION_FAILED
-    assert "XML 实体" in xxe_exc.value.message
+    # 3) XML 实体炸弹 / DOCTYPE 拦截（含位于 4096 字节之后的声明）
+    for xml_payload in (
+        b'<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><w:document/>',
+        b'<?xml version="1.0"?>' + (b" " * 5000) + b'<!DOCTYPE lolz [<!ENTITY lol "lol">]><w:document/>',
+    ):
+        xxe_buf = io.BytesIO()
+        with zipfile.ZipFile(xxe_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("word/document.xml", xml_payload)
+        with pytest.raises(AppError) as xxe_exc:
+            extract_document_text(xxe_buf.getvalue(), extension="docx")
+        assert xxe_exc.value.code is ErrorCode.VALIDATION_FAILED
+        assert "XML 实体" in xxe_exc.value.message
+
+    # 3b) 损坏压缩流 / 加密条目统一拦截为 422 VALIDATION_FAILED
+    corrupt_zip = bytearray(_make_sample_docx_bytes(paragraphs=["测试正文" * 20]))
+    # 破坏压缩载荷字节以触发 zlib.error 或 BadZipFile
+    payload_idx = bytes(corrupt_zip).find(b"word/document.xml")
+    assert payload_idx > 0
+    corrupt_zip[payload_idx + 20] ^= 0xFF
+    corrupt_zip[payload_idx + 21] ^= 0xFF
+    with pytest.raises(AppError) as corrupt_exc:
+        extract_document_text(bytes(corrupt_zip), extension="docx")
+    assert corrupt_exc.value.code is ErrorCode.VALIDATION_FAILED
 
     # 4) 不支持的扩展名拦截
     with pytest.raises(AppError) as ext_exc:

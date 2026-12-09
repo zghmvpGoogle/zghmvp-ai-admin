@@ -1432,3 +1432,520 @@ def test_assessment_object_access_collaborators_sod_service_account_and_support_
                 assert r_sup_write.json()["code"] == ErrorCode.PERMISSION_DENIED
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_assessment_scoped_manager_isolation_and_domain_deny_enforcement(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归测试（Blocker 1）：仅在财务部拥有 scheme:manage 的管理者绝不越域编辑/发布华东未共享方案，
+    但可正常查看与协作已通过 object_grants 显式共享的华东方案，且不可绕过同域 publish_request 拒绝规则。
+    """
+    storage_root = tmp_path / "files"
+    storage_root.mkdir()
+    signing_key = secrets.token_hex(32)
+    enc_key = generate_encryption_key()
+    base_now = datetime(2026, 12, 12, 10, 0, 0, tzinfo=UTC)
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            ta = sample.tenants["A"]
+            settings = _make_settings(p_url, signing_key, enc_key, storage_root)
+            app = create_app(settings=settings)
+            app.dependency_overrides[get_clock] = lambda: lambda: base_now
+
+            with TestClient(app, base_url="https://testserver") as client:
+                admin1_tok = _login_tenant(client, username=ta.initial_admin_username, tenant_id=ta.tenant_id)
+                admin1_emp_id, _, _ = asyncio.run(
+                    _lookup_admin_ids(
+                        p_url,
+                        tenant_id=ta.tenant_id,
+                        tenant_admin_account_id=ta.initial_admin_account_id,
+                    )
+                )
+                admin2_acc = sample.accounts["王芳"]
+                asyncio.run(
+                    _promote_employee_to_tenant_admin(
+                        p_url,
+                        tenant_id=ta.tenant_id,
+                        employee_id=admin2_acc.employee_ids_by_tenant["A"],
+                        actor_account_id=ta.initial_admin_account_id,
+                        actor_employee_id=admin1_emp_id,
+                        now=base_now - timedelta(days=2),
+                    )
+                )
+
+                dept_finance_id = ta.departments["finance"]
+                dept_east_id = ta.departments["east"]
+                scoped_acc = sample.accounts["张明"]
+                scoped_emp_id = scoped_acc.employee_ids_by_tenant["A"]
+
+                # 角色 1：部门级方案管理员（仅授予 finance 部门）
+                r_role_mgr = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "code": "finance_scheme_mgr",
+                        "name": "财务部考核方案管理员",
+                        "data_scope": {"type": "department_and_below"},
+                        "permission_codes": [
+                            ASSESSMENT_SCHEME_READ,
+                            ASSESSMENT_SCHEME_MANAGE,
+                            ASSESSMENT_FORMULA_EDIT,
+                            ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+                            APPROVAL_REQUEST_READ,
+                        ],
+                    },
+                )
+                assert r_role_mgr.status_code == 201, r_role_mgr.text
+                mgr_role_id = r_role_mgr.json()["role_id"]
+
+                # 角色 2：华东区只含读/编辑/发起发布权限、不含 scheme:manage 的普通角色
+                r_role_east = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "code": "east_formula_member",
+                        "name": "华东区公式成员",
+                        "data_scope": {"type": "department_and_below"},
+                        "permission_codes": [
+                            ASSESSMENT_SCHEME_READ,
+                            ASSESSMENT_FORMULA_EDIT,
+                            ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+                            APPROVAL_REQUEST_READ,
+                        ],
+                    },
+                )
+                assert r_role_east.status_code == 201, r_role_east.text
+                east_role_id = r_role_east.json()["role_id"]
+
+                for dept_id, role_id in ((dept_finance_id, mgr_role_id), (dept_east_id, east_role_id)):
+                    r_asgn = client.post(
+                        "/api/v1/tenant/roles/assignments",
+                        headers=_auth(admin1_tok),
+                        json={"employee_id": str(scoped_emp_id), "role_id": role_id, "department_id": str(dept_id)},
+                    )
+                    assert r_asgn.status_code == 201, r_asgn.text
+
+                # admin1 分别在 finance 与 east 创建方案
+                r_fin = client.post(
+                    "/api/v1/tenant/assessments/schemes",
+                    headers=_auth(admin1_tok),
+                    json={"code": "fin_monthly", "name": "财务部月度考核", "department_id": str(dept_finance_id)},
+                )
+                assert r_fin.status_code == 201, r_fin.text
+                fin_scheme_id = UUID(r_fin.json()["id"])
+
+                r_east_unshared = client.post(
+                    "/api/v1/tenant/assessments/schemes",
+                    headers=_auth(admin1_tok),
+                    json={"code": "east_private", "name": "华东未共享方案", "department_id": str(dept_east_id)},
+                )
+                assert r_east_unshared.status_code == 201, r_east_unshared.text
+                east_unshared_id = UUID(r_east_unshared.json()["id"])
+
+                r_east_shared = client.post(
+                    "/api/v1/tenant/assessments/schemes",
+                    headers=_auth(admin1_tok),
+                    json={"code": "east_shared", "name": "华东协作者共享方案", "department_id": str(dept_east_id)},
+                )
+                assert r_east_shared.status_code == 201, r_east_shared.text
+                east_shared_id = UUID(r_east_shared.json()["id"])
+
+                # 为华东未共享方案准备一个已确认并通过试算的版本，用于验证越权发起发布必被拦截
+                base_formula = {
+                    "formula_code": "east_private",
+                    "version": 1,
+                    "name": "华东未共享公式",
+                    "effective_month": "2026-12",
+                    "inputs": [
+                        {"column_name": "employee_no", "label": "工号", "data_type": "string"},
+                        {"column_name": "department_code", "label": "部门", "data_type": "string"},
+                        {"column_name": "sales_actual", "label": "实际销售额", "data_type": "float"},
+                        {"column_name": "sales_target", "label": "目标销售额", "data_type": "float"},
+                    ],
+                    "metrics": [
+                        {
+                            "code": "sales_rate",
+                            "name": "销售达成率",
+                            "weight": 1.0,
+                            "input_columns": ["sales_actual", "sales_target"],
+                            "steps": [
+                                {
+                                    "op": "achievement_rate",
+                                    "actual_column": "sales_actual",
+                                    "target_column": "sales_target",
+                                },
+                                {
+                                    "op": "piecewise_score",
+                                    "mode": "step",
+                                    "bands": [{"min_value": 1.0, "max_value": None, "score": 100.0}],
+                                    "default_score": 60.0,
+                                },
+                            ],
+                            "source_excerpt": "实际销售额达到目标得100分，权重100%。",
+                        }
+                    ],
+                }
+                sample_rows = [
+                    {"employee_no": "E001", "department_code": "EAST", "sales_actual": 120.0, "sales_target": 100.0}
+                ]
+                r_unshared_v = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_unshared_id}/versions",
+                    headers=_auth(admin1_tok),
+                    json={"effective_month": "2026-12", "formula_definition": base_formula},
+                )
+                assert r_unshared_v.status_code == 201, r_unshared_v.text
+                unshared_vid = UUID(r_unshared_v.json()["id"])
+                r_unshared_c = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_unshared_id}/versions/{unshared_vid}/confirm-metrics",
+                    headers=_auth(admin1_tok),
+                    json={"expected_row_version": 1, "metric_codes": ["sales_rate"]},
+                )
+                assert r_unshared_c.status_code == 200, r_unshared_c.text
+                r_unshared_t = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_unshared_id}/versions/{unshared_vid}/trial-run",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "expected_row_version": r_unshared_c.json()["row_version"],
+                        "sample_rows": sample_rows,
+                        "expectations": [{"employee_no": "E001", "expected_total_score": 100.0}],
+                    },
+                )
+                assert r_unshared_t.status_code == 200, r_unshared_t.text
+                assert r_unshared_t.json()["status"] == "ready_for_approval"
+
+                scoped_tok = _login_tenant(client, username=scoped_acc.username, tenant_id=ta.tenant_id)
+
+                # (a) 未共享前：仅可见财务部方案，华东未共享方案在列表不可见，详情/编辑/建版本/发布均 404
+                r_list0 = client.get("/api/v1/tenant/assessments/schemes", headers=_auth(scoped_tok))
+                assert r_list0.status_code == 200, r_list0.text
+                listed_ids0 = {item["id"]: item for item in r_list0.json()["items"]}
+                assert str(fin_scheme_id) in listed_ids0
+                assert listed_ids0[str(fin_scheme_id)]["can_edit"] is True
+                assert str(east_unshared_id) not in listed_ids0
+                assert str(east_shared_id) not in listed_ids0
+
+                for method, path, body in (
+                    ("GET", f"/api/v1/tenant/assessments/schemes/{east_unshared_id}", None),
+                    (
+                        "PATCH",
+                        f"/api/v1/tenant/assessments/schemes/{east_unshared_id}",
+                        {"expected_version": 1, "name": "越权修改华东方案"},
+                    ),
+                    (
+                        "POST",
+                        f"/api/v1/tenant/assessments/schemes/{east_unshared_id}/versions",
+                        {"effective_month": "2026-12"},
+                    ),
+                    (
+                        "POST",
+                        f"/api/v1/tenant/assessments/schemes/{east_unshared_id}/versions/{unshared_vid}/request-publish",
+                        {"expected_row_version": r_unshared_t.json()["row_version"], "reason": "越权发起华东发布"},
+                    ),
+                ):
+                    r_blk = client.request(method, path, headers=_auth(scoped_tok), json=body)
+                    assert r_blk.status_code == 404, f"{method} {path}: {r_blk.text}"
+
+                # (b) 显式以 read 协作者共享 east_shared：
+                # scoped 管理者可在列表与详情看到（can_edit=False），写操作返回 403
+                r_grant_ro = client.put(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/collaborators",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "grants": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(scoped_emp_id),
+                                "access_level": "read",
+                            }
+                        ]
+                    },
+                )
+                assert r_grant_ro.status_code == 200, r_grant_ro.text
+
+                r_list1 = client.get("/api/v1/tenant/assessments/schemes", headers=_auth(scoped_tok))
+                assert r_list1.status_code == 200, r_list1.text
+                listed_ids1 = {item["id"]: item for item in r_list1.json()["items"]}
+                assert str(fin_scheme_id) in listed_ids1
+                assert str(east_shared_id) in listed_ids1
+                assert listed_ids1[str(east_shared_id)]["can_edit"] is False
+                assert str(east_unshared_id) not in listed_ids1
+
+                r_get_ro = client.get(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}",
+                    headers=_auth(scoped_tok),
+                )
+                assert r_get_ro.status_code == 200, r_get_ro.text
+                assert r_get_ro.json()["can_edit"] is False
+
+                r_ro_write = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/versions",
+                    headers=_auth(scoped_tok),
+                    json={"effective_month": "2026-12"},
+                )
+                assert r_ro_write.status_code == 403, r_ro_write.text
+                assert r_ro_write.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                # 升级为 edit 协作者：scoped 管理者可正常新建、确认、试算华东共享方案
+                r_grant_ed = client.put(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/collaborators",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "grants": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(scoped_emp_id),
+                                "access_level": "edit",
+                            }
+                        ]
+                    },
+                )
+                assert r_grant_ed.status_code == 200, r_grant_ed.text
+
+                r_list2 = client.get("/api/v1/tenant/assessments/schemes", headers=_auth(scoped_tok))
+                listed_ids2 = {item["id"]: item for item in r_list2.json()["items"]}
+                assert listed_ids2[str(east_shared_id)]["can_edit"] is True
+
+                r_sh_v = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/versions",
+                    headers=_auth(scoped_tok),
+                    json={"effective_month": "2026-12", "formula_definition": base_formula},
+                )
+                assert r_sh_v.status_code == 201, r_sh_v.text
+                shared_vid = UUID(r_sh_v.json()["id"])
+
+                r_sh_c = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/versions/{shared_vid}/confirm-metrics",
+                    headers=_auth(scoped_tok),
+                    json={"expected_row_version": 1, "metric_codes": ["sales_rate"]},
+                )
+                assert r_sh_c.status_code == 200, r_sh_c.text
+
+                r_sh_t = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/versions/{shared_vid}/trial-run",
+                    headers=_auth(scoped_tok),
+                    json={
+                        "expected_row_version": r_sh_c.json()["row_version"],
+                        "sample_rows": sample_rows,
+                        "expectations": [{"employee_no": "E001", "expected_total_score": 100.0}],
+                    },
+                )
+                assert r_sh_t.status_code == 200, r_sh_t.text
+                assert r_sh_t.json()["status"] == "ready_for_approval"
+
+                # (c) 在华东域对张明增加 assessment:formula:publish_request 显式拒绝规则：
+                # 即使张明在财务部持有 publish_request 且为华东方案 edit 协作者，仍不可绕过同域拒绝规则！
+                r_deny = client.post(
+                    "/api/v1/tenant/grants/deny-rules",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "employee_id": str(scoped_emp_id),
+                        "department_id": str(dept_east_id),
+                        "rule_type": "permission",
+                        "permission_code": ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+                    },
+                )
+                assert r_deny.status_code == 201, r_deny.text
+                deny_rule_id = r_deny.json()["rule_id"]
+
+                r_pub_denied_1 = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/versions/{shared_vid}/request-publish",
+                    headers=_auth(scoped_tok),
+                    json={"expected_row_version": r_sh_t.json()["row_version"], "reason": "尝试绕过华东拒绝规则"},
+                )
+                assert r_pub_denied_1.status_code == 403, r_pub_denied_1.text
+                assert r_pub_denied_1.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                r_pub_denied_2 = client.post(
+                    "/api/v1/tenant/approvals",
+                    headers=_auth(scoped_tok),
+                    json={
+                        "action": ApprovalAction.PUBLISH_ASSESSMENT_FORMULA.value,
+                        "formula_version_id": str(shared_vid),
+                        "reason": "经审批统一入口尝试绕过华东拒绝规则",
+                    },
+                )
+                assert r_pub_denied_2.status_code == 403, r_pub_denied_2.text
+                assert r_pub_denied_2.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                # 删除该拒绝规则后，张明可正常发起华东共享方案发布审批
+                r_del_deny = client.delete(
+                    f"/api/v1/tenant/grants/deny-rules/{deny_rule_id}",
+                    headers=_auth(admin1_tok),
+                )
+                assert r_del_deny.status_code == 204, r_del_deny.text
+
+                r_pub_ok = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{east_shared_id}/versions/{shared_vid}/request-publish",
+                    headers=_auth(scoped_tok),
+                    json={"expected_row_version": r_sh_t.json()["row_version"], "reason": "拒绝规则移除后正常申请发布"},
+                )
+                assert r_pub_ok.status_code == 201, r_pub_ok.text
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_assessment_source_file_validation_failure_preserves_staged_file_on_disk(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归测试（Blocker 2）：传入不支持扩展名（.pdf）或非法公式/数据源参数触发 422 时，
+    严禁提前移动磁盘上的暂存文件，确保数据库中暂存状态、物理磁盘路径与后续下载/绑定完全一致。
+    """
+    from app.modules.files.storage import StorageNamespace, resolve_storage_path
+
+    storage_root = tmp_path / "files"
+    storage_root.mkdir()
+    signing_key = secrets.token_hex(32)
+    enc_key = generate_encryption_key()
+    base_now = datetime(2026, 12, 12, 11, 0, 0, tzinfo=UTC)
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            ta = sample.tenants["A"]
+            settings = _make_settings(p_url, signing_key, enc_key, storage_root)
+            app = create_app(settings=settings)
+            app.dependency_overrides[get_clock] = lambda: lambda: base_now
+
+            with TestClient(app, base_url="https://testserver") as client:
+                admin1_tok = _login_tenant(client, username=ta.initial_admin_username, tenant_id=ta.tenant_id)
+                root_id = ta.departments["root"]
+
+                r_scheme = client.post(
+                    "/api/v1/tenant/assessments/schemes",
+                    headers=_auth(admin1_tok),
+                    json={"code": "disk_sync_scheme", "name": "磁盘一致性校验方案", "department_id": str(root_id)},
+                )
+                assert r_scheme.status_code == 201, r_scheme.text
+                scheme_id = UUID(r_scheme.json()["id"])
+
+                # 场景 1：上传不支持的 .pdf 暂存文件 -> 绑定到新建版本与触发提取均返回 422，且磁盘与库状态完好
+                pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+                pdf_file_id = _upload_staged_file_via_multipart(
+                    client,
+                    token=admin1_tok,
+                    filename="scheme_202612.pdf",
+                    content=pdf_bytes,
+                    declared_mime_type="application/pdf",
+                )
+
+                r_bad_pdf_ver = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions",
+                    headers=_auth(admin1_tok),
+                    json={"effective_month": "2026-12", "source_file_id": str(pdf_file_id)},
+                )
+                assert r_bad_pdf_ver.status_code == 422, r_bad_pdf_ver.text
+                assert r_bad_pdf_ver.json()["code"] == ErrorCode.VALIDATION_FAILED
+
+                # 校验 StoredFile 仍为 staged 且原磁盘路径完整可读、business_attachment 目录无残留
+                async def _inspect_staged_file(fid: UUID) -> tuple[str, str, Path]:
+                    p_eng = create_platform_engine(p_url)
+                    p_fac = create_platform_session_factory(p_eng)
+                    try:
+                        async with (
+                            p_fac() as p_s,
+                            open_tenant_session(ta.tenant_id, platform_session=p_s, now=base_now) as t_s,
+                        ):
+                            row = (await t_s.execute(select(StoredFile).where(StoredFile.id == fid))).scalar_one()
+                            phys = resolve_storage_path(
+                                storage_root,
+                                StorageNamespace.tenant(ta.tenant_id),
+                                row.storage_key,
+                                file_id=row.id,
+                            )
+                            return row.status, row.storage_key, phys
+                    finally:
+                        await p_eng.dispose()
+
+                pdf_status, pdf_key, pdf_path = asyncio.run(_inspect_staged_file(pdf_file_id))
+                assert pdf_status == FileStatus.STAGED.value
+                assert "staged_upload" in pdf_key
+                assert pdf_path.exists()
+                assert pdf_path.read_bytes() == pdf_bytes
+                # 确认文件列表中该暂存文件仍保持 staged 元数据
+                r_files_list = client.get("/api/v1/tenant/files", headers=_auth(admin1_tok))
+                assert r_files_list.status_code == 200, r_files_list.text
+                files_by_id = {it["file_id"]: it for it in r_files_list.json()["items"]}
+                assert files_by_id[str(pdf_file_id)]["status"] == FileStatus.STAGED.value
+
+                # 场景 2：上传合法 .txt 暂存文件，分别搭配非法 formula_definition / 不存在 data_source_id 触发 422：
+                # 暂存文件必须原封不动留在 staged_upload，且重试合法请求时可正常绑定！
+                txt_bytes = "2026年12月考核方案：销售业绩权重60%，回款占比权重40%。".encode()
+                txt_file_id = _upload_staged_file_via_multipart(
+                    client,
+                    token=admin1_tok,
+                    filename="scheme_202612.txt",
+                    content=txt_bytes,
+                    declared_mime_type="text/plain",
+                )
+
+                # 2a) 非法 formula_definition（空 metrics）
+                r_bad_formula = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "effective_month": "2026-12",
+                        "source_file_id": str(txt_file_id),
+                        "formula_definition": {
+                            "formula_code": "bad",
+                            "version": 1,
+                            "name": "非法空指标公式",
+                            "effective_month": "2026-12",
+                            "inputs": [],
+                            "metrics": [],
+                        },
+                    },
+                )
+                assert r_bad_formula.status_code == 422, r_bad_formula.text
+
+                # 2b) 不存在的数据源 ID（进入 service 层校验失败）
+                r_bad_ds = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions",
+                    headers=_auth(admin1_tok),
+                    json={
+                        "effective_month": "2026-12",
+                        "source_file_id": str(txt_file_id),
+                        "data_source_id": str(uuid4()),
+                    },
+                )
+                assert r_bad_ds.status_code == 422, r_bad_ds.text
+
+                txt_status, txt_key, txt_path = asyncio.run(_inspect_staged_file(txt_file_id))
+                assert txt_status == FileStatus.STAGED.value
+                assert "staged_upload" in txt_key
+                assert txt_path.exists()
+                assert txt_path.read_bytes() == txt_bytes
+
+                # 使用同一个未受损的 txt_file_id 重试合法创建版本，必须成功绑定至 business_attachment
+                r_ok_ver = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions",
+                    headers=_auth(admin1_tok),
+                    json={"effective_month": "2026-12", "source_file_id": str(txt_file_id)},
+                )
+                assert r_ok_ver.status_code == 201, r_ok_ver.text
+                ok_vid = UUID(r_ok_ver.json()["id"])
+
+                txt_bound_status, txt_bound_key, txt_bound_path = asyncio.run(_inspect_staged_file(txt_file_id))
+                assert txt_bound_status == FileStatus.BOUND.value
+                assert "business_attachment" in txt_bound_key
+                assert txt_bound_path.exists()
+                assert not txt_path.exists()
+
+                # 场景 3：trigger_formula_extraction 替换绑定不支持的 .pdf -> 422 且原绑定文件与新 .pdf 暂存文件均完好
+                r_bad_extract = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{ok_vid}/extract",
+                    headers=_auth(admin1_tok),
+                    json={"expected_row_version": 1, "source_file_id": str(pdf_file_id)},
+                )
+                assert r_bad_extract.status_code == 422, r_bad_extract.text
+                pdf_status2, _, pdf_path2 = asyncio.run(_inspect_staged_file(pdf_file_id))
+                assert pdf_status2 == FileStatus.STAGED.value
+                assert pdf_path2.exists()
+                txt_still_bound, _, txt_still_path = asyncio.run(_inspect_staged_file(txt_file_id))
+                assert txt_still_bound == FileStatus.BOUND.value
+                assert txt_still_path.exists()
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))

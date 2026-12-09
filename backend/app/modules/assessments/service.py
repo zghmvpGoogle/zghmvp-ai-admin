@@ -27,7 +27,9 @@ from app.auth.authorization import (
     TenantContext,
     align_read_grants_to_snapshot,
     authorize_record,
+    denied_domains,
     has_permission_anywhere,
+    is_permission_denied_in_domain,
     scope_filter,
 )
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
@@ -66,7 +68,7 @@ from app.db.tenant.assessments import (
 from app.db.tenant.data_sources import DataSourceStatus, TenantDataSource
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
-from app.db.tenant.files import FileCategory
+from app.db.tenant.files import FileCategory, FileStatus, StoredFile
 from app.db.tenant.object_grants import (
     ObjectGrantAccessLevel,
     ObjectGrantGranteeType,
@@ -291,13 +293,19 @@ async def _check_scheme_access(
             raise AppError(ErrorCode.PERMISSION_DENIED, "排障会话仅允许只读查看，禁止修改考核方案或公式")
         return ObjectAccessResult(can_read=True, can_edit=False, is_owner=False, via_manage_permission=False)
 
-    obj_access = await check_object_access(
+    raw_obj = await check_object_access(
         tenant_session,
         ctx=ctx,
         object_type=ObjectGrantObjectType.ASSESSMENT_SCHEME,
         object_id=scheme.id,
         owner_employee_id=scheme.owner_employee_id,
-        manage_permission=ASSESSMENT_SCHEME_MANAGE,
+        manage_permission=None,
+    )
+    in_manage_scope = authorize_record(
+        ctx,
+        ASSESSMENT_SCHEME_MANAGE,
+        domain_id=scheme.department_id,
+        owner_employee_id=scheme.owner_employee_id,
     )
     in_domain_scope = authorize_record(
         ctx,
@@ -305,16 +313,40 @@ async def _check_scheme_access(
         domain_id=scheme.department_id,
         owner_employee_id=scheme.owner_employee_id,
     )
-    # 若显式获得对象级协作者授权（非全量管理码），只要具备对应功能权限即放行对象读/写；
-    # 若仅凭部门管理权限访问，则必须同时落在授权部门域内。
-    explicit_collab = obj_access.can_read and not obj_access.via_manage_permission
-    if not obj_access.can_read:
+    has_perm_not_denied = in_domain_scope or (
+        has_permission_anywhere(ctx, permission_for_scope)
+        and not is_permission_denied_in_domain(ctx, permission_for_scope, domain_id=scheme.department_id)
+    )
+    has_explicit_grant = raw_obj.can_read and not raw_obj.is_owner
+    owner_in_scope = raw_obj.is_owner and in_domain_scope
+    domain_managed = in_manage_scope and in_domain_scope
+    explicit_grant_allowed = has_explicit_grant and has_perm_not_denied
+
+    if not (domain_managed or owner_in_scope or explicit_grant_allowed):
+        if require_edit and (raw_obj.is_owner or has_explicit_grant):
+            can_read_scheme = authorize_record(
+                ctx,
+                ASSESSMENT_SCHEME_READ,
+                domain_id=scheme.department_id,
+                owner_employee_id=scheme.owner_employee_id,
+            ) or (
+                has_explicit_grant
+                and has_permission_anywhere(ctx, ASSESSMENT_SCHEME_READ)
+                and not is_permission_denied_in_domain(ctx, ASSESSMENT_SCHEME_READ, domain_id=scheme.department_id)
+            )
+            if can_read_scheme:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在目标部门域缺少修改该考核方案或公式的权限")
         raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
-    if not explicit_collab and not in_domain_scope:
-        raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
-    if require_edit and not obj_access.can_edit:
+
+    can_edit = domain_managed or owner_in_scope or (explicit_grant_allowed and raw_obj.can_edit)
+    if require_edit and (not can_edit or not has_perm_not_denied):
         raise AppError(ErrorCode.PERMISSION_DENIED, "当前协作者仅具备只读权限，无权修改考核方案或公式")
-    return obj_access
+    return ObjectAccessResult(
+        can_read=True,
+        can_edit=can_edit,
+        is_owner=raw_obj.is_owner,
+        via_manage_permission=domain_managed and not raw_obj.is_owner and not has_explicit_grant,
+    )
 
 
 async def _validate_department_exists(tenant_session: AsyncSession, department_id: UUID) -> Department:
@@ -445,27 +477,31 @@ async def list_schemes(
             tenant_session,
             ctx=aligned_ctx,
             object_type=ObjectGrantObjectType.ASSESSMENT_SCHEME,
-            manage_permission=ASSESSMENT_SCHEME_MANAGE,
+            manage_permission=None,
         )
-        dept_clause = scope_filter(
+        read_clause = scope_filter(
             aligned_ctx,
             ASSESSMENT_SCHEME_READ,
             domain_column=AssessmentScheme.department_id,
             owner_column=AssessmentScheme.owner_employee_id,
         )
-        if granted_ids is None:
-            # 持有 assessment:scheme:manage：按部门数据范围可见
-            stmt = stmt.where(dept_clause)
-        elif granted_ids:
-            # 非全量管理者：仅可见本人拥有的方案（须在部门域内）或显式授予对象级协作者权限的方案
-            stmt = stmt.where(
-                or_(
-                    (AssessmentScheme.owner_employee_id == aligned_ctx.employee_id) & dept_clause,
-                    AssessmentScheme.id.in_(tuple(granted_ids)),
-                )
-            )
-        else:
-            stmt = stmt.where((AssessmentScheme.owner_employee_id == aligned_ctx.employee_id) & dept_clause)
+        manage_clause = scope_filter(
+            aligned_ctx,
+            ASSESSMENT_SCHEME_MANAGE,
+            domain_column=AssessmentScheme.department_id,
+            owner_column=AssessmentScheme.owner_employee_id,
+        )
+        visibility_clauses = [
+            manage_clause & read_clause,
+            (AssessmentScheme.owner_employee_id == aligned_ctx.employee_id) & read_clause,
+        ]
+        if granted_ids and has_permission_anywhere(aligned_ctx, ASSESSMENT_SCHEME_READ):
+            grant_clause = AssessmentScheme.id.in_(tuple(granted_ids))
+            denied_read = denied_domains(aligned_ctx, ASSESSMENT_SCHEME_READ)
+            if denied_read:
+                grant_clause = grant_clause & AssessmentScheme.department_id.notin_(tuple(denied_read))
+            visibility_clauses.append(grant_clause)
+        stmt = stmt.where(or_(*visibility_clauses))
 
     if query.status is not None:
         stmt = stmt.where(AssessmentScheme.status == query.status.value)
@@ -498,15 +534,38 @@ async def list_schemes(
         if aligned_ctx.is_support_session:
             can_edit = False
         else:
-            access = await check_object_access(
+            raw_access = await check_object_access(
                 tenant_session,
                 ctx=aligned_ctx,
                 object_type=ObjectGrantObjectType.ASSESSMENT_SCHEME,
                 object_id=scheme.id,
                 owner_employee_id=scheme.owner_employee_id,
-                manage_permission=ASSESSMENT_SCHEME_MANAGE,
+                manage_permission=None,
             )
-            can_edit = access.can_edit
+            in_manage_scope = authorize_record(
+                aligned_ctx,
+                ASSESSMENT_SCHEME_MANAGE,
+                domain_id=scheme.department_id,
+                owner_employee_id=scheme.owner_employee_id,
+            )
+            in_read_scope = authorize_record(
+                aligned_ctx,
+                ASSESSMENT_SCHEME_READ,
+                domain_id=scheme.department_id,
+                owner_employee_id=scheme.owner_employee_id,
+            )
+            domain_managed = in_manage_scope and in_read_scope
+            owner_in_scope = raw_access.is_owner and in_read_scope
+            explicit_edit = (
+                raw_access.can_edit
+                and not raw_access.is_owner
+                and not is_permission_denied_in_domain(
+                    aligned_ctx,
+                    ASSESSMENT_SCHEME_READ,
+                    domain_id=scheme.department_id,
+                )
+            )
+            can_edit = domain_managed or owner_in_scope or explicit_edit
         items.append(_serialize_scheme(scheme, can_edit=can_edit))
 
     return AssessmentSchemeListResponse(items=items, total=total, page=query.page, page_size=page_size)
@@ -837,7 +896,12 @@ async def update_scheme_collaborators(
             domain_id=scheme.department_id,
             owner_employee_id=scheme.owner_employee_id,
         )
-        if scheme.owner_employee_id != fresh_ctx.employee_id and not has_manage:
+        is_owner_allowed = scheme.owner_employee_id == fresh_ctx.employee_id and not is_permission_denied_in_domain(
+            fresh_ctx,
+            ASSESSMENT_SCHEME_MANAGE,
+            domain_id=scheme.department_id,
+        )
+        if not is_owner_allowed and not has_manage:
             access = await check_object_access(
                 tenant_session,
                 ctx=fresh_ctx,
@@ -994,6 +1058,33 @@ async def get_formula_version(
     return _serialize_formula_version(ver, conf_map.get(ver.id, ()))
 
 
+async def _prevalidate_staged_scheme_file(
+    tenant_session: AsyncSession,
+    *,
+    source_file_id: UUID,
+    owner_account_id: UUID,
+) -> StoredFile:
+    """在执行磁盘移动前先校验暂存文件归属、状态与扩展名，杜绝校验失败导致磁盘与数据库不一致。"""
+    row = (
+        await tenant_session.execute(
+            select(StoredFile)
+            .where(StoredFile.id == source_file_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if row is None or row.owner_account_id != owner_account_id or row.status != FileStatus.STAGED.value:
+        raise AppError(ErrorCode.NOT_FOUND, "指定的暂存文件不存在或不可绑定")
+    if row.extension.lower() not in SUPPORTED_SCHEME_DOCUMENT_EXTENSIONS:
+        supported = "、".join(sorted(SUPPORTED_SCHEME_DOCUMENT_EXTENSIONS))
+        _raise_field_error(
+            ("body", "source_file_id"),
+            "unsupported_document_extension",
+            f"不支持的考核方案文档格式 .{row.extension}，当前支持：{supported}",
+        )
+    return row
+
+
 async def _bind_scheme_source_file(
     tenant_session: AsyncSession,
     *,
@@ -1004,7 +1095,12 @@ async def _bind_scheme_source_file(
     storage_root: Path,
     now: datetime,
 ) -> UUID:
-    """校验文档扩展名并将暂存上传文件绑定至指定公式版本（staged -> bound）。"""
+    """先校验暂存文件状态与扩展名，再将文件绑定并移动至业务附件目录（staged -> bound）。"""
+    await _prevalidate_staged_scheme_file(
+        tenant_session,
+        source_file_id=source_file_id,
+        owner_account_id=owner_account_id,
+    )
     bound_list = await files_service.bind_files(
         tenant_session,
         file_ids=[source_file_id],
@@ -1016,15 +1112,7 @@ async def _bind_scheme_source_file(
         storage_root=storage_root,
         now=now,
     )
-    file_row = bound_list[0]
-    if file_row.extension.lower() not in SUPPORTED_SCHEME_DOCUMENT_EXTENSIONS:
-        supported = "、".join(sorted(SUPPORTED_SCHEME_DOCUMENT_EXTENSIONS))
-        _raise_field_error(
-            ("body", "source_file_id"),
-            "unsupported_document_extension",
-            f"不支持的考核方案文档格式 .{file_row.extension}，当前支持：{supported}",
-        )
-    return file_row.id
+    return bound_list[0].id
 
 
 async def create_formula_version(
@@ -1085,33 +1173,36 @@ async def create_formula_version(
         next_ver_no = int(max_ver or 0) + 1
         version_id = uuid4()
 
-        bound_file_id: UUID | None = None
-        if payload.source_file_id is not None:
-            bound_file_id = await _bind_scheme_source_file(
-                tenant_session,
-                source_file_id=payload.source_file_id,
-                owner_account_id=actor_account_id,
-                formula_version_id=version_id,
-                tenant_id=fresh_ctx.tenant_id,
-                storage_root=storage_root,
-                now=now,
-            )
-
         formula_dict: dict[str, Any] | None = None
         def_hash: str | None = None
         initial_status = AssessmentFormulaVersionStatus.DRAFT.value
         if payload.formula_definition is not None:
-            aligned = payload.formula_definition.model_copy(
-                update={
-                    "formula_code": scheme.code.replace("-", "_"),
-                    "version": next_ver_no,
-                    "effective_month": payload.effective_month,
-                }
-            )
-            aligned = FormulaDefinition.model_validate(aligned.model_dump(mode="python"))
+            try:
+                aligned = payload.formula_definition.model_copy(
+                    update={
+                        "formula_code": scheme.code.replace("-", "_"),
+                        "version": next_ver_no,
+                        "effective_month": payload.effective_month,
+                    }
+                )
+                aligned = FormulaDefinition.model_validate(aligned.model_dump(mode="python"))
+            except ValidationError as exc:
+                first_msg = exc.errors()[0].get("msg", "公式结构校验未通过") if exc.errors() else "公式结构校验未通过"
+                _raise_field_error(
+                    ("body", "formula_definition"),
+                    "invalid_formula_definition",
+                    f"考核公式定义校验未通过：{first_msg}",
+                )
             formula_dict = aligned.model_dump(mode="json")
             def_hash = compute_definition_hash(aligned)
             initial_status = AssessmentFormulaVersionStatus.PENDING_CONFIRMATION.value
+
+        if payload.source_file_id is not None:
+            await _prevalidate_staged_scheme_file(
+                tenant_session,
+                source_file_id=payload.source_file_id,
+                owner_account_id=actor_account_id,
+            )
 
         ver = AssessmentFormulaVersion(
             id=version_id,
@@ -1119,7 +1210,7 @@ async def create_formula_version(
             effective_month=payload.effective_month,
             version_no=next_ver_no,
             status=initial_status,
-            source_file_id=bound_file_id,
+            source_file_id=payload.source_file_id,
             data_source_id=effective_ds_id,
             formula_definition=formula_dict,
             definition_hash=def_hash,
@@ -1149,9 +1240,23 @@ async def create_formula_version(
                 "scheme_id": str(scheme.id),
                 "effective_month": ver.effective_month,
                 "version_no": ver.version_no,
-                "has_source_file": bound_file_id is not None,
+                "has_source_file": payload.source_file_id is not None,
             },
         )
+        await tenant_session.flush()
+
+        # 所有业务与数据库校验通过后再执行磁盘文件移动，避免回滚造成磁盘与库状态失步
+        if payload.source_file_id is not None:
+            await _bind_scheme_source_file(
+                tenant_session,
+                source_file_id=payload.source_file_id,
+                owner_account_id=actor_account_id,
+                formula_version_id=version_id,
+                tenant_id=fresh_ctx.tenant_id,
+                storage_root=storage_root,
+                now=now,
+            )
+
         await tenant_session.refresh(ver)
         await tenant_session.commit()
         return _serialize_formula_version(ver, ())
@@ -1220,30 +1325,21 @@ async def trigger_formula_extraction(
             await _validate_data_source_exists(tenant_session, payload.data_source_id)
             ver.data_source_id = payload.data_source_id
 
-        if payload.source_file_id is not None and payload.source_file_id != ver.source_file_id:
-            if ver.source_file_id is not None:
-                await files_service.release_specific_files(
-                    tenant_session,
-                    file_ids=[ver.source_file_id],
-                    tenant_id=fresh_ctx.tenant_id,
-                    object_type=_BOUND_OBJECT_TYPE_FORMULA_VERSION,
-                    object_id=str(ver.id),
-                    now=now,
-                )
-            ver.source_file_id = await _bind_scheme_source_file(
+        old_source_file_id = ver.source_file_id
+        replacing_source_file = payload.source_file_id is not None and payload.source_file_id != old_source_file_id
+        if replacing_source_file and payload.source_file_id is not None:
+            await _prevalidate_staged_scheme_file(
                 tenant_session,
                 source_file_id=payload.source_file_id,
                 owner_account_id=actor_account_id,
-                formula_version_id=ver.id,
-                tenant_id=fresh_ctx.tenant_id,
-                storage_root=storage_root,
-                now=now,
             )
 
-        if ver.source_file_id is None:
+        effective_source_file_id = payload.source_file_id if replacing_source_file else old_source_file_id
+        if effective_source_file_id is None:
             _raise_field_error(("body", "source_file_id"), "missing_source_file", "触发 AI 提取前请先绑定考核方案文档")
 
         business_op_id = uuid4()
+        ver.source_file_id = effective_source_file_id
         ver.status = AssessmentFormulaVersionStatus.EXTRACTING.value
         ver.extraction_error = None
         ver.row_version += 1
@@ -1289,6 +1385,29 @@ async def trigger_formula_extraction(
                 "source_file_id": str(ver.source_file_id),
             },
         )
+        await tenant_session.flush()
+
+        # 所有校验与数据库落盘完成后再释放旧文件并移动新暂存文件，确保事务回滚时零磁盘污染
+        if replacing_source_file and payload.source_file_id is not None:
+            if old_source_file_id is not None:
+                await files_service.release_specific_files(
+                    tenant_session,
+                    file_ids=[old_source_file_id],
+                    tenant_id=fresh_ctx.tenant_id,
+                    object_type=_BOUND_OBJECT_TYPE_FORMULA_VERSION,
+                    object_id=str(ver.id),
+                    now=now,
+                )
+            await _bind_scheme_source_file(
+                tenant_session,
+                source_file_id=payload.source_file_id,
+                owner_account_id=actor_account_id,
+                formula_version_id=ver.id,
+                tenant_id=fresh_ctx.tenant_id,
+                storage_root=storage_root,
+                now=now,
+            )
+
         await tenant_session.commit()
         return TriggerFormulaExtractionResponse(
             formula_version_id=ver.id,
@@ -1584,7 +1703,7 @@ async def execute_extract_formula_task(
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if ver_done is None or ver_done.status in _IMMUTABLE_STATUSES:
+        if ver_done is None or ver_done.status != AssessmentFormulaVersionStatus.EXTRACTING.value:
             await t_done.rollback()
             return True
 
@@ -1770,14 +1889,22 @@ async def update_formula_draft(
             await _validate_data_source_exists(tenant_session, payload.data_source_id)
             ver.data_source_id = payload.data_source_id
 
-        aligned = payload.formula_definition.model_copy(
-            update={
-                "formula_code": scheme.code.replace("-", "_"),
-                "version": ver.version_no,
-                "effective_month": ver.effective_month,
-            }
-        )
-        aligned = FormulaDefinition.model_validate(aligned.model_dump(mode="python"))
+        try:
+            aligned = payload.formula_definition.model_copy(
+                update={
+                    "formula_code": scheme.code.replace("-", "_"),
+                    "version": ver.version_no,
+                    "effective_month": ver.effective_month,
+                }
+            )
+            aligned = FormulaDefinition.model_validate(aligned.model_dump(mode="python"))
+        except ValidationError as exc:
+            first_msg = exc.errors()[0].get("msg", "公式结构校验未通过") if exc.errors() else "公式结构校验未通过"
+            _raise_field_error(
+                ("body", "formula_definition"),
+                "invalid_formula_definition",
+                f"考核公式定义校验未通过：{first_msg}",
+            )
         new_hash = compute_definition_hash(aligned)
         new_metric_hashes = {m.code: compute_metric_hash(m) for m in aligned.metrics}
 
@@ -2290,19 +2417,33 @@ async def prepare_formula_publish_approval(
         raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
 
     # 校验方案访问权与发起发布审批权（独立权限码 assessment:formula:publish_request 支持与编辑权职责分离）
-    await _check_scheme_access(
+    scheme_access = await _check_scheme_access(
         tenant_session,
         ctx,
         scheme,
         permission_for_scope=ASSESSMENT_SCHEME_READ,
         require_edit=False,
     )
-    if not authorize_record(
+    in_publish_domain = authorize_record(
         ctx,
         ASSESSMENT_FORMULA_PUBLISH_REQUEST,
         domain_id=scheme.department_id,
         owner_employee_id=scheme.owner_employee_id,
-    ) and not has_permission_anywhere(ctx, ASSESSMENT_FORMULA_PUBLISH_REQUEST):
+    )
+    if scheme_access.via_manage_permission:
+        can_request_publish = in_publish_domain
+    else:
+        # 方案所有者或显式 object_grants 协作者（如跨部门职责分离发布人）：
+        # 同域命中拒绝规则时一律拦截，绝不允许通过全域持权绕过部门域拒绝策略。
+        can_request_publish = in_publish_domain or (
+            has_permission_anywhere(ctx, ASSESSMENT_FORMULA_PUBLISH_REQUEST)
+            and not is_permission_denied_in_domain(
+                ctx,
+                ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+                domain_id=scheme.department_id,
+            )
+        )
+    if not can_request_publish:
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
             "缺少发起考核公式发布审批权限（assessment:formula:publish_request）",
@@ -2621,22 +2762,25 @@ async def create_formula_revision(
         next_ver_no = int(max_ver or source_ver.version_no) + 1
         new_id = uuid4()
 
-        bound_file_id: UUID | None = None
+        try:
+            cloned_formula = FormulaDefinition.model_validate(source_ver.formula_definition).model_copy(
+                update={"version": next_ver_no}
+            )
+        except ValidationError as exc:
+            first_msg = exc.errors()[0].get("msg", "公式结构校验未通过") if exc.errors() else "公式结构校验未通过"
+            _raise_field_error(
+                ("body", "formula_definition"),
+                "invalid_formula_definition",
+                f"源考核公式定义校验未通过：{first_msg}",
+            )
+        cloned_hash = compute_definition_hash(cloned_formula)
+
         if payload.source_file_id is not None:
-            bound_file_id = await _bind_scheme_source_file(
+            await _prevalidate_staged_scheme_file(
                 tenant_session,
                 source_file_id=payload.source_file_id,
                 owner_account_id=actor_account_id,
-                formula_version_id=new_id,
-                tenant_id=fresh_ctx.tenant_id,
-                storage_root=storage_root,
-                now=now,
             )
-
-        cloned_formula = FormulaDefinition.model_validate(source_ver.formula_definition).model_copy(
-            update={"version": next_ver_no}
-        )
-        cloned_hash = compute_definition_hash(cloned_formula)
 
         new_ver = AssessmentFormulaVersion(
             id=new_id,
@@ -2644,7 +2788,7 @@ async def create_formula_revision(
             effective_month=source_ver.effective_month,
             version_no=next_ver_no,
             status=AssessmentFormulaVersionStatus.PENDING_CONFIRMATION.value,
-            source_file_id=bound_file_id,
+            source_file_id=payload.source_file_id,
             data_source_id=source_ver.data_source_id,
             formula_definition=cloned_formula.model_dump(mode="json"),
             definition_hash=cloned_hash,
@@ -2677,6 +2821,20 @@ async def create_formula_revision(
                 "to_version": new_ver.version_no,
             },
         )
+        await tenant_session.flush()
+
+        # 所有业务与数据库校验通过后再执行磁盘文件移动，避免回滚造成磁盘与库状态失步
+        if payload.source_file_id is not None:
+            await _bind_scheme_source_file(
+                tenant_session,
+                source_file_id=payload.source_file_id,
+                owner_account_id=actor_account_id,
+                formula_version_id=new_id,
+                tenant_id=fresh_ctx.tenant_id,
+                storage_root=storage_root,
+                now=now,
+            )
+
         await tenant_session.refresh(new_ver)
         await tenant_session.commit()
         return _serialize_formula_version(new_ver, ())

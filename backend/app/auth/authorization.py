@@ -206,6 +206,14 @@ class TenantGrants:
             return frozenset()
         return self.raw.allowed_domains(code)
 
+    def is_permission_denied_in_domain(self, code: str, *, domain_id: EntityId) -> bool:
+        """判定指定权限码在目标部门域是否被同域拒绝规则显式拒绝（未知部门域按拒绝处理）。"""
+        return self.raw.is_permission_denied_in_domain(code, domain_id)
+
+    def denied_domains(self, code: str) -> frozenset[EntityId]:
+        """返回指定权限码被同域拒绝规则显式拒绝的全部部门域集合。"""
+        return self.raw.denied_domains(code)
+
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
@@ -581,6 +589,21 @@ def allowed_domains(ctx: TenantContext, code: str) -> frozenset[EntityId]:
     return domains
 
 
+def is_permission_denied_in_domain(
+    ctx: TenantContext,
+    code: str,
+    *,
+    domain_id: EntityId,
+) -> bool:
+    """统一判定权限码在目标部门域是否被同域拒绝规则显式拒绝。"""
+    return ctx.grants.is_permission_denied_in_domain(code, domain_id=domain_id)
+
+
+def denied_domains(ctx: TenantContext, code: str) -> frozenset[EntityId]:
+    """统一返回权限码被同域拒绝规则显式拒绝的全部部门域集合。"""
+    return ctx.grants.denied_domains(code)
+
+
 def authorize_record(
     ctx: TenantContext,
     code: str,
@@ -673,9 +696,11 @@ __all__ = [
     "allowed_domains",
     "apply_field_policy",
     "authorize_record",
+    "denied_domains",
     "field_level",
     "find_unavailable_delegators",
     "has_permission_anywhere",
+    "is_permission_denied_in_domain",
     "load_tenant_grants",
     "refresh_tenant_grants",
     "scope_filter",

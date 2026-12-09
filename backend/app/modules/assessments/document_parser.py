@@ -9,6 +9,7 @@ import csv
 import io
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from typing import Final
 
 import openpyxl
@@ -84,8 +85,8 @@ def _validate_zip_archive_safety(raw_bytes: bytes, *, ext: str) -> None:
                                 "已拒绝解析",
                                 detail={"reason": "zip_bomb_detected", "max_bytes": MAX_ZIP_UNCOMPRESSED_BYTES},
                             )
-    except zipfile.BadZipFile:
-        raise AppError(ErrorCode.VALIDATION_FAILED, f".{ext} 文档格式损坏，无法解析") from None
+    except zipfile.BadZipFile, RuntimeError, zlib.error:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f".{ext} 文档格式损坏或已加密，无法解析") from None
 
 
 def _extract_paragraph_text(p_elem: ET.Element) -> str:
@@ -107,11 +108,11 @@ def _extract_docx_text(raw_bytes: bytes) -> str:
             if "word/document.xml" not in zf.namelist():
                 raise AppError(ErrorCode.VALIDATION_FAILED, "docx 文档缺少 word/document.xml 正文内容")
             xml_bytes = zf.read("word/document.xml")
-    except zipfile.BadZipFile:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "docx 文档格式损坏，无法解析") from None
+    except zipfile.BadZipFile, RuntimeError, zlib.error:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "docx 文档格式损坏或已加密，无法解析") from None
 
-    upper_probe = xml_bytes[:4096].upper()
-    if b"<!DOCTYPE" in upper_probe or b"<!ENTITY" in upper_probe:
+    upper_xml = xml_bytes.upper()
+    if b"<!DOCTYPE" in upper_xml or b"<!ENTITY" in upper_xml:
         raise AppError(ErrorCode.VALIDATION_FAILED, "docx 文档包含不安全的 XML 实体声明，已拒绝解析")
 
     try:
