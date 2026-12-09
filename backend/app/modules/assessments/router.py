@@ -1,0 +1,683 @@
+"""租户考核方案、公式版本、AI 提取、逐条确认、标准答案试算与发布审批路由（单一标签 assessments）。"""
+
+from datetime import UTC, datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Path, Query, status
+
+from app.auth.guard import ClockDep, TenantContextDep
+from app.auth.permissions import (
+    ASSESSMENT_FORMULA_EDIT,
+    ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+    ASSESSMENT_SCHEME_MANAGE,
+    ASSESSMENT_SCHEME_READ,
+)
+from app.auth.routes import RouteCategory, route_policy
+from app.core.deps import (
+    PlatformSessionDep,
+    SettingsDep,
+    TenantReadSession,
+    TenantWriteSession,
+)
+from app.core.errors import ErrorCode, ErrorResponse
+from app.core.openapi import contract_examples
+from app.modules.assessments import service
+from app.modules.assessments.schemas import (
+    ApprovalDetail,
+    AssessmentCollaboratorItem,
+    AssessmentCollaboratorsResponse,
+    AssessmentFormulaVersionItem,
+    AssessmentFormulaVersionListResponse,
+    AssessmentFormulaVersionStatus,
+    AssessmentSchemeItem,
+    AssessmentSchemeListResponse,
+    AssessmentSchemeStatus,
+    ConfirmFormulaMetricsRequest,
+    CreateAssessmentSchemeRequest,
+    CreateFormulaRevisionRequest,
+    CreateFormulaVersionRequest,
+    FormulaDiffResponse,
+    FormulaMetricDiffItem,
+    ListAssessmentSchemesQuery,
+    RequestFormulaPublishRequest,
+    TrialRunEmployeeComparison,
+    TrialRunFormulaRequest,
+    TrialRunFormulaResponse,
+    TrialRunMetricComparison,
+    TriggerFormulaExtractionRequest,
+    TriggerFormulaExtractionResponse,
+    UpdateAssessmentCollaboratorsRequest,
+    UpdateAssessmentSchemeRequest,
+    UpdateFormulaDraftRequest,
+)
+
+router = APIRouter(prefix="/tenant/assessments", tags=["assessments"])
+
+_SAMPLE_SCHEME_ID = UUID("00000000-0000-4000-8000-000000000951")
+_SAMPLE_DEPT_ID = UUID("00000000-0000-4000-8000-000000000952")
+_SAMPLE_EMP_ID = UUID("00000000-0000-4000-8000-000000000953")
+_SAMPLE_VER_ID = UUID("00000000-0000-4000-8000-000000000954")
+_SAMPLE_OP_ID = UUID("00000000-0000-4000-8000-000000000955")
+_SAMPLE_TS = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
+_SAMPLE_HASH = "a" * 64
+
+_SAMPLE_SCHEME = AssessmentSchemeItem(
+    id=_SAMPLE_SCHEME_ID,
+    code="sales_monthly",
+    name="销售部月度绩效考核方案",
+    description="覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+    department_id=_SAMPLE_DEPT_ID,
+    owner_employee_id=_SAMPLE_EMP_ID,
+    default_data_source_id=None,
+    status=AssessmentSchemeStatus.ACTIVE,
+    version=1,
+    can_edit=True,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SCHEME_LIST_EXAMPLE = AssessmentSchemeListResponse(items=[_SAMPLE_SCHEME], total=1, page=1, page_size=20)
+_COLLAB_EXAMPLE = AssessmentCollaboratorsResponse(
+    scheme_id=_SAMPLE_SCHEME_ID,
+    grants=[
+        AssessmentCollaboratorItem(
+            id=UUID("00000000-0000-4000-8000-000000000956"),
+            grantee_type="employee",  # type: ignore[arg-type]
+            grantee_id=_SAMPLE_EMP_ID,
+            grantee_name="张敏",
+            include_descendants=False,
+            access_level="edit",  # type: ignore[arg-type]
+            granted_by_employee_id=_SAMPLE_EMP_ID,
+            granted_at=_SAMPLE_TS,
+        )
+    ],
+)
+_SAMPLE_VERSION = AssessmentFormulaVersionItem(
+    id=_SAMPLE_VER_ID,
+    scheme_id=_SAMPLE_SCHEME_ID,
+    effective_month="2026-12",
+    version_no=1,
+    status=AssessmentFormulaVersionStatus.PENDING_CONFIRMATION,
+    source_file_id=None,
+    data_source_id=None,
+    formula_definition=None,
+    definition_hash=_SAMPLE_HASH,
+    confirmed_metric_codes=[],
+    metric_confirmations=[],
+    all_metrics_confirmed=False,
+    trial_passed=False,
+    trial_passed_hash=None,
+    trial_summary=None,
+    extraction_error=None,
+    published_at=None,
+    published_approval_id=None,
+    pending_approval_id=None,
+    row_version=1,
+    created_by_employee_id=_SAMPLE_EMP_ID,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_VERSION_LIST_EXAMPLE = AssessmentFormulaVersionListResponse(
+    scheme_id=_SAMPLE_SCHEME_ID,
+    items=[_SAMPLE_VERSION],
+    total=1,
+)
+_EXTRACT_EXAMPLE = TriggerFormulaExtractionResponse(
+    formula_version_id=_SAMPLE_VER_ID,
+    status=AssessmentFormulaVersionStatus.EXTRACTING,
+    task_business_op_id=_SAMPLE_OP_ID,
+    row_version=2,
+)
+_DIFF_EXAMPLE = FormulaDiffResponse(
+    formula_version_id=_SAMPLE_VER_ID,
+    effective_month="2026-12",
+    baseline_version_id=None,
+    baseline_effective_month=None,
+    baseline_version_no=None,
+    added_count=1,
+    removed_count=0,
+    modified_count=0,
+    unchanged_count=0,
+    items=[
+        FormulaMetricDiffItem(
+            metric_code="sales_achievement",
+            metric_name="销售业绩达成率",
+            change_type="added",
+            changed_fields=[],
+        )
+    ],
+)
+_TRIAL_EXAMPLE = TrialRunFormulaResponse(
+    formula_version_id=_SAMPLE_VER_ID,
+    definition_hash=_SAMPLE_HASH,
+    all_metrics_confirmed=True,
+    all_expectations_passed=True,
+    trial_passed=True,
+    status=AssessmentFormulaVersionStatus.READY_FOR_APPROVAL,
+    row_version=3,
+    tolerance=0.01,
+    comparisons=[
+        TrialRunEmployeeComparison(
+            employee_no="E001",
+            department_code="SALES",
+            expected_total_score=100.0,
+            actual_total_score=100.0,
+            total_passed=True,
+            total_delta=0.0,
+            metrics=[
+                TrialRunMetricComparison(
+                    metric_code="sales_achievement",
+                    metric_name="销售业绩达成率",
+                    expected_final_score=100.0,
+                    actual_final_score=100.0,
+                    passed=True,
+                    delta=0.0,
+                )
+            ],
+            passed=True,
+        )
+    ],
+    run_result={  # type: ignore[arg-type]
+        "formula_code": "sales_monthly",
+        "formula_version": 1,
+        "effective_month": "2026-12",
+        "snapshot_sha256": _SAMPLE_HASH,
+        "row_count": 1,
+        "records": [
+            {
+                "employee_no": "E001",
+                "department_code": "SALES",
+                "total_score": 100.0,
+                "overall_rank": 1,
+                "department_rank": 1,
+                "metrics": [
+                    {
+                        "metric_code": "sales_achievement",
+                        "metric_name": "销售业绩达成率",
+                        "raw_values": {"sales_actual": 100.0, "sales_target": 100.0},
+                        "achievement_rate": 1.0,
+                        "unclamped_score": 100.0,
+                        "final_metric_score": 100.0,
+                        "weight": 1.0,
+                        "weighted_score": 100.0,
+                    }
+                ],
+            }
+        ],
+    },
+)
+_APPROVAL_EXAMPLE = ApprovalDetail(
+    approval_id=UUID("00000000-0000-4000-8000-000000000957"),
+    scope="tenant",  # type: ignore[arg-type]
+    action="publish_assessment_formula",  # type: ignore[arg-type]
+    mode="tenant_dual",  # type: ignore[arg-type]
+    status="pending",  # type: ignore[arg-type]
+    tenant_id=UUID("00000000-0000-4000-8000-000000000958"),
+    tenant_code="acme",
+    tenant_name="示例租户",
+    target_key=f"00000000-0000-4000-8000-000000000958:{_SAMPLE_VER_ID}",
+    target_snapshot={
+        "formula_version_id": str(_SAMPLE_VER_ID),
+        "scheme_code": "sales_monthly",
+        "scheme_name": "销售部月度绩效考核方案",
+        "effective_month": "2026-12",
+        "version_no": 1,
+        "definition_hash": _SAMPLE_HASH,
+    },
+    initiator={"account_id": _SAMPLE_EMP_ID, "username": "admin1", "display_name": "张敏"},  # type: ignore[arg-type]
+    created_at=_SAMPLE_TS,
+    expires_at=_SAMPLE_TS,
+    can_approve=False,
+    cannot_approve_reason="same_account",
+    export_download=None,
+    reason="12 月考核公式已逐条确认并通过标准答案样本试算，申请双人审批发布",
+    payload={
+        "formula_version_id": str(_SAMPLE_VER_ID),
+        "scheme_id": str(_SAMPLE_SCHEME_ID),
+        "expected_definition_hash": _SAMPLE_HASH,
+    },
+    decided_by=None,
+    decided_at=None,
+    decision_channel=None,
+    decision_comment=None,
+    cli_operator=None,
+    cli_os_user=None,
+    cli_hostname=None,
+    executed_at=None,
+    execution_result=None,
+    failure_reason=None,
+    version=1,
+)
+_NOT_FOUND_EXAMPLE = ErrorResponse(code=ErrorCode.NOT_FOUND, message="考核方案或公式版本不存在", detail=None)
+_FORBIDDEN_EXAMPLE = ErrorResponse(
+    code=ErrorCode.PERMISSION_DENIED,
+    message="当前账号无权执行该考核方案或公式操作",
+    detail=None,
+)
+_STATE_CONFLICT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.ASSESSMENT_STATE_CONFLICT,
+    message="已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+    detail={"status": "published", "reason": "published_immutable"},
+)
+
+
+@router.get(
+    "/schemes",
+    operation_id="listAssessmentSchemes",
+    summary="分页查询授权可见的考核方案列表",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_SCHEME_LIST_EXAMPLE),
+)
+async def list_assessment_schemes(
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    keyword: Annotated[str | None, Query(max_length=64, description="按方案编码或名称模糊检索")] = None,
+    status_filter: Annotated[
+        AssessmentSchemeStatus | None,
+        Query(alias="status", description="状态筛选：active / archived"),
+    ] = None,
+    department_id: Annotated[UUID | None, Query(description="按归属部门编号筛选")] = None,
+    page: int = Query(default=1, ge=1, description="页码"),
+    page_size: int = Query(default=20, ge=1, le=200, description="每页条数"),
+) -> AssessmentSchemeListResponse:
+    return await service.list_schemes(
+        ctx,
+        tenant_session,
+        ListAssessmentSchemesQuery(
+            keyword=keyword,
+            status=status_filter,
+            department_id=department_id,
+            page=page,
+            page_size=page_size,
+        ),
+    )
+
+
+@router.post(
+    "/schemes",
+    operation_id="createAssessmentScheme",
+    summary="新建租户考核方案",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_MANAGE),
+    responses=contract_examples(
+        _SAMPLE_SCHEME,
+        status_code=status.HTTP_201_CREATED,
+        errors={403: _FORBIDDEN_EXAMPLE},
+    ),
+)
+async def create_assessment_scheme(
+    payload: CreateAssessmentSchemeRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentSchemeItem:
+    return await service.create_scheme(ctx, tenant_session, platform_session, payload=payload, clock=clock)
+
+
+@router.get(
+    "/schemes/{scheme_id}",
+    operation_id="getAssessmentScheme",
+    summary="查看单个考核方案详情",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_SAMPLE_SCHEME, errors={404: _NOT_FOUND_EXAMPLE}),
+)
+async def get_assessment_scheme(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> AssessmentSchemeItem:
+    return await service.get_scheme(ctx, tenant_session, scheme_id=scheme_id)
+
+
+@router.patch(
+    "/schemes/{scheme_id}",
+    operation_id="updateAssessmentScheme",
+    summary="编辑考核方案基本信息（乐观锁）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_MANAGE),
+    responses=contract_examples(
+        _SAMPLE_SCHEME,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def update_assessment_scheme(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    payload: UpdateAssessmentSchemeRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentSchemeItem:
+    return await service.update_scheme(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/schemes/{scheme_id}/collaborators",
+    operation_id="listAssessmentSchemeCollaborators",
+    summary="查看考核方案对象级协作者授权清单",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_COLLAB_EXAMPLE, errors={404: _NOT_FOUND_EXAMPLE}),
+)
+async def list_assessment_scheme_collaborators(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> AssessmentCollaboratorsResponse:
+    return await service.get_scheme_collaborators(ctx, tenant_session, scheme_id=scheme_id)
+
+
+@router.put(
+    "/schemes/{scheme_id}/collaborators",
+    operation_id="updateAssessmentSchemeCollaborators",
+    summary="整体更新考核方案对象级协作者授权（只读/可编辑）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_MANAGE),
+    responses=contract_examples(
+        _COLLAB_EXAMPLE,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE},
+    ),
+)
+async def update_assessment_scheme_collaborators(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    payload: UpdateAssessmentCollaboratorsRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentCollaboratorsResponse:
+    return await service.update_scheme_collaborators(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/schemes/{scheme_id}/versions",
+    operation_id="listAssessmentFormulaVersions",
+    summary="查询考核方案下的月度公式版本清单",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_VERSION_LIST_EXAMPLE, errors={404: _NOT_FOUND_EXAMPLE}),
+)
+async def list_assessment_formula_versions(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    effective_month: Annotated[str | None, Query(max_length=7, description="按生效月份 YYYY-MM 筛选")] = None,
+) -> AssessmentFormulaVersionListResponse:
+    return await service.list_formula_versions(
+        ctx,
+        tenant_session,
+        scheme_id=scheme_id,
+        effective_month=effective_month,
+    )
+
+
+@router.post(
+    "/schemes/{scheme_id}/versions",
+    operation_id="createAssessmentFormulaVersion",
+    summary="新建月度考核公式版本（可选绑定暂存方案文档或初始公式）",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_EDIT),
+    responses=contract_examples(
+        _SAMPLE_VERSION,
+        status_code=status.HTTP_201_CREATED,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE},
+    ),
+)
+async def create_assessment_formula_version(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    payload: CreateFormulaVersionRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> AssessmentFormulaVersionItem:
+    return await service.create_formula_version(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/schemes/{scheme_id}/versions/{version_id}",
+    operation_id="getAssessmentFormulaVersion",
+    summary="查看单个考核公式版本详情与指标确认状态",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_SAMPLE_VERSION, errors={404: _NOT_FOUND_EXAMPLE}),
+)
+async def get_assessment_formula_version(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+) -> AssessmentFormulaVersionItem:
+    return await service.get_formula_version(ctx, tenant_session, scheme_id=scheme_id, version_id=version_id)
+
+
+@router.post(
+    "/schemes/{scheme_id}/versions/{version_id}/extract",
+    operation_id="triggerAssessmentFormulaExtraction",
+    summary="绑定考核方案文档并投递 AI 结构化公式提取异步任务",
+    status_code=status.HTTP_202_ACCEPTED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_EDIT),
+    responses=contract_examples(
+        _EXTRACT_EXAMPLE,
+        status_code=status.HTTP_202_ACCEPTED,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def trigger_assessment_formula_extraction(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    payload: TriggerFormulaExtractionRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> TriggerFormulaExtractionResponse:
+    return await service.trigger_formula_extraction(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/schemes/{scheme_id}/versions/{version_id}/diff",
+    operation_id="diffAssessmentFormulaVersion",
+    summary="将考核公式版本与上月（或指定基线）已发布版本自动对比差异",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_READ),
+    responses=contract_examples(_DIFF_EXAMPLE, errors={404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE}),
+)
+async def diff_assessment_formula_version(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    baseline_version_id: Annotated[UUID | None, Query(description="可选指定对比基线公式版本编号")] = None,
+) -> FormulaDiffResponse:
+    return await service.get_formula_diff(
+        ctx,
+        tenant_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        baseline_version_id=baseline_version_id,
+    )
+
+
+@router.patch(
+    "/schemes/{scheme_id}/versions/{version_id}",
+    operation_id="updateAssessmentFormulaDraft",
+    summary="编辑未发布考核公式草稿（修改指标自动失效对应确认并重置试算）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_EDIT),
+    responses=contract_examples(
+        _SAMPLE_VERSION,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def update_assessment_formula_draft(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    payload: UpdateFormulaDraftRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentFormulaVersionItem:
+    return await service.update_formula_draft(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/schemes/{scheme_id}/versions/{version_id}/confirm-metrics",
+    operation_id="confirmAssessmentFormulaMetrics",
+    summary="逐条人工确认考核公式指标",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_EDIT),
+    responses=contract_examples(
+        _SAMPLE_VERSION,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def confirm_assessment_formula_metrics(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    payload: ConfirmFormulaMetricsRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> AssessmentFormulaVersionItem:
+    return await service.confirm_formula_metrics(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/schemes/{scheme_id}/versions/{version_id}/trial-run",
+    operation_id="trialRunAssessmentFormula",
+    summary="使用标准答案样本数据试算考核公式（全指标确认且全断言通过后解锁发布申请）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_EDIT),
+    responses=contract_examples(
+        _TRIAL_EXAMPLE,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def trial_run_assessment_formula(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    payload: TrialRunFormulaRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> TrialRunFormulaResponse:
+    return await service.trial_run_formula(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/schemes/{scheme_id}/versions/{version_id}/request-publish",
+    operation_id="requestAssessmentFormulaPublish",
+    summary="发起考核公式发布双人高危审批申请（锁定 definition_hash）",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_PUBLISH_REQUEST),
+    responses=contract_examples(
+        _APPROVAL_EXAMPLE,
+        status_code=status.HTTP_201_CREATED,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def request_assessment_formula_publish(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="公式版本编号")],
+    payload: RequestFormulaPublishRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    clock: ClockDep,
+) -> ApprovalDetail:
+    return await service.request_formula_publish(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/schemes/{scheme_id}/versions/{version_id}/revisions",
+    operation_id="createAssessmentFormulaRevision",
+    summary="基于已发布或已被替代公式克隆新建修订版本（version_no + 1）",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_FORMULA_EDIT),
+    responses=contract_examples(
+        _SAMPLE_VERSION,
+        status_code=status.HTTP_201_CREATED,
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _STATE_CONFLICT_EXAMPLE},
+    ),
+)
+async def create_assessment_formula_revision(
+    scheme_id: Annotated[UUID, Path(description="考核方案编号")],
+    version_id: Annotated[UUID, Path(description="源已发布公式版本编号")],
+    payload: CreateFormulaRevisionRequest,
+    ctx: TenantContextDep,
+    tenant_session: TenantWriteSession,
+    platform_session: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> AssessmentFormulaVersionItem:
+    return await service.create_formula_revision(
+        ctx,
+        tenant_session,
+        platform_session,
+        scheme_id=scheme_id,
+        version_id=version_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )

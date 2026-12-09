@@ -109,6 +109,16 @@ export function formatApprovalTargetSummary(
       const ds = str('data_source')
       return ds === 'users.employees' ? '全租户员工数据（users.employees）' : ds || '租户全量归档导出'
     }
+    case ApprovalAction.publish_assessment_formula: {
+      const schemeName = str('scheme_name') || str('scheme_code')
+      const effectiveMonth = str('effective_month')
+      const versionNo = typeof snap.version_no === 'number' ? `v${String(snap.version_no)}` : ''
+      const suffix = [effectiveMonth, versionNo].filter(Boolean).join(' ')
+      if (schemeName && suffix) {
+        return `${schemeName}（${suffix}）`
+      }
+      return schemeName || item.target_key
+    }
   }
 }
 

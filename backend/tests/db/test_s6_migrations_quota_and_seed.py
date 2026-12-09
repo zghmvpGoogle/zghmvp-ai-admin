@@ -865,7 +865,7 @@ def test_ai_config_keys_tightening_cross_rules_and_seed_ai(tmp_path: Path) -> No
                     assert dev_row.api_key_ciphertext is not None
                     assert fake_key.encode() not in dev_row.api_key_ciphertext
                     routes = list((await p_s.execute(select(AiPlatformSceneRoute))).scalars().all())
-                    assert len(routes) == 5
+                    assert len(routes) == 6
             finally:
                 await pool.dispose_all()
                 await engine.dispose()

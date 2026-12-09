@@ -2125,6 +2125,28 @@
                     ]
                   },
                   {
+                    "module": "assessments",
+                    "module_title": "考核方案与公式",
+                    "permissions": [
+                      {
+                        "code": "assessment:formula:edit",
+                        "title": "编辑与确认考核公式及试算"
+                      },
+                      {
+                        "code": "assessment:formula:publish_request",
+                        "title": "发起考核公式发布高危审批申请"
+                      },
+                      {
+                        "code": "assessment:scheme:manage",
+                        "title": "管理考核方案与对象级协作者授权"
+                      },
+                      {
+                        "code": "assessment:scheme:read",
+                        "title": "查看考核方案与公式版本"
+                      }
+                    ]
+                  },
+                  {
                     "module": "audit",
                     "module_title": "审计日志",
                     "permissions": [
@@ -29813,6 +29835,2005 @@
         "x-permission": "assessment:data_source:read"
       }
     },
+    "/api/v1/tenant/assessments/schemes": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "分页查询授权可见的考核方案列表",
+        "operationId": "listAssessmentSchemes",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按方案编码或名称模糊检索",
+              "title": "Keyword"
+            },
+            "description": "按方案编码或名称模糊检索"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AssessmentSchemeStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "状态筛选：active / archived",
+              "title": "Status"
+            },
+            "description": "状态筛选：active / archived"
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按归属部门编号筛选",
+              "title": "Department Id"
+            },
+            "description": "按归属部门编号筛选"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "页码"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "每页条数",
+              "default": 20,
+              "title": "Page Size"
+            },
+            "description": "每页条数"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSchemeListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000951",
+                      "code": "sales_monthly",
+                      "name": "销售部月度绩效考核方案",
+                      "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+                      "department_id": "00000000-0000-4000-8000-000000000952",
+                      "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+                      "default_data_source_id": null,
+                      "status": "active",
+                      "version": 1,
+                      "can_edit": true,
+                      "created_at": "2026-12-11T10:00:00Z",
+                      "updated_at": "2026-12-11T10:00:00Z"
+                    }
+                  ],
+                  "total": 1,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      },
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "新建租户考核方案",
+        "operationId": "createAssessmentScheme",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAssessmentSchemeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSchemeItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000951",
+                  "code": "sales_monthly",
+                  "name": "销售部月度绩效考核方案",
+                  "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+                  "department_id": "00000000-0000-4000-8000-000000000952",
+                  "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "default_data_source_id": null,
+                  "status": "active",
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:manage"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查看单个考核方案详情",
+        "operationId": "getAssessmentScheme",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSchemeItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000951",
+                  "code": "sales_monthly",
+                  "name": "销售部月度绩效考核方案",
+                  "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+                  "department_id": "00000000-0000-4000-8000-000000000952",
+                  "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "default_data_source_id": null,
+                  "status": "active",
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      },
+      "patch": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "编辑考核方案基本信息（乐观锁）",
+        "operationId": "updateAssessmentScheme",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAssessmentSchemeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSchemeItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000951",
+                  "code": "sales_monthly",
+                  "name": "销售部月度绩效考核方案",
+                  "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+                  "department_id": "00000000-0000-4000-8000-000000000952",
+                  "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "default_data_source_id": null,
+                  "status": "active",
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:manage"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/collaborators": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查看考核方案对象级协作者授权清单",
+        "operationId": "listAssessmentSchemeCollaborators",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentCollaboratorsResponse"
+                },
+                "example": {
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "grants": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000956",
+                      "grantee_type": "employee",
+                      "grantee_id": "00000000-0000-4000-8000-000000000953",
+                      "grantee_name": "张敏",
+                      "include_descendants": false,
+                      "access_level": "edit",
+                      "granted_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                      "granted_at": "2026-12-11T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      },
+      "put": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "整体更新考核方案对象级协作者授权（只读/可编辑）",
+        "operationId": "updateAssessmentSchemeCollaborators",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAssessmentCollaboratorsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentCollaboratorsResponse"
+                },
+                "example": {
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "grants": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000956",
+                      "grantee_type": "employee",
+                      "grantee_id": "00000000-0000-4000-8000-000000000953",
+                      "grantee_name": "张敏",
+                      "include_descendants": false,
+                      "access_level": "edit",
+                      "granted_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                      "granted_at": "2026-12-11T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:manage"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查询考核方案下的月度公式版本清单",
+        "operationId": "listAssessmentFormulaVersions",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "effective_month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 7
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按生效月份 YYYY-MM 筛选",
+              "title": "Effective Month"
+            },
+            "description": "按生效月份 YYYY-MM 筛选"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentFormulaVersionListResponse"
+                },
+                "example": {
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000954",
+                      "scheme_id": "00000000-0000-4000-8000-000000000951",
+                      "effective_month": "2026-12",
+                      "version_no": 1,
+                      "status": "pending_confirmation",
+                      "source_file_id": null,
+                      "data_source_id": null,
+                      "formula_definition": null,
+                      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "confirmed_metric_codes": [],
+                      "metric_confirmations": [],
+                      "all_metrics_confirmed": false,
+                      "trial_passed": false,
+                      "trial_passed_hash": null,
+                      "trial_summary": null,
+                      "extraction_error": null,
+                      "published_at": null,
+                      "published_approval_id": null,
+                      "pending_approval_id": null,
+                      "row_version": 1,
+                      "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                      "created_at": "2026-12-11T10:00:00Z",
+                      "updated_at": "2026-12-11T10:00:00Z"
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      },
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "新建月度考核公式版本（可选绑定暂存方案文档或初始公式）",
+        "operationId": "createAssessmentFormulaVersion",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFormulaVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentFormulaVersionItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000954",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "effective_month": "2026-12",
+                  "version_no": 1,
+                  "status": "pending_confirmation",
+                  "source_file_id": null,
+                  "data_source_id": null,
+                  "formula_definition": null,
+                  "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "confirmed_metric_codes": [],
+                  "metric_confirmations": [],
+                  "all_metrics_confirmed": false,
+                  "trial_passed": false,
+                  "trial_passed_hash": null,
+                  "trial_summary": null,
+                  "extraction_error": null,
+                  "published_at": null,
+                  "published_approval_id": null,
+                  "pending_approval_id": null,
+                  "row_version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:edit"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "查看单个考核公式版本详情与指标确认状态",
+        "operationId": "getAssessmentFormulaVersion",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentFormulaVersionItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000954",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "effective_month": "2026-12",
+                  "version_no": 1,
+                  "status": "pending_confirmation",
+                  "source_file_id": null,
+                  "data_source_id": null,
+                  "formula_definition": null,
+                  "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "confirmed_metric_codes": [],
+                  "metric_confirmations": [],
+                  "all_metrics_confirmed": false,
+                  "trial_passed": false,
+                  "trial_passed_hash": null,
+                  "trial_summary": null,
+                  "extraction_error": null,
+                  "published_at": null,
+                  "published_approval_id": null,
+                  "pending_approval_id": null,
+                  "row_version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      },
+      "patch": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "编辑未发布考核公式草稿（修改指标自动失效对应确认并重置试算）",
+        "operationId": "updateAssessmentFormulaDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFormulaDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentFormulaVersionItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000954",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "effective_month": "2026-12",
+                  "version_no": 1,
+                  "status": "pending_confirmation",
+                  "source_file_id": null,
+                  "data_source_id": null,
+                  "formula_definition": null,
+                  "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "confirmed_metric_codes": [],
+                  "metric_confirmations": [],
+                  "all_metrics_confirmed": false,
+                  "trial_passed": false,
+                  "trial_passed_hash": null,
+                  "trial_summary": null,
+                  "extraction_error": null,
+                  "published_at": null,
+                  "published_approval_id": null,
+                  "pending_approval_id": null,
+                  "row_version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:edit"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}/extract": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "绑定考核方案文档并投递 AI 结构化公式提取异步任务",
+        "operationId": "triggerAssessmentFormulaExtraction",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerFormulaExtractionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerFormulaExtractionResponse"
+                },
+                "example": {
+                  "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "status": "extracting",
+                  "task_business_op_id": "00000000-0000-4000-8000-000000000955",
+                  "row_version": 2
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:edit"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}/diff": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "将考核公式版本与上月（或指定基线）已发布版本自动对比差异",
+        "operationId": "diffAssessmentFormulaVersion",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          },
+          {
+            "name": "baseline_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选指定对比基线公式版本编号",
+              "title": "Baseline Version Id"
+            },
+            "description": "可选指定对比基线公式版本编号"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormulaDiffResponse"
+                },
+                "example": {
+                  "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "effective_month": "2026-12",
+                  "baseline_version_id": null,
+                  "baseline_effective_month": null,
+                  "baseline_version_no": null,
+                  "added_count": 1,
+                  "removed_count": 0,
+                  "modified_count": 0,
+                  "unchanged_count": 0,
+                  "items": [
+                    {
+                      "metric_code": "sales_achievement",
+                      "metric_name": "销售业绩达成率",
+                      "change_type": "added",
+                      "changed_fields": []
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:scheme:read"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}/confirm-metrics": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "逐条人工确认考核公式指标",
+        "operationId": "confirmAssessmentFormulaMetrics",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmFormulaMetricsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentFormulaVersionItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000954",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "effective_month": "2026-12",
+                  "version_no": 1,
+                  "status": "pending_confirmation",
+                  "source_file_id": null,
+                  "data_source_id": null,
+                  "formula_definition": null,
+                  "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "confirmed_metric_codes": [],
+                  "metric_confirmations": [],
+                  "all_metrics_confirmed": false,
+                  "trial_passed": false,
+                  "trial_passed_hash": null,
+                  "trial_summary": null,
+                  "extraction_error": null,
+                  "published_at": null,
+                  "published_approval_id": null,
+                  "pending_approval_id": null,
+                  "row_version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:edit"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}/trial-run": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "使用标准答案样本数据试算考核公式（全指标确认且全断言通过后解锁发布申请）",
+        "operationId": "trialRunAssessmentFormula",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialRunFormulaRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialRunFormulaResponse"
+                },
+                "example": {
+                  "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                  "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "all_metrics_confirmed": true,
+                  "all_expectations_passed": true,
+                  "trial_passed": true,
+                  "status": "ready_for_approval",
+                  "row_version": 3,
+                  "tolerance": 0.01,
+                  "comparisons": [
+                    {
+                      "employee_no": "E001",
+                      "department_code": "SALES",
+                      "expected_total_score": 100.0,
+                      "actual_total_score": 100.0,
+                      "total_passed": true,
+                      "total_delta": 0.0,
+                      "metrics": [
+                        {
+                          "metric_code": "sales_achievement",
+                          "metric_name": "销售业绩达成率",
+                          "expected_final_score": 100.0,
+                          "actual_final_score": 100.0,
+                          "passed": true,
+                          "delta": 0.0
+                        }
+                      ],
+                      "passed": true
+                    }
+                  ],
+                  "run_result": {
+                    "formula_code": "sales_monthly",
+                    "formula_version": 1,
+                    "effective_month": "2026-12",
+                    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "row_count": 1,
+                    "records": [
+                      {
+                        "employee_no": "E001",
+                        "department_code": "SALES",
+                        "total_score": 100.0,
+                        "overall_rank": 1,
+                        "department_rank": 1,
+                        "metrics": [
+                          {
+                            "metric_code": "sales_achievement",
+                            "metric_name": "销售业绩达成率",
+                            "raw_values": {
+                              "sales_actual": 100.0,
+                              "sales_target": 100.0
+                            },
+                            "achievement_rate": 1.0,
+                            "unclamped_score": 100.0,
+                            "final_metric_score": 100.0,
+                            "weight": 1.0,
+                            "weighted_score": 100.0
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:edit"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}/request-publish": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "发起考核公式发布双人高危审批申请（锁定 definition_hash）",
+        "operationId": "requestAssessmentFormulaPublish",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "公式版本编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestFormulaPublishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDetail"
+                },
+                "example": {
+                  "approval_id": "00000000-0000-4000-8000-000000000957",
+                  "scope": "tenant",
+                  "action": "publish_assessment_formula",
+                  "mode": "tenant_dual",
+                  "status": "pending",
+                  "tenant_id": "00000000-0000-4000-8000-000000000958",
+                  "tenant_code": "acme",
+                  "tenant_name": "示例租户",
+                  "target_key": "00000000-0000-4000-8000-000000000958:00000000-0000-4000-8000-000000000954",
+                  "target_snapshot": {
+                    "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                    "scheme_code": "sales_monthly",
+                    "scheme_name": "销售部月度绩效考核方案",
+                    "effective_month": "2026-12",
+                    "version_no": 1,
+                    "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "initiator": {
+                    "account_id": "00000000-0000-4000-8000-000000000953",
+                    "username": "admin1",
+                    "display_name": "张敏"
+                  },
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "expires_at": "2026-12-11T10:00:00Z",
+                  "can_approve": false,
+                  "cannot_approve_reason": "same_account",
+                  "export_download": null,
+                  "reason": "12 月考核公式已逐条确认并通过标准答案样本试算，申请双人审批发布",
+                  "payload": {
+                    "formula_version_id": "00000000-0000-4000-8000-000000000954",
+                    "scheme_id": "00000000-0000-4000-8000-000000000951",
+                    "expected_definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "decided_by": null,
+                  "decided_at": null,
+                  "decision_channel": null,
+                  "decision_comment": null,
+                  "cli_operator": null,
+                  "cli_os_user": null,
+                  "cli_hostname": null,
+                  "executed_at": null,
+                  "execution_result": null,
+                  "failure_reason": null,
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:publish_request"
+      }
+    },
+    "/api/v1/tenant/assessments/schemes/{scheme_id}/versions/{version_id}/revisions": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "基于已发布或已被替代公式克隆新建修订版本（version_no + 1）",
+        "operationId": "createAssessmentFormulaRevision",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "考核方案编号",
+              "title": "Scheme Id"
+            },
+            "description": "考核方案编号"
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "源已发布公式版本编号",
+              "title": "Version Id"
+            },
+            "description": "源已发布公式版本编号"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFormulaRevisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentFormulaVersionItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000954",
+                  "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "effective_month": "2026-12",
+                  "version_no": 1,
+                  "status": "pending_confirmation",
+                  "source_file_id": null,
+                  "data_source_id": null,
+                  "formula_definition": null,
+                  "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "confirmed_metric_codes": [],
+                  "metric_confirmations": [],
+                  "all_metrics_confirmed": false,
+                  "trial_passed": false,
+                  "trial_passed_hash": null,
+                  "trial_summary": null,
+                  "extraction_error": null,
+                  "published_at": null,
+                  "published_approval_id": null,
+                  "pending_approval_id": null,
+                  "row_version": 1,
+                  "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+                  "created_at": "2026-12-11T10:00:00Z",
+                  "updated_at": "2026-12-11T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "当前账号无权执行该考核方案或公式操作",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "考核方案或公式版本不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "ASSESSMENT_STATE_CONFLICT",
+                  "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+                  "detail": {
+                    "status": "published",
+                    "reason": "published_immutable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "assessment:formula:edit"
+      }
+    },
     "/api/v1/platform/ai/providers": {
       "get": {
         "tags": [
@@ -33184,6 +35205,58 @@
         "title": "AccessReviewTriggerMode",
         "description": "权限复核批次触发方式：季度定时自动发起或管理员手动发起。"
       },
+      "AchievementRateStep": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "achievement_rate",
+            "title": "Op",
+            "default": "achievement_rate"
+          },
+          "actual_column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Actual Column",
+            "description": "实际值列名"
+          },
+          "target_column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Target Column",
+            "description": "目标值列名"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "higher_is_better",
+              "lower_is_better"
+            ],
+            "title": "Direction",
+            "description": "指标方向：higher_is_better（越高越好）/ lower_is_better（越低越好）",
+            "default": "higher_is_better"
+          },
+          "zero_target_fallback": {
+            "type": "number",
+            "title": "Zero Target Fallback",
+            "description": "目标值为 0 或空时的回退达成率",
+            "default": 0.0
+          },
+          "zero_actual_lower_is_better_fallback": {
+            "type": "number",
+            "title": "Zero Actual Lower Is Better Fallback",
+            "description": "逆向指标实际值为 0 时的回退达成率",
+            "default": 0.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actual_column",
+          "target_column"
+        ],
+        "title": "AchievementRateStep",
+        "description": "达成率算子：支持正向（越高越好）与逆向（越低越好）指标。"
+      },
       "AcknowledgeAnnouncementResponse": {
         "properties": {
           "version_id": {
@@ -33251,6 +35324,45 @@
         ],
         "title": "AddUserGroupMembersRequest",
         "description": "批量添加用户组成员请求体。"
+      },
+      "AdjustmentStep": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "adjustment",
+            "title": "Op",
+            "default": "adjustment"
+          },
+          "column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Column",
+            "description": "加减分调整列名"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "add",
+              "subtract"
+            ],
+            "title": "Operation",
+            "description": "运算方向：add / subtract",
+            "default": "add"
+          },
+          "null_fill": {
+            "type": "number",
+            "title": "Null Fill",
+            "description": "调整列为空时的填充值",
+            "default": 0.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "AdjustmentStep",
+        "description": "加减分调整算子：在当前得分基础上加上或减去指定列。"
       },
       "AiChatContext": {
         "properties": {
@@ -34147,10 +36259,11 @@
           "record_summary",
           "announcement_draft",
           "form_fill",
-          "assistant_chat"
+          "assistant_chat",
+          "assessment_extract"
         ],
         "title": "AiScene",
-        "description": "v1 签定的 5 个 AI 业务场景代码。"
+        "description": "AI 业务场景代码（v1 五场景 + v2 考核方案提取）。"
       },
       "AiSceneUsageItem": {
         "properties": {
@@ -35597,10 +37710,11 @@
           "ban_platform_account",
           "delete_tenant",
           "grant_tenant_admin",
-          "tenant_full_export"
+          "tenant_full_export",
+          "publish_assessment_formula"
         ],
         "title": "ApprovalAction",
-        "description": "v1 高危双人审批封闭动作清单（v2 发布公式不入 v1 枚举）。"
+        "description": "高危双人审批封闭动作清单（v1 四项 + v2 发布考核公式）。"
       },
       "ApprovalActorSummary": {
         "properties": {
@@ -36165,6 +38279,543 @@
         "title": "ApprovalStatus",
         "description": "高危审批单状态。"
       },
+      "AssessmentCollaboratorInput": {
+        "properties": {
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType",
+            "description": "被授权主体类型：employee / department"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id",
+            "description": "被授权员工或部门编号"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "description": "部门授权时是否包含下级部门",
+            "default": false
+          },
+          "access_level": {
+            "$ref": "#/components/schemas/ObjectGrantAccessLevel",
+            "description": "对象级访问级别：read / edit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id",
+          "access_level"
+        ],
+        "title": "AssessmentCollaboratorInput",
+        "description": "考核方案对象级协作者授权入参条目。"
+      },
+      "AssessmentCollaboratorItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "grantee_name": {
+            "type": "string",
+            "title": "Grantee Name"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants"
+          },
+          "access_level": {
+            "$ref": "#/components/schemas/ObjectGrantAccessLevel"
+          },
+          "granted_by_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Granted By Employee Id"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Granted At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "grantee_type",
+          "grantee_id",
+          "grantee_name",
+          "include_descendants",
+          "access_level",
+          "granted_by_employee_id",
+          "granted_at"
+        ],
+        "title": "AssessmentCollaboratorItem",
+        "description": "考核方案对象级协作者授权展示条目。"
+      },
+      "AssessmentCollaboratorsResponse": {
+        "properties": {
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentCollaboratorItem"
+            },
+            "type": "array",
+            "title": "Grants"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme_id",
+          "grants"
+        ],
+        "title": "AssessmentCollaboratorsResponse",
+        "description": "考核方案对象级协作者清单响应。"
+      },
+      "AssessmentFormulaVersionItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id"
+          },
+          "effective_month": {
+            "type": "string",
+            "title": "Effective Month"
+          },
+          "version_no": {
+            "type": "integer",
+            "title": "Version No"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentFormulaVersionStatus"
+          },
+          "source_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File Id"
+          },
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id"
+          },
+          "formula_definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulaDefinition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "confirmed_metric_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed Metric Codes"
+          },
+          "metric_confirmations": {
+            "items": {
+              "$ref": "#/components/schemas/MetricConfirmationItem"
+            },
+            "type": "array",
+            "title": "Metric Confirmations"
+          },
+          "all_metrics_confirmed": {
+            "type": "boolean",
+            "title": "All Metrics Confirmed"
+          },
+          "trial_passed": {
+            "type": "boolean",
+            "title": "Trial Passed"
+          },
+          "trial_passed_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Passed Hash"
+          },
+          "trial_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Summary"
+          },
+          "extraction_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Error"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_approval_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Approval Id"
+          },
+          "pending_approval_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Approval Id"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
+          "created_by_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Created By Employee Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "scheme_id",
+          "effective_month",
+          "version_no",
+          "status",
+          "confirmed_metric_codes",
+          "all_metrics_confirmed",
+          "trial_passed",
+          "row_version",
+          "created_by_employee_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssessmentFormulaVersionItem",
+        "description": "考核公式版本详情视图。"
+      },
+      "AssessmentFormulaVersionListResponse": {
+        "properties": {
+          "scheme_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Scheme Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentFormulaVersionItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme_id",
+          "items",
+          "total"
+        ],
+        "title": "AssessmentFormulaVersionListResponse",
+        "description": "考核方案下公式版本列表响应。"
+      },
+      "AssessmentFormulaVersionStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "extracting",
+          "pending_confirmation",
+          "ready_for_approval",
+          "pending_approval",
+          "published",
+          "superseded"
+        ],
+        "title": "AssessmentFormulaVersionStatus",
+        "description": "考核公式版本 6 步治理状态机。"
+      },
+      "AssessmentRunResult": {
+        "properties": {
+          "formula_code": {
+            "type": "string",
+            "title": "Formula Code",
+            "description": "公式方案编码"
+          },
+          "formula_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Formula Version",
+            "description": "公式版本号"
+          },
+          "effective_month": {
+            "type": "string",
+            "title": "Effective Month",
+            "description": "考核生效月份"
+          },
+          "snapshot_sha256": {
+            "type": "string",
+            "title": "Snapshot Sha256",
+            "description": "本次计算所消费快照的 SHA-256 摘要"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count",
+            "description": "完成计算的员工人数"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeAssessmentRecord"
+            },
+            "type": "array",
+            "title": "Records",
+            "description": "按排名与决胜列确定性排序的考核结果清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formula_code",
+          "formula_version",
+          "effective_month",
+          "snapshot_sha256",
+          "row_count",
+          "records"
+        ],
+        "title": "AssessmentRunResult",
+        "description": "单次考核计算完整结果输出。"
+      },
+      "AssessmentSchemeItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id"
+          },
+          "owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Employee Id"
+          },
+          "default_data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Data Source Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentSchemeStatus"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "department_id",
+          "owner_employee_id",
+          "status",
+          "version",
+          "can_edit",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssessmentSchemeItem",
+        "description": "单个考核方案详情与摘要视图。"
+      },
+      "AssessmentSchemeListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentSchemeItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "AssessmentSchemeListResponse",
+        "description": "考核方案分页列表响应。"
+      },
+      "AssessmentSchemeStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "archived"
+        ],
+        "title": "AssessmentSchemeStatus",
+        "description": "考核方案生命周期状态。"
+      },
       "AssignableServiceRoleOption": {
         "properties": {
           "role_id": {
@@ -36283,6 +38934,44 @@
         ],
         "title": "CancelApprovalRequest",
         "description": "发起人撤回审批单请求体。"
+      },
+      "CapFloorStep": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "cap_floor",
+            "title": "Op",
+            "default": "cap_floor"
+          },
+          "min_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Score",
+            "description": "保底分数（为空表示不设下限）"
+          },
+          "max_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Score",
+            "description": "封顶分数（为空表示不设上限）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CapFloorStep",
+        "description": "封顶保底算子：将得分裁剪到 [min_score, max_score] 区间。"
       },
       "ChangePasswordRequest": {
         "properties": {
@@ -36606,6 +39295,34 @@
         "title": "ConfigValueType",
         "description": "配置值类型：secret 为加密敏感字符串，取代独立 sensitive 布尔。"
       },
+      "ConfirmFormulaMetricsRequest": {
+        "properties": {
+          "expected_row_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Row Version",
+            "description": "公式版本乐观锁版本号"
+          },
+          "metric_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Metric Codes",
+            "description": "本次确认通过的指标编码清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_row_version",
+          "metric_codes"
+        ],
+        "title": "ConfirmFormulaMetricsRequest",
+        "description": "逐条人工确认考核指标请求体。"
+      },
       "ConnectionTestResultKind": {
         "type": "string",
         "enum": [
@@ -36792,6 +39509,64 @@
         "type": "object",
         "title": "CreateAnnouncementDraftRequest",
         "description": "新建租户公告草稿请求。"
+      },
+      "CreateAssessmentSchemeRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Code",
+            "description": "考核方案唯一编码（2–32 位小写字母、数字、_ 或 -）"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "description": "考核方案中文名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "考核方案说明（选填）"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id",
+            "description": "归属部门域编号"
+          },
+          "default_data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Data Source Id",
+            "description": "默认关联只读业务数据源编号（选填）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "department_id"
+        ],
+        "title": "CreateAssessmentSchemeRequest",
+        "description": "新建租户考核方案请求体。"
       },
       "CreateDataSourceRequest": {
         "properties": {
@@ -37270,6 +40045,81 @@
         ],
         "title": "CreateEmployeeRequest",
         "description": "新建租户正式成员员工请求体。"
+      },
+      "CreateFormulaRevisionRequest": {
+        "properties": {
+          "source_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File Id",
+            "description": "可选绑定新的暂存考核方案文档编号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CreateFormulaRevisionRequest",
+        "description": "基于已发布或已被替代公式新建修订版本（version_no + 1）请求体。"
+      },
+      "CreateFormulaVersionRequest": {
+        "properties": {
+          "effective_month": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "title": "Effective Month",
+            "description": "生效月份（YYYY-MM）"
+          },
+          "source_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File Id",
+            "description": "已暂存上传的考核方案文档文件编号（选填）"
+          },
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id",
+            "description": "关联只读业务数据源编号（默认继承方案配置）"
+          },
+          "formula_definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormulaDefinition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选初始结构化公式定义"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "effective_month"
+        ],
+        "title": "CreateFormulaVersionRequest",
+        "description": "在指定考核方案下新建月度公式版本请求体。"
       },
       "CreateGroupRoleAssignmentRequest": {
         "properties": {
@@ -38016,6 +40866,18 @@
             ],
             "title": "Data Source"
           },
+          "formula_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula Version Id"
+          },
           "reason": {
             "type": "string",
             "maxLength": 200,
@@ -38254,6 +41116,50 @@
           "permissions"
         ],
         "title": "CurrentSessionResponse"
+      },
+      "CustomOperatorStep": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "custom",
+            "title": "Op",
+            "default": "custom"
+          },
+          "operator_name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Operator Name",
+            "description": "已登记的自定义算子名称"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "算子参数字典"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operator_name"
+        ],
+        "title": "CustomOperatorStep",
+        "description": "可扩展自定义算子步骤：从算子注册表按名称查找 Polars 表达式构造函数。"
       },
       "DataSourceColumnSchema": {
         "properties": {
@@ -39932,6 +42838,57 @@
         "title": "EmployeeAllowedAction",
         "description": "当前调用方在该员工记录所属主部门域允许执行的行级操作枚举。"
       },
+      "EmployeeAssessmentRecord": {
+        "properties": {
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No",
+            "description": "员工工号"
+          },
+          "department_code": {
+            "type": "string",
+            "title": "Department Code",
+            "description": "部门编码"
+          },
+          "total_score": {
+            "type": "number",
+            "title": "Total Score",
+            "description": "综合总分"
+          },
+          "overall_rank": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Overall Rank",
+            "description": "全员总排名"
+          },
+          "department_rank": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Department Rank",
+            "description": "部门内排名"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTraceResult"
+            },
+            "type": "array",
+            "title": "Metrics",
+            "description": "各考核指标中间值与得分轨迹"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "employee_no",
+          "department_code",
+          "total_score",
+          "overall_rank",
+          "department_rank",
+          "metrics"
+        ],
+        "title": "EmployeeAssessmentRecord",
+        "description": "单个员工的确定性月度考核计算结果与逐指标明细。"
+      },
       "EmployeeCreatedResponse": {
         "properties": {
           "employee_id": {
@@ -40677,6 +43634,7 @@
           "SERVICE_ACCOUNT_STATE_CONFLICT",
           "ACCESS_REVIEW_STATE_CONFLICT",
           "MULTIPART_UPLOAD_STATE_CONFLICT",
+          "ASSESSMENT_STATE_CONFLICT",
           "VALIDATION_FAILED",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
@@ -41321,6 +44279,234 @@
         "title": "FilterDepartmentNode",
         "description": "供用户管理筛选下拉使用的可选部门森林节点（自动补齐不可选祖先路径）。"
       },
+      "FormulaDefinition": {
+        "properties": {
+          "formula_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Formula Code",
+            "description": "公式方案编码"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "公式版本号"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "description": "考核方案中文名称"
+          },
+          "effective_month": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "title": "Effective Month",
+            "description": "生效月份（YYYY-MM）"
+          },
+          "precision_scale": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "Precision Scale",
+            "description": "默认小数保留位数",
+            "default": 2
+          },
+          "rounding_mode": {
+            "$ref": "#/components/schemas/RoundingMode",
+            "description": "统一小数舍入方式",
+            "default": "half_up"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/InputBindingSpec"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Inputs",
+            "description": "输入数据列声明"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/ValidationRuleSpec",
+            "description": "输入四维校验规则"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricDefinition"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Metrics",
+            "description": "考核指标清单"
+          },
+          "total_score": {
+            "$ref": "#/components/schemas/TotalScoreRule",
+            "description": "总分与排名规则"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formula_code",
+          "version",
+          "name",
+          "effective_month",
+          "inputs",
+          "metrics"
+        ],
+        "title": "FormulaDefinition",
+        "description": "完整月度考核公式定义（结构化数据，与执行引擎解耦）。"
+      },
+      "FormulaDiffResponse": {
+        "properties": {
+          "formula_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Formula Version Id"
+          },
+          "effective_month": {
+            "type": "string",
+            "title": "Effective Month"
+          },
+          "baseline_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Version Id"
+          },
+          "baseline_effective_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Effective Month"
+          },
+          "baseline_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Version No"
+          },
+          "added_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Added Count"
+          },
+          "removed_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Removed Count"
+          },
+          "modified_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Modified Count"
+          },
+          "unchanged_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Unchanged Count"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FormulaMetricDiffItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formula_version_id",
+          "effective_month",
+          "added_count",
+          "removed_count",
+          "modified_count",
+          "unchanged_count",
+          "items"
+        ],
+        "title": "FormulaDiffResponse",
+        "description": "考核公式版本自动对比差异响应。"
+      },
+      "FormulaMetricDiffItem": {
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "title": "Metric Code"
+          },
+          "metric_name": {
+            "type": "string",
+            "title": "Metric Name"
+          },
+          "change_type": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified",
+              "unchanged"
+            ],
+            "title": "Change Type"
+          },
+          "changed_fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormulaMetricFieldChange"
+            },
+            "type": "array",
+            "title": "Changed Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric_code",
+          "metric_name",
+          "change_type"
+        ],
+        "title": "FormulaMetricDiffItem",
+        "description": "单个指标与基线版本对比条目。"
+      },
+      "FormulaMetricFieldChange": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "before": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "after": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field",
+          "before",
+          "after"
+        ],
+        "title": "FormulaMetricFieldChange",
+        "description": "单个指标的字段级变化明细。"
+      },
       "GrantCopyCreatedCounts": {
         "properties": {
           "role_assignments": {
@@ -41793,6 +44979,109 @@
           }
         }
       },
+      "InputBindingSpec": {
+        "properties": {
+          "column_name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Column Name",
+            "description": "输入宽表列名"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "description": "字段中文展示名称"
+          },
+          "data_type": {
+            "$ref": "#/components/schemas/InputColumnType",
+            "description": "期望逻辑数据类型"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "description": "是否必填列",
+            "default": true
+          },
+          "allow_null": {
+            "type": "boolean",
+            "title": "Allow Null",
+            "description": "是否允许空值",
+            "default": false
+          },
+          "min_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Value",
+            "description": "数值下界（含）"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value",
+            "description": "数值上界（含）"
+          },
+          "source_table": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Table",
+            "description": "来源业务表名（可选）"
+          },
+          "source_column": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Column",
+            "description": "来源业务列名（可选）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column_name",
+          "label",
+          "data_type"
+        ],
+        "title": "InputBindingSpec",
+        "description": "单列输入数据绑定与校验规则声明。"
+      },
+      "InputColumnType": {
+        "type": "string",
+        "enum": [
+          "string",
+          "float",
+          "int",
+          "date"
+        ],
+        "title": "InputColumnType",
+        "description": "输入数据列逻辑数据类型。"
+      },
       "JsonValue": {},
       "LinkTarget": {
         "type": "string",
@@ -42039,6 +45328,201 @@
         ],
         "title": "MarkNotificationsReadResponse",
         "description": "批量标记已读结果。"
+      },
+      "MetricConfirmationItem": {
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Metric Code"
+          },
+          "metric_hash": {
+            "type": "string",
+            "title": "Metric Hash"
+          },
+          "confirmed_by_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Confirmed By Employee Id"
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Confirmed At"
+          },
+          "is_valid": {
+            "type": "boolean",
+            "title": "Is Valid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric_code",
+          "metric_hash",
+          "confirmed_by_employee_id",
+          "confirmed_at",
+          "is_valid"
+        ],
+        "title": "MetricConfirmationItem",
+        "description": "单个考核指标的人工确认记录视图。"
+      },
+      "MetricDefinition": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Code",
+            "description": "指标唯一编码"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "指标中文名称"
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Weight",
+            "description": "指标权重（须 >= 0）"
+          },
+          "input_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Input Columns",
+            "description": "需要落盘追踪的原始输入列名"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/OperatorStep"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Steps",
+            "description": "有序算子计算步骤"
+          },
+          "precision_scale": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 6.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision Scale",
+            "description": "覆盖公式默认小数精度（可选）"
+          },
+          "source_excerpt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Excerpt",
+            "description": "考核方案原文出处摘录（AI 提取预留）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "weight",
+          "steps"
+        ],
+        "title": "MetricDefinition",
+        "description": "单个考核指标的计算流程、权重与原文出处定义。"
+      },
+      "MetricTraceResult": {
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "title": "Metric Code",
+            "description": "指标编码"
+          },
+          "metric_name": {
+            "type": "string",
+            "title": "Metric Name",
+            "description": "指标中文名称"
+          },
+          "raw_values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Raw Values",
+            "description": "该指标关联的原始输入字段值"
+          },
+          "achievement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Achievement Rate",
+            "description": "中间达成率或占比（未涉及时为空）"
+          },
+          "unclamped_score": {
+            "type": "number",
+            "title": "Unclamped Score",
+            "description": "封顶保底裁剪前的得分"
+          },
+          "final_metric_score": {
+            "type": "number",
+            "title": "Final Metric Score",
+            "description": "应用全部算子并按精度舍入后的最终分项得分"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight",
+            "description": "该指标权重"
+          },
+          "weighted_score": {
+            "type": "number",
+            "title": "Weighted Score",
+            "description": "该指标贡献的加权得分"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric_code",
+          "metric_name",
+          "raw_values",
+          "unclamped_score",
+          "final_metric_score",
+          "weight",
+          "weighted_score"
+        ],
+        "title": "MetricTraceResult",
+        "description": "单个指标的可下钻计算中间轨迹（原始值、达成率、裁剪前得分、最终得分、权重与加权得分）。"
       },
       "MoveDepartmentRequest": {
         "properties": {
@@ -43348,6 +46832,39 @@
         "title": "ObjectGrantGranteeType",
         "description": "被授权主体类型枚举。"
       },
+      "OperatorStep": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RatioStep"
+          },
+          {
+            "$ref": "#/components/schemas/AchievementRateStep"
+          },
+          {
+            "$ref": "#/components/schemas/PiecewiseScoreStep"
+          },
+          {
+            "$ref": "#/components/schemas/CapFloorStep"
+          },
+          {
+            "$ref": "#/components/schemas/AdjustmentStep"
+          },
+          {
+            "$ref": "#/components/schemas/CustomOperatorStep"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "op",
+          "mapping": {
+            "achievement_rate": "#/components/schemas/AchievementRateStep",
+            "adjustment": "#/components/schemas/AdjustmentStep",
+            "cap_floor": "#/components/schemas/CapFloorStep",
+            "custom": "#/components/schemas/CustomOperatorStep",
+            "piecewise_score": "#/components/schemas/PiecewiseScoreStep",
+            "ratio": "#/components/schemas/RatioStep"
+          }
+        }
+      },
       "OpsAlertSeverityLiteral": {
         "type": "string",
         "enum": [
@@ -43884,6 +47401,112 @@
         ],
         "title": "PermissionTemplateListResponse",
         "description": "权限模板分页结果。"
+      },
+      "PiecewiseBand": {
+        "properties": {
+          "min_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Value",
+            "description": "区间下界（为空表示负无穷）"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value",
+            "description": "区间上界（为空表示正无穷）"
+          },
+          "include_min": {
+            "type": "boolean",
+            "title": "Include Min",
+            "description": "是否包含下界",
+            "default": true
+          },
+          "include_max": {
+            "type": "boolean",
+            "title": "Include Max",
+            "description": "是否包含上界",
+            "default": false
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "阶梯模式得分，或线性插值起点得分"
+          },
+          "end_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Score",
+            "description": "线性插值终点得分（仅 linear 模式使用）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "score"
+        ],
+        "title": "PiecewiseBand",
+        "description": "分段打分单个区间定义（支持阶梯得分与线性插值）。"
+      },
+      "PiecewiseScoreStep": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "piecewise_score",
+            "title": "Op",
+            "default": "piecewise_score"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "step",
+              "linear"
+            ],
+            "title": "Mode",
+            "description": "分段模式：step（阶梯）/ linear（线性插值）",
+            "default": "step"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/PiecewiseBand"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Bands",
+            "description": "有序分段区间清单"
+          },
+          "default_score": {
+            "type": "number",
+            "title": "Default Score",
+            "description": "未命中任何区间时的兜底得分",
+            "default": 0.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bands"
+        ],
+        "title": "PiecewiseScoreStep",
+        "description": "分段打分算子：支持阶梯分（step）与线性插值（linear）。"
       },
       "PlanDetailResponse": {
         "properties": {
@@ -45914,6 +49537,42 @@
         "title": "PublishAnnouncementResponse",
         "description": "公告发布受理响应。"
       },
+      "RatioStep": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "ratio",
+            "title": "Op",
+            "default": "ratio"
+          },
+          "numerator_column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Numerator Column",
+            "description": "分子列名"
+          },
+          "denominator_column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Denominator Column",
+            "description": "分母列名"
+          },
+          "zero_denominator_fallback": {
+            "type": "number",
+            "title": "Zero Denominator Fallback",
+            "description": "分母为 0 或空值时的安全回退值",
+            "default": 0.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "numerator_column",
+          "denominator_column"
+        ],
+        "title": "RatioStep",
+        "description": "占比算子：numerator / denominator（含零分母安全回退）。"
+      },
       "RecipientReadStatusFilter": {
         "type": "string",
         "enum": [
@@ -46031,6 +49690,31 @@
           "type_version"
         ],
         "title": "ReorderDictionaryItemsRequest"
+      },
+      "RequestFormulaPublishRequest": {
+        "properties": {
+          "expected_row_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Row Version",
+            "description": "公式版本乐观锁版本号"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "申请发布原因说明（1–200 字）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_row_version",
+          "reason"
+        ],
+        "title": "RequestFormulaPublishRequest",
+        "description": "发起考核公式发布双人高危审批请求体。"
       },
       "ResetPlatformAdminPasswordResponse": {
         "properties": {
@@ -46675,6 +50359,14 @@
         ],
         "title": "RolePermissionCatalogItem",
         "description": "当前租户套餐内单个可分配的有效权限码条目。"
+      },
+      "RoundingMode": {
+        "type": "string",
+        "enum": [
+          "half_up"
+        ],
+        "title": "RoundingMode",
+        "description": "数值舍入模式（默认四舍五入 half_up）。"
       },
       "SaveAiConfirmationDecisionRequest": {
         "properties": {
@@ -48911,10 +52603,11 @@
         "type": "string",
         "enum": [
           "grant_tenant_admin",
-          "tenant_full_export"
+          "tenant_full_export",
+          "publish_assessment_formula"
         ],
         "title": "TenantApprovalActionInput",
-        "description": "租户侧可发起的高危动作封闭清单（v1 不含 v2 发布公式）。"
+        "description": "租户侧可发起的高危动作封闭清单（授予租户管理员 / 租户全量归档导出 / 发布考核公式）。"
       },
       "TenantAuditActionItem": {
         "properties": {
@@ -50187,6 +53880,63 @@
         "title": "TestAiConnectionResponse",
         "description": "安全测试连接结果（不回显任何上游响应正文）。"
       },
+      "TotalScoreRule": {
+        "properties": {
+          "normalize_weights": {
+            "type": "boolean",
+            "title": "Normalize Weights",
+            "description": "是否按权重之和归一化（True 时除以总权重）",
+            "default": false
+          },
+          "min_total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Total Score",
+            "description": "总分保底值（可选）"
+          },
+          "max_total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Score",
+            "description": "总分封顶值（可选）"
+          },
+          "rank_method": {
+            "type": "string",
+            "enum": [
+              "min",
+              "dense"
+            ],
+            "title": "Rank Method",
+            "description": "并列排名策略：min（竞争排名）/ dense（密集排名）",
+            "default": "min"
+          },
+          "tie_breaker_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Tie Breaker Columns",
+            "description": "确定性排序决胜列（默认按员工工号升序）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TotalScoreRule",
+        "description": "综合总分汇总与排名规则。"
+      },
       "TransferEmployeeRequest": {
         "properties": {
           "to_department_id": {
@@ -50216,6 +53966,375 @@
         ],
         "title": "TransferEmployeeRequest",
         "description": "执行跨部门调岗请求体。"
+      },
+      "TrialRunEmployeeComparison": {
+        "properties": {
+          "employee_no": {
+            "type": "string",
+            "title": "Employee No"
+          },
+          "department_code": {
+            "type": "string",
+            "title": "Department Code"
+          },
+          "expected_total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Total Score"
+          },
+          "actual_total_score": {
+            "type": "number",
+            "title": "Actual Total Score"
+          },
+          "total_passed": {
+            "type": "boolean",
+            "title": "Total Passed"
+          },
+          "total_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Delta"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRunMetricComparison"
+            },
+            "type": "array",
+            "title": "Metrics"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "employee_no",
+          "department_code",
+          "actual_total_score",
+          "total_passed",
+          "metrics",
+          "passed"
+        ],
+        "title": "TrialRunEmployeeComparison",
+        "description": "单个样本员工试算对比明细。"
+      },
+      "TrialRunExpectation": {
+        "properties": {
+          "employee_no": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Employee No",
+            "description": "样本员工工号（与 sample_rows 主键列对应）"
+          },
+          "expected_total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Total Score",
+            "description": "期望综合总分"
+          },
+          "expected_metrics": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRunExpectedMetricScore"
+            },
+            "type": "array",
+            "title": "Expected Metrics",
+            "description": "期望逐指标最终得分清单（选填）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "employee_no"
+        ],
+        "title": "TrialRunExpectation",
+        "description": "单条样本员工的标准答案预期结果。"
+      },
+      "TrialRunExpectedMetricScore": {
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Metric Code",
+            "description": "指标编码"
+          },
+          "expected_final_score": {
+            "type": "number",
+            "title": "Expected Final Score",
+            "description": "期望最终分项得分"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric_code",
+          "expected_final_score"
+        ],
+        "title": "TrialRunExpectedMetricScore",
+        "description": "单条样本员工单个指标的标准答案断言。"
+      },
+      "TrialRunFormulaRequest": {
+        "properties": {
+          "expected_row_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Row Version",
+            "description": "公式版本乐观锁版本号"
+          },
+          "sample_rows": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Sample Rows",
+            "description": "样本输入宽表记录（字段须匹配公式 inputs 声明）"
+          },
+          "expectations": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRunExpectation"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Expectations",
+            "description": "标准答案预期得分断言清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_row_version",
+          "sample_rows",
+          "expectations"
+        ],
+        "title": "TrialRunFormulaRequest",
+        "description": "标准答案样本试算请求体（调用纯 Polars 引擎验证预期得分后解锁发布审批）。"
+      },
+      "TrialRunFormulaResponse": {
+        "properties": {
+          "formula_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Formula Version Id"
+          },
+          "definition_hash": {
+            "type": "string",
+            "title": "Definition Hash"
+          },
+          "all_metrics_confirmed": {
+            "type": "boolean",
+            "title": "All Metrics Confirmed"
+          },
+          "all_expectations_passed": {
+            "type": "boolean",
+            "title": "All Expectations Passed"
+          },
+          "trial_passed": {
+            "type": "boolean",
+            "title": "Trial Passed"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentFormulaVersionStatus"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
+          "tolerance": {
+            "type": "number",
+            "title": "Tolerance"
+          },
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRunEmployeeComparison"
+            },
+            "type": "array",
+            "title": "Comparisons"
+          },
+          "run_result": {
+            "$ref": "#/components/schemas/AssessmentRunResult"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formula_version_id",
+          "definition_hash",
+          "all_metrics_confirmed",
+          "all_expectations_passed",
+          "trial_passed",
+          "status",
+          "row_version",
+          "tolerance",
+          "comparisons",
+          "run_result"
+        ],
+        "title": "TrialRunFormulaResponse",
+        "description": "标准答案样本试算结果响应。"
+      },
+      "TrialRunMetricComparison": {
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "title": "Metric Code"
+          },
+          "metric_name": {
+            "type": "string",
+            "title": "Metric Name"
+          },
+          "expected_final_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Final Score"
+          },
+          "actual_final_score": {
+            "type": "number",
+            "title": "Actual Final Score"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric_code",
+          "metric_name",
+          "actual_final_score",
+          "passed"
+        ],
+        "title": "TrialRunMetricComparison",
+        "description": "单个指标试算对比明细。"
+      },
+      "TriggerFormulaExtractionRequest": {
+        "properties": {
+          "expected_row_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Row Version",
+            "description": "公式版本乐观锁版本号"
+          },
+          "source_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File Id",
+            "description": "新绑定的暂存方案文档编号（若未绑定则必填）"
+          },
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id",
+            "description": "可选覆盖数据源编号（用于注入白名单表列元数据）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_row_version"
+        ],
+        "title": "TriggerFormulaExtractionRequest",
+        "description": "触发考核方案 AI 结构化公式提取请求体。"
+      },
+      "TriggerFormulaExtractionResponse": {
+        "properties": {
+          "formula_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Formula Version Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssessmentFormulaVersionStatus"
+          },
+          "task_business_op_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Business Op Id"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formula_version_id",
+          "status",
+          "task_business_op_id",
+          "row_version"
+        ],
+        "title": "TriggerFormulaExtractionResponse",
+        "description": "触发考核方案 AI 提取任务响应。"
       },
       "UnavailableDelegationItem": {
         "properties": {
@@ -50455,6 +54574,110 @@
         ],
         "title": "UpdateAnnouncementDraftRequest",
         "description": "保存租户公告草稿请求（携带乐观锁版本号）。"
+      },
+      "UpdateAssessmentCollaboratorsRequest": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentCollaboratorInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Grants",
+            "description": "协作者授权清单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UpdateAssessmentCollaboratorsRequest",
+        "description": "整体更新考核方案对象级协作者请求体。"
+      },
+      "UpdateAssessmentSchemeRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "考核方案中文名称"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "考核方案说明（传空字符串可清空）"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id",
+            "description": "归属部门域编号"
+          },
+          "default_data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Data Source Id",
+            "description": "默认关联只读业务数据源编号"
+          },
+          "clear_default_data_source": {
+            "type": "boolean",
+            "title": "Clear Default Data Source",
+            "description": "是否清空默认数据源",
+            "default": false
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentSchemeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "方案状态：active / archived"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "UpdateAssessmentSchemeRequest",
+        "description": "编辑考核方案基本信息请求体（乐观锁）。"
       },
       "UpdateDataSourceRequest": {
         "properties": {
@@ -50777,6 +55000,41 @@
         ],
         "title": "UpdateEmployeeRequest",
         "description": "编辑员工资料请求体。"
+      },
+      "UpdateFormulaDraftRequest": {
+        "properties": {
+          "expected_row_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Row Version",
+            "description": "公式版本乐观锁版本号"
+          },
+          "formula_definition": {
+            "$ref": "#/components/schemas/FormulaDefinition",
+            "description": "更新后的完整结构化公式定义"
+          },
+          "data_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source Id",
+            "description": "可选更新关联业务数据源编号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_row_version",
+          "formula_definition"
+        ],
+        "title": "UpdateFormulaDraftRequest",
+        "description": "编辑未发布公式版本草稿请求体（任何指标变更自动使对应确认与试算结果失效）。"
       },
       "UpdateMyProfileRequest": {
         "properties": {
@@ -51935,6 +56193,51 @@
         ],
         "title": "UserGroupListResponse",
         "description": "用户组分页列表响应。"
+      },
+      "ValidationRuleSpec": {
+        "properties": {
+          "key_column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Key Column",
+            "description": "员工唯一主键列名",
+            "default": "employee_no"
+          },
+          "department_column": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "title": "Department Column",
+            "description": "部门编码列名",
+            "default": "department_code"
+          },
+          "max_headcount_drift_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Headcount Drift Ratio",
+            "description": "环比人数最大允许波动比例（例如 0.30 表示 ±30%）",
+            "default": 0.3
+          },
+          "metric_sum_drift_thresholds": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Metric Sum Drift Thresholds",
+            "description": "关键数值列环比总量最大允许波动比例（列名 -> 比例）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ValidationRuleSpec",
+        "description": "输入数据四维校验规则配置。"
       },
       "WatermarkDisplayInfo": {
         "properties": {

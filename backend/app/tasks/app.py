@@ -43,6 +43,7 @@ TASK_MODULE_PATHS: tuple[str, ...] = (
     "app.tasks.ai_maintenance",
     "app.tasks.ops",
     "app.tasks.access_reviews",
+    "app.tasks.assessments_extract",
 )
 
 

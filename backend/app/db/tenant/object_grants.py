@@ -23,9 +23,10 @@ from app.db.tenant.base import TenantBase
 
 
 class ObjectGrantObjectType(StrEnum):
-    """业务对象级授权对象类型枚举（v1 仅 announcement，后续切片追加枚举值）。"""
+    """业务对象级授权对象类型枚举（v1 公告 + v2 考核方案）。"""
 
     ANNOUNCEMENT = "announcement"
+    ASSESSMENT_SCHEME = "assessment_scheme"
 
 
 class ObjectGrantGranteeType(StrEnum):

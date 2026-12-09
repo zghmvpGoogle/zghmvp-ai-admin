@@ -69,6 +69,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "role_id",
         "rule_id",
         "scene",
+        "scheme_id",
         "service_account_id",
         "session_id",
         "source_id",
@@ -309,6 +310,82 @@ def _build_minimal_payload(
         "enableDataSource": {"expected_version": 1},
         "disableDataSource": {"expected_version": 1},
         "testDataSourceConnection": {},
+        "createAssessmentScheme": {
+            "code": f"probe_scheme_{uuid4().hex[:6]}",
+            "name": "跨租户探测考核方案",
+            "department_id": tb_dept,
+        },
+        "updateAssessmentScheme": {
+            "expected_version": 1,
+            "name": "跨租户篡改考核方案",
+        },
+        "updateAssessmentSchemeCollaborators": {
+            "grants": [{"grantee_type": "employee", "grantee_id": tb_emp, "access_level": "read"}],
+        },
+        "createAssessmentFormulaVersion": {
+            "effective_month": "2026-12",
+        },
+        "triggerAssessmentFormulaExtraction": {
+            "expected_row_version": 1,
+            "source_file_id": tb_file,
+        },
+        "updateAssessmentFormulaDraft": {
+            "expected_row_version": 1,
+            "formula_definition": {
+                "formula_code": "probe_scheme",
+                "version": 1,
+                "name": "跨租户探测公式",
+                "effective_month": "2026-12",
+                "inputs": [
+                    {"column_name": "employee_no", "label": "员工工号", "data_type": "string"},
+                    {"column_name": "department_code", "label": "部门编码", "data_type": "string"},
+                    {"column_name": "sales_actual", "label": "实际销售额", "data_type": "float"},
+                    {"column_name": "sales_target", "label": "目标销售额", "data_type": "float"},
+                ],
+                "metrics": [
+                    {
+                        "code": "sales",
+                        "name": "销售达成",
+                        "weight": 1.0,
+                        "input_columns": ["sales_actual", "sales_target"],
+                        "steps": [
+                            {
+                                "op": "achievement_rate",
+                                "actual_column": "sales_actual",
+                                "target_column": "sales_target",
+                            },
+                            {
+                                "op": "piecewise_score",
+                                "mode": "step",
+                                "bands": [{"min_value": 0.0, "max_value": None, "score": 100.0}],
+                            },
+                        ],
+                        "source_excerpt": "按实际销售额与目标销售额比值计分",
+                    }
+                ],
+            },
+        },
+        "confirmAssessmentFormulaMetrics": {
+            "expected_row_version": 1,
+            "metric_codes": ["sales"],
+        },
+        "trialRunAssessmentFormula": {
+            "expected_row_version": 1,
+            "sample_rows": [
+                {
+                    "employee_no": "E001",
+                    "department_code": "D1",
+                    "sales_actual": 100.0,
+                    "sales_target": 100.0,
+                }
+            ],
+            "expectations": [{"employee_no": "E001", "expected_total_score": 100.0}],
+        },
+        "requestAssessmentFormulaPublish": {
+            "expected_row_version": 1,
+            "reason": "跨租户探测发布申请",
+        },
+        "createAssessmentFormulaRevision": {},
     }
     if op_id in custom:
         return custom[op_id]
@@ -508,6 +585,28 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert r_ds.status_code in (200, 201), r_ds.text
                 tb_ds_id = str(r_ds.json()["id"])
 
+                canary_scheme = f"CANARY_TB_SCHEME_{uuid4().hex[:6]}"
+                r_scheme = client.post(
+                    "/api/v1/tenant/assessments/schemes",
+                    headers=tb_headers,
+                    json={
+                        "code": f"tb_scheme_{uuid4().hex[:6]}",
+                        "name": canary_scheme,
+                        "description": f"租户B哨兵考核方案 {canary_scheme}",
+                        "department_id": tb_dept_id,
+                    },
+                )
+                assert r_scheme.status_code in (200, 201), r_scheme.text
+                tb_scheme_id = str(r_scheme.json()["id"])
+
+                r_formula_ver = client.post(
+                    f"/api/v1/tenant/assessments/schemes/{tb_scheme_id}/versions",
+                    headers=tb_headers,
+                    json={"effective_month": "2026-12"},
+                )
+                assert r_formula_ver.status_code in (200, 201), r_formula_ver.text
+                tb_formula_ver_id = str(r_formula_ver.json()["id"])
+
                 tenant_b_ids: dict[str, str] = {
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
@@ -530,13 +629,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "role_id": tb_role_id,
                     "rule_id": str(uuid4()),
                     "scene": "chat_assistant",
+                    "scheme_id": tb_scheme_id,
                     "service_account_id": tb_sa_id,
                     "session_id": tb_session_id,
                     "source_id": str(uuid4()),
                     "source_type": "direct_grant",
                     "template_id": tb_tpl_id,
                     "type_id": tb_type_id,
-                    "version_id": str(uuid4()),
+                    "version_id": tb_formula_ver_id,
                 }
                 assert set(tenant_b_ids.keys()) == KNOWN_TENANT_PATH_PARAMS
 
@@ -552,6 +652,9 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_sa,
                     canary_review,
                     canary_ds,
+                    canary_scheme,
+                    tb_scheme_id,
+                    tb_formula_ver_id,
                     tb_dept_id,
                     tb_role_id,
                     tb_group_id,

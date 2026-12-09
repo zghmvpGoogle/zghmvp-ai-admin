@@ -72,7 +72,25 @@ _SUMMARY_FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 
-# ADR 0014 §7.2 五场景可外发字段白名单（未登记字段一律删除）
+# assessment_extract 额外严禁外发的员工个人数据与行级业务记录字段（绝不外发员工明细或 PII）
+_ASSESSMENT_EXTRACT_FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "employees",
+        "employee_rows",
+        "records",
+        "rows",
+        "employee_no",
+        "display_name",
+        "username",
+        "login",
+        "employee_id",
+        "account_id",
+        "salary",
+        "bonus",
+    }
+)
+
+# ADR 0014 §7.2 及 v2 考核方案提取可外发字段白名单（未登记字段一律删除）
 EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
     {
         AiScene.LIST_FILTER: frozenset(
@@ -209,6 +227,79 @@ EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
                 "pinned",
             }
         ),
+        AiScene.ASSESSMENT_EXTRACT: frozenset(
+            {
+                # 考核方案元信息与脱敏后的方案正文
+                "scheme_code",
+                "scheme_name",
+                "effective_month",
+                "version_no",
+                "document_text",
+                "document_extension",
+                # 白名单业务数据源表与列结构元数据（绝不含任何员工明细行）
+                "data_source_tables",
+                "table_name",
+                "columns",
+                "column_name",
+                "data_type",
+                "udt_name",
+                "is_nullable",
+                # 上月已发布公式结构摘要（便于保持指标编码连续性）
+                "previous_formula",
+                "formula_code",
+                "precision_scale",
+                "rounding_mode",
+                "inputs",
+                "label",
+                "required",
+                "allow_null",
+                "min_value",
+                "max_value",
+                "source_table",
+                "source_column",
+                "validation",
+                "key_column",
+                "department_column",
+                "max_headcount_drift_ratio",
+                "metric_sum_drift_thresholds",
+                "metrics",
+                "code",
+                "name",
+                "weight",
+                "input_columns",
+                "steps",
+                "op",
+                "numerator_column",
+                "denominator_column",
+                "zero_denominator_fallback",
+                "actual_column",
+                "target_column",
+                "direction",
+                "zero_target_fallback",
+                "zero_actual_lower_is_better_fallback",
+                "mode",
+                "bands",
+                "include_min",
+                "include_max",
+                "score",
+                "end_score",
+                "default_score",
+                "min_score",
+                "max_score",
+                "column",
+                "operation",
+                "null_fill",
+                "operator_name",
+                "params",
+                "source_excerpt",
+                "total_score",
+                "normalize_weights",
+                "min_total_score",
+                "max_total_score",
+                "rank_method",
+                "tie_breaker_columns",
+            }
+        ),
     }
 )
 
@@ -255,6 +346,8 @@ def project_for_egress(
     forbidden = FORBIDDEN_EGRESS_KEYS
     if scene is AiScene.RECORD_SUMMARY:
         forbidden = forbidden | _SUMMARY_FORBIDDEN_KEYS
+    elif scene is AiScene.ASSESSMENT_EXTRACT:
+        forbidden = forbidden | _ASSESSMENT_EXTRACT_FORBIDDEN_KEYS
     raw = payload.model_dump(mode="json") if isinstance(payload, BaseModel) else dict(payload)
     result = _project_value(raw, allowed_keys=allowed, forbidden_keys=forbidden)
     assert isinstance(result, dict)
@@ -268,7 +361,11 @@ def _scrub_tool_return_content(scene: AiScene, content: object) -> object:
         return project_for_egress(scene, content)
     if isinstance(content, list):
         allowed = EGRESS_WHITELIST[scene]
-        extra_forbidden = _SUMMARY_FORBIDDEN_KEYS if scene is AiScene.RECORD_SUMMARY else frozenset()
+        extra_forbidden = (
+            _SUMMARY_FORBIDDEN_KEYS
+            if scene is AiScene.RECORD_SUMMARY
+            else (_ASSESSMENT_EXTRACT_FORBIDDEN_KEYS if scene is AiScene.ASSESSMENT_EXTRACT else frozenset())
+        )
         forbidden = FORBIDDEN_EGRESS_KEYS | extra_forbidden
         return _project_value(content, allowed_keys=allowed, forbidden_keys=forbidden)
     if isinstance(content, str):
@@ -282,9 +379,12 @@ def _scrub_tool_return_content(scene: AiScene, content: object) -> object:
                 return json.dumps(project_for_egress(scene, parsed), ensure_ascii=False)
             if isinstance(parsed, list):
                 allowed = EGRESS_WHITELIST[scene]
-                forbidden = FORBIDDEN_EGRESS_KEYS | (
-                    _SUMMARY_FORBIDDEN_KEYS if scene is AiScene.RECORD_SUMMARY else frozenset()
+                extra_forbidden = (
+                    _SUMMARY_FORBIDDEN_KEYS
+                    if scene is AiScene.RECORD_SUMMARY
+                    else (_ASSESSMENT_EXTRACT_FORBIDDEN_KEYS if scene is AiScene.ASSESSMENT_EXTRACT else frozenset())
                 )
+                forbidden = FORBIDDEN_EGRESS_KEYS | extra_forbidden
                 return json.dumps(
                     _project_value(parsed, allowed_keys=allowed, forbidden_keys=forbidden),
                     ensure_ascii=False,

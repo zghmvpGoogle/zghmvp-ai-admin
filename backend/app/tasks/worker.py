@@ -20,7 +20,7 @@ from app.core.config_store import ConfigStore, bind_config_store
 from app.core.error_monitoring import bind_error_monitoring_to_config_store
 from app.core.logging import configure_logging
 from app.core.secret_box import SecretBox, generate_encryption_key
-from app.core.settings import Settings, SettingsError, load_settings
+from app.core.settings import AppEnv, Settings, SettingsError, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.tasks.app import (
     create_procrastinate_app,
@@ -341,6 +341,8 @@ async def run_worker_async(
                     else None
                 ),
                 backup_root=settings.backup_root,
+                secret_box=secret_box,
+                app_env=settings.app_env,
             )
             policy_runtime = PolicyRuntime(
                 platform_engine=platform_engine,
@@ -443,6 +445,8 @@ async def drain_queued_tasks_once(
     file_storage_root: Path | None = None,
     migration_database_url: str | None = None,
     backup_root: Path | None = None,
+    secret_box: SecretBox | None = None,
+    app_env: AppEnv | None = None,
 ) -> None:
     """校验平台库版本后，通过 Procrastinate 官方 run_worker_async(wait=False) 同步消费当前队列中的全部任务。"""
     platform_engine = create_platform_engine(database_url)
@@ -450,9 +454,11 @@ async def drain_queued_tasks_once(
     try:
         await verify_platform_schema_head(platform_engine)
         raw_enc_key = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
+        resolved_secret_box = secret_box if secret_box is not None else SecretBox(raw_enc_key)
+        resolved_app_env = app_env if app_env is not None else AppEnv(os.environ.get("APP_ENV", AppEnv.TEST.value))
         config_store = ConfigStore(
             platform_engine=platform_engine,
-            secret_box=SecretBox(raw_enc_key),
+            secret_box=resolved_secret_box,
             engine_pool=engine_pool,
         )
         await config_store.load_platform_snapshot()
@@ -480,6 +486,8 @@ async def drain_queued_tasks_once(
                 platform_database_url=database_url,
                 migration_database_url=effective_mig_url,
                 backup_root=backup_root,
+                secret_box=resolved_secret_box,
+                app_env=resolved_app_env,
             )
             with (
                 bind_migration_database_url(effective_mig_url),

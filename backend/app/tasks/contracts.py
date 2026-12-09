@@ -17,6 +17,10 @@ from app.modules.announcements.schemas import (
     AnnouncementPublishPayload,
     PlatformAnnouncementPublishPayload,
 )
+from app.modules.assessments.schemas import (
+    ASSESSMENT_EXTRACT_FORMULA_TASK_NAME,
+    AssessmentExtractFormulaPayload,
+)
 from app.modules.audit.schemas import (
     AUDIT_PLATFORM_RETENTION_TASK_NAME,
     RETENTION_TENANT_FANOUT_TASK_NAME,
@@ -129,6 +133,13 @@ INACTIVE_MEMBER_SWEEP_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.regi
     queue=DEFAULT_QUEUE,
 )
 
+# 考核方案 AI 结构化公式提取异步任务契约（v2 Pack 5）
+ASSESSMENT_EXTRACT_FORMULA_CONTRACT: Final[TaskContract] = DEFAULT_TASK_REGISTRY.register_contract(
+    name=ASSESSMENT_EXTRACT_FORMULA_TASK_NAME,
+    payload_models={1: AssessmentExtractFormulaPayload},
+    queue=DEFAULT_QUEUE,
+)
+
 __all__ = [
     "ACCESS_REVIEW_QUARTERLY_SWEEP_CONTRACT",
     "ACCESS_REVIEW_QUARTERLY_SWEEP_TASK_NAME",
@@ -136,6 +147,8 @@ __all__ = [
     "AI_RELEASE_STALE_RESERVATIONS_TASK_NAME",
     "ANNOUNCEMENT_PUBLISH_CONTRACT",
     "ANNOUNCEMENT_PUBLISH_TASK_NAME",
+    "ASSESSMENT_EXTRACT_FORMULA_CONTRACT",
+    "ASSESSMENT_EXTRACT_FORMULA_TASK_NAME",
     "AUDIT_PLATFORM_RETENTION_CONTRACT",
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "EXPORT_GENERATE_CONTRACT",
@@ -158,6 +171,7 @@ __all__ = [
     "TENANT_PROVISION_TASK_NAME",
     "AiReleaseStaleReservationsPayload",
     "AnnouncementPublishPayload",
+    "AssessmentExtractFormulaPayload",
     "ExportGeneratePayload",
     "PeriodicAccessReviewPayload",
     "PeriodicOpsPayload",

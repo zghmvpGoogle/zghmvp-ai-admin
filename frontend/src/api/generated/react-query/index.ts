@@ -8,6 +8,7 @@ export * from './access-reviews/access-reviews';
 export * from './ai/ai';
 export * from './announcements/announcements';
 export * from './approvals/approvals';
+export * from './assessments/assessments';
 export * from './audit/audit';
 export * from './data-sources/data-sources';
 export * from './dictionaries/dictionaries';

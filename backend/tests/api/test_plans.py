@@ -563,6 +563,16 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             ],
         },
         {
+            "module": "assessments",
+            "module_title": "考核方案与公式",
+            "permissions": [
+                {"code": "assessment:formula:edit", "title": "编辑与确认考核公式及试算"},
+                {"code": "assessment:formula:publish_request", "title": "发起考核公式发布高危审批申请"},
+                {"code": "assessment:scheme:manage", "title": "管理考核方案与对象级协作者授权"},
+                {"code": "assessment:scheme:read", "title": "查看考核方案与公式版本"},
+            ],
+        },
+        {
             "module": "audit",
             "module_title": "审计日志",
             "permissions": [
@@ -1280,7 +1290,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
     assert status_param["required"] is False
     assert status_param["schema"] == {"$ref": "#/components/schemas/PlanStatus"}
 
-    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（17 组 64 项）一致，createPlan(201) tenant_count=0
+    # OpenAPI 样例核对：listPlanPermissionOptions 与真实 TENANT 目录（18 组 68 项）一致，createPlan(201) tenant_count=0
     perm_opts_example = openapi["paths"]["/api/v1/platform/plans/permission-options"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["example"]
@@ -1290,6 +1300,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "ai",
         "announcements",
         "approvals",
+        "assessments",
         "audit",
         "data_sources",
         "dictionaries",
@@ -1304,7 +1315,7 @@ def test_list_plans_status_query_param_and_openapi_contract_disallow_null(
         "tasks",
         "users",
     ]
-    assert sum(len(group["permissions"]) for group in perm_opts_example) == 64
+    assert sum(len(group["permissions"]) for group in perm_opts_example) == 68
 
     create_example = openapi["paths"]["/api/v1/platform/plans"]["post"]["responses"]["201"]["content"][
         "application/json"
