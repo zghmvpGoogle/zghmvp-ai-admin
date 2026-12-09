@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 import json
 import os
+from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 from uuid import uuid4
 
 import psycopg
@@ -496,6 +498,60 @@ def test_replay_template_database_attributes_replays_revokes_grants_and_settings
         drop_database_force(platform_admin_url, tmpl_db)
 
 
+def test_replay_template_database_attributes_preserves_list_valued_settings(platform_admin_url: str) -> None:
+    """列表型库级参数（search_path 等）按元素原样重放，克隆库与模板库的 setconfig 逐字一致（#224）。"""
+    tmpl_db = f"test_attr_list_tmpl_{uuid4().hex[:8]}"
+    clone_db = f"test_attr_list_clone_{uuid4().hex[:8]}"
+    try:
+        with psycopg.connect(to_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(tmpl_db)))
+                cur.execute(
+                    sql.SQL('ALTER DATABASE {} SET search_path TO "$user", public, "Mixed Case, Schema"').format(
+                        sql.Identifier(tmpl_db)
+                    )
+                )
+                cur.execute(sql.SQL("ALTER DATABASE {} SET datestyle TO 'ISO, DMY'").format(sql.Identifier(tmpl_db)))
+                cur.execute(
+                    sql.SQL("ALTER ROLE {} IN DATABASE {} SET search_path TO app, public").format(
+                        sql.Identifier(APP_RUNTIME_ROLE),
+                        sql.Identifier(tmpl_db),
+                    )
+                )
+                cur.execute(
+                    sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                        sql.Identifier(clone_db),
+                        sql.Identifier(tmpl_db),
+                    )
+                )
+
+            replay_template_database_attributes(conn, target_db=clone_db, template_db=tmpl_db)
+
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        d.datname,
+                        CASE WHEN s.setrole = 0 THEN '' ELSE pg_catalog.pg_get_userbyid(s.setrole) END AS role_name,
+                        s.setconfig
+                    FROM pg_catalog.pg_db_role_setting AS s
+                    JOIN pg_catalog.pg_database AS d ON d.oid = s.setdatabase
+                    WHERE d.datname IN (%s, %s)
+                    """,
+                    (tmpl_db, clone_db),
+                )
+                settings: dict[str, dict[str, list[str]]] = {}
+                for datname, role_name, setconfig in cur.fetchall():
+                    settings.setdefault(str(datname), {})[str(role_name)] = sorted(setconfig)
+
+            assert settings[clone_db] == settings[tmpl_db]
+            assert 'search_path="$user", public, "Mixed Case, Schema"' in settings[clone_db][""]
+            assert "search_path=app, public" in settings[clone_db][APP_RUNTIME_ROLE]
+    finally:
+        drop_database_force(platform_admin_url, clone_db)
+        drop_database_force(platform_admin_url, tmpl_db)
+
+
 def test_session_template_lifecycle_forbids_connections_and_drops_cleanly(platform_admin_url: str) -> None:
     """独立会话 run_id 的模板库创建后关闭连接许可，同会话复用，结束时彻底删除。"""
     run_id = make_session_run_id()
@@ -710,18 +766,73 @@ def _is_ops_lock_symbol(name: str) -> bool:
     )
 
 
+# 间接占用运维锁的入口：每日备份服务与周期任务（内部调用 run_daily_backup）
+_OPS_LOCK_INDIRECT_SYMBOLS: Final[frozenset[str]] = frozenset(
+    {"run_daily_backup_service", "run_ops_daily_backup_task", "OPS_DAILY_BACKUP_TASK_NAME", "OPS_DAILY_BACKUP_CONTRACT"}
+)
+_OPS_LOCK_TASK_NAMES: Final[frozenset[str]] = frozenset({"ops.daily_backup"})
+# 经 app.cli（cli_main(argv) 或 python -m app.cli 子进程）进入运维锁的命令前缀
+_OPS_LOCK_CLI_COMMANDS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("maintenance", "preflight"),
+        ("maintenance", "upgrade"),
+        ("maintenance", "rollback-platform"),
+        ("ops", "backup"),
+    }
+)
+
+
+def _references_app_cli(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "app.cli":
+            return True
+        if isinstance(node, ast.Import) and any(alias.name == "app.cli" for alias in node.names):
+            return True
+        if isinstance(node, ast.Constant) and node.value == "app.cli":
+            return True
+    return False
+
+
+def _string_sequences(tree: ast.AST) -> Iterator[list[str | None]]:
+    """枚举列表/元组字面量与调用位置参数中的元素序列（非字符串常量记为 None），用于匹配 CLI 命令前缀。"""
+    for node in ast.walk(tree):
+        elements: list[ast.expr] | None = None
+        if isinstance(node, ast.List | ast.Tuple):
+            elements = list(node.elts)
+        elif isinstance(node, ast.Call):
+            elements = list(node.args)
+        if elements is None:
+            continue
+        yield [elt.value if isinstance(elt, ast.Constant) and isinstance(elt.value, str) else None for elt in elements]
+
+
 def _find_ops_lock_symbols_in_file(path: Path) -> set[str]:
+    """静态识别测试文件中进入平台运维互斥锁（PG_OPS_LOCK_KEY）的入口。
+
+    覆盖范围：直接调用运维锁函数/常量；每日备份服务入口与 ops.daily_backup 周期任务；
+    经 app.cli 的 cli_main(argv) 或 `python -m app.cli` 子进程执行 maintenance preflight/upgrade/rollback-platform
+    与 ops backup 命令（argv 须以字面量写出，运行期拼接的命令无法静态识别）。
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     found: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and _is_ops_lock_symbol(node.id):
+        if isinstance(node, ast.Name) and (_is_ops_lock_symbol(node.id) or node.id in _OPS_LOCK_INDIRECT_SYMBOLS):
             found.add(node.id)
-        elif isinstance(node, ast.Attribute) and _is_ops_lock_symbol(node.attr):
+        elif isinstance(node, ast.Attribute) and (
+            _is_ops_lock_symbol(node.attr) or node.attr in _OPS_LOCK_INDIRECT_SYMBOLS
+        ):
             found.add(node.attr)
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
-                if _is_ops_lock_symbol(alias.name):
+                if _is_ops_lock_symbol(alias.name) or alias.name in _OPS_LOCK_INDIRECT_SYMBOLS:
                     found.add(alias.name)
+        elif isinstance(node, ast.Constant) and node.value in _OPS_LOCK_TASK_NAMES:
+            found.add(str(node.value))
+    if _references_app_cli(tree):
+        for seq in _string_sequences(tree):
+            for first, second in pairwise(seq):
+                if (first, second) in _OPS_LOCK_CLI_COMMANDS:
+                    found.add(f"app.cli {first} {second}")
     return found
 
 
@@ -737,7 +848,8 @@ def test_all_ops_lock_callers_are_in_pg_ops_lock_group() -> None:
     discovered: dict[str, set[str]] = {}
     for py_file in sorted(tests_dir.rglob("*.py")):
         rel = py_file.relative_to(backend_dir).as_posix()
-        if rel == "tests/conftest.py":
+        # 分组表所在的 conftest 与本守护测试自身（扫描器常量与自检样例）不属于运维锁调用方
+        if rel in {"tests/conftest.py", "tests/db/test_pg_templates.py"}:
             continue
         symbols = _find_ops_lock_symbols_in_file(py_file)
         if symbols:
@@ -748,3 +860,30 @@ def test_all_ops_lock_callers_are_in_pg_ops_lock_group() -> None:
         rel: sorted(syms) for rel, syms in discovered.items() if _SERIAL_TEST_FILE_GROUPS.get(rel) != "pg_ops_lock"
     }
     assert not missing, f"以下测试文件调用了占用 PG_OPS_LOCK_KEY 的运维入口但未归入 pg_ops_lock 分组：{missing!r}"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from app.modules.ops.service import run_daily_backup_service\n", {"run_daily_backup_service"}),
+        ("from app.tasks.ops import run_ops_daily_backup_task\n", {"run_ops_daily_backup_task"}),
+        ('app.defer("ops.daily_backup")\n', {"ops.daily_backup"}),
+        (
+            'from app.cli import main as cli_main\ncli_main(["maintenance", "upgrade", "--run", "r1"])\n',
+            {"app.cli maintenance upgrade"},
+        ),
+        (
+            'import sys, subprocess\nsubprocess.run([sys.executable, "-m", "app.cli", "ops", "backup", "run"])\n',
+            {"app.cli ops backup"},
+        ),
+        # 非运维锁命令与普通状态字符串不得误判
+        ('from app.cli import main as cli_main\ncli_main(["tenants", "migrate"])\n', set()),
+        ('STATUSES = ["ready", "maintenance", "disabled"]\n', set()),
+        ('x = ["maintenance", "upgrade"]\n', set()),
+    ],
+)
+def test_ops_lock_scanner_detects_indirect_entry_points(tmp_path: Path, source: str, expected: set[str]) -> None:
+    """守护扫描器自检：覆盖 app.cli 运维锁命令、每日备份服务入口与 ops.daily_backup 任务等间接路径（#224）。"""
+    probe = tmp_path / "probe.py"
+    probe.write_text(source, encoding="utf-8")
+    assert _find_ops_lock_symbols_in_file(probe) == expected

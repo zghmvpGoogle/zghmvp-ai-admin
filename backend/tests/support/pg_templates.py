@@ -171,6 +171,9 @@ def replay_template_database_attributes(
     与库级配置逐项重放到克隆库，使克隆库与全新迁移库在库级属性上完全一致。
     """
     with _borrow_admin_conn(admin_target) as conn, conn.cursor() as cur:
+        if not conn.autocommit:
+            # 库级参数逐项在独立事务内以 set_config(..., is_local) 暂存再 FROM CURRENT 写回，外层事务会让暂存值泄漏
+            raise RuntimeError("重放库级属性需要自动提交模式的管理连接")
         cur.execute(
             """
                 SELECT d.oid, d.datacl IS NOT NULL AS has_explicit_acl
@@ -270,23 +273,26 @@ def replay_template_database_attributes(
                     raise RuntimeError(f"模板库 {template_db!r} 的 pg_db_role_setting 格式无效：{entry!r}")
                 param, value = entry.split("=", 1)
                 param_sql = sql.SQL(".").join(sql.Identifier(part) for part in param.split("."))
-                if role_name is None:
-                    cur.execute(
-                        sql.SQL("ALTER DATABASE {} SET {} TO {}").format(
-                            sql.Identifier(target_db),
-                            param_sql,
-                            sql.Literal(value),
+                # setconfig 中的值是参数展开后的文本：列表型参数（如 search_path）为逗号分隔并带标识符引号，
+                # 直接作为单个字面量重放会被当成一个元素。改为在事务内用 set_config 让服务器按参数自身规则解析，
+                # 再以 FROM CURRENT 写回（列表按元素还原，带单位数值按服务器规范形式写回）。
+                with conn.transaction():
+                    cur.execute("SELECT pg_catalog.set_config(%s, %s, true)", (param, value))
+                    if role_name is None:
+                        cur.execute(
+                            sql.SQL("ALTER DATABASE {} SET {} FROM CURRENT").format(
+                                sql.Identifier(target_db),
+                                param_sql,
+                            )
                         )
-                    )
-                else:
-                    cur.execute(
-                        sql.SQL("ALTER ROLE {} IN DATABASE {} SET {} TO {}").format(
-                            sql.Identifier(role_name),
-                            sql.Identifier(target_db),
-                            param_sql,
-                            sql.Literal(value),
+                    else:
+                        cur.execute(
+                            sql.SQL("ALTER ROLE {} IN DATABASE {} SET {} FROM CURRENT").format(
+                                sql.Identifier(role_name),
+                                sql.Identifier(target_db),
+                                param_sql,
+                            )
                         )
-                    )
 
 
 def cleanup_stale_template_databases(
