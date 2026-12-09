@@ -4014,3 +4014,183 @@ def test_setup_seeds_v2_two_month_assessment_demo_idempotently_with_transfer_iso
         assert pub_cnt_3 == 1
         assert batch_cnt_3 == 2
         assert result_cnt_3 == 12
+
+
+_ASSESSMENT_V2_PLAN_CODES: frozenset[str] = frozenset(
+    {
+        "assessment:run:execute",
+        "assessment:result:read",
+        "assessment:result:export",
+        "assessment:dashboard:read",
+    }
+)
+
+
+def _hide_assessment_run_task_until_import(monkeypatch: pytest.MonkeyPatch, *, restore_on_import: bool) -> list[str]:
+    """模拟全新 setup 进程：任务模块尚未导入时月度计算任务未登记，仅在调用 import_task_modules 后才登记。
+
+    pytest 进程内任务模块早已导入，这里从默认登记表摘除该任务，并把 dev_env 的 import_task_modules 替换为
+    “重新登记”（restore_on_import=True）或空操作（模拟登记缺失），返回调用记录。
+    """
+    import app.tasks.assessments_run  # noqa: F401  # 确保任务已登记后再摘除
+    from app.modules.assessments.schemas import ASSESSMENT_RUN_EXECUTE_TASK_NAME
+    from app.tasks.registry import DEFAULT_TASK_REGISTRY
+
+    registered = DEFAULT_TASK_REGISTRY._tasks[ASSESSMENT_RUN_EXECUTE_TASK_NAME]
+    monkeypatch.delitem(DEFAULT_TASK_REGISTRY._tasks, ASSESSMENT_RUN_EXECUTE_TASK_NAME)
+    calls: list[str] = []
+
+    def _fake_import_task_modules() -> None:
+        calls.append("import_task_modules")
+        if restore_on_import:
+            DEFAULT_TASK_REGISTRY._tasks[ASSESSMENT_RUN_EXECUTE_TASK_NAME] = registered
+
+    monkeypatch.setattr(dev_env, "import_task_modules", _fake_import_task_modules)
+    return calls
+
+
+def test_setup_registers_task_modules_before_relay_and_reconciles_existing_basic_plan_codes(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#226：全新进程中先登记任务模块再转发发件箱；已有 basic 套餐缺新权限码时经 update_plan 补齐并留审计。"""
+    from app.modules.plans.schemas import PlanQuotasInput, UpdatePlanRequest
+    from app.modules.plans.service import update_plan
+
+    calls = _hide_assessment_run_task_until_import(monkeypatch, restore_on_import=True)
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-226-plan-relay")
+    expected_perms = set(list_permission_codes(scope=PermissionScope.TENANT))
+    assert expected_perms >= _ASSESSMENT_V2_PLAN_CODES
+
+    with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+
+        def _run_setup() -> str:
+            out, err = io.StringIO(), io.StringIO()
+            code = dev_env.main(
+                ["setup"],
+                env=env,
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out,
+                stderr=err,
+            )
+            assert code == 0, err.getvalue()
+            return out.getvalue()
+
+        # 1. 任务模块未导入的全新状态下，v2 种子仍能完成双月计算
+        out_1 = _run_setup()
+        assert calls, "setup 必须在转发发件箱前登记任务模块"
+        assert "已初始化 v2 双月考核示例开发数据" in out_1
+
+        # 2. 模拟旧版本创建的 basic 套餐：以平台管理员经服务层去掉 v2 新增的 4 个权限码
+        async def _strip_v2_codes() -> None:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    admin_id = (
+                        await session.execute(select(PlatformAccount.id).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    plan = (await session.execute(select(Plan).where(Plan.code == "basic"))).scalar_one()
+                    await update_plan(
+                        session,
+                        plan_id=plan.id,
+                        payload=UpdatePlanRequest(
+                            name=plan.name,
+                            permission_codes=[c for c in plan.permission_codes if c not in _ASSESSMENT_V2_PLAN_CODES],
+                            quotas=PlanQuotasInput(
+                                max_users=plan.max_users,
+                                storage_quota_gb=plan.storage_quota_gb,
+                                max_concurrent_tasks=plan.max_concurrent_tasks,
+                                ai_monthly_token_quota=plan.ai_monthly_token_quota,
+                                ai_requests_per_user_per_minute=plan.ai_requests_per_user_per_minute,
+                            ),
+                            version=plan.version,
+                        ),
+                        actor_account_id=admin_id,
+                    )
+            finally:
+                await engine.dispose()
+
+        async def _inspect_plan() -> tuple[set[str], list[PlatformAuditLog], object]:
+            engine = create_platform_engine(db_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                async with factory() as session:
+                    admin_id = (
+                        await session.execute(select(PlatformAccount.id).where(PlatformAccount.username == "admin"))
+                    ).scalar_one()
+                    plan = (await session.execute(select(Plan).where(Plan.code == "basic"))).scalar_one()
+                    audits = list(
+                        (
+                            await session.execute(
+                                select(PlatformAuditLog)
+                                .where(
+                                    PlatformAuditLog.action == AuditAction.PLAN_UPDATED.value,
+                                    PlatformAuditLog.target_id == str(plan.id),
+                                )
+                                .order_by(PlatformAuditLog.occurred_at.asc())
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    return set(plan.permission_codes), audits, admin_id
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_strip_v2_codes())
+        stripped_perms, audits_before, _ = asyncio.run(_inspect_plan())
+        assert not (stripped_perms & _ASSESSMENT_V2_PLAN_CODES)
+        assert len(audits_before) == 1
+
+        # 3. 再次 setup 经 update_plan 补齐缺失权限码，平台管理员留审计
+        out_2 = _run_setup()
+        assert "默认基础套餐已存在，已补齐 4 个租户权限码" in out_2
+        perms_2, audits_2, admin_id = asyncio.run(_inspect_plan())
+        assert perms_2 == expected_perms
+        assert len(audits_2) == 2
+        reconcile_audit = audits_2[-1]
+        assert reconcile_audit.actor_account_id == admin_id
+        assert reconcile_audit.outcome is AuditOutcome.ALLOWED
+        assert reconcile_audit.detail["permission_count"] == len(expected_perms)
+
+        # 4. 已齐全时再次 setup 不再改套餐、不追加审计
+        out_3 = _run_setup()
+        assert "默认基础套餐已存在，已跳过" in out_3
+        perms_3, audits_3, _ = asyncio.run(_inspect_plan())
+        assert perms_3 == expected_perms
+        assert len(audits_3) == 2
+
+
+def test_setup_v2_seed_calculation_failure_surfaces_real_relay_error(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#226：月度计算任务未登记导致发件箱拒投时，报错须带出真实原因而非 None。"""
+    _hide_assessment_run_task_until_import(monkeypatch, restore_on_import=False)
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-226-relay-error")
+
+    with _managed_temp_db_name(platform_admin_url) as (_db_name, db_url):
+        env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
+        out, err = io.StringIO(), io.StringIO()
+        code = dev_env.main(
+            ["setup"],
+            env=env,
+            app_env_files=None,
+            local_env_files=None,
+            worktree_path=wt_dir,
+            worktree_git_dir=git_dir,
+            stdout=out,
+            stderr=err,
+        )
+        err_text = err.getvalue()
+        assert code != 0
+        assert f"开发种子执行 {dev_env.V2_ASSESSMENT_MONTH_1} 月度考核计算失败" in err_text
+        assert "未登记的任务：assessments.run_monthly_calculation" in err_text
+        assert "：None" not in err_text

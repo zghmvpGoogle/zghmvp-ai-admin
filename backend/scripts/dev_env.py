@@ -197,8 +197,8 @@ from app.modules.groups.service import (
 )
 from app.modules.org.schemas import CreateDepartmentRequest
 from app.modules.org.service import create_department
-from app.modules.plans.schemas import CreatePlanRequest
-from app.modules.plans.service import create_plan
+from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput, UpdatePlanRequest
+from app.modules.plans.service import create_plan, update_plan
 from app.modules.platform.service import create_platform_admin
 from app.modules.roles.schemas import (
     CreateRoleAssignmentRequest,
@@ -218,6 +218,7 @@ from app.modules.users.schemas import (
     TransferEmployeeRequest,
 )
 from app.modules.users.service import create_employee, transfer_employee
+from app.tasks.app import import_task_modules
 from app.tasks.outbox_relay import relay_tenant_outbox
 from app.tasks.worker import drain_queued_tasks_once
 from app.tenancy import (
@@ -375,6 +376,7 @@ class SeedPlanResult:
     code: str
     name: str
     permission_count: int
+    added_permission_codes: tuple[str, ...] = ()
 
 
 _SEED_TENANT_REMEDIATION: Final[str] = "请前往平台管理页续跑或放弃开通，或执行 reset 重建开发环境"
@@ -1866,7 +1868,11 @@ async def seed_default_plan(
     code: str = DEFAULT_SEED_PLAN_CODE,
     name: str = DEFAULT_SEED_PLAN_NAME,
 ) -> SeedPlanResult:
-    """幂等通过套餐服务层创建默认基础套餐（默认配额，权限码为当前权限目录全部租户类权限码）。"""
+    """幂等通过套餐服务层创建默认基础套餐（默认配额，权限码为当前权限目录全部租户类权限码）。
+
+    套餐已存在时按种子定义对账：以平台管理员身份经 update_plan 补齐后续版本新增的租户权限码（写审计），
+    名称、配额与已有权限码原样保留，只增不删；已齐全时不改套餐、不写审计。
+    """
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     try:
@@ -1877,21 +1883,45 @@ async def seed_default_plan(
                 expected_marker=marker,
                 action_label="创建默认基础套餐种子",
             )
-            existing_row = (
-                await session.execute(
-                    select(Plan.id, Plan.code, Plan.name, Plan.permission_codes).where(Plan.code == code)
+            tenant_permission_codes = list(list_permission_codes(scope=PermissionScope.TENANT))
+            existing_plan = (await session.execute(select(Plan).where(Plan.code == code))).scalar_one_or_none()
+            if existing_plan is not None:
+                existing_codes = set(existing_plan.permission_codes)
+                missing_codes = tuple(c for c in tenant_permission_codes if c not in existing_codes)
+                if not missing_codes:
+                    return SeedPlanResult(
+                        created=False,
+                        plan_id=existing_plan.id,
+                        code=existing_plan.code,
+                        name=existing_plan.name,
+                        permission_count=len(existing_plan.permission_codes),
+                    )
+                updated = await update_plan(
+                    session,
+                    plan_id=existing_plan.id,
+                    payload=UpdatePlanRequest(
+                        name=existing_plan.name,
+                        permission_codes=[*existing_plan.permission_codes, *missing_codes],
+                        quotas=PlanQuotasInput(
+                            max_users=existing_plan.max_users,
+                            storage_quota_gb=existing_plan.storage_quota_gb,
+                            max_concurrent_tasks=existing_plan.max_concurrent_tasks,
+                            ai_monthly_token_quota=existing_plan.ai_monthly_token_quota,
+                            ai_requests_per_user_per_minute=existing_plan.ai_requests_per_user_per_minute,
+                        ),
+                        version=existing_plan.version,
+                    ),
+                    actor_account_id=actor_account_id,
                 )
-            ).one_or_none()
-            if existing_row is not None:
                 return SeedPlanResult(
                     created=False,
-                    plan_id=existing_row.id,
-                    code=existing_row.code,
-                    name=existing_row.name,
-                    permission_count=len(existing_row.permission_codes),
+                    plan_id=updated.plan_id,
+                    code=updated.code,
+                    name=updated.name,
+                    permission_count=updated.permission_count,
+                    added_permission_codes=missing_codes,
                 )
 
-            tenant_permission_codes = list(list_permission_codes(scope=PermissionScope.TENANT))
             created = await create_plan(
                 session,
                 payload=CreatePlanRequest(
@@ -3846,6 +3876,10 @@ async def seed_v2_assessment_sample_data(
             created_credentials=(),
         )
 
+    # 全新 setup 进程若跳过了租户开通（未经 worker 消费），任务模块尚未导入；须先登记再转发发件箱，
+    # 否则月度计算任务会被当作未登记任务拒投
+    import_task_modules()
+
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
@@ -4354,11 +4388,14 @@ async def seed_v2_assessment_sample_data(
                     )
                     await _reset_sessions(p_sess, t_sess)
 
-                    await relay_tenant_outbox(
+                    relay_result = await relay_tenant_outbox(
                         alpha_item.tenant_id,
                         session_factory,
                         engine_pool=local_pool,
                     )
+                    if relay_result.rejected_count:
+                        reason = "；".join(relay_result.rejected_errors)
+                        raise DevEnvError(f"开发种子执行 {month_str} 月度考核计算失败：{reason}")
                     await drain_queued_tasks_once(
                         platform_db_url,
                         file_storage_root=storage_root,
@@ -4382,7 +4419,14 @@ async def seed_v2_assessment_sample_data(
                         or batch_row.status != AssessmentRunBatchStatus.SUCCEEDED.value
                         or not batch_row.is_current
                     ):
-                        reason = batch_row.error_message if batch_row is not None else "批次记录丢失"
+                        if batch_row is None:
+                            reason = "批次记录丢失"
+                        elif batch_row.error_message:
+                            reason = batch_row.error_message
+                        else:
+                            reason = (
+                                f"批次状态为 {batch_row.status}（is_current={batch_row.is_current}），未记录失败原因"
+                            )
                         raise DevEnvError(f"开发种子执行 {month_str} 月度考核计算失败：{reason}")
                     executed_months.append(month_str)
 
@@ -4597,6 +4641,11 @@ def _run_setup_pipeline(
         stdout.write(
             f"已创建默认基础套餐：{plan_result.name}（编码：{plan_result.code}，"
             f"租户权限数：{plan_result.permission_count}）。\n"
+        )
+    elif plan_result.added_permission_codes:
+        stdout.write(
+            f"默认基础套餐已存在，已补齐 {len(plan_result.added_permission_codes)} 个租户权限码："
+            f"{plan_result.name}（编码：{plan_result.code}，新增：{'、'.join(plan_result.added_permission_codes)}）。\n"
         )
     else:
         stdout.write(f"默认基础套餐已存在，已跳过：{plan_result.name}（编码：{plan_result.code}）。\n")
