@@ -18,6 +18,7 @@ export const APPROVAL_ACTION_LABELS: Readonly<Record<ApprovalAction, string>> = 
   [ApprovalAction.delete_tenant]: '删除已停用租户',
   [ApprovalAction.grant_tenant_admin]: '授予租户管理员',
   [ApprovalAction.tenant_full_export]: '租户全量归档导出',
+  [ApprovalAction.publish_assessment_formula]: '发布考核公式',
 }
 
 export const APPROVAL_SCOPE_LABELS: Readonly<Record<ApprovalScope, string>> = {

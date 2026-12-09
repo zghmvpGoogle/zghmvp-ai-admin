@@ -37,6 +37,7 @@ from app.auth.guard import (
 )
 from app.auth.permissions import (
     APPROVAL_REQUEST_READ,
+    ASSESSMENT_FORMULA_PUBLISH_REQUEST,
     PLATFORM_ACCOUNT_BAN,
     PLATFORM_APPROVAL_READ,
     PLATFORM_TENANT_DELETE,
@@ -100,6 +101,7 @@ from app.modules.approvals.schemas import (
     ListPlatformApprovalsQuery,
     ListTenantApprovalsQuery,
 )
+from app.modules.assessments import service as assessments_service
 from app.modules.audit import service as audit_service
 from app.notifications import (
     AccountRecipient,
@@ -120,6 +122,7 @@ _APPROVAL_ACTION_LABELS: dict[str, str] = {
     ApprovalAction.DELETE_TENANT.value: "删除已停用租户",
     ApprovalAction.GRANT_TENANT_ADMIN.value: "授予租户管理员",
     ApprovalAction.TENANT_FULL_EXPORT.value: "租户全量归档导出",
+    ApprovalAction.PUBLISH_ASSESSMENT_FORMULA.value: "发布考核公式",
 }
 
 _APPROVAL_OUTCOME_LABELS: dict[str, str] = {
@@ -226,7 +229,49 @@ def _target_summary_text(approval: HighRiskApproval) -> str:
         return f"租户 {snap.get('tenant_code', approval.target_key)}（{snap.get('tenant_name', '')}）"
     if approval.action == ApprovalAction.GRANT_TENANT_ADMIN.value:
         return f"员工 {snap.get('display_name', approval.target_key)}"
+    if approval.action == ApprovalAction.PUBLISH_ASSESSMENT_FORMULA.value:
+        scheme_name = snap.get("scheme_name") or snap.get("scheme_code") or approval.target_key
+        eff_month = snap.get("effective_month", "")
+        ver_no = snap.get("version_no", "")
+        return f"考核公式 {scheme_name}（{eff_month} v{ver_no}）"
     return f"全量导出 {snap.get('data_source', approval.target_key)}"
+
+
+async def is_approval_ended(
+    platform_session: AsyncSession,
+    *,
+    approval_id: UUID,
+    now: datetime,
+) -> bool:
+    """判定指定高危审批单是否已结束（不存在、已执行/驳回/撤回/失败或已过期）。"""
+    row = await platform_session.get(HighRiskApproval, approval_id)
+    if row is None:
+        return True
+    return _effective_status(row, now=now) is not ApprovalStatus.PENDING
+
+
+async def _unlock_formula_if_applicable(
+    tenant_session: AsyncSession | None,
+    approval: HighRiskApproval,
+    *,
+    now: datetime,
+) -> None:
+    if (
+        tenant_session is None
+        or approval.action != ApprovalAction.PUBLISH_ASSESSMENT_FORMULA.value
+        or not isinstance(approval.payload, dict)
+    ):
+        return
+    raw_vid = approval.payload.get("formula_version_id")
+    if not raw_vid:
+        return
+    with contextlib.suppress(ValueError):
+        await assessments_service.unlock_formula_after_approval_ended(
+            tenant_session,
+            formula_version_id=UUID(str(raw_vid)),
+            approval_id=approval.id,
+            now=now,
+        )
 
 
 async def _rollback_sessions(*sessions: AsyncSession | None) -> None:
@@ -884,6 +929,7 @@ async def _execute_and_finalize_approval(
             },
         )
         if tenant_session is not None and actor_account_id is not None:
+            await _unlock_formula_if_applicable(tenant_session, approval, now=now)
             await write_tenant_audit(
                 tenant_session,
                 action=TenantAuditAction.HIGH_RISK_APPROVAL_FAILED,
@@ -1699,11 +1745,11 @@ async def create_tenant_approval(
         admin_count = len(available_admins.account_ids)
 
         if action is ApprovalAction.GRANT_TENANT_ADMIN:
-            if payload.employee_id is None or payload.data_source is not None:
+            if payload.employee_id is None or payload.data_source is not None or payload.formula_version_id is not None:
                 _raise_field_validation_error(
                     loc=("body", "employee_id"),
                     code="invalid_grant_tenant_admin_payload",
-                    message="授予租户管理员申请必须指定目标员工编号，且不得填写数据源",
+                    message="授予租户管理员申请必须指定目标员工编号，且不得填写数据源或公式版本编号",
                 )
             root_id = (
                 await tenant_session.execute(select(Department.id).where(Department.parent_id.is_(None)))
@@ -1786,13 +1832,46 @@ async def create_tenant_approval(
                 "employee_id": str(target_emp.id),
                 "account_id": str(target_emp.account_id),
             }
+        elif action is ApprovalAction.PUBLISH_ASSESSMENT_FORMULA:
+            if payload.formula_version_id is None or payload.employee_id is not None or payload.data_source is not None:
+                _raise_field_validation_error(
+                    loc=("body", "formula_version_id"),
+                    code="invalid_publish_formula_payload",
+                    message="发布考核公式申请必须指定 formula_version_id，且不得填写员工或数据源参数",
+                )
+            if admin_count <= 1:
+                raise AppError(
+                    ErrorCode.APPROVAL_NO_SECOND_APPROVER,
+                    "当前仅有 1 名可用租户管理员，无法完成双人审批，请先通过高危审批完成第二名租户管理员补位",
+                    detail={"reason": "single_tenant_admin"},
+                )
+            mode = ApprovalMode.TENANT_DUAL
+            target_key = f"{fresh_ctx.tenant_id}:{payload.formula_version_id}"
+            await _expire_or_reject_duplicate_pending(
+                platform_session,
+                scope=ApprovalScope.TENANT,
+                tenant_id=fresh_ctx.tenant_id,
+                action=action,
+                target_key=target_key,
+                now=now,
+            )
+            pre_approval_id = uuid4()
+            target_snapshot, action_payload = await assessments_service.prepare_formula_publish_approval(
+                tenant_session,
+                platform_session,
+                ctx=fresh_ctx,
+                formula_version_id=payload.formula_version_id,
+                expected_row_version=None,
+                approval_id=pre_approval_id,
+                now=now,
+            )
         else:
             # tenant_full_export（#41 闭环：仅 1 名租户管理员时直接拒绝，不产生死单）
-            if payload.employee_id is not None:
+            if payload.employee_id is not None or payload.formula_version_id is not None:
                 _raise_field_validation_error(
                     loc=("body", "employee_id"),
                     code="unexpected_employee_id",
-                    message="全量归档导出申请不得填写目标员工编号",
+                    message="全量归档导出申请不得填写目标员工编号或公式版本编号",
                 )
             ds = (payload.data_source or "").strip()
             if ds not in _SUPPORTED_FULL_EXPORT_SOURCES:
@@ -1821,18 +1900,20 @@ async def create_tenant_approval(
                 "initiator_employee_id": str(fresh_ctx.employee_id),
             }
 
-        await _expire_or_reject_duplicate_pending(
-            platform_session,
-            scope=ApprovalScope.TENANT,
-            tenant_id=fresh_ctx.tenant_id,
-            action=action,
-            target_key=target_key,
-            now=now,
-        )
+        if action is not ApprovalAction.PUBLISH_ASSESSMENT_FORMULA:
+            await _expire_or_reject_duplicate_pending(
+                platform_session,
+                scope=ApprovalScope.TENANT,
+                tenant_id=fresh_ctx.tenant_id,
+                action=action,
+                target_key=target_key,
+                now=now,
+            )
+            pre_approval_id = uuid4()
 
         expires_at = now + timedelta(hours=_approval_ttl_hours())
         approval = HighRiskApproval(
-            id=uuid4(),
+            id=pre_approval_id,
             scope=ApprovalScope.TENANT.value,
             tenant_id=fresh_ctx.tenant_id,
             tenant_code=fresh_ctx.tenant_code,
@@ -2181,7 +2262,8 @@ async def approve_tenant_approval(
         if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
             approval.status = ApprovalStatus.EXPIRED.value
             approval.version += 1
-            await tenant_session.rollback()
+            await _unlock_formula_if_applicable(tenant_session, approval, now=now)
+            await tenant_session.commit()
             await platform_session.commit()
             committed_denial = True
             raise AppError(
@@ -2368,7 +2450,8 @@ async def reject_tenant_approval(
         if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
             approval.status = ApprovalStatus.EXPIRED.value
             approval.version += 1
-            await tenant_session.rollback()
+            await _unlock_formula_if_applicable(tenant_session, approval, now=now)
+            await tenant_session.commit()
             await platform_session.commit()
             committed_denial = True
             raise AppError(
@@ -2439,6 +2522,7 @@ async def reject_tenant_approval(
         approval.decision_comment = comment
         approval.version += 1
         await platform_session.flush()
+        await _unlock_formula_if_applicable(tenant_session, approval, now=now)
 
         await record_platform_audit(
             platform_session,
@@ -2559,7 +2643,8 @@ async def cancel_tenant_approval(
         if approval.status == ApprovalStatus.PENDING.value and now >= approval.expires_at:
             approval.status = ApprovalStatus.EXPIRED.value
             approval.version += 1
-            await tenant_session.rollback()
+            await _unlock_formula_if_applicable(tenant_session, approval, now=now)
+            await tenant_session.commit()
             await platform_session.commit()
             committed_expiry = True
             raise AppError(
@@ -2580,6 +2665,7 @@ async def cancel_tenant_approval(
         approval.approval_channel = ApprovalChannel.WEB.value
         approval.version += 1
         await platform_session.flush()
+        await _unlock_formula_if_applicable(tenant_session, approval, now=now)
 
         await record_platform_audit(
             platform_session,
@@ -2631,6 +2717,175 @@ async def cancel_tenant_approval(
         raise
 
 
+async def create_formula_publish_approval(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    *,
+    formula_version_id: UUID,
+    expected_row_version: int | None,
+    reason: str,
+    expected_scheme_id: UUID | None = None,
+    clock: UtcClock = utc_now,
+) -> ApprovalDetail:
+    """从考核公式治理入口发起发布公式双人高危审批（支持职责分离：持有 assessment:formula:publish_request 即可发起）。"""
+    try:
+        actor_account_id = ctx.require_human_account_id("服务账号禁止发起高危审批申请")
+        clean_reason = reason.strip()
+        if not clean_reason:
+            _raise_field_validation_error(loc=("body", "reason"), code="blank_reason", message="申请原因不能为空")
+
+        guard_res = await enter_tenant_write_guard(
+            ctx,
+            platform_session,
+            tenant_session,
+            required_permission=ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+            clock=clock,
+            count_admins=True,
+        )
+        fresh_ctx = guard_res.ctx
+        available_admins = guard_res.available_admins
+        if available_admins is None:
+            raise RuntimeError("发起发布考核公式审批时必须返回可用租户管理员计数快照")
+        now = read_clock(clock)
+
+        admin_count = len(available_admins.account_ids)
+        other_admin_ids = [aid for aid in available_admins.account_ids if aid != fresh_ctx.account_id]
+        if admin_count <= 1 or not other_admin_ids:
+            raise AppError(
+                ErrorCode.APPROVAL_NO_SECOND_APPROVER,
+                "当前仅有 1 名可用租户管理员，无法完成双人审批，请先通过高危审批完成第二名租户管理员补位",
+                detail={"reason": "single_tenant_admin"},
+            )
+
+        action = ApprovalAction.PUBLISH_ASSESSMENT_FORMULA
+        mode = ApprovalMode.TENANT_DUAL
+        target_key = f"{fresh_ctx.tenant_id}:{formula_version_id}"
+        await _expire_or_reject_duplicate_pending(
+            platform_session,
+            scope=ApprovalScope.TENANT,
+            tenant_id=fresh_ctx.tenant_id,
+            action=action,
+            target_key=target_key,
+            now=now,
+        )
+
+        approval_id = uuid4()
+        target_snapshot, action_payload = await assessments_service.prepare_formula_publish_approval(
+            tenant_session,
+            platform_session,
+            ctx=fresh_ctx,
+            formula_version_id=formula_version_id,
+            expected_scheme_id=expected_scheme_id,
+            expected_row_version=expected_row_version,
+            approval_id=approval_id,
+            now=now,
+        )
+
+        expires_at = now + timedelta(hours=_approval_ttl_hours())
+        approval = HighRiskApproval(
+            id=approval_id,
+            scope=ApprovalScope.TENANT.value,
+            tenant_id=fresh_ctx.tenant_id,
+            tenant_code=fresh_ctx.tenant_code,
+            tenant_name=fresh_ctx.tenant_name,
+            action=action.value,
+            mode=mode.value,
+            status=ApprovalStatus.PENDING.value,
+            target_key=target_key,
+            target_snapshot=target_snapshot,
+            payload=action_payload,
+            reason=clean_reason,
+            initiator_account_id=actor_account_id,
+            initiator_employee_id=fresh_ctx.employee_id,
+            available_approver_count_at_creation=max(1, admin_count),
+            created_at=now,
+            expires_at=expires_at,
+            version=1,
+        )
+        platform_session.add(approval)
+        await platform_session.flush()
+
+        summary = _target_summary_text(approval)
+        await record_platform_audit(
+            platform_session,
+            actor_type=AuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            action=AuditAction.HIGH_RISK_APPROVAL_CREATED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            outcome=AuditOutcome.ALLOWED,
+            detail={
+                "scope": approval.scope,
+                "action": approval.action,
+                "mode": approval.mode,
+                "tenant_id": str(fresh_ctx.tenant_id),
+                "target_summary": summary,
+                "reason": clean_reason,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.HIGH_RISK_APPROVAL_CREATED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=actor_account_id,
+            actor_employee_id=fresh_ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="high_risk_approval",
+            target_id=approval.id,
+            detail={
+                "action": approval.action,
+                "mode": approval.mode,
+                "target_summary": summary,
+                "reason": clean_reason,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+
+        is_viewer_admin = actor_account_id in available_admins.account_ids
+        detail_out = (
+            await _serialize_approvals(
+                platform_session,
+                (approval,),
+                viewer_account_id=actor_account_id,
+                viewer_surface=ApprovalScope.TENANT,
+                tenant_session=tenant_session,
+                is_viewer_tenant_admin=is_viewer_admin,
+                now=now,
+                include_detail=True,
+            )
+        )[0]
+        initiator_name = detail_out.initiator.display_name or detail_out.initiator.username or "租户成员"
+        eligible_tenant_approvers = [
+            EmployeeRecipient(employee_id=emp_id, account_id=acc_id)
+            for _assign_id, emp_id, acc_id in available_admins.assignment_rows
+            if acc_id != actor_account_id
+        ]
+        if eligible_tenant_approvers:
+            await notify(
+                tenant_session,
+                recipients=eligible_tenant_approvers,
+                template=TemplateCode.APPROVAL_PENDING,
+                variables={
+                    "action_label": _approval_action_label(approval.action),
+                    "target_summary": summary,
+                    "initiator_name": initiator_name,
+                },
+                dedupe_key=_approval_dedupe_key(approval.id, approval.status),
+                link=_approval_detail_link(approval.id),
+                tenant_id=fresh_ctx.tenant_id,
+                platform_session=platform_session,
+                now=now,
+            )
+        await tenant_session.commit()
+        await platform_session.commit()
+        return detail_out
+    except BaseException:
+        await _rollback_sessions(tenant_session, platform_session)
+        raise
+
+
 __all__ = [
     "approve_by_cli",
     "approve_platform_approval",
@@ -2638,10 +2893,12 @@ __all__ = [
     "cancel_platform_approval",
     "cancel_tenant_approval",
     "check_approver",
+    "create_formula_publish_approval",
     "create_platform_approval",
     "create_tenant_approval",
     "get_platform_approval",
     "get_tenant_approval",
+    "is_approval_ended",
     "list_platform_approvals",
     "list_tenant_approvals",
     "reject_platform_approval",

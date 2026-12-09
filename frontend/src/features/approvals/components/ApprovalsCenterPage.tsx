@@ -343,7 +343,7 @@ export function ApprovalsCenterPage({
         description={
           surface === 'platform'
             ? '集中复核平台一级高危申请（封禁平台账号、删除已停用租户）与单租户管理员跨层级补位申请'
-            : '集中复核租户级高危申请（授予租户管理员、租户全量归档导出），支持查看执行结果与一次性下载'
+            : '集中复核租户级高危申请（授予租户管理员、租户全量归档导出、发布考核公式）'
         }
         ariaLabel="高危审批单列表"
         minTableWidthClassName="min-w-[960px]"

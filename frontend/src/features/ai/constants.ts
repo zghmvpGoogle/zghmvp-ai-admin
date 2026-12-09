@@ -130,6 +130,7 @@ export const AI_SCENE_ORDER: readonly AiScene[] = [
   AiScene.record_summary,
   AiScene.form_fill,
   AiScene.announcement_draft,
+  AiScene.assessment_extract,
 ]
 
 export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; description: string }>> = {
@@ -152,6 +153,10 @@ export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; descriptio
   [AiScene.announcement_draft]: {
     title: '公告写作辅助',
     description: '起草、润色、改写或总结公告正文，输出白名单富文本',
+  },
+  [AiScene.assessment_extract]: {
+    title: '考核方案公式提取',
+    description: '从脱敏后的月度考核方案文档中提取结构化公式定义与逐条原文出处',
   },
 }
 

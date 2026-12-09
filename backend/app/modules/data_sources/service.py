@@ -752,16 +752,15 @@ async def preview_data_source_connection(
 
 
 # 不注册为 AI 工具：表结构探测会解密数据源连接凭据并直连外部业务库，不直接暴露为 AI 工具。
-async def inspect_data_source_tables(
-    ctx: TenantContext,
+async def inspect_data_source_tables_internal(
     tenant_session: AsyncSession,
     *,
+    tenant_id: UUID,
+    data_source_id: UUID,
     secret_box: SecretBox,
     settings: Settings,
-    data_source_id: UUID,
 ) -> DataSourceTablesResponse:
-    """只读探测业务数据源的白名单表/列结构（严格受限于 schema_name 与 allowed_tables）。"""
-    ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
+    """内部只读探测业务数据源白名单表/列结构（供考核方案 AI 提取任务复用，严禁读取行数据）。"""
     row = (
         await tenant_session.execute(select(TenantDataSource).where(TenantDataSource.id == data_source_id))
     ).scalar_one_or_none()
@@ -777,7 +776,7 @@ async def inspect_data_source_tables(
             tables=[],
         )
 
-    plaintext_password = _decrypt_password(secret_box, tenant_id=ctx.tenant_id, row=row)
+    plaintext_password = _decrypt_password(secret_box, tenant_id=tenant_id, row=row)
     target = BusinessPgTarget(
         host=row.host,
         port=int(row.port),
@@ -814,4 +813,23 @@ async def inspect_data_source_tables(
             )
             for tbl in inspected
         ],
+    )
+
+
+async def inspect_data_source_tables(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    secret_box: SecretBox,
+    settings: Settings,
+    data_source_id: UUID,
+) -> DataSourceTablesResponse:
+    """只读探测业务数据源的白名单表/列结构（严格受限于 schema_name 与 allowed_tables）。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
+    return await inspect_data_source_tables_internal(
+        tenant_session,
+        tenant_id=ctx.tenant_id,
+        data_source_id=data_source_id,
+        secret_box=secret_box,
+        settings=settings,
     )

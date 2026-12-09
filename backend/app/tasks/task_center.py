@@ -173,6 +173,13 @@ for _builtin_kind in (
         default_visibility=TaskVisibility.SYSTEM,
         progress_total_known=False,
     ),
+    TaskKindDescriptor(
+        kind="assessments.extract_formula",
+        kind_label="考核方案 AI 提取",
+        workspace=TaskWorkspace.TENANT,
+        default_visibility=TaskVisibility.LISTED,
+        progress_total_known=True,
+    ),
 ):
     register_task_kind(_builtin_kind)
 

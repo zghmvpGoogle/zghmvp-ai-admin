@@ -219,6 +219,12 @@ AUTH_ACCESS_REVIEW_DECIDE: Final[str] = "auth:access_review:decide"
 ASSESSMENT_DATA_SOURCE_READ: Final[str] = "assessment:data_source:read"
 ASSESSMENT_DATA_SOURCE_MANAGE: Final[str] = "assessment:data_source:manage"
 
+# 租户考核方案与公式版本治理模块权限码（v2 Pack 5）
+ASSESSMENT_SCHEME_READ: Final[str] = "assessment:scheme:read"
+ASSESSMENT_SCHEME_MANAGE: Final[str] = "assessment:scheme:manage"
+ASSESSMENT_FORMULA_EDIT: Final[str] = "assessment:formula:edit"
+ASSESSMENT_FORMULA_PUBLISH_REQUEST: Final[str] = "assessment:formula:publish_request"
+
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
         code=PLATFORM_ADMIN_READ,
@@ -1004,6 +1010,38 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="管理业务数据源与测试连接",
         description="新建、编辑、启停本租户只读业务数据源配置及执行只读连接测试",
     ),
+    PermissionDescriptor(
+        code=ASSESSMENT_SCHEME_READ,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="查看考核方案与公式版本",
+        description="查看授权范围内的考核方案、公式版本、对比差异与试算记录",
+    ),
+    PermissionDescriptor(
+        code=ASSESSMENT_SCHEME_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="管理考核方案与对象级协作者授权",
+        description="新建、编辑、归档考核方案并配置方案对象级协作者访问权限",
+    ),
+    PermissionDescriptor(
+        code=ASSESSMENT_FORMULA_EDIT,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="编辑与确认考核公式及试算",
+        description="上传或绑定考核方案文档、触发 AI 提取、编辑公式草稿、逐条确认指标并执行标准答案试算",
+    ),
+    PermissionDescriptor(
+        code=ASSESSMENT_FORMULA_PUBLISH_REQUEST,
+        scope=PermissionScope.TENANT,
+        module="assessments",
+        module_title="考核方案与公式",
+        name="发起考核公式发布高危审批申请",
+        description="对已完成逐条确认与样本试算的考核公式版本发起双人高危审批发布申请（支持与编辑权配置职责分离）",
+    ),
 )
 
 
@@ -1467,6 +1505,10 @@ __all__ = [
     "APPROVAL_REQUEST_READ",
     "ASSESSMENT_DATA_SOURCE_MANAGE",
     "ASSESSMENT_DATA_SOURCE_READ",
+    "ASSESSMENT_FORMULA_EDIT",
+    "ASSESSMENT_FORMULA_PUBLISH_REQUEST",
+    "ASSESSMENT_SCHEME_MANAGE",
+    "ASSESSMENT_SCHEME_READ",
     "AUTH_ACCESS_REVIEW_DECIDE",
     "AUTH_ACCESS_REVIEW_MANAGE",
     "AUTH_ACCESS_REVIEW_READ",

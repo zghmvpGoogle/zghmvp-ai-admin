@@ -86,10 +86,14 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "app.db.tenant.access_reviews",
         "app.db.tenant.ai",
         "app.db.tenant.data_sources",
+        "app.db.tenant.assessments",
     } <= loaded
 
     assert set(TenantBase.metadata.tables) == {
         "tenant_meta",
+        "assessment_schemes",
+        "assessment_formula_versions",
+        "assessment_formula_metric_confirmations",
         "employees",
         "employee_departments",
         "departments",

@@ -13,6 +13,7 @@ export interface CreateTenantApprovalRequest {
   action: TenantApprovalActionInput;
   employee_id?: string | null;
   data_source?: string | null;
+  formula_version_id?: string | null;
   /**
      * @minLength 1
      * @maxLength 200

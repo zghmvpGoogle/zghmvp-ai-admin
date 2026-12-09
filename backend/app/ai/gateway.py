@@ -132,6 +132,7 @@ def get_scene_model_timeout_seconds(scene: AiScene, *, tenant_id: UUID) -> int:
         raw = get_tenant_config_value(AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY, tenant_id)
         default = DEFAULT_AI_MODEL_TIMEOUT_FILTER_SECONDS
     else:
+        # record_summary / announcement_draft / assessment_extract 统一走长任务 45s 模型超时档位
         raw = get_tenant_config_value(AI_AGENT_MODEL_TIMEOUT_LONG_SECONDS_KEY, tenant_id)
         default = DEFAULT_AI_MODEL_TIMEOUT_LONG_SECONDS
     if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:

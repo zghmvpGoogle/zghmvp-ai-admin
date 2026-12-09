@@ -20,12 +20,13 @@ class ApprovalScope(StrEnum):
 
 
 class ApprovalAction(StrEnum):
-    """v1 高危双人审批封闭动作清单（v2 发布公式不入 v1 枚举）。"""
+    """高危双人审批封闭动作清单（v1 四项 + v2 发布考核公式）。"""
 
     BAN_PLATFORM_ACCOUNT = "ban_platform_account"
     DELETE_TENANT = "delete_tenant"
     GRANT_TENANT_ADMIN = "grant_tenant_admin"
     TENANT_FULL_EXPORT = "tenant_full_export"
+    PUBLISH_ASSESSMENT_FORMULA = "publish_assessment_formula"
 
 
 class ApprovalMode(StrEnum):
@@ -62,7 +63,8 @@ class HighRiskApproval(PlatformBase):
     __table_args__ = (
         CheckConstraint("scope IN ('platform', 'tenant')", name="scope"),
         CheckConstraint(
-            "action IN ('ban_platform_account', 'delete_tenant', 'grant_tenant_admin', 'tenant_full_export')",
+            "action IN ('ban_platform_account', 'delete_tenant', 'grant_tenant_admin', "
+            "'tenant_full_export', 'publish_assessment_formula')",
             name="action",
         ),
         CheckConstraint(
@@ -79,7 +81,7 @@ class HighRiskApproval(PlatformBase):
             "AND mode IN ('platform_web_dual', 'platform_cli_single')) "
             "OR (scope = 'tenant' AND tenant_id IS NOT NULL AND initiator_employee_id IS NOT NULL "
             "AND ((action = 'grant_tenant_admin' AND mode IN ('tenant_dual', 'tenant_cross_platform')) "
-            "OR (action = 'tenant_full_export' AND mode = 'tenant_dual')))",
+            "OR (action IN ('tenant_full_export', 'publish_assessment_formula') AND mode = 'tenant_dual')))",
             name="scope_mode_action_match",
         ),
         CheckConstraint(

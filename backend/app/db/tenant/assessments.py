@@ -1,0 +1,269 @@
+"""租户考核方案、公式版本与指标人工确认记录 ORM 模型（租户库，v2 Pack 5）。"""
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.tenant.base import TenantBase
+
+
+class AssessmentSchemeStatus(StrEnum):
+    """考核方案生命周期状态。"""
+
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
+class AssessmentFormulaVersionStatus(StrEnum):
+    """考核公式版本 6 步治理状态机。"""
+
+    DRAFT = "draft"
+    EXTRACTING = "extracting"
+    PENDING_CONFIRMATION = "pending_confirmation"
+    READY_FOR_APPROVAL = "ready_for_approval"
+    PENDING_APPROVAL = "pending_approval"
+    PUBLISHED = "published"
+    SUPERSEDED = "superseded"
+
+
+class AssessmentScheme(TenantBase):
+    """租户考核方案主表：按归属部门域与对象级协作者（assessment_scheme）双重隔离访问。"""
+
+    __tablename__ = "assessment_schemes"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_assessment_schemes_code"),
+        CheckConstraint("code ~ '^[a-z][a-z0-9_-]{1,31}$'", name="code_format"),
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 120", name="name_not_blank"),
+        CheckConstraint(
+            "description IS NULL OR (btrim(description) <> '' AND char_length(description) <= 500)",
+            name="description_not_blank",
+        ),
+        CheckConstraint("status IN ('active', 'archived')", name="status"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_assessment_schemes_department_id", "department_id"),
+        Index("ix_assessment_schemes_owner_employee_id", "owner_employee_id"),
+        Index("ix_assessment_schemes_status", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    code: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    department_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("departments.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    default_data_source_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tenant_data_sources.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AssessmentSchemeStatus.ACTIVE.value,
+        server_default=text("'active'"),
+    )
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AssessmentFormulaVersion(TenantBase):
+    """租户考核公式月度版本表：同一方案同一月份至多存在一个 published 生效版本，发布后永久不可修改。"""
+
+    __tablename__ = "assessment_formula_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "scheme_id",
+            "effective_month",
+            "version_no",
+            name="uq_assessment_formula_versions_scheme_month_ver",
+        ),
+        Index(
+            "uq_assessment_formula_versions_one_published",
+            "scheme_id",
+            "effective_month",
+            unique=True,
+            postgresql_where=text("status = 'published'"),
+        ),
+        Index("ix_assessment_formula_versions_scheme_month", "scheme_id", "effective_month"),
+        Index("ix_assessment_formula_versions_status", "status"),
+        CheckConstraint("effective_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'", name="effective_month_format"),
+        CheckConstraint("version_no >= 1", name="version_no_positive"),
+        CheckConstraint(
+            "status IN ('draft', 'extracting', 'pending_confirmation', 'ready_for_approval', "
+            "'pending_approval', 'published', 'superseded')",
+            name="status",
+        ),
+        CheckConstraint(
+            "definition_hash IS NULL OR definition_hash ~ '^[0-9a-f]{64}$'",
+            name="definition_hash_hex64",
+        ),
+        CheckConstraint("jsonb_typeof(confirmed_metric_codes) = 'array'", name="confirmed_metric_codes_array"),
+        CheckConstraint(
+            "trial_passed_hash IS NULL OR trial_passed_hash ~ '^[0-9a-f]{64}$'",
+            name="trial_passed_hash_hex64",
+        ),
+        CheckConstraint(
+            "(trial_passed = false) OR "
+            "(trial_passed_hash IS NOT NULL AND definition_hash IS NOT NULL AND trial_passed_hash = definition_hash)",
+            name="trial_hash_consistency",
+        ),
+        CheckConstraint(
+            "(status <> 'published') OR "
+            "(formula_definition IS NOT NULL AND definition_hash IS NOT NULL "
+            "AND published_at IS NOT NULL AND published_approval_id IS NOT NULL)",
+            name="published_requires_payload",
+        ),
+        CheckConstraint("row_version >= 1", name="row_version_positive"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    scheme_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assessment_schemes.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    effective_month: Mapped[str] = mapped_column(String(7), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=AssessmentFormulaVersionStatus.DRAFT.value,
+        server_default=text("'draft'"),
+    )
+    source_file_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    data_source_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tenant_data_sources.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    formula_definition: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    definition_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    confirmed_metric_codes: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    trial_passed: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    trial_passed_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    trial_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    extraction_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_approval_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    pending_approval_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    row_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    created_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AssessmentFormulaMetricConfirmation(TenantBase):
+    """考核公式逐指标人工确认记录：将确认人、确认时间绑定至具体指标规范化哈希（防编辑后 TOCTOU）。"""
+
+    __tablename__ = "assessment_formula_metric_confirmations"
+    __table_args__ = (
+        UniqueConstraint(
+            "formula_version_id",
+            "metric_code",
+            name="uq_assessment_formula_metric_confirmations_ver_code",
+        ),
+        CheckConstraint("metric_code ~ '^[a-z][a-z0-9_]{0,62}$'", name="metric_code_format"),
+        CheckConstraint("metric_hash ~ '^[0-9a-f]{64}$'", name="metric_hash_hex64"),
+        Index("ix_assessment_formula_metric_confirmations_ver_id", "formula_version_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    formula_version_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assessment_formula_versions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    metric_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    metric_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    confirmed_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    confirmed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+__all__ = [
+    "AssessmentFormulaMetricConfirmation",
+    "AssessmentFormulaVersion",
+    "AssessmentFormulaVersionStatus",
+    "AssessmentScheme",
+    "AssessmentSchemeStatus",
+]

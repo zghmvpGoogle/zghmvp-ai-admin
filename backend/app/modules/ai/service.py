@@ -16,10 +16,14 @@ from pathlib import Path
 from typing import Any, Final
 from uuid import UUID, uuid4
 
+import pydantic_ai.models
 from pydantic import BaseModel, Field, JsonValue, ValidationError
+from pydantic_ai import Agent
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.run import AgentRunResult
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DataChunk
 from pydantic_ai.usage import RunUsage, UsageLimits
@@ -34,9 +38,9 @@ from app.ai.agent import (
     deserialize_run_usage,
     load_agent_runtime_params,
 )
-from app.ai.egress import project_for_egress, scrub_pii_text
+from app.ai.egress import filter_for_egress, project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
-from app.ai.prompts import get_prompt_version
+from app.ai.prompts import get_default_prompt_version, get_prompt_version
 from app.ai.protocol import (
     AI_CONTEXT_ROUTE_LABELS,
     AdminVercelAIAdapter,
@@ -2029,6 +2033,227 @@ async def run_ai_writing_assist(
     )
 
 
+class _EgressFilteredLocalModel(Model):
+    """本地/测试确定性模型外发包装器：即便在未配置上游路由的离线测试态也强制执行 filter_for_egress。"""
+
+    def __init__(self, scene: AiScene, inner: Model) -> None:
+        super().__init__()
+        self._scene = scene
+        self._inner = inner
+
+    @property
+    def model_name(self) -> str:
+        return self._inner.model_name
+
+    @property
+    def system(self) -> str:
+        return self._inner.system
+
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        filtered = filter_for_egress(self._scene, messages)
+        return await self._inner.request(filtered, model_settings, model_request_parameters)
+
+
+# 不注册为 AI 工具：供考核方案后台异步提取任务调用，统一经 AI 网关完成白名单脱敏、结构化输出与运行留痕。
+async def run_assessment_formula_extraction[OutputT: BaseModel, ResultT](
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    tenant_id: UUID,
+    account_id: UUID,
+    employee_id: UUID,
+    egress_payload: Mapping[str, Any],
+    output_model: type[OutputT],
+    post_validate: Callable[[OutputT], ResultT],
+    app_env: AppEnv,
+    secret_box: SecretBox,
+    engine_pool: TenantEnginePool | None = None,
+    clock: Callable[[], datetime] | None = None,
+    inner_model_builder: InnerModelBuilder | None = None,
+    deterministic_model: Model | None = None,
+) -> tuple[ResultT, UUID]:
+    """在异步任务上下文执行考核方案结构化公式提取（AiScene.ASSESSMENT_EXTRACT，45s 长任务超时档位）。"""
+    effective_clock = clock if clock is not None else (lambda: datetime.now(UTC))
+    now = effective_clock().astimezone(UTC)
+    run_id = uuid4()
+    runtime_params = load_agent_runtime_params(tenant_id, AiScene.ASSESSMENT_EXTRACT)
+    can_use_local_deterministic = (
+        deterministic_model is not None
+        and not pydantic_ai.models.ALLOW_MODEL_REQUESTS
+        and app_env is not AppEnv.PRODUCTION
+    )
+
+    route = None
+    async with (
+        platform_session_factory() as p_sess,
+        open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
+    ):
+        try:
+            route = await resolve_scene_route(
+                p_sess,
+                t_sess,
+                tenant_id=tenant_id,
+                scene=AiScene.ASSESSMENT_EXTRACT,
+                app_env=app_env,
+                secret_box=secret_box,
+            )
+        except AppError as exc:
+            if not can_use_local_deterministic or exc.code is not ErrorCode.AI_UNAVAILABLE:
+                await t_sess.rollback()
+                await p_sess.rollback()
+                raise
+            route = None
+
+        t_sess.add(
+            AiRun(
+                id=run_id,
+                conversation_id=None,
+                scene=AiScene.ASSESSMENT_EXTRACT,
+                run_type=AiRunType.PAGE,
+                parent_run_id=None,
+                status=AiRunStatus.RUNNING,
+                elapsed_ms=0,
+                started_at=now,
+            )
+        )
+        await t_sess.commit()
+        await p_sess.rollback()
+
+    prompt_version_name = (
+        route.prompt_version if route is not None else get_default_prompt_version(AiScene.ASSESSMENT_EXTRACT)
+    )
+    prompt_ver = get_prompt_version(AiScene.ASSESSMENT_EXTRACT, prompt_version_name)
+
+    if route is not None:
+        effective_builder: InnerModelBuilder | None = inner_model_builder
+        if effective_builder is None and can_use_local_deterministic and deterministic_model is not None:
+            local_model_ref = deterministic_model
+
+            def _local_builder(_target: object, _timeout: float) -> tuple[Model, None]:
+                return local_model_ref, None
+
+            effective_builder = _local_builder
+
+        model_for_agent: Model = GatewayModel(
+            route=route,
+            tenant_id=tenant_id,
+            account_id=account_id,
+            employee_id=employee_id,
+            run_id=run_id,
+            conversation_id=None,
+            platform_session_factory=platform_session_factory,
+            engine_pool=engine_pool,
+            clock=effective_clock,
+            inner_model_builder=effective_builder,
+        )
+    else:
+        assert deterministic_model is not None
+        model_for_agent = _EgressFilteredLocalModel(AiScene.ASSESSMENT_EXTRACT, deterministic_model)
+
+    agent_cls: Any = Agent
+    agent: Agent[None, OutputT] = agent_cls(
+        model=model_for_agent,
+        instructions=prompt_ver.instructions,
+        output_type=output_model,
+        retries={"output": 2},
+    )
+
+    # 先按场景白名单投影，进入网关/本地模型包装层后再次全量脱敏（纵深防御）
+    projected_input = project_for_egress(AiScene.ASSESSMENT_EXTRACT, egress_payload)
+    user_prompt = json.dumps(projected_input, ensure_ascii=False)
+
+    start_mono = time.monotonic()
+    try:
+        run_result = await agent.run(
+            user_prompt,
+            usage_limits=UsageLimits(request_limit=runtime_params.request_limit),
+            timeout=float(runtime_params.run_timeout_seconds),
+        )
+    except UnexpectedModelBehavior, ValidationError:
+        await _finish_page_run(
+            platform_session_factory,
+            tenant_id=tenant_id,
+            run_id=run_id,
+            status=AiRunStatus.FAILED,
+            finish_reason="invalid_model_output",
+            elapsed_ms=int((time.monotonic() - start_mono) * 1000),
+            engine_pool=engine_pool,
+            now=effective_clock().astimezone(UTC),
+        )
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "AI 提取的考核公式结构不符合规范，请检查方案文档后重试",
+            detail={"reason": "invalid_model_output"},
+        ) from None
+    except UsageLimitExceeded, RunTimedOut:
+        await _finish_page_run(
+            platform_session_factory,
+            tenant_id=tenant_id,
+            run_id=run_id,
+            status=AiRunStatus.STOPPED,
+            finish_reason="run_timeout",
+            elapsed_ms=int((time.monotonic() - start_mono) * 1000),
+            engine_pool=engine_pool,
+            now=effective_clock().astimezone(UTC),
+        )
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "考核方案 AI 提取超时或超过步数限制，请稍后重试",
+            detail={"reason": "upstream_failed"},
+        ) from None
+    except AppError:
+        await _finish_page_run(
+            platform_session_factory,
+            tenant_id=tenant_id,
+            run_id=run_id,
+            status=AiRunStatus.FAILED,
+            finish_reason="app_error",
+            elapsed_ms=int((time.monotonic() - start_mono) * 1000),
+            engine_pool=engine_pool,
+            now=effective_clock().astimezone(UTC),
+        )
+        raise
+
+    try:
+        validated_output = post_validate(run_result.output)
+    except (ValidationError, ValueError, AppError) as exc:
+        await _finish_page_run(
+            platform_session_factory,
+            tenant_id=tenant_id,
+            run_id=run_id,
+            status=AiRunStatus.FAILED,
+            finish_reason="invalid_model_output",
+            elapsed_ms=int((time.monotonic() - start_mono) * 1000),
+            engine_pool=engine_pool,
+            now=effective_clock().astimezone(UTC),
+        )
+        if isinstance(exc, AppError):
+            raise
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            f"AI 提取结果校验未通过：{exc}",
+            detail={"reason": "invalid_model_output"},
+        ) from None
+
+    end_now = effective_clock().astimezone(UTC)
+    elapsed_ms = int((time.monotonic() - start_mono) * 1000)
+    await _finish_page_run(
+        platform_session_factory,
+        tenant_id=tenant_id,
+        run_id=run_id,
+        status=AiRunStatus.COMPLETED,
+        finish_reason="stop",
+        elapsed_ms=elapsed_ms,
+        engine_pool=engine_pool,
+        now=end_now,
+    )
+    return validated_output, run_id
+
+
 __all__ = [
     "SeedDevAiResult",
     "build_chat_stream_example",
@@ -2050,6 +2275,7 @@ __all__ = [
     "run_ai_list_filter",
     "run_ai_record_summary",
     "run_ai_writing_assist",
+    "run_assessment_formula_extraction",
     "run_platform_ai_provider_test",
     "run_tenant_ai_key_test",
     "save_ai_confirmation_decision",

@@ -33,6 +33,7 @@ SCENE_MAX_OUTPUT_TOKENS: Final[MappingProxyType[AiScene, int]] = MappingProxyTyp
         AiScene.FORM_FILL: 1024,
         AiScene.RECORD_SUMMARY: 2048,
         AiScene.ANNOUNCEMENT_DRAFT: 4096,
+        AiScene.ASSESSMENT_EXTRACT: 4096,
     }
 )
 

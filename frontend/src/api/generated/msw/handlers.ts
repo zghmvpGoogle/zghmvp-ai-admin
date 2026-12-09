@@ -584,6 +584,51 @@ export const responseExamples = {
       }
     }
   },
+  "confirmAssessmentFormulaMetrics": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000954",
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "effective_month": "2026-12",
+      "version_no": 1,
+      "status": "pending_confirmation",
+      "source_file_id": null,
+      "data_source_id": null,
+      "formula_definition": null,
+      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed_metric_codes": [],
+      "metric_confirmations": [],
+      "all_metrics_confirmed": false,
+      "trial_passed": false,
+      "trial_passed_hash": null,
+      "trial_summary": null,
+      "extraction_error": null,
+      "published_at": null,
+      "published_approval_id": null,
+      "pending_approval_id": null,
+      "row_version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
   "copyAnnouncement": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -856,6 +901,109 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "createAssessmentFormulaRevision": {
+    "201": {
+      "id": "00000000-0000-4000-8000-000000000954",
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "effective_month": "2026-12",
+      "version_no": 1,
+      "status": "pending_confirmation",
+      "source_file_id": null,
+      "data_source_id": null,
+      "formula_definition": null,
+      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed_metric_codes": [],
+      "metric_confirmations": [],
+      "all_metrics_confirmed": false,
+      "trial_passed": false,
+      "trial_passed_hash": null,
+      "trial_summary": null,
+      "extraction_error": null,
+      "published_at": null,
+      "published_approval_id": null,
+      "pending_approval_id": null,
+      "row_version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
+  "createAssessmentFormulaVersion": {
+    "201": {
+      "id": "00000000-0000-4000-8000-000000000954",
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "effective_month": "2026-12",
+      "version_no": 1,
+      "status": "pending_confirmation",
+      "source_file_id": null,
+      "data_source_id": null,
+      "formula_definition": null,
+      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed_metric_codes": [],
+      "metric_confirmations": [],
+      "all_metrics_confirmed": false,
+      "trial_passed": false,
+      "trial_passed_hash": null,
+      "trial_summary": null,
+      "extraction_error": null,
+      "published_at": null,
+      "published_approval_id": null,
+      "pending_approval_id": null,
+      "row_version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    }
+  },
+  "createAssessmentScheme": {
+    "201": {
+      "id": "00000000-0000-4000-8000-000000000951",
+      "code": "sales_monthly",
+      "name": "销售部月度绩效考核方案",
+      "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+      "department_id": "00000000-0000-4000-8000-000000000952",
+      "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+      "default_data_source_id": null,
+      "status": "active",
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
     }
   },
   "createDataSource": {
@@ -2570,6 +2718,40 @@ export const responseExamples = {
     }
   },
   "deleteUserGroup": {},
+  "diffAssessmentFormulaVersion": {
+    "200": {
+      "formula_version_id": "00000000-0000-4000-8000-000000000954",
+      "effective_month": "2026-12",
+      "baseline_version_id": null,
+      "baseline_effective_month": null,
+      "baseline_version_no": null,
+      "added_count": 1,
+      "removed_count": 0,
+      "modified_count": 0,
+      "unchanged_count": 0,
+      "items": [
+        {
+          "metric_code": "sales_achievement",
+          "metric_name": "销售业绩达成率",
+          "change_type": "added",
+          "changed_fields": []
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
   "disableDataSource": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000901",
@@ -3543,6 +3725,59 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "公告不存在",
+      "detail": null
+    }
+  },
+  "getAssessmentFormulaVersion": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000954",
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "effective_month": "2026-12",
+      "version_no": 1,
+      "status": "pending_confirmation",
+      "source_file_id": null,
+      "data_source_id": null,
+      "formula_definition": null,
+      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed_metric_codes": [],
+      "metric_confirmations": [],
+      "all_metrics_confirmed": false,
+      "trial_passed": false,
+      "trial_passed_hash": null,
+      "trial_summary": null,
+      "extraction_error": null,
+      "published_at": null,
+      "published_approval_id": null,
+      "pending_approval_id": null,
+      "row_version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    }
+  },
+  "getAssessmentScheme": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000951",
+      "code": "sales_monthly",
+      "name": "销售部月度绩效考核方案",
+      "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+      "department_id": "00000000-0000-4000-8000-000000000952",
+      "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+      "default_data_source_id": null,
+      "status": "active",
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
       "detail": null
     }
   },
@@ -5310,6 +5545,89 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "listAssessmentFormulaVersions": {
+    "200": {
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000954",
+          "scheme_id": "00000000-0000-4000-8000-000000000951",
+          "effective_month": "2026-12",
+          "version_no": 1,
+          "status": "pending_confirmation",
+          "source_file_id": null,
+          "data_source_id": null,
+          "formula_definition": null,
+          "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "confirmed_metric_codes": [],
+          "metric_confirmations": [],
+          "all_metrics_confirmed": false,
+          "trial_passed": false,
+          "trial_passed_hash": null,
+          "trial_summary": null,
+          "extraction_error": null,
+          "published_at": null,
+          "published_approval_id": null,
+          "pending_approval_id": null,
+          "row_version": 1,
+          "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+          "created_at": "2026-12-11T10:00:00Z",
+          "updated_at": "2026-12-11T10:00:00Z"
+        }
+      ],
+      "total": 1
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    }
+  },
+  "listAssessmentSchemeCollaborators": {
+    "200": {
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "grants": [
+        {
+          "id": "00000000-0000-4000-8000-000000000956",
+          "grantee_type": "employee",
+          "grantee_id": "00000000-0000-4000-8000-000000000953",
+          "grantee_name": "张敏",
+          "include_descendants": false,
+          "access_level": "edit",
+          "granted_by_employee_id": "00000000-0000-4000-8000-000000000953",
+          "granted_at": "2026-12-11T10:00:00Z"
+        }
+      ]
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    }
+  },
+  "listAssessmentSchemes": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000951",
+          "code": "sales_monthly",
+          "name": "销售部月度绩效考核方案",
+          "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+          "department_id": "00000000-0000-4000-8000-000000000952",
+          "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+          "default_data_source_id": null,
+          "status": "active",
+          "version": 1,
+          "can_edit": true,
+          "created_at": "2026-12-11T10:00:00Z",
+          "updated_at": "2026-12-11T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20
+    }
+  },
   "listDataSources": {
     "200": {
       "items": [
@@ -6205,6 +6523,28 @@ export const responseExamples = {
           {
             "code": "approval:request:read",
             "title": "查看与处理高危审批"
+          }
+        ]
+      },
+      {
+        "module": "assessments",
+        "module_title": "考核方案与公式",
+        "permissions": [
+          {
+            "code": "assessment:formula:edit",
+            "title": "编辑与确认考核公式及试算"
+          },
+          {
+            "code": "assessment:formula:publish_request",
+            "title": "发起考核公式发布高危审批申请"
+          },
+          {
+            "code": "assessment:scheme:manage",
+            "title": "管理考核方案与对象级协作者授权"
+          },
+          {
+            "code": "assessment:scheme:read",
+            "title": "查看考核方案与公式版本"
           }
         ]
       },
@@ -8134,6 +8474,72 @@ export const responseExamples = {
       }
     }
   },
+  "requestAssessmentFormulaPublish": {
+    "201": {
+      "approval_id": "00000000-0000-4000-8000-000000000957",
+      "scope": "tenant",
+      "action": "publish_assessment_formula",
+      "mode": "tenant_dual",
+      "status": "pending",
+      "tenant_id": "00000000-0000-4000-8000-000000000958",
+      "tenant_code": "acme",
+      "tenant_name": "示例租户",
+      "target_key": "00000000-0000-4000-8000-000000000958:00000000-0000-4000-8000-000000000954",
+      "target_snapshot": {
+        "formula_version_id": "00000000-0000-4000-8000-000000000954",
+        "scheme_code": "sales_monthly",
+        "scheme_name": "销售部月度绩效考核方案",
+        "effective_month": "2026-12",
+        "version_no": 1,
+        "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "initiator": {
+        "account_id": "00000000-0000-4000-8000-000000000953",
+        "username": "admin1",
+        "display_name": "张敏"
+      },
+      "created_at": "2026-12-11T10:00:00Z",
+      "expires_at": "2026-12-11T10:00:00Z",
+      "can_approve": false,
+      "cannot_approve_reason": "same_account",
+      "export_download": null,
+      "reason": "12 月考核公式已逐条确认并通过标准答案样本试算，申请双人审批发布",
+      "payload": {
+        "formula_version_id": "00000000-0000-4000-8000-000000000954",
+        "scheme_id": "00000000-0000-4000-8000-000000000951",
+        "expected_definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "decided_by": null,
+      "decided_at": null,
+      "decision_channel": null,
+      "decision_comment": null,
+      "cli_operator": null,
+      "cli_os_user": null,
+      "cli_hostname": null,
+      "executed_at": null,
+      "execution_result": null,
+      "failure_reason": null,
+      "version": 1
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
   "resetPlatformAdminPassword": {
     "200": {
       "temporary_password": "Temp#Sample92Km!"
@@ -9099,6 +9505,114 @@ export const responseExamples = {
       }
     }
   },
+  "trialRunAssessmentFormula": {
+    "200": {
+      "formula_version_id": "00000000-0000-4000-8000-000000000954",
+      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "all_metrics_confirmed": true,
+      "all_expectations_passed": true,
+      "trial_passed": true,
+      "status": "ready_for_approval",
+      "row_version": 3,
+      "tolerance": 0.01,
+      "comparisons": [
+        {
+          "employee_no": "E001",
+          "department_code": "SALES",
+          "expected_total_score": 100,
+          "actual_total_score": 100,
+          "total_passed": true,
+          "total_delta": 0,
+          "metrics": [
+            {
+              "metric_code": "sales_achievement",
+              "metric_name": "销售业绩达成率",
+              "expected_final_score": 100,
+              "actual_final_score": 100,
+              "passed": true,
+              "delta": 0
+            }
+          ],
+          "passed": true
+        }
+      ],
+      "run_result": {
+        "formula_code": "sales_monthly",
+        "formula_version": 1,
+        "effective_month": "2026-12",
+        "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "row_count": 1,
+        "records": [
+          {
+            "employee_no": "E001",
+            "department_code": "SALES",
+            "total_score": 100,
+            "overall_rank": 1,
+            "department_rank": 1,
+            "metrics": [
+              {
+                "metric_code": "sales_achievement",
+                "metric_name": "销售业绩达成率",
+                "raw_values": {
+                  "sales_actual": 100,
+                  "sales_target": 100
+                },
+                "achievement_rate": 1,
+                "unclamped_score": 100,
+                "final_metric_score": 100,
+                "weight": 1,
+                "weighted_score": 100
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
+  "triggerAssessmentFormulaExtraction": {
+    "202": {
+      "formula_version_id": "00000000-0000-4000-8000-000000000954",
+      "status": "extracting",
+      "task_business_op_id": "00000000-0000-4000-8000-000000000955",
+      "row_version": 2
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
   "unbanPlatformAccount": {
     "200": {
       "account_id": "00000000-0000-4000-8000-000000000001",
@@ -9257,6 +9771,112 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "updateAssessmentFormulaDraft": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000954",
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "effective_month": "2026-12",
+      "version_no": 1,
+      "status": "pending_confirmation",
+      "source_file_id": null,
+      "data_source_id": null,
+      "formula_definition": null,
+      "definition_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed_metric_codes": [],
+      "metric_confirmations": [],
+      "all_metrics_confirmed": false,
+      "trial_passed": false,
+      "trial_passed_hash": null,
+      "trial_summary": null,
+      "extraction_error": null,
+      "published_at": null,
+      "published_approval_id": null,
+      "pending_approval_id": null,
+      "row_version": 1,
+      "created_by_employee_id": "00000000-0000-4000-8000-000000000953",
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
+  "updateAssessmentScheme": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000951",
+      "code": "sales_monthly",
+      "name": "销售部月度绩效考核方案",
+      "description": "覆盖华东与华南销售团队月度销售额、回款占比与质量缺陷综合考核",
+      "department_id": "00000000-0000-4000-8000-000000000952",
+      "owner_employee_id": "00000000-0000-4000-8000-000000000953",
+      "default_data_source_id": null,
+      "status": "active",
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:00:00Z"
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "ASSESSMENT_STATE_CONFLICT",
+      "message": "已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
+      "detail": {
+        "status": "published",
+        "reason": "published_immutable"
+      }
+    }
+  },
+  "updateAssessmentSchemeCollaborators": {
+    "200": {
+      "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "grants": [
+        {
+          "id": "00000000-0000-4000-8000-000000000956",
+          "grantee_type": "employee",
+          "grantee_id": "00000000-0000-4000-8000-000000000953",
+          "grantee_name": "张敏",
+          "include_descendants": false,
+          "access_level": "edit",
+          "granted_by_employee_id": "00000000-0000-4000-8000-000000000953",
+          "granted_at": "2026-12-11T10:00:00Z"
+        }
+      ]
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "当前账号无权执行该考核方案或公式操作",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "考核方案或公式版本不存在",
+      "detail": null
     }
   },
   "updateDataSource": {
@@ -10908,6 +11528,11 @@ export const errorHandlers = {
     "409": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/files/multipart/:session_id/complete", () => HttpResponse.json(responseExamples["completeMultipartUpload"]["422"], { status: 422 })),
   },
+  "confirmAssessmentFormulaMetrics": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/confirm-metrics", () => HttpResponse.json(responseExamples["confirmAssessmentFormulaMetrics"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/confirm-metrics", () => HttpResponse.json(responseExamples["confirmAssessmentFormulaMetrics"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/confirm-metrics", () => HttpResponse.json(responseExamples["confirmAssessmentFormulaMetrics"]["409"], { status: 409 })),
+  },
   "copyAnnouncement": {
     "401": http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/announcements/:announcement_id/copy", () => HttpResponse.json(responseExamples["copyAnnouncement"]["403"], { status: 403 })),
@@ -10933,6 +11558,18 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["403"], { status: 403 })),
     "422": http.post("*/api/v1/tenant/announcements", () => HttpResponse.json(responseExamples["createAnnouncementDraft"]["422"], { status: 422 })),
+  },
+  "createAssessmentFormulaRevision": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/revisions", () => HttpResponse.json(responseExamples["createAssessmentFormulaRevision"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/revisions", () => HttpResponse.json(responseExamples["createAssessmentFormulaRevision"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/revisions", () => HttpResponse.json(responseExamples["createAssessmentFormulaRevision"]["409"], { status: 409 })),
+  },
+  "createAssessmentFormulaVersion": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["createAssessmentFormulaVersion"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["createAssessmentFormulaVersion"]["404"], { status: 404 })),
+  },
+  "createAssessmentScheme": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes", () => HttpResponse.json(responseExamples["createAssessmentScheme"]["403"], { status: 403 })),
   },
   "createDataSource": {
     "403": http.post("*/api/v1/tenant/data-sources", () => HttpResponse.json(responseExamples["createDataSource"]["403"], { status: 403 })),
@@ -11127,6 +11764,10 @@ export const errorHandlers = {
     "404": http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["deleteTenantAiKey"]["404"], { status: 404 })),
     "422": http.delete("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["deleteTenantAiKey"]["422"], { status: 422 })),
   },
+  "diffAssessmentFormulaVersion": {
+    "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/diff", () => HttpResponse.json(responseExamples["diffAssessmentFormulaVersion"]["404"], { status: 404 })),
+    "409": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/diff", () => HttpResponse.json(responseExamples["diffAssessmentFormulaVersion"]["409"], { status: 409 })),
+  },
   "disableDataSource": {
     "404": http.post("*/api/v1/tenant/data-sources/:data_source_id/disable", () => HttpResponse.json(responseExamples["disableDataSource"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/data-sources/:data_source_id/disable", () => HttpResponse.json(responseExamples["disableDataSource"]["409"], { status: 409 })),
@@ -11292,6 +11933,12 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/stats", () => HttpResponse.json(responseExamples["getAnnouncementVersionStats"]["404"], { status: 404 })),
   },
+  "getAssessmentFormulaVersion": {
+    "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAssessmentFormulaVersion"]["404"], { status: 404 })),
+  },
+  "getAssessmentScheme": {
+    "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["getAssessmentScheme"]["404"], { status: 404 })),
+  },
   "getCurrentSession": {
     "401": http.get("*/api/v1/session/me", () => HttpResponse.json(responseExamples["getCurrentSession"]["401"], { status: 401 })),
   },
@@ -11447,6 +12094,12 @@ export const errorHandlers = {
     "401": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["401"], { status: 401 })),
     "403": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients", () => HttpResponse.json(responseExamples["listAnnouncementVersionRecipients"]["404"], { status: 404 })),
+  },
+  "listAssessmentFormulaVersions": {
+    "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["listAssessmentFormulaVersions"]["404"], { status: 404 })),
+  },
+  "listAssessmentSchemeCollaborators": {
+    "404": http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["listAssessmentSchemeCollaborators"]["404"], { status: 404 })),
   },
   "listDelegatablePermissions": {
     "401": http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["401"], { status: 401 })),
@@ -11700,6 +12353,11 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["422"], { status: 422 })),
   },
+  "requestAssessmentFormulaPublish": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/request-publish", () => HttpResponse.json(responseExamples["requestAssessmentFormulaPublish"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/request-publish", () => HttpResponse.json(responseExamples["requestAssessmentFormulaPublish"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/request-publish", () => HttpResponse.json(responseExamples["requestAssessmentFormulaPublish"]["409"], { status: 409 })),
+  },
   "resetPlatformAdminPassword": {
     "401": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/admins/:account_id/reset-password", () => HttpResponse.json(responseExamples["resetPlatformAdminPassword"]["403"], { status: 403 })),
@@ -11825,6 +12483,16 @@ export const errorHandlers = {
     "409": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["409"], { status: 409 })),
     "422": http.post("*/api/v1/tenant/users/employees/:employee_id/transfer", () => HttpResponse.json(responseExamples["transferEmployee"]["422"], { status: 422 })),
   },
+  "trialRunAssessmentFormula": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/trial-run", () => HttpResponse.json(responseExamples["trialRunAssessmentFormula"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/trial-run", () => HttpResponse.json(responseExamples["trialRunAssessmentFormula"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/trial-run", () => HttpResponse.json(responseExamples["trialRunAssessmentFormula"]["409"], { status: 409 })),
+  },
+  "triggerAssessmentFormulaExtraction": {
+    "403": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/extract", () => HttpResponse.json(responseExamples["triggerAssessmentFormulaExtraction"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/extract", () => HttpResponse.json(responseExamples["triggerAssessmentFormulaExtraction"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/extract", () => HttpResponse.json(responseExamples["triggerAssessmentFormulaExtraction"]["409"], { status: 409 })),
+  },
   "unbanPlatformAccount": {
     "401": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/platform/accounts/:account_id/unban", () => HttpResponse.json(responseExamples["unbanPlatformAccount"]["403"], { status: 403 })),
@@ -11843,6 +12511,20 @@ export const errorHandlers = {
     "404": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["404"], { status: 404 })),
     "409": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["409"], { status: 409 })),
     "422": http.patch("*/api/v1/tenant/announcements/:announcement_id/draft", () => HttpResponse.json(responseExamples["updateAnnouncementDraft"]["422"], { status: 422 })),
+  },
+  "updateAssessmentFormulaDraft": {
+    "403": http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["updateAssessmentFormulaDraft"]["403"], { status: 403 })),
+    "404": http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["updateAssessmentFormulaDraft"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["updateAssessmentFormulaDraft"]["409"], { status: 409 })),
+  },
+  "updateAssessmentScheme": {
+    "403": http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["updateAssessmentScheme"]["403"], { status: 403 })),
+    "404": http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["updateAssessmentScheme"]["404"], { status: 404 })),
+    "409": http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["updateAssessmentScheme"]["409"], { status: 409 })),
+  },
+  "updateAssessmentSchemeCollaborators": {
+    "403": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["403"], { status: 403 })),
+    "404": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["404"], { status: 404 })),
   },
   "updateDataSource": {
     "403": http.patch("*/api/v1/tenant/data-sources/:data_source_id", () => HttpResponse.json(responseExamples["updateDataSource"]["403"], { status: 403 })),
@@ -12011,6 +12693,14 @@ export const handlers = [
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/confirm-metrics", () => HttpResponse.json(responseExamples["confirmAssessmentFormulaMetrics"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/diff", () => HttpResponse.json(responseExamples["diffAssessmentFormulaVersion"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/extract", () => HttpResponse.json(responseExamples["triggerAssessmentFormulaExtraction"]["202"], { status: 202 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/request-publish", () => HttpResponse.json(responseExamples["requestAssessmentFormulaPublish"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/revisions", () => HttpResponse.json(responseExamples["createAssessmentFormulaRevision"]["201"], { status: 201 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/trial-run", () => HttpResponse.json(responseExamples["trialRunAssessmentFormula"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["getAssessmentFormulaVersion"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id", () => HttpResponse.json(responseExamples["updateAssessmentFormulaDraft"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["201"], { status: 201 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["200"], { status: 200 })),
@@ -12019,6 +12709,10 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAiChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["listAssessmentSchemeCollaborators"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["listAssessmentFormulaVersions"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions", () => HttpResponse.json(responseExamples["createAssessmentFormulaVersion"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["200"], { status: 200 })),
@@ -12045,6 +12739,8 @@ export const handlers = [
   http.delete("*/api/v1/tenant/ai/scene-routes/:scene", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["getAssessmentScheme"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/assessments/schemes/:scheme_id", () => HttpResponse.json(responseExamples["updateAssessmentScheme"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/dictionaries/types/:type_id", () => new HttpResponse(null, { status: 204 })),
@@ -12090,6 +12786,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/assessments/schemes", () => HttpResponse.json(responseExamples["listAssessmentSchemes"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/assessments/schemes", () => HttpResponse.json(responseExamples["createAssessmentScheme"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.post("*/api/v1/tenant/data-sources/preview-connection", () => HttpResponse.json(responseExamples["previewDataSourceConnection"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/dictionaries/types", () => HttpResponse.json(responseExamples["listDictionaryTypes"]["200"], { status: 200 })),

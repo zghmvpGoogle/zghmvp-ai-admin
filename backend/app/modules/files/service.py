@@ -2723,6 +2723,44 @@ async def sweep_expired_multipart_uploads(
     return len(expired_ids), orphan_deleted
 
 
+# 不注册为 AI 工具：按租户安全读取已存文件字节流仅供业务服务内部解析（如考核方案文档提取）调用。
+def read_tenant_file_bytes(
+    file_record: StoredFile,
+    *,
+    tenant_id: UUID,
+    storage_root: Path,
+    max_bytes: int = 10 * 1024 * 1024,
+) -> bytes:
+    """在租户命名空间内以 O_NOFOLLOW 安全读取文件字节流并核对大小上限与 SHA-256 完整性。"""
+    if file_record.status in {FileStatus.DELETED.value, FileStatus.PURGED.value}:
+        raise AppError(ErrorCode.NOT_FOUND, "指定文件已删除或已清理，无法读取")
+    if file_record.size_bytes > max_bytes:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"文件体积超过允许解析上限（{max_bytes // (1024 * 1024)} MB）",
+            detail={"max_bytes": max_bytes, "size_bytes": int(file_record.size_bytes)},
+        )
+    namespace = StorageNamespace.tenant(tenant_id)
+    hasher = hashlib.sha256()
+    buf = bytearray()
+    with open_file_nofollow(storage_root, namespace, file_record.storage_key, file_id=file_record.id) as fp:
+        while True:
+            chunk = fp.read(STREAM_CHUNK_SIZE)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > max_bytes:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"文件体积超过允许解析上限（{max_bytes // (1024 * 1024)} MB）",
+                    detail={"max_bytes": max_bytes},
+                )
+            buf.extend(chunk)
+            hasher.update(chunk)
+    if not hmac.compare_digest(hasher.hexdigest(), file_record.sha256):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件完整性校验失败，请重新上传方案文档")
+    return bytes(buf)
+
+
 __all__ = [
     "INLINE_IMAGE_EXTENSIONS",
     "StorageCalibrationResult",
@@ -2753,6 +2791,7 @@ __all__ = [
     "purge_deleted_tenant_storage_dirs",
     "purge_file",
     "purge_platform_file",
+    "read_tenant_file_bytes",
     "recalculate_usage",
     "release_bound_files",
     "release_platform_bound_files",

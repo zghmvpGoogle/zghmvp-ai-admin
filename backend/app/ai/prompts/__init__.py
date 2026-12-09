@@ -1,10 +1,17 @@
-"""提示词代码版本库统一查询入口（5 场景只读版本目录 + versions.lock.json 不可变锁校验）。"""
+"""提示词代码版本库统一查询入口（6 场景只读版本目录 + versions.lock.json 不可变锁校验）。"""
 
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from app.ai.prompts import announcement_draft, assistant_chat, form_fill, list_filter, record_summary
+from app.ai.prompts import (
+    announcement_draft,
+    assessment_extract,
+    assistant_chat,
+    form_fill,
+    list_filter,
+    record_summary,
+)
 from app.ai.prompts.base import (
     COMMON_SAFETY_INSTRUCTIONS,
     LOCKFILE_PATH,
@@ -22,6 +29,7 @@ DEFAULT_PROMPT_VERSIONS: Final[Mapping[AiScene, str]] = MappingProxyType(
         AiScene.ANNOUNCEMENT_DRAFT: announcement_draft.DEFAULT_VERSION,
         AiScene.FORM_FILL: form_fill.DEFAULT_VERSION,
         AiScene.ASSISTANT_CHAT: assistant_chat.DEFAULT_VERSION,
+        AiScene.ASSESSMENT_EXTRACT: assessment_extract.DEFAULT_VERSION,
     }
 )
 
@@ -32,6 +40,7 @@ _SCENE_VERSIONS: Final[Mapping[AiScene, Mapping[str, PromptVersion]]] = MappingP
         AiScene.ANNOUNCEMENT_DRAFT: MappingProxyType({p.version: p for p in announcement_draft.VERSIONS}),
         AiScene.FORM_FILL: MappingProxyType({p.version: p for p in form_fill.VERSIONS}),
         AiScene.ASSISTANT_CHAT: MappingProxyType({p.version: p for p in assistant_chat.VERSIONS}),
+        AiScene.ASSESSMENT_EXTRACT: MappingProxyType({p.version: p for p in assessment_extract.VERSIONS}),
     }
 )
 

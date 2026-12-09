@@ -6,7 +6,7 @@
  */
 
 /**
- * v1 高危双人审批封闭动作清单（v2 发布公式不入 v1 枚举）。
+ * 高危双人审批封闭动作清单（v1 四项 + v2 发布考核公式）。
  */
 export type ApprovalAction = typeof ApprovalAction[keyof typeof ApprovalAction];
 
@@ -16,4 +16,5 @@ export const ApprovalAction = {
   delete_tenant: 'delete_tenant',
   grant_tenant_admin: 'grant_tenant_admin',
   tenant_full_export: 'tenant_full_export',
+  publish_assessment_formula: 'publish_assessment_formula',
 } as const;

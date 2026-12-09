@@ -784,6 +784,17 @@ class EffectiveGrants:
         grant = self._domain_grants.get(domain_id)
         return grant is not None and permission_code in grant.permissions
 
+    def is_permission_denied_in_domain(self, permission_code: str, domain_id: EntityId) -> bool:
+        """判定权限码在目标部门域是否被同域拒绝规则显式拒绝（未知部门域按拒绝处理）。"""
+        grant = self._domain_grants.get(domain_id)
+        return grant is None or permission_code in grant._denied_permissions
+
+    def denied_domains(self, permission_code: str) -> frozenset[EntityId]:
+        """返回该权限码被同域拒绝规则显式拒绝的全部部门域集合。"""
+        return frozenset(
+            dom for dom, grant in self._domain_grants.items() if permission_code in grant._denied_permissions
+        )
+
     def has_permission_anywhere(self, permission_code: str) -> bool:
         """路由级第 10 步：主体在至少一个部门域（或存在未拒域的 @self）持有该权限码。"""
         if any(permission_code in grant.permissions for grant in self._domain_grants.values()):

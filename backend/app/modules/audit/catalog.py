@@ -213,6 +213,17 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.DATA_SOURCE_UPDATED: "编辑业务数据源",
         TenantAuditAction.DATA_SOURCE_STATUS_CHANGED: "变更业务数据源状态",
         TenantAuditAction.DATA_SOURCE_CONNECTION_TESTED: "测试业务数据源连接",
+        TenantAuditAction.ASSESSMENT_SCHEME_CREATED: "新建考核方案",
+        TenantAuditAction.ASSESSMENT_SCHEME_UPDATED: "编辑考核方案",
+        TenantAuditAction.ASSESSMENT_SCHEME_COLLABORATORS_UPDATED: "更新考核方案协作者",
+        TenantAuditAction.ASSESSMENT_FORMULA_CREATED: "新建考核公式版本",
+        TenantAuditAction.ASSESSMENT_FORMULA_EXTRACT_REQUESTED: "发起考核公式 AI 提取",
+        TenantAuditAction.ASSESSMENT_FORMULA_EXTRACTED: "完成考核公式 AI 提取",
+        TenantAuditAction.ASSESSMENT_FORMULA_UPDATED: "编辑考核公式草稿",
+        TenantAuditAction.ASSESSMENT_FORMULA_METRICS_CONFIRMED: "逐条确认考核指标",
+        TenantAuditAction.ASSESSMENT_FORMULA_TRIAL_RUN: "执行考核公式标准答案试算",
+        TenantAuditAction.ASSESSMENT_FORMULA_PUBLISHED: "双人审批发布考核公式版本",
+        TenantAuditAction.ASSESSMENT_FORMULA_REVISION_CREATED: "新建考核公式修订版本",
     }
 )
 
@@ -575,6 +586,18 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "password_rotated": "是否轮换连接密码",
         "test_ok": "连接测试是否成功",
         "test_message": "连接测试结果说明",
+        "scheme_id": "考核方案编号",
+        "effective_month": "生效月份",
+        "has_source_file": "是否已绑定方案文档",
+        "source_file_id": "方案文档文件编号",
+        "metric_count": "考核指标数量",
+        "definition_hash": "公式定义哈希摘要",
+        "invalidated_confirmations": "失效的指标确认数",
+        "confirmed_count": "已确认指标数",
+        "total_metrics": "指标总数",
+        "sample_count": "试算样本人数",
+        "trial_passed": "标准答案试算是否通过",
+        "superseded_version_no": "被替代的旧生效版本号",
     }
 )
 

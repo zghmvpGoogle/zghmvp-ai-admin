@@ -6,7 +6,7 @@
  */
 
 /**
- * 租户侧可发起的高危动作封闭清单（v1 不含 v2 发布公式）。
+ * 租户侧可发起的高危动作封闭清单（授予租户管理员 / 租户全量归档导出 / 发布考核公式）。
  */
 export type TenantApprovalActionInput = typeof TenantApprovalActionInput[keyof typeof TenantApprovalActionInput];
 
@@ -14,4 +14,5 @@ export type TenantApprovalActionInput = typeof TenantApprovalActionInput[keyof t
 export const TenantApprovalActionInput = {
   grant_tenant_admin: 'grant_tenant_admin',
   tenant_full_export: 'tenant_full_export',
+  publish_assessment_formula: 'publish_assessment_formula',
 } as const;

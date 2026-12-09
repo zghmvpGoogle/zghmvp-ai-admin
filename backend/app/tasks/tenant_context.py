@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox
+from app.core.settings import AppEnv
 from app.tasks.registry import TaskError, TaskNonRetryableError
 from app.tenancy import TenantEnginePool, TenantUnavailableReason, open_tenant_session
 
@@ -71,7 +73,7 @@ def resolve_controlled_failure_reason(exc: BaseException, *, will_retry: bool) -
 
 @dataclass(frozen=True)
 class TaskRuntimeContext:
-    """worker 进程内共享的平台库会话工厂、租户连接池、文件与备份根目录及迁移账号连接串上下文。"""
+    """worker 进程内共享的平台库会话工厂、租户连接池、文件与备份根目录、密钥盒与运行环境上下文。"""
 
     platform_session_factory: async_sessionmaker[AsyncSession]
     engine_pool: TenantEnginePool | None = None
@@ -79,6 +81,8 @@ class TaskRuntimeContext:
     platform_database_url: str | None = None
     migration_database_url: str | None = None
     backup_root: Path | None = None
+    secret_box: SecretBox | None = None
+    app_env: AppEnv | None = None
 
 
 _CURRENT_TASK_RUNTIME: ContextVar[TaskRuntimeContext | None] = ContextVar(

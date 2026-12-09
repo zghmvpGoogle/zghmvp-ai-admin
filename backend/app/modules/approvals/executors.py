@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.policy_version import PolicyChangePublisher
 from app.db.platform.approvals import ApprovalAction, ApprovalMode, HighRiskApproval
 from app.db.platform.audit import AuditActorType
+from app.modules.assessments import service as assessments_service
 from app.modules.exports import service as exports_service
 from app.modules.platform import service as platform_service
 from app.modules.roles import service as roles_service
@@ -129,11 +130,28 @@ async def _exec_tenant_full_export(ctx: ApprovalExecutionContext) -> dict[str, o
     )
 
 
+async def _exec_publish_assessment_formula(ctx: ApprovalExecutionContext) -> dict[str, object]:
+    if ctx.tenant_session is None or ctx.approval.tenant_id is None or ctx.actor_account_id is None:
+        raise RuntimeError("发布考核公式执行器缺少租户库会话或执行人账号")
+    formula_version_id = UUID(str(ctx.approval.payload.get("formula_version_id")))
+    expected_definition_hash = str(ctx.approval.payload.get("expected_definition_hash") or "")
+    return await assessments_service.publish_formula_execute(
+        ctx.tenant_session,
+        formula_version_id=formula_version_id,
+        expected_definition_hash=expected_definition_hash,
+        approval_id=ctx.approval.id,
+        actor_account_id=ctx.actor_account_id,
+        actor_employee_id=ctx.actor_employee_id,
+        now=ctx.now,
+    )
+
+
 APPROVAL_EXECUTORS: dict[ApprovalAction, ApprovalExecutorFn] = {
     ApprovalAction.BAN_PLATFORM_ACCOUNT: _exec_ban_platform_account,
     ApprovalAction.DELETE_TENANT: _exec_delete_tenant,
     ApprovalAction.GRANT_TENANT_ADMIN: _exec_grant_tenant_admin,
     ApprovalAction.TENANT_FULL_EXPORT: _exec_tenant_full_export,
+    ApprovalAction.PUBLISH_ASSESSMENT_FORMULA: _exec_publish_assessment_formula,
 }
 
 
