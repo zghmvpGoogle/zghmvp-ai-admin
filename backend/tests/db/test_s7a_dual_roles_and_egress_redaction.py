@@ -90,8 +90,8 @@ def test_a1_runtime_role_least_privilege_across_platform_and_tenant_pg_class(
 
         try:
             with (
-                temporary_platform_database(platform_admin_url) as (_plat_db, plat_url),
-                temporary_tenant_database(platform_admin_url) as (_ten_db, ten_url),
+                temporary_platform_database(platform_admin_url, use_template=False) as (_plat_db, plat_url),
+                temporary_tenant_database(platform_admin_url, use_template=False) as (_ten_db, ten_url),
             ):
                 # 收紧 public 建表权，还原生产 initdb/10-roles.sh 边界
                 for db_url in (plat_url, ten_url):

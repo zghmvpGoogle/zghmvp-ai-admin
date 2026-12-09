@@ -1,0 +1,750 @@
+"""测试模板库（platform / tenant）等价性、生命周期、崩溃残留安全清理与并发分组守卫（真实 PostgreSQL 18）。"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, cast
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg import sql
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
+
+from app.db.audit_partitioning import APP_RUNTIME_ROLE
+from scripts._pg_admin import to_psycopg_dsn
+from tests.conftest import (
+    _SERIAL_TEST_FILE_GROUPS,
+    _GroupedLoadScheduling,
+    pytest_xdist_make_scheduler,
+    temporary_platform_database,
+    temporary_tenant_database,
+)
+from tests.support.pg import (
+    drop_database_force,
+    lookup_database_and_comment,
+    lookup_database_comment,
+    set_database_comment,
+)
+from tests.support.pg import (
+    temporary_tenant_database as support_temporary_tenant_database,
+)
+from tests.support.pg_templates import (
+    TEMPLATE_COMMENT_SCHEMA,
+    cleanup_stale_template_databases,
+    drop_session_templates,
+    ensure_session_template,
+    make_session_run_id,
+    replay_template_database_attributes,
+    template_database_name,
+)
+
+if TYPE_CHECKING:
+    from xdist.remote import Producer
+
+_NON_SYSTEM_SCHEMA_PREDICATE = (
+    "n.nspname NOT IN ('pg_catalog', 'information_schema') "
+    "AND n.nspname NOT LIKE 'pg_toast%' "
+    "AND n.nspname NOT LIKE 'pg_temp%'"
+)
+
+
+def _snapshot_database_catalog(db_url: str, *, section: Literal["platform", "tenant"]) -> dict[str, object]:
+    """采集目标库的完整库级与对象级结构、注释、属主、授权、视图定义、配置与初始种子快照。"""
+    engine = create_engine(db_url, poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            db_meta_row = conn.execute(
+                text(
+                    """
+                    SELECT
+                        pg_catalog.pg_get_userbyid(d.datdba) AS owner_name,
+                        d.datacl IS NULL AS datacl_is_null
+                    FROM pg_catalog.pg_database AS d
+                    WHERE d.datname = current_database()
+                    """
+                )
+            ).one()
+            database_owner = str(db_meta_row.owner_name)
+            database_acl_is_null = bool(db_meta_row.datacl_is_null)
+
+            database_acl = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        """
+                        SELECT
+                            pg_catalog.pg_get_userbyid(a.grantor) AS grantor,
+                            CASE
+                                WHEN a.grantee = 0 THEN 'PUBLIC'
+                                ELSE pg_catalog.pg_get_userbyid(a.grantee)
+                            END AS grantee,
+                            a.privilege_type,
+                            a.is_grantable
+                        FROM pg_catalog.pg_database AS d,
+                             LATERAL pg_catalog.aclexplode(d.datacl) AS a
+                        WHERE d.datname = current_database()
+                        ORDER BY grantor, grantee, a.privilege_type, a.is_grantable
+                        """
+                    )
+                ).all()
+            ]
+
+            database_role_settings = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        """
+                        SELECT
+                            CASE
+                                WHEN s.setrole = 0 THEN ''
+                                ELSE pg_catalog.pg_get_userbyid(s.setrole)
+                            END AS role_name,
+                            COALESCE(array_to_string(s.setconfig, E'\n'), '') AS config
+                        FROM pg_catalog.pg_db_role_setting AS s
+                        JOIN pg_catalog.pg_database AS d ON d.oid = s.setdatabase
+                        WHERE d.datname = current_database()
+                        ORDER BY role_name, config
+                        """
+                    )
+                ).all()
+            ]
+
+            alembic_versions = list(
+                conn.execute(text("SELECT version_num FROM alembic_version ORDER BY version_num")).scalars()
+            )
+
+            schemas = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            pg_get_userbyid(n.nspowner) AS owner,
+                            COALESCE(array_to_string(n.nspacl, ','), '') AS acl,
+                            COALESCE(obj_description(n.oid, 'pg_namespace'), '') AS comment
+                        FROM pg_namespace n
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                        ORDER BY n.nspname
+                        """
+                    )
+                ).all()
+            ]
+
+            relations = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            c.relname,
+                            c.relkind::text,
+                            pg_get_userbyid(c.relowner) AS owner,
+                            COALESCE(array_to_string(c.relacl, ','), '') AS acl,
+                            c.relrowsecurity,
+                            c.relforcerowsecurity,
+                            COALESCE(obj_description(c.oid, 'pg_class'), '') AS comment
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                          AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+                        ORDER BY n.nspname, c.relname
+                        """
+                    )
+                ).all()
+            ]
+
+            views = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            c.relname,
+                            c.relkind::text,
+                            pg_catalog.pg_get_viewdef(c.oid, true) AS viewdef
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                          AND c.relkind IN ('v', 'm')
+                        ORDER BY n.nspname, c.relname
+                        """
+                    )
+                ).all()
+            ]
+
+            columns = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            c.relname,
+                            a.attname,
+                            format_type(a.atttypid, a.atttypmod) AS data_type,
+                            a.attnotnull,
+                            COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') AS default_expr,
+                            COALESCE(col_description(c.oid, a.attnum), '') AS comment
+                        FROM pg_attribute a
+                        JOIN pg_class c ON c.oid = a.attrelid
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                          AND c.relkind IN ('r', 'p', 'v', 'm')
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                        ORDER BY n.nspname, c.relname, a.attnum
+                        """
+                    )
+                ).all()
+            ]
+
+            constraints = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            c.relname,
+                            con.conname,
+                            con.contype::text,
+                            pg_get_constraintdef(con.oid) AS condef
+                        FROM pg_constraint con
+                        JOIN pg_class c ON c.oid = con.conrelid
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                        ORDER BY n.nspname, c.relname, con.conname
+                        """
+                    )
+                ).all()
+            ]
+
+            indexes = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        """
+                        SELECT schemaname, tablename, indexname, indexdef
+                        FROM pg_indexes
+                        WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+                          AND schemaname NOT LIKE 'pg_toast%'
+                          AND schemaname NOT LIKE 'pg_temp%'
+                        ORDER BY schemaname, tablename, indexname
+                        """
+                    )
+                ).all()
+            ]
+
+            triggers = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            c.relname,
+                            t.tgname,
+                            t.tgenabled::text,
+                            pg_get_triggerdef(t.oid) AS tgdef
+                        FROM pg_trigger t
+                        JOIN pg_class c ON c.oid = t.tgrelid
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                          AND NOT t.tgisinternal
+                        ORDER BY n.nspname, c.relname, t.tgname
+                        """
+                    )
+                ).all()
+            ]
+
+            functions = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT
+                            n.nspname,
+                            p.proname,
+                            pg_get_function_identity_arguments(p.oid) AS args,
+                            pg_get_userbyid(p.proowner) AS owner,
+                            p.prosecdef,
+                            COALESCE(array_to_string(p.proacl, ','), '') AS acl,
+                            p.prosrc,
+                            COALESCE(obj_description(p.oid, 'pg_proc'), '') AS comment
+                        FROM pg_proc p
+                        JOIN pg_namespace n ON n.oid = p.pronamespace
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                        ORDER BY n.nspname, p.proname, args
+                        """
+                    )
+                ).all()
+            ]
+
+            enums = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        f"""
+                        SELECT n.nspname, t.typname, e.enumsortorder, e.enumlabel
+                        FROM pg_type t
+                        JOIN pg_namespace n ON n.oid = t.typnamespace
+                        JOIN pg_enum e ON e.enumtypid = t.oid
+                        WHERE {_NON_SYSTEM_SCHEMA_PREDICATE}
+                        ORDER BY n.nspname, t.typname, e.enumsortorder
+                        """
+                    )
+                ).all()
+            ]
+
+            default_acls = [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        """
+                        SELECT
+                            pg_get_userbyid(d.defaclrole) AS def_role,
+                            COALESCE(n.nspname, '') AS schema_name,
+                            d.defaclobjtype::text,
+                            COALESCE(array_to_string(d.defaclacl, ','), '') AS acl
+                        FROM pg_default_acl d
+                        LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+                        ORDER BY 1, 2, 3, 4
+                        """
+                    )
+                ).all()
+            ]
+
+            if section == "platform":
+                seed_rows: dict[str, object] = {
+                    "platform_config_state": [
+                        tuple(row)
+                        for row in conn.execute(text("SELECT id, version FROM platform_config_state ORDER BY id")).all()
+                    ],
+                }
+            else:
+                seed_rows = {
+                    "tenant_config_state": [
+                        tuple(row)
+                        for row in conn.execute(text("SELECT id, version FROM tenant_config_state ORDER BY id")).all()
+                    ],
+                    "tenant_storage_usage": [
+                        tuple(row)
+                        for row in conn.execute(
+                            text("SELECT id, used_bytes, file_count FROM tenant_storage_usage ORDER BY id")
+                        ).all()
+                    ],
+                    "policy_version": [
+                        tuple(row)
+                        for row in conn.execute(text("SELECT id, version FROM policy_version ORDER BY id")).all()
+                    ],
+                }
+
+            return {
+                "database_owner": database_owner,
+                "database_acl_is_null": database_acl_is_null,
+                "database_acl": database_acl,
+                "database_role_settings": database_role_settings,
+                "alembic_versions": alembic_versions,
+                "schemas": schemas,
+                "relations": relations,
+                "views": views,
+                "columns": columns,
+                "constraints": constraints,
+                "indexes": indexes,
+                "triggers": triggers,
+                "functions": functions,
+                "enums": enums,
+                "default_acls": default_acls,
+                "seed_rows": seed_rows,
+            }
+    finally:
+        engine.dispose()
+
+
+def _assert_runtime_connect_grant_present(snapshot: dict[str, object]) -> None:
+    assert snapshot["database_acl_is_null"] is False
+    acl_entries = cast(list[tuple[object, ...]], snapshot["database_acl"])
+    assert any(entry[1] == APP_RUNTIME_ROLE and entry[2] == "CONNECT" for entry in acl_entries), (
+        f"克隆库缺少 {APP_RUNTIME_ROLE} 的库级 CONNECT 授权：{acl_entries!r}"
+    )
+
+
+def test_template_cloned_platform_db_matches_freshly_migrated_db(platform_admin_url: str) -> None:
+    """平台库模板克隆结果与全新 Alembic 迁移结果在库级属性、对象结构、注释、属主、授权与初始行上完全一致。"""
+    with (
+        temporary_platform_database(platform_admin_url, use_template=True) as (cloned_db, cloned_url),
+        temporary_platform_database(platform_admin_url, use_template=False) as (fresh_db, fresh_url),
+    ):
+        assert lookup_database_comment(platform_admin_url, cloned_db) is None
+        assert lookup_database_comment(platform_admin_url, fresh_db) is None
+        cloned_snap = _snapshot_database_catalog(cloned_url, section="platform")
+        fresh_snap = _snapshot_database_catalog(fresh_url, section="platform")
+        assert cloned_snap == fresh_snap
+        _assert_runtime_connect_grant_present(cloned_snap)
+
+
+def test_template_cloned_tenant_db_matches_freshly_migrated_db(platform_admin_url: str) -> None:
+    """租户库模板克隆结果（含 conftest 与 support.pg 两条入口）与全新 Alembic 迁移结果完全一致。"""
+    with (
+        temporary_tenant_database(platform_admin_url, use_template=True) as (cloned_db, cloned_url),
+        temporary_tenant_database(platform_admin_url, use_template=False) as (fresh_db, fresh_url),
+    ):
+        assert lookup_database_comment(platform_admin_url, cloned_db) is None
+        assert lookup_database_comment(platform_admin_url, fresh_db) is None
+        cloned_snap = _snapshot_database_catalog(cloned_url, section="tenant")
+        fresh_snap = _snapshot_database_catalog(fresh_url, section="tenant")
+        assert cloned_snap == fresh_snap
+        _assert_runtime_connect_grant_present(cloned_snap)
+
+    support_cloned_name = f"test_sup_clone_{uuid4().hex[:8]}"
+    support_fresh_name = f"test_sup_fresh_{uuid4().hex[:8]}"
+    with (
+        support_temporary_tenant_database(
+            platform_admin_url,
+            db_name=support_cloned_name,
+            comment="zghmvp-tenant:probe-clone",
+            migrate=True,
+            use_template=True,
+        ),
+        support_temporary_tenant_database(
+            platform_admin_url,
+            db_name=support_fresh_name,
+            comment="zghmvp-tenant:probe-fresh",
+            migrate=True,
+            use_template=False,
+        ),
+    ):
+        assert lookup_database_comment(platform_admin_url, support_cloned_name) == "zghmvp-tenant:probe-clone"
+        parsed = make_url(platform_admin_url)
+        cloned_url = parsed.set(database=support_cloned_name).render_as_string(hide_password=False)
+        fresh_url = parsed.set(database=support_fresh_name).render_as_string(hide_password=False)
+        cloned_snap = _snapshot_database_catalog(cloned_url, section="tenant")
+        fresh_snap = _snapshot_database_catalog(fresh_url, section="tenant")
+        assert cloned_snap == fresh_snap
+        _assert_runtime_connect_grant_present(cloned_snap)
+
+
+def test_replay_template_database_attributes_replays_revokes_grants_and_settings(platform_admin_url: str) -> None:
+    """库级属性重放能够准确还原模板库上的 REVOKE PUBLIC、显式 GRANT 与 ALTER DATABASE SET 配置。"""
+    tmpl_db = f"test_attr_tmpl_{uuid4().hex[:8]}"
+    clone_db = f"test_attr_clone_{uuid4().hex[:8]}"
+    try:
+        with psycopg.connect(to_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(tmpl_db)))
+                cur.execute(sql.SQL("REVOKE CONNECT ON DATABASE {} FROM PUBLIC").format(sql.Identifier(tmpl_db)))
+                cur.execute(
+                    sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                        sql.Identifier(tmpl_db),
+                        sql.Identifier(APP_RUNTIME_ROLE),
+                    )
+                )
+                cur.execute(sql.SQL("ALTER DATABASE {} SET statement_timeout TO '45s'").format(sql.Identifier(tmpl_db)))
+                cur.execute(
+                    sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                        sql.Identifier(clone_db),
+                        sql.Identifier(tmpl_db),
+                    )
+                )
+
+            replay_template_database_attributes(conn, target_db=clone_db, template_db=tmpl_db)
+
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        d.datname,
+                        ARRAY(
+                            SELECT
+                                pg_catalog.pg_get_userbyid(a.grantor) || ':' ||
+                                CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END
+                                || ':' || a.privilege_type || ':' || a.is_grantable::text
+                            FROM pg_catalog.aclexplode(d.datacl) AS a
+                            ORDER BY 1
+                        ) AS acl_entries,
+                        ARRAY(
+                            SELECT
+                                CASE WHEN s.setrole = 0 THEN '' ELSE pg_catalog.pg_get_userbyid(s.setrole) END
+                                || ':' || array_to_string(s.setconfig, ',')
+                            FROM pg_catalog.pg_db_role_setting AS s
+                            WHERE s.setdatabase = d.oid
+                            ORDER BY 1
+                        ) AS role_settings
+                    FROM pg_catalog.pg_database AS d
+                    WHERE d.datname IN (%s, %s)
+                    """,
+                    (tmpl_db, clone_db),
+                )
+                by_name = {str(row[0]): (row[1], row[2]) for row in cur.fetchall()}
+
+            assert by_name[clone_db] == by_name[tmpl_db]
+            assert any("statement_timeout=45s" in item for item in by_name[clone_db][1])
+            assert not any(":PUBLIC:CONNECT:" in item for item in by_name[clone_db][0])
+            assert any(f":{APP_RUNTIME_ROLE}:CONNECT:" in item for item in by_name[clone_db][0])
+    finally:
+        drop_database_force(platform_admin_url, clone_db)
+        drop_database_force(platform_admin_url, tmpl_db)
+
+
+def test_session_template_lifecycle_forbids_connections_and_drops_cleanly(platform_admin_url: str) -> None:
+    """独立会话 run_id 的模板库创建后关闭连接许可，同会话复用，结束时彻底删除。"""
+    run_id = make_session_run_id()
+    expected_name = template_database_name("platform", run_id=run_id)
+    try:
+        first_name = ensure_session_template(platform_admin_url, section="platform", run_id=run_id)
+        assert first_name == expected_name
+
+        # 第二次同 run_id 直接复用同一模板库
+        second_name = ensure_session_template(platform_admin_url, section="platform", run_id=run_id)
+        assert second_name == expected_name
+
+        # 模板库必须存在、datallowconn = false 且带有结构化归属注释
+        with psycopg.connect(to_psycopg_dsn(platform_admin_url), autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT datallowconn, pg_catalog.shobj_description(oid, 'pg_database') "
+                "FROM pg_catalog.pg_database WHERE datname = %s",
+                (expected_name,),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            allow_conn, raw_comment = row
+            assert allow_conn is False
+            assert isinstance(raw_comment, str)
+            meta = json.loads(raw_comment)
+            assert meta["schema"] == TEMPLATE_COMMENT_SCHEMA
+            assert meta["ready"] is True
+            assert meta["section"] == "platform"
+            assert meta["owner_pid"] == os.getpid()
+    finally:
+        drop_session_templates(platform_admin_url, run_id=run_id)
+
+    assert lookup_database_and_comment(platform_admin_url, expected_name) == (False, None)
+
+
+def test_cleanup_stale_templates_only_drops_dead_owned_prefix_databases(platform_admin_url: str) -> None:
+    """崩溃残留清理仅删除匹配前缀、匹配本机主机名/哈希且属主进程已退出的模板库，绝不误删存活、异机或外部库。"""
+    # 使用每次用例唯一的合成主机名，避免与同实例上并发启动的其他 pytest 会话相互干扰
+    probe_host = f"pytest-stale-probe-{uuid4().hex[:8]}.local"
+    other_host = f"pytest-stale-other-{uuid4().hex[:8]}.local"
+
+    dead_pid = 999_999_01
+    live_pid = os.getpid()
+    dead_run_id = make_session_run_id(owner_pid=dead_pid, hostname=probe_host)
+    dead_unmarked_run_id = make_session_run_id(owner_pid=dead_pid, hostname=probe_host)
+    live_run_id = make_session_run_id(owner_pid=live_pid, hostname=probe_host)
+    other_host_run_id = make_session_run_id(owner_pid=dead_pid, hostname=other_host)
+    other_host_unmarked_run_id = make_session_run_id(owner_pid=dead_pid, hostname=other_host)
+
+    dead_tmpl = template_database_name("platform", run_id=dead_run_id)
+    dead_unmarked_tmpl = template_database_name("tenant", run_id=dead_unmarked_run_id)
+    live_tmpl = template_database_name("platform", run_id=live_run_id)
+    other_host_tmpl = template_database_name("tenant", run_id=other_host_run_id)
+    other_host_unmarked_tmpl = template_database_name("platform", run_id=other_host_unmarked_run_id)
+    foreign_similar_db = f"test_tmpl_custom_{uuid4().hex[:8]}"
+
+    all_probe_dbs = [
+        dead_tmpl,
+        dead_unmarked_tmpl,
+        live_tmpl,
+        other_host_tmpl,
+        other_host_unmarked_tmpl,
+        foreign_similar_db,
+    ]
+
+    try:
+        with psycopg.connect(to_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
+            with conn.cursor() as cur:
+                for db in all_probe_dbs:
+                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
+            set_database_comment(
+                conn,
+                dead_tmpl,
+                json.dumps(
+                    {
+                        "schema": TEMPLATE_COMMENT_SCHEMA,
+                        "ready": True,
+                        "section": "platform",
+                        "owner_pid": dead_pid,
+                        "hostname": probe_host,
+                    }
+                ),
+            )
+            set_database_comment(
+                conn,
+                live_tmpl,
+                json.dumps(
+                    {
+                        "schema": TEMPLATE_COMMENT_SCHEMA,
+                        "ready": True,
+                        "section": "platform",
+                        "owner_pid": live_pid,
+                        "hostname": probe_host,
+                    }
+                ),
+            )
+            set_database_comment(
+                conn,
+                other_host_tmpl,
+                json.dumps(
+                    {
+                        "schema": TEMPLATE_COMMENT_SCHEMA,
+                        "ready": True,
+                        "section": "tenant",
+                        "owner_pid": dead_pid,
+                        "hostname": other_host,
+                    }
+                ),
+            )
+
+        dropped = cleanup_stale_template_databases(
+            platform_admin_url,
+            is_pid_alive=lambda pid: pid != dead_pid,
+            current_hostname=probe_host,
+        )
+        assert dead_tmpl in dropped
+        assert dead_unmarked_tmpl in dropped
+        assert live_tmpl not in dropped
+        assert other_host_tmpl not in dropped
+        assert other_host_unmarked_tmpl not in dropped
+        assert foreign_similar_db not in dropped
+
+        assert lookup_database_and_comment(platform_admin_url, dead_tmpl)[0] is False
+        assert lookup_database_and_comment(platform_admin_url, dead_unmarked_tmpl)[0] is False
+        assert lookup_database_and_comment(platform_admin_url, live_tmpl)[0] is True
+        assert lookup_database_and_comment(platform_admin_url, other_host_tmpl)[0] is True
+        assert lookup_database_and_comment(platform_admin_url, other_host_unmarked_tmpl)[0] is True
+        assert lookup_database_and_comment(platform_admin_url, foreign_similar_db)[0] is True
+    finally:
+        for db in all_probe_dbs:
+            drop_database_force(platform_admin_url, db)
+
+
+def test_support_temporary_tenant_database_migrate_false_skips_template(platform_admin_url: str) -> None:
+    """migrate=False 必须创建空裸库而不从模板库克隆（不含 alembic_version 与业务表）。"""
+    raw_db = f"test_sup_raw_notmpl_{uuid4().hex[:8]}"
+    with support_temporary_tenant_database(
+        platform_admin_url,
+        db_name=raw_db,
+        comment=None,
+        migrate=False,
+    ):
+        raw_url = make_url(platform_admin_url).set(database=raw_db).render_as_string(hide_password=False)
+        engine = create_engine(raw_url, poolclass=NullPool)
+        try:
+            with engine.connect() as conn:
+                tables = list(
+                    conn.execute(
+                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")
+                    ).scalars()
+                )
+            assert tables == []
+        finally:
+            engine.dispose()
+
+
+def test_grouped_load_scheduling_isolates_cluster_shared_files_and_balances_others() -> None:
+    """xdist 自定义调度器将共用集群级固定资源的 5 个文件归入串行分组，拒绝不支持的 --dist 模式。"""
+    sched = _GroupedLoadScheduling.__new__(_GroupedLoadScheduling)
+    assert sched._split_scope("tests/db/test_dev_env.py::test_a") == "pg_dev_env_seed_tenants"
+    assert sched._split_scope("tests/db/test_dev_env.py::test_b") == "pg_dev_env_seed_tenants"
+    assert (
+        sched._split_scope(
+            "tests/api/test_v1_audit_p0_regressions.py::"
+            "test_m03_restore_staging_namespace_isolation_protects_acme_restoring_tenant"
+        )
+        == "pg_ops_lock"
+    )
+    assert sched._split_scope("tests/db/test_s7a_maintenance_backup_restore_drills.py::test_b1") == "pg_ops_lock"
+    assert sched._split_scope("tests/db/test_v1_audit_m3_ops_regressions.py::test_m22") == "pg_ops_lock"
+    assert sched._split_scope("tests/test_e2e_db_script.py::test_b2") == "pg_e2e_db_prefix"
+    assert (
+        sched._split_scope("tests/api/test_users_read.py::test_list_employees")
+        == "tests/api/test_users_read.py::test_list_employees"
+    )
+
+    class _FakeConfig:
+        def __init__(self, dist: str) -> None:
+            self._values: dict[str, object] = {
+                "dist": dist,
+                "tx": ["popen"],
+                "maxschedchunk": None,
+            }
+
+        def getvalue(self, name: str) -> object:
+            return self._values[name]
+
+    class _FakeLog:
+        def __getattr__(self, _name: str) -> object:
+            return lambda *_args, **_kwargs: None
+
+    built = pytest_xdist_make_scheduler(cast(pytest.Config, _FakeConfig("load")), cast("Producer", _FakeLog()))
+    assert isinstance(built, _GroupedLoadScheduling)
+
+    for bad_dist in ("loadgroup", "loadfile", "loadscope", "worksteal"):
+        with pytest.raises(pytest.UsageError, match=f"--dist={bad_dist}"):
+            pytest_xdist_make_scheduler(cast(pytest.Config, _FakeConfig(bad_dist)), cast("Producer", _FakeLog()))
+
+
+def _is_ops_lock_symbol(name: str) -> bool:
+    return (
+        name.startswith("run_tenant_restore")
+        or name.startswith("run_maintenance_")
+        or name
+        in {
+            "run_daily_backup",
+            "run_rollback_platform",
+            "acquire_platform_ops_lock",
+            "is_platform_ops_lock_free",
+            "PG_OPS_LOCK_KEY",
+        }
+    )
+
+
+def _find_ops_lock_symbols_in_file(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and _is_ops_lock_symbol(node.id):
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute) and _is_ops_lock_symbol(node.attr):
+            found.add(node.attr)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if _is_ops_lock_symbol(alias.name):
+                    found.add(alias.name)
+    return found
+
+
+def test_all_ops_lock_callers_are_in_pg_ops_lock_group() -> None:
+    """守护测试：扫描 tests/ 下所有调用平台运维互斥锁链路的文件，确保全部归入 pg_ops_lock 串行分组。"""
+    backend_dir = Path(__file__).resolve().parents[2]
+    tests_dir = backend_dir / "tests"
+
+    # 校验分组表中配置的每个文件均真实存在
+    for rel_path in _SERIAL_TEST_FILE_GROUPS:
+        assert (backend_dir / rel_path).is_file(), f"_SERIAL_TEST_FILE_GROUPS 中的文件不存在：{rel_path}"
+
+    discovered: dict[str, set[str]] = {}
+    for py_file in sorted(tests_dir.rglob("*.py")):
+        rel = py_file.relative_to(backend_dir).as_posix()
+        if rel == "tests/conftest.py":
+            continue
+        symbols = _find_ops_lock_symbols_in_file(py_file)
+        if symbols:
+            discovered[rel] = symbols
+
+    assert discovered, "未能扫描到任何运维锁调用方，请检查 AST 扫描逻辑"
+    missing = {
+        rel: sorted(syms) for rel, syms in discovered.items() if _SERIAL_TEST_FILE_GROUPS.get(rel) != "pg_ops_lock"
+    }
+    assert not missing, f"以下测试文件调用了占用 PG_OPS_LOCK_KEY 的运维入口但未归入 pg_ops_lock 分组：{missing!r}"

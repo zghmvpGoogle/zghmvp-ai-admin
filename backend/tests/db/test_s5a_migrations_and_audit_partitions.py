@@ -63,7 +63,7 @@ def _drop_temp_role(admin_url: str, db_url: str, role_name: str) -> None:
 
 def test_d1_platform_and_tenant_audit_append_only_with_minimal_runtime_role(platform_admin_url: str) -> None:
     """D1：真实最小权限运行角色可 INSERT/SELECT 审计表，但禁止 UPDATE/DELETE/TRUNCATE/DROP/DISABLE TRIGGER。"""
-    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, db_url):
         role_name, runtime_url = _create_temp_runtime_role(platform_admin_url, db_url)
         rt_engine = create_engine(runtime_url, poolclass=NullPool)
         admin_engine = create_engine(db_url, poolclass=NullPool)
@@ -124,7 +124,7 @@ def test_d1_platform_and_tenant_audit_append_only_with_minimal_runtime_role(plat
             admin_engine.dispose()
             _drop_temp_role(platform_admin_url, db_url, role_name)
 
-    with temporary_tenant_database(platform_admin_url) as (_db_name, db_url):
+    with temporary_tenant_database(platform_admin_url, use_template=False) as (_db_name, db_url):
         role_name, runtime_url = _create_temp_runtime_role(platform_admin_url, db_url)
         rt_engine = create_engine(runtime_url, poolclass=NullPool)
         admin_engine = create_engine(db_url, poolclass=NullPool)
@@ -210,7 +210,7 @@ def test_d1_platform_and_tenant_audit_append_only_with_minimal_runtime_role(plat
 
 def test_d2_shanghai_month_partition_routing_and_drop_guard(platform_admin_url: str) -> None:
     """D2：Asia/Shanghai 月界分区路由、audit_ensure_partitions 幂等、缺失分区拒绝、180 天与 6 个月下限保护。"""
-    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_db_name, db_url):
         engine = create_engine(db_url, poolclass=NullPool)
         try:
             # 1) 幂等预创建与非白名单表拒绝
@@ -290,7 +290,7 @@ def test_d2_shanghai_month_partition_routing_and_drop_guard(platform_admin_url: 
             engine.dispose()
 
     # 租户双链路（ops / access）独立分区路由与下限验证
-    with temporary_tenant_database(platform_admin_url) as (_db_name, db_url):
+    with temporary_tenant_database(platform_admin_url, use_template=False) as (_db_name, db_url):
         engine = create_engine(db_url, poolclass=NullPool)
         try:
             with engine.begin() as conn:
