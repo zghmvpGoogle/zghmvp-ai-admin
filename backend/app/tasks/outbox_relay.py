@@ -74,6 +74,8 @@ class TenantRelayResult:
     skipped_locked_count: int = 0
     paused: bool = False
     pause_code: ErrorCode | None = None
+    # 本轮拒投行的校验失败原因（与写入 tenant_outbox.last_error 的文本一致），供调用方带出真实失败原因
+    rejected_errors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -239,6 +241,7 @@ async def relay_tenant_outbox(
     relayed_count = 0
     deduplicated_count = 0
     rejected_count = 0
+    rejected_errors: list[str] = []
     skipped_locked_count = 0
     paused_code: ErrorCode | None = None
 
@@ -285,7 +288,7 @@ async def relay_tenant_outbox(
 
                 for outbox_id in candidate_ids:
                     committed_relay: tuple[UUID, str, int | None, int, DispatchStatus] | None = None
-                    rejected_log: tuple[UUID, str, int, str] | None = None
+                    rejected_log: tuple[UUID, str, int, str, str] | None = None
 
                     async with tenant_session.begin():
                         row = await tenant_session.scalar(
@@ -312,6 +315,7 @@ async def relay_tenant_outbox(
                                 row.task_name,
                                 row.attempt_count,
                                 type(exc).__qualname__,
+                                str(exc),
                             )
                         else:
                             dispatch_result: DispatchResult | None = None
@@ -378,8 +382,9 @@ async def relay_tenant_outbox(
                         break
 
                     if rejected_log is not None:
-                        op_id, task_name, attempts, exc_type = rejected_log
+                        op_id, task_name, attempts, exc_type, reject_reason = rejected_log
                         rejected_count += 1
+                        rejected_errors.append(reject_reason)
                         logger.warning(
                             "租户发件箱行校验未通过，保留未转交状态并跳过本行",
                             extra={
@@ -428,6 +433,7 @@ async def relay_tenant_outbox(
                 deduplicated_count=deduplicated_count,
                 rejected_count=rejected_count,
                 skipped_locked_count=skipped_locked_count,
+                rejected_errors=tuple(rejected_errors),
                 paused=True,
                 pause_code=exc.code,
             )
@@ -439,6 +445,7 @@ async def relay_tenant_outbox(
         deduplicated_count=deduplicated_count,
         rejected_count=rejected_count,
         skipped_locked_count=skipped_locked_count,
+        rejected_errors=tuple(rejected_errors),
         paused=paused_code is not None,
         pause_code=paused_code,
     )

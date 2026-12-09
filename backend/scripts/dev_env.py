@@ -114,7 +114,6 @@ from app.db.tenant.grants import (
     TemplateItemType,
 )
 from app.db.tenant.groups import UserGroup, UserGroupMember, UserGroupRoleAssignment
-from app.db.tenant.outbox import TenantOutbox
 from app.db.tenant.rbac import (
     EmployeeDenyRule,
     EmployeeRoleAssignment,
@@ -148,7 +147,6 @@ from app.modules.announcements.service import list_announcements as list_tenant_
 from app.modules.approvals.schemas import DecideApprovalRequest
 from app.modules.approvals.service import approve_tenant_approval
 from app.modules.assessments.schemas import (
-    ASSESSMENT_RUN_EXECUTE_TASK_NAME,
     ConfirmFormulaMetricsRequest,
     CreateAssessmentSchemeRequest,
     CreateFormulaVersionRequest,
@@ -4396,25 +4394,7 @@ async def seed_v2_assessment_sample_data(
                         engine_pool=local_pool,
                     )
                     if relay_result.rejected_count:
-                        relay_errors = (
-                            (
-                                await t_sess.execute(
-                                    select(TenantOutbox.last_error)
-                                    .where(
-                                        TenantOutbox.task_name == ASSESSMENT_RUN_EXECUTE_TASK_NAME,
-                                        TenantOutbox.relayed_at.is_(None),
-                                        TenantOutbox.last_error.is_not(None),
-                                    )
-                                    .order_by(TenantOutbox.id.desc())
-                                )
-                            )
-                            .scalars()
-                            .all()
-                        )
-                        await _reset_sessions(p_sess, t_sess)
-                        reason = "；".join(e for e in relay_errors if e) or (
-                            f"发件箱拒投 {relay_result.rejected_count} 条任务且未记录原因"
-                        )
+                        reason = "；".join(relay_result.rejected_errors)
                         raise DevEnvError(f"开发种子执行 {month_str} 月度考核计算失败：{reason}")
                     await drain_queued_tasks_once(
                         platform_db_url,

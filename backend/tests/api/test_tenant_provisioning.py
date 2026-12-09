@@ -1435,6 +1435,7 @@ def test_concurrent_retry_single_winner_actor_revocation_and_outbox_rejects_prov
                         assert row.attempt_count == 1
                         assert row.last_error is not None
                         assert "禁止经租户发件箱投递" in row.last_error
+                        assert relay_res.rejected_errors == (row.last_error,)
                 finally:
                     await pool.dispose_all()
                     await engine.dispose()
