@@ -15,7 +15,8 @@ SERVICE_KEY_PREFIX: Final[str] = "zghk_"
 MAX_ACTIVE_KEYS_PER_SERVICE_ACCOUNT: Final[int] = 10
 MAX_ALLOWED_CIDRS_PER_KEY: Final[int] = 50
 
-# 硬权限天花板：禁止授予服务账号的敏感管理、高危审批、权限复核、数据源凭据、考核公式、正式计算与结果导出权限前缀
+# 硬权限天花板（ADR 0015）：禁止授予服务账号的权限码前缀，覆盖服务账号自身管理、高危审批、权限复核、
+# 数据源凭据、考核方案管理与公式、正式计算与结果导出
 SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES: Final[tuple[str, ...]] = (
     "system:service_account:",
     "approval:request:",
