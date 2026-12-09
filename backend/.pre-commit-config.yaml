@@ -1,4 +1,5 @@
 # 由根目录 .husky/pre-commit 调用：uv run --project backend pre-commit run -c backend/.pre-commit-config.yaml
+# 提交时只跑 Ruff 与 ty；测试在开发中按需跑相关文件，提 PR 前在本机跑一次全量（见根目录 AGENTS.md“开发流程”）。
 repos:
   - repo: local
     hooks:
@@ -19,10 +20,4 @@ repos:
         entry: uv run --directory backend ty check
         language: system
         files: ^backend/.*\.py$
-        pass_filenames: false
-      - id: pytest
-        name: pytest
-        entry: uv run --directory backend pytest -q -x
-        language: system
-        files: ^backend/
         pass_filenames: false
