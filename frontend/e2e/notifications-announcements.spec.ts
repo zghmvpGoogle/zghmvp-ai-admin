@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { expect, test as base, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test as base, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 
 import {
   isProcessGroupAlive,
@@ -141,11 +141,52 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
   await expect(page).not.toHaveURL(/\/select-tenant$/)
 }
 
-async function waitForSseStreamReady(page: Page): Promise<void> {
-  // 从实例首次访问包含冷 Vite 编译 + 登录跳转 + SSE 建连，2-vCPU CI 需 45s 预算
-  await page.waitForResponse((res) => res.url().includes('/api/v1/events/stream') && res.status() === 200, {
-    timeout: 45_000,
-  })
+// 工作区首屏加载完成的判定：连续这么久既无在途业务请求、也无新请求发出（负载高时前端主线程处理响应可能滞后数百毫秒）
+const WORKSPACE_QUIET_MS = 1_000
+
+/**
+ * 收件人“在线”的前置条件：SSE 已建连，且登录后的工作区首屏请求已全部完成（#237）。
+ *
+ * 只等 SSE 建连就发布强制公告时，收件人工作区可能仍在加载（顶栏任务/通知摘要、落地页列表），这些首屏请求晚于
+ * 门禁生效到达服务端，会被合法地拒为 403 ANNOUNCEMENT_ACK_REQUIRED。任何客户端在得知门禁前都无法避免，
+ * 这不是本组用例要验证的“在线收件人即时弹遮罩”场景，因此须在发布前等收件人工作区静止。须在登录前调用以便从首个请求开始计数。
+ */
+async function waitForRecipientOnline(page: Page): Promise<void> {
+  let inflight = 0
+  let lastActivityAt = Date.now()
+  const isWorkspaceApi = (url: string) => url.includes('/api/v1/') && !url.includes('/api/v1/events/stream')
+  const onStart = (req: Request) => {
+    if (isWorkspaceApi(req.url())) {
+      inflight += 1
+      lastActivityAt = Date.now()
+    }
+  }
+  const onEnd = (req: Request) => {
+    if (isWorkspaceApi(req.url())) {
+      inflight -= 1
+      lastActivityAt = Date.now()
+    }
+  }
+  page.on('request', onStart)
+  page.on('requestfinished', onEnd)
+  page.on('requestfailed', onEnd)
+  try {
+    // 从实例首次访问包含冷 Vite 编译 + 登录跳转 + SSE 建连，2-vCPU CI 需 45s 预算
+    await page.waitForResponse((res) => res.url().includes('/api/v1/events/stream') && res.status() === 200, {
+      timeout: 45_000,
+    })
+    await expect
+      .poll(() => inflight === 0 && Date.now() - lastActivityAt >= WORKSPACE_QUIET_MS, {
+        message: '收件人工作区首屏请求未在限时内完成',
+        timeout: 30_000,
+        intervals: [100],
+      })
+      .toBe(true)
+  } finally {
+    page.off('request', onStart)
+    page.off('requestfinished', onEnd)
+    page.off('requestfailed', onEnd)
+  }
 }
 
 async function createAndPublishTenantAnnouncementViaApi(
@@ -387,13 +428,13 @@ test.describe
       const adminErrors = trackConsoleAndPageErrors(adminPage)
 
       // 两位收件人（王芳、赵磊）保持在线并建立真实 SSE 连接
-      const wfSse = waitForSseStreamReady(wfPage)
+      const wfSse = waitForRecipientOnline(wfPage)
       await loginWithPassword(wfPage, 'wang_fang', PASSWORDS.wangFang)
       await wfSse
       await expect(wfPage.getByTestId('tenant-header-name')).toHaveText('黄金验收租户甲')
       const wfErrors = trackConsoleAndPageErrors(wfPage)
 
-      const zlSse = waitForSseStreamReady(zlPage)
+      const zlSse = waitForRecipientOnline(zlPage)
       await loginWithPassword(zlPage, 'zhao_lei', PASSWORDS.zhaoLei)
       await zlSse
       await expect(zlPage.getByTestId('tenant-header-name')).toHaveText('黄金验收租户甲')
@@ -555,16 +596,16 @@ test.describe
       await enterTenantByCode(adminPage, TENANT_ALPHA_CODE)
 
       // 王芳分别登录主实例（A）与从实例（B），赵磊登录从实例
-      const sseA = waitForSseStreamReady(wfPageA)
+      const sseA = waitForRecipientOnline(wfPageA)
       await loginWithPassword(wfPageA, 'wang_fang', PASSWORDS.wangFang)
       await sseA
 
-      const sseB = waitForSseStreamReady(wfPageB)
+      const sseB = waitForRecipientOnline(wfPageB)
       await loginWithPassword(wfPageB, 'wang_fang', PASSWORDS.wangFang)
       await sseB
       const wfErrorsB = trackConsoleAndPageErrors(wfPageB)
 
-      const sseZl = waitForSseStreamReady(zlPage)
+      const sseZl = waitForRecipientOnline(zlPage)
       await loginWithPassword(zlPage, 'zhao_lei', PASSWORDS.zhaoLei)
       await sseZl
       const zlErrors = trackConsoleAndPageErrors(zlPage)
@@ -660,12 +701,12 @@ test.describe
       await enterTenantByCode(adminPage, TENANT_ALPHA_CODE)
       const adminErrors = trackConsoleAndPageErrors(adminPage)
 
-      const wfSse = waitForSseStreamReady(wfPage)
+      const wfSse = waitForRecipientOnline(wfPage)
       await loginWithPassword(wfPage, 'wang_fang', PASSWORDS.wangFang)
       await wfSse
       const wfErrors = trackConsoleAndPageErrors(wfPage)
 
-      const zlSse = waitForSseStreamReady(zlPage)
+      const zlSse = waitForRecipientOnline(zlPage)
       await loginWithPassword(zlPage, 'zhao_lei', PASSWORDS.zhaoLei)
       await zlSse
 
@@ -762,7 +803,7 @@ test.describe
       await loginWithPassword(adminPage, seed.adminUsername, PASSWORDS.admin)
       await enterTenantByCode(adminPage, TENANT_ALPHA_CODE)
 
-      const wfSse = waitForSseStreamReady(wfPage)
+      const wfSse = waitForRecipientOnline(wfPage)
       await loginWithPassword(wfPage, 'wang_fang', PASSWORDS.wangFang)
       await wfSse
       const wfErrors = trackConsoleAndPageErrors(wfPage)

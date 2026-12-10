@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useStore } from 'zustand'
 
 import {
@@ -16,6 +16,7 @@ import {
   getGetMyAnnouncementQueryKey,
   getListMyAnnouncementsQueryKey,
   getListPendingAnnouncementsQueryKey,
+  listPendingAnnouncements,
   recordMyAnnouncementView,
   useGetMyAnnouncement,
   useListMyAnnouncements,
@@ -98,6 +99,50 @@ export function usePendingAnnouncementsQuery(
       retry: false,
     },
   })
+}
+
+/**
+ * SSE 驱动的非白名单补拉，先经白名单接口核对强制公告门禁（#237）。
+ *
+ * 服务端在强制公告收件记录提交后立即开启门禁，但 `announcement.changed` 与其他事件（本人任务的 `task.updated`、
+ * `notification.changed` 等）各自投递、到达顺序不定。其他事件先到时，会话存储仍是放行态，直接补拉会被拒为
+ * 403 `ANNOUNCEMENT_ACK_REQUIRED`。因此先重新请求待处理公告（白名单接口，结果写回待处理公告查询缓存）：
+ * 存在强制公告则转入门禁态并放弃补拉；核对失败、会话已切换或已处于门禁态也放弃补拉，
+ * 由门禁解除或 SSE 重连后的补拉兜底。门禁只约束非排障的租户工作会话，其他会话直接补拉。
+ */
+export async function runAfterAnnouncementGateCheck(
+  sessionManager: SessionManager,
+  queryClient: QueryClient,
+  refetchGated: () => void,
+): Promise<void> {
+  const state = sessionManager.store.getState()
+  const session = state.session
+  const tenantId = session?.session_type === SessionType.tenant ? (session.tenant?.tenant_id ?? null) : null
+  if (session == null || tenantId === null || session.support != null || session.password_change_required) {
+    refetchGated()
+    return
+  }
+  if (state.announcementAckBlocked) {
+    return
+  }
+  const originEpoch = state.sessionVersion
+  // 必须是事件到达之后新发出的请求：复用事件之前已在途的待处理公告请求，可能拿到门禁生效前的结果
+  let response: Awaited<ReturnType<typeof listPendingAnnouncements>>
+  try {
+    response = await listPendingAnnouncements()
+  } catch {
+    return
+  }
+  const after = sessionManager.store.getState()
+  if (after.sessionVersion !== originEpoch || after.announcementAckBlocked || response.status !== 200) {
+    return
+  }
+  queryClient.setQueryData(withTenantQueryKey(getListPendingAnnouncementsQueryKey(), tenantId), response)
+  if (response.data.urgent_pending.some((item) => item.enforced)) {
+    after.setAnnouncementAckBlocked(true)
+    return
+  }
+  refetchGated()
 }
 
 export function useMyAnnouncementsQuery(

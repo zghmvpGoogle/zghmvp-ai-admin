@@ -29,6 +29,7 @@ import {
   useNotificationSummaryQuery,
   usePendingAnnouncementsQuery,
   useRecordAnnouncementViewMutation,
+  runAfterAnnouncementGateCheck,
 } from '@/features/notifications/hooks'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 import { useSseEvent, useSseResync } from '@/lib/sse'
@@ -269,18 +270,13 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
           return next
         })
       }
-      if (
-        isTenant &&
-        (sessionManager.store.getState().announcementAckBlocked ||
-          queryClient.isFetching({ queryKey: getListPendingAnnouncementsQueryKey() }) > 0)
-      ) {
-        // 强制公告门禁期间（或待处理公告重校验在途）暂不拉取非白名单通知接口，待校验放行或解除后自动补拉
-        return
-      }
-      invalidateNotifications()
-      if (event.data.reason === NotificationChangeReason.created && event.data.level === NotificationLevel.normal) {
-        void enqueueNormalToasts(event.data.notification_id)
-      }
+      // 通知可能先于 announcement.changed 到达：先经白名单接口核对强制公告门禁，放行后才补拉非白名单通知接口
+      void runAfterAnnouncementGateCheck(sessionManager, queryClient, () => {
+        invalidateNotifications()
+        if (event.data.reason === NotificationChangeReason.created && event.data.level === NotificationLevel.normal) {
+          void enqueueNormalToasts(event.data.notification_id)
+        }
+      })
     },
     { client: sessionManager.sseClient },
   )

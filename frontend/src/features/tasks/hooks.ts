@@ -15,7 +15,7 @@ import {
   useListPlatformTasks,
   useListTenantTasks,
 } from '@/api/generated/react-query/tasks/tasks'
-import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
+import { runAfterAnnouncementGateCheck } from '@/features/notifications/hooks'
 import {
   downloadAssessmentResultExport,
   retryAssessmentResultExport,
@@ -93,15 +93,11 @@ export function useTaskCenterSseSync(sessionManager: SessionManager = defaultSes
   const queryClient = useQueryClient()
 
   const invalidateTasks = () => {
-    if (
-      sessionManager.store.getState().announcementAckBlocked ||
-      queryClient.isFetching({ queryKey: getListPendingAnnouncementsQueryKey() }) > 0
-    ) {
-      return
-    }
-    void queryClient.invalidateQueries({ queryKey: getListMyTasksQueryKey() })
-    void queryClient.invalidateQueries({ queryKey: getListTenantTasksQueryKey() })
-    void queryClient.invalidateQueries({ queryKey: getListPlatformTasksQueryKey() })
+    void runAfterAnnouncementGateCheck(sessionManager, queryClient, () => {
+      void queryClient.invalidateQueries({ queryKey: getListMyTasksQueryKey() })
+      void queryClient.invalidateQueries({ queryKey: getListTenantTasksQueryKey() })
+      void queryClient.invalidateQueries({ queryKey: getListPlatformTasksQueryKey() })
+    })
   }
 
   useSseEvent(
