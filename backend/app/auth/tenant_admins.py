@@ -1,6 +1,6 @@
 """可用租户管理员跨库一致性计数与最后一名可用租户管理员防归零守卫（ADR 0001 / ADR 0014 / GLOSSARY）。
 
-全局无死锁调用方协议（M3 成员停用/调岗与 M4 撤销角色分配必须严格遵守）：
+全局无死锁调用方协议（成员停用/调岗与撤销角色分配必须严格遵守）：
 1. 调用前 `tenant_session.in_transaction()` 必须为 False（严禁先持租户库锁再取平台库咨询锁），
    且平台事务须为可写 READ COMMITTED 且尚未持有目标 `tenant_memberships` 行锁；
 2. 先调用 `available = await count_available_tenant_admins(...)`：内部依次设置 `5s` 锁超时、

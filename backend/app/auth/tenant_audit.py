@@ -66,7 +66,7 @@ def _redact_embedded_phones(value: str) -> str:
 
 
 class TenantAuditAction(StrEnum):
-    """租户审计固定动作枚举（随各切片按动作白名单增量登记）。"""
+    """租户审计固定动作枚举（随各业务模块按动作白名单增量登记）。"""
 
     PERMISSION_CATALOG_SYNCED = "auth.permission_catalog_synced"
     DEPARTMENT_CREATED = "department.created"

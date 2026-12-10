@@ -60,7 +60,7 @@ def _tenant_not_found() -> AppError:
 def evaluate_tenant_row(
     tenant: Tenant, *, now: datetime, expected_schema_head: str | None = None
 ) -> TenantAccessDecision:
-    """按 S2 租户判定表评估已存在租户行的可用性。"""
+    """按租户状态判定表评估已存在租户行的可用性。"""
     return evaluate_tenant_access(
         exists=True,
         lifecycle_status=tenant.lifecycle_status,
@@ -266,7 +266,7 @@ async def verify_tenant_workspace_access(
     tenant_id: UUID,
     now: datetime,
 ) -> tuple[Tenant, Plan, TenantMembership, frozenset[str]]:
-    """租户成员工作区准入（租户路由、SSE 租户建连与个人端点共用）：核对成员关系、S2 租户状态与套餐。"""
+    """租户成员工作区准入（租户路由、SSE 租户建连与个人端点共用）：核对成员关系、租户状态与套餐。"""
     tenant_row = (
         await db_session.execute(
             select(Tenant, Plan, TenantMembership)

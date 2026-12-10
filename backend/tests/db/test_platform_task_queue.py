@@ -1,4 +1,4 @@
-"""S2-T3 平台队列底座真实 PostgreSQL 18 集成测试。"""
+"""平台队列底座真实 PostgreSQL 18 集成测试。"""
 
 import asyncio
 import json

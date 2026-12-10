@@ -1,4 +1,4 @@
-"""S2-T4 真实 PostgreSQL 18 租户连接路由、物理隔离、库身份标记、并发建池与启动版本核对测试。"""
+"""真实 PostgreSQL 18 租户连接路由、物理隔离、库身份标记、并发建池与启动版本核对测试。"""
 
 import asyncio
 import json

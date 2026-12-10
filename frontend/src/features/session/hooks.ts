@@ -99,7 +99,7 @@ export function useLogoutMutation(manager: SessionManager) {
 
 /**
  * 在会话底座统一监听窗口重新聚焦与标签页恢复可见，立即同步当前会话（水印与权限状态）；
- * 原 S4 的 60 秒周期轮询已一步到位替换为 SSE（config.changed / permissions.changed / ready 补拉）。
+ * 原 60 秒周期轮询已一步到位替换为 SSE（config.changed / permissions.changed / ready 补拉）。
  */
 export function useSessionAutoRefresh(manager: SessionManager) {
   const session = useStore(manager.store, (state) => state.session)

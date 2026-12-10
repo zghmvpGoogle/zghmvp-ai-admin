@@ -1,4 +1,4 @@
-"""平台公告四表 ORM 模型（平台库，S5B-P1 / #114 / #115）。"""
+"""平台公告四表 ORM 模型（平台库，#114 / #115）。"""
 
 from datetime import datetime
 from typing import Any

@@ -215,7 +215,7 @@ class GrantsCache:
         *,
         now: datetime | None = None,
     ) -> tuple[int, EffectiveGrants | None, int]:
-        """兼容 S3A 签名的原子查询入口，返回 (known_version, raw | None, epoch)。"""
+        """兼容既有签名的原子查询入口，返回 (known_version, raw | None, epoch)。"""
         kv, entry, ep = self.lookup_entry(tenant_id, employee_id, now=now)
         return (kv, entry.raw if entry is not None else None, ep)
 

@@ -66,7 +66,7 @@ DISPATCH_FACADE_PUBLIC_API: frozenset[str] = frozenset(
 )
 
 
-# 受控表名字符串边界（ADR 0012 / S2 / S3A-T1）
+# 受控表名字符串边界（ADR 0012 / 租户库 / 组织权限迁移）
 @dataclass(frozen=True, slots=True)
 class _TableLiteralRule:
     tokens: tuple[str, ...]

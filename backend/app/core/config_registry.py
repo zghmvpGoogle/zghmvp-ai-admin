@@ -600,7 +600,7 @@ class ConfigRegistry:
 
 CONFIG_REGISTRY = ConfigRegistry()
 
-# S4 完成后的 25 项完整系统参数声明（与 #94 清单逐项对齐）
+# 25 项完整系统参数声明（与 #94 清单逐项对齐）
 for _default_declaration in (
     ConfigDeclaration(
         name=PAGE_SIZE_MAX_KEY,

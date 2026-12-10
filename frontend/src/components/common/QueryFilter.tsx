@@ -16,7 +16,7 @@ export interface QueryFilterProps {
   isSubmitting?: boolean
   onSearch: () => void
   onReset: () => void
-  /** 右侧预留自然语言筛选入口（S3A 不渲染 AI 组件，默认为空） */
+  /** 右侧预留自然语言筛选入口（未接入 AI 时不渲染，默认为空） */
   aiEntrySlot?: ReactNode
   ariaLabel?: string
 }

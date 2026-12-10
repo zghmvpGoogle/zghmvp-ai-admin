@@ -119,7 +119,7 @@ def _extract_unavailable_reason(exc: AppError) -> TenantUnavailableReason | None
 
 
 def _translate_tenant_access_error(exc: AppError) -> TaskError:
-    """将 S2-T4 open_tenant_session 抛出的 AppError 映射为白名单受控中文任务异常。"""
+    """将 open_tenant_session 抛出的 AppError 映射为白名单受控中文任务异常。"""
     if exc.code is ErrorCode.TENANT_MAINTENANCE:
         return TenantTaskMaintenanceError("租户处于维护中，无法执行租户任务")
 

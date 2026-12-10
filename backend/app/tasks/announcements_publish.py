@@ -1,4 +1,4 @@
-"""公告收件快照生成与激活 Procrastinate 薄任务封装（租户 + 平台，#116 S5B-P2b）。"""
+"""公告收件快照生成与激活 Procrastinate 薄任务封装（租户 + 平台，#116）。"""
 
 from app.core.errors import AppError
 from app.modules.announcements import service as announcements_service

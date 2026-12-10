@@ -125,7 +125,7 @@ afterAll(() => {
   server.close()
 })
 
-describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
+describe('平台排障限时授权与排障模式横幅', () => {
   test('租户排障授权页表单校验、GRANT_EXCEEDS_OPERATOR 呈现与撤销', async () => {
     const user = userEvent.setup()
     let status: SupportAccessStatus = SupportAccessStatus.active
@@ -281,7 +281,7 @@ describe('S3B-P4 平台排障限时授权与排障模式横幅', () => {
     expect(banner).toHaveTextContent('授权人：张明')
     expect(screen.getByTestId('support-session-countdown')).toHaveTextContent(/剩余/)
 
-    // 验证路由权限：排障会话直达 /me/delegations 或无权限 S3B 路由均被拦截
+    // 验证路由权限：排障会话直达 /me/delegations 或无权限的权限治理路由均被拦截
     expect(isTenantPathAuthorized('/me/delegations', ['user:employee:read'], { isSupportSession: true })).toBe(false)
     expect(isTenantPathAuthorized('/system/approvals', ['user:employee:read'], { isSupportSession: true })).toBe(false)
     expect(isTenantPathAuthorized('/system/groups', ['user:employee:read'], { isSupportSession: true })).toBe(false)

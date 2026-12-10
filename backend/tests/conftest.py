@@ -107,9 +107,9 @@ _SERIAL_TEST_FILE_GROUPS: Final[dict[str, str]] = {
     # dev_env 固定种子化 tenant_alpha / tenant_beta，同实例内不得跨 worker 并发建删同名物理库
     "tests/db/test_dev_env.py": "pg_dev_env_seed_tenants",
     # 维护升级、每日备份与恢复演练共用集群级运维互斥锁 PG_OPS_LOCK_KEY
-    "tests/api/test_v1_audit_p0_regressions.py": "pg_ops_lock",
-    "tests/db/test_s7a_maintenance_backup_restore_drills.py": "pg_ops_lock",
-    "tests/db/test_v1_audit_m3_ops_regressions.py": "pg_ops_lock",
+    "tests/api/test_scope_isolation_and_egress_regressions.py": "pg_ops_lock",
+    "tests/db/test_ops_maintenance_backup_restore_drills.py": "pg_ops_lock",
+    "tests/db/test_ops_upgrade_restore_backup_regressions.py": "pg_ops_lock",
     # e2e_db 测试包含不带 --run-id 的全局 zghmvp_e2e_ 前缀巡检，需同 worker 串行
     "tests/test_e2e_db_script.py": "pg_e2e_db_prefix",
 }

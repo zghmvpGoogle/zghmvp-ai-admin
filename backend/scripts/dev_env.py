@@ -260,7 +260,7 @@ _DEFAULT_LOCAL_ENV_FILES: Final[tuple[Path, ...]] = (
     BACKEND_DIR / ".env.local",
 )
 
-# 本切片命令严格只允许读取以下 3 个环境变量，禁止自行扩展未签定变量，也不触碰 .env.local 中其他密钥
+# 本命令严格只允许读取以下 3 个环境变量，禁止自行扩展未签定变量，也不触碰 .env.local 中其他密钥
 _APP_SHARED_ENV_KEYS: Final[frozenset[str]] = frozenset({"APP_ENV", "PLATFORM_DATABASE_URL"})
 _LOCAL_DEV_ENV_KEYS: Final[frozenset[str]] = frozenset({"DEV_POSTGRES_ADMIN_URL"})
 _ALLOWED_ENV_KEYS: Final[frozenset[str]] = _APP_SHARED_ENV_KEYS | _LOCAL_DEV_ENV_KEYS
@@ -430,8 +430,8 @@ class SeedGoldenSampleResult:
 
 
 @dataclass(frozen=True)
-class SeedS4SampleResult:
-    """S4 数据字典与租户系统参数覆盖开发种子执行汇总（绝不写入任何敏感配置值）。"""
+class SeedSettingsSampleResult:
+    """数据字典与租户系统参数覆盖开发种子执行汇总（绝不写入任何敏感配置值）。"""
 
     created_dict_types: int
     created_dict_items: int
@@ -443,8 +443,8 @@ class SeedS4SampleResult:
 
 
 @dataclass(frozen=True)
-class SeedS5aAuditorSampleResult:
-    """S5A 租户审计员角色与示例账号开发种子执行汇总。"""
+class SeedAuditorSampleResult:
+    """租户审计员角色与示例账号开发种子执行汇总。"""
 
     created_roles: int
     created_employees: int
@@ -457,8 +457,8 @@ class SeedS5aAuditorSampleResult:
 
 
 @dataclass(frozen=True)
-class SeedS3bSampleResult:
-    """S3B 权限治理开发种子执行汇总（双租户管理员、职责分离、示例用户组与岗位权限模板）。"""
+class SeedGovernanceSampleResult:
+    """权限治理开发种子执行汇总（双租户管理员、职责分离、示例用户组与岗位权限模板）。"""
 
     created_employees: int
     created_admin_assignments: int
@@ -483,8 +483,8 @@ class SeedS3bSampleResult:
 
 
 @dataclass(frozen=True)
-class SeedS5bSampleResult:
-    """S5B 公告发布员示例角色与未发布示例草稿公告开发种子执行汇总。"""
+class SeedAnnouncementSampleResult:
+    """公告发布员示例角色与未发布示例草稿公告开发种子执行汇总。"""
 
     created_roles: int
     created_drafts: int
@@ -2725,15 +2725,15 @@ _ALPHA_DICT_SPECS: Final[
 _ALPHA_IDLE_TIMEOUT_OVERRIDE: Final[int] = 14400
 
 
-async def seed_s4_sample_data(
+async def seed_settings_sample_data(
     platform_db_url: str,
     *,
     target_db: str,
     marker: WorktreeOwnerMarker,
     actor_account_id: UUID,
     tenant_results: Sequence[SeedTenantResult],
-) -> SeedS4SampleResult:
-    """经服务层幂等扩充 S4 开发种子：alpha 2 个自定义字典与空闲超时覆盖，beta 水印覆盖（绝不写敏感配置）。"""
+) -> SeedSettingsSampleResult:
+    """经服务层幂等扩充字典与参数开发种子：alpha 2 个自定义字典与空闲超时覆盖，beta 水印覆盖（不写敏感配置）。"""
     tenant_by_code = {item.code: item for item in tenant_results}
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
@@ -2753,7 +2753,7 @@ async def seed_s4_sample_data(
                 verify_session,
                 expected_db=target_db,
                 expected_marker=marker,
-                action_label="创建 S4 数据字典与参数覆盖开发种子",
+                action_label="创建数据字典与参数覆盖开发种子",
             )
             await config_store.load_platform_snapshot(session=verify_session)
 
@@ -2888,34 +2888,34 @@ async def seed_s4_sample_data(
         await dispose_all_tenant_engines()
         await engine.dispose()
 
-    return SeedS4SampleResult(
+    return SeedSettingsSampleResult(
         created_dict_types=created_dict_types,
         created_dict_items=created_dict_items,
         created_setting_overrides=created_setting_overrides,
     )
 
 
-S5A_AUDITOR_ROLE_CODE: Final[str] = "tenant_auditor"
-S5A_AUDITOR_ROLE_NAME: Final[str] = "租户审计员"
-S5A_AUDITOR_EMPLOYEE_NO: Final[str] = "SUBJ_SL"
-S5A_AUDITOR_USERNAME: Final[str] = "sun_lin"
-S5A_AUDITOR_DISPLAY_NAME: Final[str] = "孙林"
-S5A_AUDITOR_EMAIL: Final[str] = "sun_lin@example.com"
+AUDITOR_SAMPLE_ROLE_CODE: Final[str] = "tenant_auditor"
+AUDITOR_SAMPLE_ROLE_NAME: Final[str] = "租户审计员"
+AUDITOR_SAMPLE_EMPLOYEE_NO: Final[str] = "SUBJ_SL"
+AUDITOR_SAMPLE_USERNAME: Final[str] = "sun_lin"
+AUDITOR_SAMPLE_DISPLAY_NAME: Final[str] = "孙林"
+AUDITOR_SAMPLE_EMAIL: Final[str] = "sun_lin@example.com"
 
 
-async def seed_s5a_auditor_sample_data(
+async def seed_auditor_sample_data(
     platform_db_url: str,
     *,
     target_db: str,
     marker: WorktreeOwnerMarker,
     actor_account_id: UUID,
     tenant_results: Sequence[SeedTenantResult],
-) -> SeedS5aAuditorSampleResult:
-    """经服务层幂等扩充 S5A 租户审计员角色（audit:log:read + audit:log:export）与示例账号。"""
+) -> SeedAuditorSampleResult:
+    """经服务层幂等扩充租户审计员角色（audit:log:read + audit:log:export）与示例账号。"""
     tenant_by_code = {item.code: item for item in tenant_results}
     alpha_item = tenant_by_code.get("alpha")
     if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
-        return SeedS5aAuditorSampleResult(
+        return SeedAuditorSampleResult(
             created_roles=0,
             created_employees=0,
             created_assignments=0,
@@ -2938,7 +2938,7 @@ async def seed_s5a_auditor_sample_data(
                 verify_session,
                 expected_db=target_db,
                 expected_marker=marker,
-                action_label="创建 S5A 租户审计员开发种子",
+                action_label="创建租户审计员开发种子",
             )
 
         async with (
@@ -2963,7 +2963,7 @@ async def seed_s5a_auditor_sample_data(
                 raise DevEnvError("开发租户 alpha 缺少根部门，无法初始化租户审计员示例数据")
 
             role_id = (
-                await t_sess.execute(select(Role.id).where(Role.code == S5A_AUDITOR_ROLE_CODE))
+                await t_sess.execute(select(Role.id).where(Role.code == AUDITOR_SAMPLE_ROLE_CODE))
             ).scalar_one_or_none()
             await _reset_sessions(p_sess, t_sess)
             if role_id is None:
@@ -2973,8 +2973,8 @@ async def seed_s5a_auditor_sample_data(
                     p_sess,
                     publisher=publisher,
                     payload=CreateRoleRequest(
-                        code=S5A_AUDITOR_ROLE_CODE,
-                        name=S5A_AUDITOR_ROLE_NAME,
+                        code=AUDITOR_SAMPLE_ROLE_CODE,
+                        name=AUDITOR_SAMPLE_ROLE_NAME,
                         permission_codes=[AUDIT_LOG_READ, AUDIT_LOG_EXPORT],
                         data_scope=RoleDataScopeConfig(type=TenantDataScopeType.ALL),
                         field_policies=[
@@ -2992,7 +2992,7 @@ async def seed_s5a_auditor_sample_data(
             emp_id = (
                 await t_sess.execute(
                     select(Employee.id).where(
-                        Employee.employee_no == S5A_AUDITOR_EMPLOYEE_NO,
+                        Employee.employee_no == AUDITOR_SAMPLE_EMPLOYEE_NO,
                         Employee.employee_type == EmployeeType.MEMBER.value,
                     )
                 )
@@ -3002,19 +3002,19 @@ async def seed_s5a_auditor_sample_data(
                 acc_exists = (
                     await p_sess.execute(
                         select(PlatformAccount.id).where(
-                            func.lower(PlatformAccount.username) == S5A_AUDITOR_USERNAME.lower()
+                            func.lower(PlatformAccount.username) == AUDITOR_SAMPLE_USERNAME.lower()
                         )
                     )
                 ).scalar_one_or_none() is not None
                 await _reset_sessions(p_sess, t_sess)
                 account_payload = (
-                    ExistingEmployeeAccountInput(mode="existing", login=S5A_AUDITOR_USERNAME)
+                    ExistingEmployeeAccountInput(mode="existing", login=AUDITOR_SAMPLE_USERNAME)
                     if acc_exists
                     else NewEmployeeAccountInput(
                         mode="new",
-                        username=S5A_AUDITOR_USERNAME,
-                        display_name=S5A_AUDITOR_DISPLAY_NAME,
-                        email=S5A_AUDITOR_EMAIL,
+                        username=AUDITOR_SAMPLE_USERNAME,
+                        display_name=AUDITOR_SAMPLE_DISPLAY_NAME,
+                        email=AUDITOR_SAMPLE_EMAIL,
                     )
                 )
                 created_emp = await create_employee(
@@ -3023,8 +3023,8 @@ async def seed_s5a_auditor_sample_data(
                     p_sess,
                     payload=CreateEmployeeRequest(
                         account=account_payload,
-                        employee_no=S5A_AUDITOR_EMPLOYEE_NO,
-                        display_name=S5A_AUDITOR_DISPLAY_NAME,
+                        employee_no=AUDITOR_SAMPLE_EMPLOYEE_NO,
+                        display_name=AUDITOR_SAMPLE_DISPLAY_NAME,
                         primary_department_id=root_dept_id,
                     ),
                 )
@@ -3034,11 +3034,11 @@ async def seed_s5a_auditor_sample_data(
                 if created_emp.initial_password is not None:
                     created_credentials.append(
                         SeedCreatedAccountCredential(
-                            username=S5A_AUDITOR_USERNAME,
-                            display_name=S5A_AUDITOR_DISPLAY_NAME,
-                            email=S5A_AUDITOR_EMAIL,
+                            username=AUDITOR_SAMPLE_USERNAME,
+                            display_name=AUDITOR_SAMPLE_DISPLAY_NAME,
+                            email=AUDITOR_SAMPLE_EMAIL,
                             tenant_code=alpha_item.code,
-                            employee_no=S5A_AUDITOR_EMPLOYEE_NO,
+                            employee_no=AUDITOR_SAMPLE_EMPLOYEE_NO,
                             initial_credential=SecretStr(created_emp.initial_password),
                         )
                     )
@@ -3072,7 +3072,7 @@ async def seed_s5a_auditor_sample_data(
         await dispose_all_tenant_engines()
         await engine.dispose()
 
-    return SeedS5aAuditorSampleResult(
+    return SeedAuditorSampleResult(
         created_roles=created_roles,
         created_employees=created_employees,
         created_assignments=created_assignments,
@@ -3080,28 +3080,28 @@ async def seed_s5a_auditor_sample_data(
     )
 
 
-S3B_SECOND_ADMIN_EMPLOYEE_NO: Final[str] = "S3B_TADMIN2"
-S3B_SECOND_ADMIN_USERNAME: Final[str] = "zhou_min"
-S3B_SECOND_ADMIN_DISPLAY_NAME: Final[str] = "周敏"
-S3B_SECOND_ADMIN_EMAIL: Final[str] = "zhou_min@example.com"
-S3B_SOD_RULE_NAME: Final[str] = "角色管理与审计导出职责分离"
-S3B_SOD_CODE_A: Final[str] = AUDIT_LOG_EXPORT
-S3B_SOD_CODE_B: Final[str] = ROLE_ROLE_UPDATE
-S3B_GROUP_CODE: Final[str] = "sales_ops_group"
-S3B_GROUP_NAME: Final[str] = "销售运营示例组"
-S3B_TEMPLATE_CODE: Final[str] = "sales_staff_onboarding"
-S3B_TEMPLATE_NAME: Final[str] = "销售新员工标准模板"
+GOVERNANCE_SECOND_ADMIN_EMPLOYEE_NO: Final[str] = "S3B_TADMIN2"
+GOVERNANCE_SECOND_ADMIN_USERNAME: Final[str] = "zhou_min"
+GOVERNANCE_SECOND_ADMIN_DISPLAY_NAME: Final[str] = "周敏"
+GOVERNANCE_SECOND_ADMIN_EMAIL: Final[str] = "zhou_min@example.com"
+GOVERNANCE_SOD_RULE_NAME: Final[str] = "角色管理与审计导出职责分离"
+GOVERNANCE_SOD_CODE_A: Final[str] = AUDIT_LOG_EXPORT
+GOVERNANCE_SOD_CODE_B: Final[str] = ROLE_ROLE_UPDATE
+GOVERNANCE_GROUP_CODE: Final[str] = "sales_ops_group"
+GOVERNANCE_GROUP_NAME: Final[str] = "销售运营示例组"
+GOVERNANCE_TEMPLATE_CODE: Final[str] = "sales_staff_onboarding"
+GOVERNANCE_TEMPLATE_NAME: Final[str] = "销售新员工标准模板"
 
 
-async def seed_s3b_sample_data(
+async def seed_governance_sample_data(
     platform_db_url: str,
     *,
     target_db: str,
     marker: WorktreeOwnerMarker,
     actor_account_id: UUID,
     tenant_results: Sequence[SeedTenantResult],
-) -> SeedS3bSampleResult:
-    """在 S3A 黄金样表上幂等追加 S3B 示例数据：
+) -> SeedGovernanceSampleResult:
+    """在跨部门权限黄金样表上幂等追加权限治理示例数据：
 
     - alpha 保持 2 名可用租户管理员（初始管理员 admin + 第二名租户管理员周敏 zhou_min），
       beta 保持 1 名可用租户管理员（用于跨层级补位与 #41 场景），平台保持 1 名可用平台管理员（单首管场景）；
@@ -3111,7 +3111,7 @@ async def seed_s3b_sample_data(
     tenant_by_code = {item.code: item for item in tenant_results}
     alpha_item = tenant_by_code.get("alpha")
     if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
-        return SeedS3bSampleResult(
+        return SeedGovernanceSampleResult(
             created_employees=0,
             created_admin_assignments=0,
             created_sod_rules=0,
@@ -3142,7 +3142,7 @@ async def seed_s3b_sample_data(
                 verify_session,
                 expected_db=target_db,
                 expected_marker=marker,
-                action_label="创建 S3B 权限治理开发种子",
+                action_label="创建权限治理开发种子",
             )
 
         async with (
@@ -3179,13 +3179,13 @@ async def seed_s3b_sample_data(
             ).scalar_one_or_none()
             await _reset_sessions(p_sess, t_sess)
             if root_dept_id is None or tenant_admin_role_id is None:
-                raise DevEnvError("开发租户 alpha 缺少根部门或内置租户管理员角色，无法初始化 S3B 示例数据")
+                raise DevEnvError("开发租户 alpha 缺少根部门或内置租户管理员角色，无法初始化权限治理示例数据")
 
             # 1. alpha 第二名可用租户管理员（周敏 zhou_min）
             second_admin_emp_id = (
                 await t_sess.execute(
                     select(Employee.id).where(
-                        Employee.employee_no == S3B_SECOND_ADMIN_EMPLOYEE_NO,
+                        Employee.employee_no == GOVERNANCE_SECOND_ADMIN_EMPLOYEE_NO,
                         Employee.employee_type == EmployeeType.MEMBER.value,
                     )
                 )
@@ -3195,19 +3195,19 @@ async def seed_s3b_sample_data(
                 acc_exists = (
                     await p_sess.execute(
                         select(PlatformAccount.id).where(
-                            func.lower(PlatformAccount.username) == S3B_SECOND_ADMIN_USERNAME.lower()
+                            func.lower(PlatformAccount.username) == GOVERNANCE_SECOND_ADMIN_USERNAME.lower()
                         )
                     )
                 ).scalar_one_or_none() is not None
                 await _reset_sessions(p_sess, t_sess)
                 account_payload = (
-                    ExistingEmployeeAccountInput(mode="existing", login=S3B_SECOND_ADMIN_USERNAME)
+                    ExistingEmployeeAccountInput(mode="existing", login=GOVERNANCE_SECOND_ADMIN_USERNAME)
                     if acc_exists
                     else NewEmployeeAccountInput(
                         mode="new",
-                        username=S3B_SECOND_ADMIN_USERNAME,
-                        display_name=S3B_SECOND_ADMIN_DISPLAY_NAME,
-                        email=S3B_SECOND_ADMIN_EMAIL,
+                        username=GOVERNANCE_SECOND_ADMIN_USERNAME,
+                        display_name=GOVERNANCE_SECOND_ADMIN_DISPLAY_NAME,
+                        email=GOVERNANCE_SECOND_ADMIN_EMAIL,
                     )
                 )
                 created_emp = await create_employee(
@@ -3216,8 +3216,8 @@ async def seed_s3b_sample_data(
                     p_sess,
                     payload=CreateEmployeeRequest(
                         account=account_payload,
-                        employee_no=S3B_SECOND_ADMIN_EMPLOYEE_NO,
-                        display_name=S3B_SECOND_ADMIN_DISPLAY_NAME,
+                        employee_no=GOVERNANCE_SECOND_ADMIN_EMPLOYEE_NO,
+                        display_name=GOVERNANCE_SECOND_ADMIN_DISPLAY_NAME,
                         primary_department_id=root_dept_id,
                     ),
                 )
@@ -3227,11 +3227,11 @@ async def seed_s3b_sample_data(
                 if created_emp.initial_password is not None:
                     created_credentials.append(
                         SeedCreatedAccountCredential(
-                            username=S3B_SECOND_ADMIN_USERNAME,
-                            display_name=S3B_SECOND_ADMIN_DISPLAY_NAME,
-                            email=S3B_SECOND_ADMIN_EMAIL,
+                            username=GOVERNANCE_SECOND_ADMIN_USERNAME,
+                            display_name=GOVERNANCE_SECOND_ADMIN_DISPLAY_NAME,
+                            email=GOVERNANCE_SECOND_ADMIN_EMAIL,
                             tenant_code=alpha_item.code,
-                            employee_no=S3B_SECOND_ADMIN_EMPLOYEE_NO,
+                            employee_no=GOVERNANCE_SECOND_ADMIN_EMPLOYEE_NO,
                             initial_credential=SecretStr(created_emp.initial_password),
                         )
                     )
@@ -3263,7 +3263,7 @@ async def seed_s3b_sample_data(
                 created_admin_assignments += 1
 
             # 2. 职责分离示例规则（audit:log:export × role:role:update）
-            code_a, code_b = sorted((S3B_SOD_CODE_A, S3B_SOD_CODE_B))
+            code_a, code_b = sorted((GOVERNANCE_SOD_CODE_A, GOVERNANCE_SOD_CODE_B))
             sod_exists = (
                 await t_sess.execute(
                     select(SodRule.id).where(
@@ -3280,10 +3280,10 @@ async def seed_s3b_sample_data(
                     p_sess,
                     publisher=publisher,
                     payload=CreateSodRuleRequest(
-                        name=S3B_SOD_RULE_NAME,
+                        name=GOVERNANCE_SOD_RULE_NAME,
                         permission_code_a=code_a,
                         permission_code_b=code_b,
-                        description="避免同一非管理员员工同时修改角色权限并导出审计日志（S3B 开发种子）",
+                        description="避免同一非管理员员工同时修改角色权限并导出审计日志（权限治理开发种子）",
                     ),
                 )
                 await _reset_sessions(p_sess, t_sess)
@@ -3291,7 +3291,7 @@ async def seed_s3b_sample_data(
 
             # 3. 示例用户组（sales_ops_group）
             group_id = (
-                await t_sess.execute(select(UserGroup.id).where(UserGroup.code == S3B_GROUP_CODE))
+                await t_sess.execute(select(UserGroup.id).where(UserGroup.code == GOVERNANCE_GROUP_CODE))
             ).scalar_one_or_none()
             await _reset_sessions(p_sess, t_sess)
             if group_id is None:
@@ -3301,9 +3301,9 @@ async def seed_s3b_sample_data(
                     p_sess,
                     publisher=publisher,
                     payload=CreateUserGroupRequest(
-                        code=S3B_GROUP_CODE,
-                        name=S3B_GROUP_NAME,
-                        description="华东大区销售运营协作组（S3B 开发种子）",
+                        code=GOVERNANCE_GROUP_CODE,
+                        name=GOVERNANCE_GROUP_NAME,
+                        description="华东大区销售运营协作组（权限治理开发种子）",
                     ),
                 )
                 await _reset_sessions(p_sess, t_sess)
@@ -3360,7 +3360,9 @@ async def seed_s3b_sample_data(
 
             # 4. 岗位权限模板示例（sales_staff_onboarding）
             template_exists = (
-                await t_sess.execute(select(PermissionTemplate.id).where(PermissionTemplate.code == S3B_TEMPLATE_CODE))
+                await t_sess.execute(
+                    select(PermissionTemplate.id).where(PermissionTemplate.code == GOVERNANCE_TEMPLATE_CODE)
+                )
             ).scalar_one_or_none() is not None
             await _reset_sessions(p_sess, t_sess)
             if not template_exists and staff_role_id is not None:
@@ -3370,9 +3372,9 @@ async def seed_s3b_sample_data(
                     p_sess,
                     publisher=publisher,
                     payload=CreatePermissionTemplateRequest(
-                        code=S3B_TEMPLATE_CODE,
-                        name=S3B_TEMPLATE_NAME,
-                        description="新员工入职默认赋予主部门普通成员角色并加入销售运营示例组（S3B 开发种子）",
+                        code=GOVERNANCE_TEMPLATE_CODE,
+                        name=GOVERNANCE_TEMPLATE_NAME,
+                        description="新员工入职默认赋予主部门普通成员角色并加入销售运营示例组（权限治理开发种子）",
                         items=[
                             PermissionTemplateItemInput(
                                 item_type=TemplateItemType.ROLE,
@@ -3393,7 +3395,7 @@ async def seed_s3b_sample_data(
         await dispose_all_tenant_engines()
         await engine.dispose()
 
-    return SeedS3bSampleResult(
+    return SeedGovernanceSampleResult(
         created_employees=created_employees,
         created_admin_assignments=created_admin_assignments,
         created_sod_rules=created_sod_rules,
@@ -3405,12 +3407,12 @@ async def seed_s3b_sample_data(
     )
 
 
-S5B_PUBLISHER_ROLE_CODE: Final[str] = "announcement_publisher"
-S5B_PUBLISHER_ROLE_NAME: Final[str] = "公告发布员"
-S5B_SAMPLE_DRAFT_TITLE: Final[str] = "季度系统巡检安排（示例草稿）"
+ANNOUNCEMENT_PUBLISHER_ROLE_CODE: Final[str] = "announcement_publisher"
+ANNOUNCEMENT_PUBLISHER_ROLE_NAME: Final[str] = "公告发布员"
+ANNOUNCEMENT_SAMPLE_DRAFT_TITLE: Final[str] = "季度系统巡检安排（示例草稿）"
 
 
-async def seed_s5b_sample_data(
+async def seed_announcement_sample_data(
     platform_db_url: str,
     *,
     target_db: str,
@@ -3418,12 +3420,12 @@ async def seed_s5b_sample_data(
     actor_account_id: UUID,
     tenant_results: Sequence[SeedTenantResult],
     storage_root: Path,
-) -> SeedS5bSampleResult:
-    """经服务层幂等扩充 S5B 公告发布员示例角色与 1 条未发布示例草稿公告。"""
+) -> SeedAnnouncementSampleResult:
+    """经服务层幂等扩充公告发布员示例角色与 1 条未发布示例草稿公告。"""
     tenant_by_code = {item.code: item for item in tenant_results}
     alpha_item = tenant_by_code.get("alpha")
     if alpha_item is None or alpha_item.status != TenantLifecycleStatus.READY.value:
-        return SeedS5bSampleResult(created_roles=0, created_drafts=0)
+        return SeedAnnouncementSampleResult(created_roles=0, created_drafts=0)
 
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
@@ -3439,7 +3441,7 @@ async def seed_s5b_sample_data(
                 verify_session,
                 expected_db=target_db,
                 expected_marker=marker,
-                action_label="创建 S5B 公告发布员与示例草稿开发种子",
+                action_label="创建公告发布员与示例草稿开发种子",
             )
 
         async with (
@@ -3458,7 +3460,7 @@ async def seed_s5b_sample_data(
             )
 
             role_exists = (
-                await t_sess.execute(select(Role.id).where(Role.code == S5B_PUBLISHER_ROLE_CODE))
+                await t_sess.execute(select(Role.id).where(Role.code == ANNOUNCEMENT_PUBLISHER_ROLE_CODE))
             ).scalar_one_or_none() is not None
             await _reset_sessions(p_sess, t_sess)
             if not role_exists:
@@ -3468,8 +3470,8 @@ async def seed_s5b_sample_data(
                     p_sess,
                     publisher=publisher,
                     payload=CreateRoleRequest(
-                        code=S5B_PUBLISHER_ROLE_CODE,
-                        name=S5B_PUBLISHER_ROLE_NAME,
+                        code=ANNOUNCEMENT_PUBLISHER_ROLE_CODE,
+                        name=ANNOUNCEMENT_PUBLISHER_ROLE_NAME,
                         permission_codes=[
                             ANNOUNCEMENT_ITEM_READ,
                             ANNOUNCEMENT_DRAFT_EDIT,
@@ -3492,20 +3494,20 @@ async def seed_s5b_sample_data(
                 ctx,
                 t_sess,
                 status=AnnouncementStatus.DRAFT,
-                keyword=S5B_SAMPLE_DRAFT_TITLE,
+                keyword=ANNOUNCEMENT_SAMPLE_DRAFT_TITLE,
                 page=1,
                 page_size=20,
             )
             await _reset_sessions(p_sess, t_sess)
-            has_sample_draft = any(item.title == S5B_SAMPLE_DRAFT_TITLE for item in existing_drafts.items)
+            has_sample_draft = any(item.title == ANNOUNCEMENT_SAMPLE_DRAFT_TITLE for item in existing_drafts.items)
             if not has_sample_draft:
                 await create_announcement_draft(
                     ctx,
                     t_sess,
                     p_sess,
                     payload=CreateAnnouncementDraftRequest(
-                        title=S5B_SAMPLE_DRAFT_TITLE,
-                        summary="本公告为 S5B 开发种子预置示例草稿，尚未发布，可在公告管理中继续编辑或发布。",
+                        title=ANNOUNCEMENT_SAMPLE_DRAFT_TITLE,
+                        summary="本公告为开发种子预置示例草稿，尚未发布，可在公告管理中继续编辑或发布。",
                         content={
                             "type": "doc",
                             "content": [
@@ -3542,7 +3544,7 @@ async def seed_s5b_sample_data(
         await dispose_all_tenant_engines()
         await engine.dispose()
 
-    return SeedS5bSampleResult(
+    return SeedAnnouncementSampleResult(
         created_roles=created_roles,
         created_drafts=created_drafts,
     )
@@ -3934,7 +3936,7 @@ async def seed_v2_assessment_sample_data(
                 second_admin_account_id = (
                     await p_sess.execute(
                         select(PlatformAccount.id).where(
-                            func.lower(PlatformAccount.username) == S3B_SECOND_ADMIN_USERNAME.lower()
+                            func.lower(PlatformAccount.username) == GOVERNANCE_SECOND_ADMIN_USERNAME.lower()
                         )
                     )
                 ).scalar_one_or_none()
@@ -4703,8 +4705,8 @@ def _run_setup_pipeline(
     else:
         stdout.write("跨部门权限黄金样表开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
 
-    s4_result = asyncio.run(
-        seed_s4_sample_data(
+    settings_result = asyncio.run(
+        seed_settings_sample_data(
             config.platform_database_url.get_secret_value(),
             target_db=config.target_database,
             marker=marker,
@@ -4712,18 +4714,18 @@ def _run_setup_pipeline(
             tenant_results=tenant_results,
         )
     )
-    if s4_result.any_created:
+    if settings_result.any_created:
         stdout.write(
-            "已初始化 S4 数据字典与租户系统参数覆盖开发数据："
-            f"新增字典类型 {s4_result.created_dict_types} 个、"
-            f"字典项 {s4_result.created_dict_items} 个、"
-            f"租户参数覆盖 {s4_result.created_setting_overrides} 项（未写入任何敏感配置）。\n"
+            "已初始化 数据字典与租户系统参数覆盖开发数据："
+            f"新增字典类型 {settings_result.created_dict_types} 个、"
+            f"字典项 {settings_result.created_dict_items} 个、"
+            f"租户参数覆盖 {settings_result.created_setting_overrides} 项（未写入任何敏感配置）。\n"
         )
     else:
-        stdout.write("S4 数据字典与租户系统参数覆盖开发数据已存在，已跳过。\n")
+        stdout.write("数据字典与租户系统参数覆盖开发数据已存在，已跳过。\n")
 
-    s5a_result = asyncio.run(
-        seed_s5a_auditor_sample_data(
+    auditor_result = asyncio.run(
+        seed_auditor_sample_data(
             config.platform_database_url.get_secret_value(),
             target_db=config.target_database,
             marker=marker,
@@ -4731,24 +4733,24 @@ def _run_setup_pipeline(
             tenant_results=tenant_results,
         )
     )
-    if s5a_result.any_created:
+    if auditor_result.any_created:
         stdout.write(
-            "已初始化 S5A 租户审计员开发数据："
-            f"新增角色 {s5a_result.created_roles} 个、"
-            f"员工 {s5a_result.created_employees} 名、"
-            f"角色分配 {s5a_result.created_assignments} 条。\n"
+            "已初始化 租户审计员开发数据："
+            f"新增角色 {auditor_result.created_roles} 个、"
+            f"员工 {auditor_result.created_employees} 名、"
+            f"角色分配 {auditor_result.created_assignments} 条。\n"
         )
-        for cred in s5a_result.created_credentials:
+        for cred in auditor_result.created_credentials:
             stdout.write(
                 f"  审计员示例账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
                 f"工号：{cred.employee_no}）初始密码（仅显示一次，首次登录必须修改）："
                 f"{cred.initial_credential.get_secret_value()}\n"
             )
     else:
-        stdout.write("S5A 租户审计员开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
+        stdout.write("租户审计员开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
 
-    s3b_result = asyncio.run(
-        seed_s3b_sample_data(
+    governance_result = asyncio.run(
+        seed_governance_sample_data(
             config.platform_database_url.get_secret_value(),
             target_db=config.target_database,
             marker=marker,
@@ -4756,26 +4758,27 @@ def _run_setup_pipeline(
             tenant_results=tenant_results,
         )
     )
-    if s3b_result.any_created:
+    if governance_result.any_created:
         stdout.write(
-            "已初始化 S3B 权限治理开发数据："
-            f"新增租户管理员 {s3b_result.created_employees} 名（授权 {s3b_result.created_admin_assignments} 条）、"
-            f"职责分离规则 {s3b_result.created_sod_rules} 条、"
-            f"示例用户组 {s3b_result.created_groups} 个（成员 {s3b_result.created_group_members} 人、"
-            f"组角色 {s3b_result.created_group_assignments} 条）、"
-            f"权限模板 {s3b_result.created_templates} 套（alpha 双租户管理员，beta 单租户管理员）。\n"
+            "已初始化权限治理开发数据："
+            f"新增租户管理员 {governance_result.created_employees} 名"
+            f"（授权 {governance_result.created_admin_assignments} 条）、"
+            f"职责分离规则 {governance_result.created_sod_rules} 条、"
+            f"示例用户组 {governance_result.created_groups} 个（成员 {governance_result.created_group_members} 人、"
+            f"组角色 {governance_result.created_group_assignments} 条）、"
+            f"权限模板 {governance_result.created_templates} 套（alpha 双租户管理员，beta 单租户管理员）。\n"
         )
-        for cred in s3b_result.created_credentials:
+        for cred in governance_result.created_credentials:
             stdout.write(
-                f"  S3B 租户管理员账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
+                f"  权限治理第二租户管理员账号 {cred.username}（{cred.display_name}，租户：{cred.tenant_code}，"
                 f"工号：{cred.employee_no}）初始密码（仅显示一次，首次登录必须修改）："
                 f"{cred.initial_credential.get_secret_value()}\n"
             )
     else:
-        stdout.write("S3B 权限治理开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
+        stdout.write("权限治理开发数据已存在，已跳过（保留现有账号与已改密码）。\n")
 
-    s5b_result = asyncio.run(
-        seed_s5b_sample_data(
+    announcement_result = asyncio.run(
+        seed_announcement_sample_data(
             config.platform_database_url.get_secret_value(),
             target_db=config.target_database,
             marker=marker,
@@ -4784,14 +4787,14 @@ def _run_setup_pipeline(
             storage_root=storage_dir,
         )
     )
-    if s5b_result.any_created:
+    if announcement_result.any_created:
         stdout.write(
-            "已初始化 S5B 通知与公告开发数据："
-            f"新增角色 {s5b_result.created_roles} 个（公告发布员）、"
-            f"示例草稿公告 {s5b_result.created_drafts} 条（未发布）。\n"
+            "已初始化 通知与公告开发数据："
+            f"新增角色 {announcement_result.created_roles} 个（公告发布员）、"
+            f"示例草稿公告 {announcement_result.created_drafts} 条（未发布）。\n"
         )
     else:
-        stdout.write("S5B 通知与公告开发数据已存在，已跳过。\n")
+        stdout.write("通知与公告开发数据已存在，已跳过。\n")
 
     v2_result = asyncio.run(
         seed_v2_assessment_sample_data(

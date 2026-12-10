@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.10
-# 前端构建 + Nginx 生产边缘代理镜像：隐藏 sourcemap 不进入运行镜像，配合 read_only 运行（S7A-P1 / #130）
+# 前端构建 + Nginx 生产边缘代理镜像：隐藏 sourcemap 不进入运行镜像，配合 read_only 运行（#130）
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG VITE_SENTRY_DSN=""

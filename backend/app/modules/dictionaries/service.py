@@ -1,6 +1,6 @@
 """租户数据字典领域服务层：字典类型与字典项 CRUD、拖拽排序、内置只读保护与启用项只读查询。
 
-v1 尚无业务表引用字典项，首个引用字典项的业务切片须同 PR 为删除字典项加上引用检查。
+v1 尚无业务表引用字典项，首个引用字典项的业务模块须同 PR 为删除字典项加上引用检查。
 """
 
 import contextlib
@@ -65,7 +65,7 @@ _ITEM_VALUE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]
 
 @dataclass(frozen=True, slots=True)
 class EnabledDictionaryItem:
-    """只读启用字典项条目，供业务表单与 S6 form_fill 枚举来源使用。"""
+    """只读启用字典项条目，供业务表单与 AI form_fill 枚举来源使用。"""
 
     item_id: UUID
     value: str
@@ -202,7 +202,7 @@ async def _rollback_write_sessions(tenant_session: AsyncSession, platform_sessio
             await platform_session.rollback()
 
 
-# 随 S6 作为 form_fill 场景字典枚举项来源（只读、非工具）。
+# 作为 AI form_fill 场景字典枚举项来源（只读、非工具）。
 async def get_enabled_items(
     tenant_session: AsyncSession,
     type_code: str,
@@ -957,7 +957,7 @@ async def update_dictionary_item(
 
 
 # 签定为禁止 AI 调用：数据字典项删除严禁向 AI 智能体开放。
-# v1 尚无业务表引用字典项，直接物理删除；首个引用字典项的业务切片须同 PR 补齐引用检查。
+# v1 尚无业务表引用字典项，直接物理删除；首个引用字典项的业务模块须同 PR 补齐引用检查。
 async def delete_dictionary_item(
     ctx: TenantContext,
     tenant_session: AsyncSession,

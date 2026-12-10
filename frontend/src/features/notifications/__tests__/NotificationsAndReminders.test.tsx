@@ -360,7 +360,7 @@ describe('跳转目标 1:1 映射表与 api-client 强制门禁拦截', () => {
   })
 })
 
-describe('ReminderHost、五级提醒与消息中心（S5B F1 + F3）', () => {
+describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
   it('紧急遮罩屏蔽 Esc、倒计时结束前按钮禁用（aria-live=polite）、确认失败不关闭并按服务端重校准、多条依次确认后关闭', async () => {
     const user = userEvent.setup()
     const nowIso = new Date().toISOString()

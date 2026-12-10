@@ -90,7 +90,7 @@ class RoleInheritanceCycleError(InvalidAuthorizationDataError):
 
 
 class DataScopeType(StrEnum):
-    """角色数据范围类型（与 S3A 租户库 roles.data_scope_type 枚举逐字一致）。"""
+    """角色数据范围类型（与租户库 roles.data_scope_type 枚举逐字一致）。"""
 
     ALL = "all"
     DEPARTMENT_AND_BELOW = "department_and_below"

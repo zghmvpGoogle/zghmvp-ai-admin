@@ -1,4 +1,4 @@
-"""消息中心与通知偏好 Pydantic 契约模型（S5B-P1 / #114 / #115）。"""
+"""消息中心与通知偏好 Pydantic 契约模型（#114 / #115）。"""
 
 from datetime import datetime
 from typing import Literal

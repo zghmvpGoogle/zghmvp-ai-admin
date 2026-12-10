@@ -1,6 +1,6 @@
 """公告管理服务层：素材上传下载、草稿 CRUD 与乐观锁、对象级协作者授权、复制与统一对外门面。
 
-S6 复用契约：`save_draft(...)` 提供全字段可选的干净签名，供后续 S6 `announcement_update_draft` 工具直接复用。
+AI 复用契约：`save_draft(...)` 提供全字段可选的干净签名，供 AI 写工具 `announcement_update_draft` 直接复用。
 """
 
 import contextlib
@@ -146,7 +146,7 @@ async def _rollback_pair(tenant_session: AsyncSession, platform_session: AsyncSe
 
 
 # ---------------------------------------------------------------------------
-# 一、公告素材暂存上传与预览下载（#115 S5B-P1b 4 个接口）
+# 一、公告素材暂存上传与预览下载（#115，4 个接口）
 # ---------------------------------------------------------------------------
 
 
@@ -503,7 +503,7 @@ async def _build_platform_detail(
 
 
 # ---------------------------------------------------------------------------
-# 三、租户公告草稿 CRUD、协作者与复制（#116 S5B-P2a）
+# 三、租户公告草稿 CRUD、协作者与复制（#116）
 # ---------------------------------------------------------------------------
 
 
@@ -885,7 +885,7 @@ async def save_draft(
 ) -> AnnouncementDetailResponse:
     """保存租户公告草稿（全字段可选增量补丁 + 乐观锁 version + 1 + 白名单与素材绑定释放 + 审计）。
 
-    供 PATCH /tenant/announcements/{id}/draft 与 S6 announcement_update_draft 共同调用。
+    供 PATCH /tenant/announcements/{id}/draft 与 AI 写工具 announcement_update_draft 共同调用。
     """
     now = read_clock(clock)
     try:

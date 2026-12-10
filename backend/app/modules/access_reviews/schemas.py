@@ -1,4 +1,4 @@
-"""租户季度权限复核模块接口入参与出参模型及周期任务参数契约（v2 S7B-2）。"""
+"""租户季度权限复核模块接口入参与出参模型及周期任务参数契约。"""
 
 from datetime import datetime
 from typing import Final, Literal

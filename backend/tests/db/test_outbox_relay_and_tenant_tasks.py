@@ -1,4 +1,4 @@
-"""S2-T6 发件箱转交循环、租户任务执行辅助与 worker 启动合流真实 PostgreSQL 18 集成测试。"""
+"""发件箱转交循环、租户任务执行辅助与 worker 启动合流真实 PostgreSQL 18 集成测试。"""
 
 import asyncio
 import json
@@ -1274,7 +1274,7 @@ def test_worker_runs_procrastinate_and_outbox_relay_concurrently_end_to_end(
 def test_cross_tenant_payload_and_non_tenant_payload_rejected_without_side_effects(
     platform_admin_url: str,
 ) -> None:
-    """【P0 回归】A 发件箱混入 tenant_id=B 或非 TenantTaskPayload 均按毒行拒投且 B 零副作用；派发触库前强校验。"""
+    """【跨租户回归】A 发件箱混入 tenant_id=B 或非 TenantTaskPayload 均按毒行拒投且 B 零副作用；派发触库前强校验。"""
     tenant_head = get_tenant_schema_head()
     code_a = _random_tenant_code("xten_a")
     code_b = _random_tenant_code("xten_b")

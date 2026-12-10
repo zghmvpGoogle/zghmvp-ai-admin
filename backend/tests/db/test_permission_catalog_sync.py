@@ -1007,7 +1007,7 @@ def test_b1_migrate_all_tenants_isolates_tenant_db_57p01_during_catalog_sync_and
         asyncio.run(_scenario())
 
 
-def test_r2_p1_migrate_all_tenants_isolates_tenant_db_57p01_during_precheck_and_ddl(
+def test_migrate_all_tenants_isolates_tenant_db_57p01_during_precheck_and_ddl(
     platform_admin_url: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -159,7 +159,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
     assert cross_db_import_violations(migration_edges) == []
 
 
-def test_tenant_schema_contains_expected_s3a_columns(tenant_engine_url: str) -> None:
+def test_tenant_schema_contains_expected_org_auth_columns(tenant_engine_url: str) -> None:
     engine = create_engine(tenant_engine_url, poolclass=NullPool)
     try:
         inspector = inspect(engine)

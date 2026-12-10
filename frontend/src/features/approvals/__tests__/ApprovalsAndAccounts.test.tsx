@@ -164,7 +164,7 @@ afterAll(() => {
   server.close()
 })
 
-describe('S3B-P4 审批中心、平台账号、封禁登录与全量导出', () => {
+describe('审批中心、平台账号、封禁登录与全量导出', () => {
   test('平台审批中心覆盖单首管 CLI 命令模板、自审原因提示与网页双人批准执行', async () => {
     const user = userEvent.setup()
 

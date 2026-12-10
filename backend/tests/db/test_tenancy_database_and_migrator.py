@@ -1,4 +1,4 @@
-"""S2-T5 真实 PostgreSQL 18 建库/删库原语、逐库迁移执行器、并发迁移锁与服务器命令端到端测试。"""
+"""真实 PostgreSQL 18 建库/删库原语、逐库迁移执行器、并发迁移锁与服务器命令端到端测试。"""
 
 import asyncio
 import io
@@ -2302,7 +2302,7 @@ def test_regression_7_batch_migration_isolates_single_tenant_lock_timeout(
 def test_regression_r2_1_schema_like_pgxtoast_and_pgxtemp_not_excluded(
     platform_admin_url: str,
 ) -> None:
-    """【第 2 轮 P0｜项 6 增量】合法 schema pgxtoast_archive / pgxtemp1archive 含普通/分区/外部表不得被误排除。"""
+    """【回归｜项 6 增量】合法 schema pgxtoast_archive / pgxtemp1archive 含普通/分区/外部表不得被误排除。"""
     code_toast = _random_code("px_tst")
     code_temp = _random_code("px_tmp")
     code_ftbl = _random_code("px_ftb")

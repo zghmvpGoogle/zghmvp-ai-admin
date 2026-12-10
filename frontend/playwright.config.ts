@@ -20,7 +20,8 @@ export default defineConfig({
     {
       name: 'chromium',
       testIgnore: [
-        /\/(?:slice(?:1|2|3a)|s3b|s4|s5a|s5b|s6|v2-pack2|v2-pack3|v2-pack4|v2-assessment)-[^/]+\.spec\.ts$/,
+        // 全栈端到端规格（真实后端 + PostgreSQL 18）由下方各业务领域项目独立运行
+        /\/(?:platform-auth|fullstack-harness-resilience|tenant-provisioning|org-auth|settings-profile-dictionaries|sse-tasks-files-audit|notifications-announcements|governance-approvals-support|ai-capabilities|service-accounts|access-reviews-and-multipart|data-sources|assessment-fullchain)\.spec\.ts$/,
         /\/modal-centering-and-responsive\.spec\.ts$/,
         /\/prod-stack\//,
       ],
@@ -31,96 +32,96 @@ export default defineConfig({
       },
     },
     {
-      name: 'slice1-e2e',
-      testMatch: /\/slice1-[^/]+\.spec\.ts$/,
+      name: 'platform-auth-e2e',
+      testMatch: /\/(?:platform-auth|fullstack-harness-resilience)\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 'slice2-e2e',
-      testMatch: /\/slice2-[^/]+\.spec\.ts$/,
+      name: 'tenant-provisioning-e2e',
+      testMatch: /\/tenant-provisioning\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 'slice3a-e2e',
-      testMatch: /\/slice3a-[^/]+\.spec\.ts$/,
+      name: 'org-auth-e2e',
+      testMatch: /\/org-auth\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 's4-e2e',
-      testMatch: /\/s4-[^/]+\.spec\.ts$/,
+      name: 'settings-e2e',
+      testMatch: /\/settings-profile-dictionaries\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 's5a-e2e',
-      testMatch: /\/s5a-[^/]+\.spec\.ts$/,
+      name: 'tasks-files-audit-e2e',
+      testMatch: /\/sse-tasks-files-audit\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 's5b-e2e',
-      testMatch: /\/s5b-[^/]+\.spec\.ts$/,
+      name: 'notifications-e2e',
+      testMatch: /\/notifications-announcements\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 's3b-e2e',
-      testMatch: /\/s3b-[^/]+\.spec\.ts$/,
+      name: 'governance-e2e',
+      testMatch: /\/governance-approvals-support\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 's6-e2e',
-      testMatch: /\/s6-[^/]+\.spec\.ts$/,
+      name: 'ai-e2e',
+      testMatch: /\/ai-capabilities\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 'v2-pack2-e2e',
-      testMatch: /\/v2-pack2-[^/]+\.spec\.ts$/,
+      name: 'service-accounts-e2e',
+      testMatch: /\/service-accounts\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 'v2-pack3-e2e',
-      testMatch: /\/v2-pack3-[^/]+\.spec\.ts$/,
+      name: 'access-reviews-multipart-e2e',
+      testMatch: /\/access-reviews-and-multipart\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 'v2-pack4-e2e',
-      testMatch: /\/v2-pack4-[^/]+\.spec\.ts$/,
+      name: 'data-sources-e2e',
+      testMatch: /\/data-sources\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
       },
     },
     {
-      name: 'v2-assessment-e2e',
-      testMatch: /\/v2-assessment-[^/]+\.spec\.ts$/,
+      name: 'assessment-e2e',
+      testMatch: /\/assessment-fullchain\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

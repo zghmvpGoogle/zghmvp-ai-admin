@@ -1,4 +1,4 @@
-"""平台运维周期任务 Procrastinate 薄封装（ops.health_sweep / ops.daily_backup，S7A / #129）。"""
+"""平台运维周期任务 Procrastinate 薄封装（ops.health_sweep / ops.daily_backup，#129）。"""
 
 from pathlib import Path
 

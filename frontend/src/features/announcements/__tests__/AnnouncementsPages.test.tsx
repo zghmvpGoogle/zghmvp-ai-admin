@@ -234,7 +234,7 @@ afterAll(() => {
   server.close()
 })
 
-describe('公告管理、编辑、发布、撤回、统计与收件人阅读页（S5B F3）', () => {
+describe('公告管理、编辑、发布、撤回、统计与收件人阅读页（F3）', () => {
   it('公告管理列表渲染并支持撤回原因必填校验', async () => {
     const user = userEvent.setup()
 

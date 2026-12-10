@@ -72,7 +72,7 @@ def _make_settings(p_url: str, storage_root: Path, signing_key: str, enc_key: st
 
 
 def _build_valid_pdf_payload(size_bytes: int) -> bytes:
-    header = b"%PDF-1.7\n%v2-pack3-multipart-test\n"
+    header = b"%PDF-1.7\n%multipart-upload-test\n"
     footer = b"\n%%EOF\n"
     body_len = size_bytes - len(header) - len(footer)
     assert body_len > 0

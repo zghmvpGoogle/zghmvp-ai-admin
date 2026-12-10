@@ -15,7 +15,7 @@ const LOGS_DIR = resolve(FRONTEND_DIR, 'e2e-diagnostics', 'logs')
 
 const TEST_PG_ADMIN_URL_ENV = 'TEST_POSTGRES_ADMIN_URL'
 const E2E_RUN_ID_ENV = 'E2E_RUN_ID'
-const DEFAULT_DB_PREFIX = 'zghmvp_e2e_slice1'
+const DEFAULT_DB_PREFIX = 'zghmvp_e2e_platform_auth'
 const DB_PREFIX_PATTERN = /^zghmvp_e2e_[a-z0-9_]{0,24}$/
 const RUN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
 const SERVER_STARTUP_TIMEOUT_MS = 30_000
@@ -90,11 +90,11 @@ export interface ProcessGroupControlOps {
 export interface StartFullstackEnvOptions {
   dbPrefix?: string
   runId?: string
-  /** 是否同时拉起真实 Procrastinate worker 进程（S2 及后续异步任务场景启用）。 */
+  /** 是否同时拉起真实 Procrastinate worker 进程（租户开通及后续异步任务场景启用）。 */
   startWorker?: boolean
-  /** 是否同时拉起第二个共享同一平台库的真实 uvicorn 实例及对应 Vite 代理（S4 跨实例刷新场景启用）。 */
+  /** 是否同时拉起第二个共享同一平台库的真实 uvicorn 实例及对应 Vite 代理（跨实例刷新场景启用）。 */
   startSecondaryBackend?: boolean
-  /** 是否拉起本地回环模拟 AI 供应商（mock_ai_provider.py --capture）并以 development 环境启用 dev_local（S6 专用，绝不读取 .env.local）。 */
+  /** 是否拉起本地回环模拟 AI 供应商（mock_ai_provider.py --capture）并以 development 环境启用 dev_local（AI 能力场景专用，绝不读取 .env.local）。 */
   startMockAiProvider?: boolean
   /** 仅用于中断清理韧性测试：在停止子进程组后、执行删库前挂起钩子。 */
   beforeDropDatabase?: () => Promise<void>
@@ -102,7 +102,7 @@ export interface StartFullstackEnvOptions {
   processOps?: ProcessGroupControlOps
 }
 
-export interface S6AiConversationStateInspection {
+export interface AiConversationStateInspection {
   conversationExists: boolean
   deletedAt: string | null
   messageCount: number
@@ -110,14 +110,14 @@ export interface S6AiConversationStateInspection {
   confirmationCount: number
 }
 
-export interface S6AiAuditEventInspection {
+export interface AiAuditEventInspection {
   found: boolean
   action: string | null
   viaAi: boolean
   confirmationId: string | null
 }
 
-export interface Slice3aGoldenSeedResult {
+export interface OrgAuthGoldenSeedResult {
   adminUsername: string
   alphaTenantId: string
   alphaCode: string
@@ -130,7 +130,7 @@ export interface Slice3aGoldenSeedResult {
   initialPasswords: Record<string, string>
 }
 
-export interface S5aAuditorSeedResult {
+export interface AuditorSeedResult {
   username: string
   displayName: string
   employeeNo: string
@@ -145,7 +145,7 @@ export interface PlatformSessionsInspection {
   latestStatus: string | null
 }
 
-export interface S5aRetentionFixtureResult {
+export interface RetentionFixtureResult {
   platformOldPartition: string
   platformKeepPartition: string
   tenantOpsOldPartition: string
@@ -159,7 +159,7 @@ export interface S5aRetentionFixtureResult {
   usedBytesBefore: number
 }
 
-export interface S5aRetentionStateInspection {
+export interface RetentionStateInspection {
   platformPartitions: Record<string, boolean>
   tenantPartitions: Record<string, boolean>
   fileStatuses: Record<string, string | null>
@@ -207,29 +207,29 @@ export interface FullstackEnv {
   inspectPlatformSecret: (input: { key: string; forbiddenPlaintext: string }) => Promise<PlatformSecretInspection>
   installStep5FailureTrigger: (tenantCode: string) => Promise<void>
   removeStep5FailureTrigger: () => Promise<void>
-  seedSlice3aGoldenSample: (input: { alphaCode: string; betaCode: string }) => Promise<Slice3aGoldenSeedResult>
-  seedSlice3aBulkEmployees: (input: { tenantCode: string; departmentName?: string; count?: number }) => Promise<number>
-  seedS5aAuditor: (tenantCode: string) => Promise<S5aAuditorSeedResult>
+  seedOrgAuthGoldenSample: (input: { alphaCode: string; betaCode: string }) => Promise<OrgAuthGoldenSeedResult>
+  seedOrgAuthBulkEmployees: (input: { tenantCode: string; departmentName?: string; count?: number }) => Promise<number>
+  seedAuditorSample: (tenantCode: string) => Promise<AuditorSeedResult>
   inspectPlatformSessions: (username: string) => Promise<PlatformSessionsInspection>
   installExportTechFailTrigger: (tenantCode: string) => Promise<void>
   removeExportTechFailTrigger: (tenantCode: string) => Promise<void>
   installExportPermRevokeTrigger: (tenantCode: string) => Promise<void>
   removeExportPermRevokeTrigger: (tenantCode: string) => Promise<void>
-  prepareS5aRetentionFixture: (tenantCode: string) => Promise<S5aRetentionFixtureResult>
-  inspectS5aRetentionState: (input: {
+  prepareRetentionFixture: (tenantCode: string) => Promise<RetentionFixtureResult>
+  inspectRetentionState: (input: {
     tenantCode: string
     platformPartitions: readonly string[]
     tenantPartitions: readonly string[]
     fileIds: readonly string[]
     diskPaths: readonly string[]
-  }) => Promise<S5aRetentionStateInspection>
+  }) => Promise<RetentionStateInspection>
   runRetentionCli: (input: { platform?: boolean; tenantCode?: string }) => Promise<CommandOutput>
   inspectXlsxWatermark: (filePath: string) => Promise<XlsxWatermarkInspection>
-  inspectS6AiConversationState: (input: {
+  inspectAiConversationState: (input: {
     tenantCode: string
     conversationId: string
-  }) => Promise<S6AiConversationStateInspection>
-  inspectS6AiAuditEvent: (input: { tenantCode: string; targetId: string }) => Promise<S6AiAuditEventInspection>
+  }) => Promise<AiConversationStateInspection>
+  inspectAiAuditEvent: (input: { tenantCode: string; targetId: string }) => Promise<AiAuditEventInspection>
   /** 仅用于进程组清理韧性回归测试：经同一受追踪辅助进程组通道运行内联 Node 脚本。 */
   runTrackedHelperScript: (nodeScript: string) => Promise<CommandOutput>
   stop: () => Promise<void>
@@ -1695,7 +1695,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           throw new Error(`移除第 5 步测试触发器失败（exit=${String(result.exitCode)}）：${detail}`)
         }
       },
-      async seedSlice3aGoldenSample(input) {
+      async seedOrgAuthGoldenSample(input) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -1705,7 +1705,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'seed-slice3a-golden',
+            'seed-org-auth-golden',
             '--database',
             databaseName,
             '--run-id',
@@ -1719,9 +1719,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`初始化 S3A 黄金样表失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`初始化跨部门权限黄金样表失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'seed-slice3a-golden')
+        const parsed = parseLastJsonLine(result.stdout, 'seed-org-auth-golden')
         return {
           adminUsername: String(parsed.admin_username),
           alphaTenantId: String(parsed.alpha_tenant_id),
@@ -1735,7 +1735,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           initialPasswords: parsed.initial_passwords as Record<string, string>,
         }
       },
-      async seedSlice3aBulkEmployees(input) {
+      async seedOrgAuthBulkEmployees(input) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -1745,7 +1745,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'seed-slice3a-bulk-employees',
+            'seed-org-auth-bulk-employees',
             '--database',
             databaseName,
             '--run-id',
@@ -1761,12 +1761,12 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`批量补足 S3A 异步导出员工失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`批量补足异步导出员工失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'seed-slice3a-bulk-employees')
+        const parsed = parseLastJsonLine(result.stdout, 'seed-org-auth-bulk-employees')
         return Number(parsed.created)
       },
-      async seedS5aAuditor(tenantCode) {
+      async seedAuditorSample(tenantCode) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -1776,7 +1776,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'seed-s5a-auditor',
+            'seed-auditor-sample',
             '--database',
             databaseName,
             '--run-id',
@@ -1788,9 +1788,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`初始化 S5A 租户审计员失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`初始化租户审计员失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'seed-s5a-auditor')
+        const parsed = parseLastJsonLine(result.stdout, 'seed-auditor-sample')
         return {
           username: String(parsed.username),
           displayName: String(parsed.display_name),
@@ -1931,7 +1931,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           throw new Error(`移除导出权限撤销触发器失败（exit=${String(result.exitCode)}）：${detail}`)
         }
       },
-      async prepareS5aRetentionFixture(tenantCode) {
+      async prepareRetentionFixture(tenantCode) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -1941,7 +1941,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'prepare-s5a-retention-fixture',
+            'prepare-retention-fixture',
             '--database',
             databaseName,
             '--run-id',
@@ -1955,9 +1955,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`预置 S5A 留存清理夹具失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`预置留存清理夹具失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'prepare-s5a-retention-fixture')
+        const parsed = parseLastJsonLine(result.stdout, 'prepare-retention-fixture')
         return {
           platformOldPartition: String(parsed.platform_old_partition),
           platformKeepPartition: String(parsed.platform_keep_partition),
@@ -1972,7 +1972,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           usedBytesBefore: Number(parsed.used_bytes_before),
         }
       },
-      async inspectS5aRetentionState(input) {
+      async inspectRetentionState(input) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -1982,7 +1982,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'inspect-s5a-retention-state',
+            'inspect-retention-state',
             '--database',
             databaseName,
             '--run-id',
@@ -2004,7 +2004,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
           throw new Error(`核验留存清理状态失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'inspect-s5a-retention-state')
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-retention-state')
         return {
           platformPartitions: parsed.platform_partitions as Record<string, boolean>,
           tenantPartitions: parsed.tenant_partitions as Record<string, boolean>,
@@ -2050,7 +2050,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           rowCount: Number(parsed.row_count),
         }
       },
-      async inspectS6AiConversationState(input) {
+      async inspectAiConversationState(input) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -2060,7 +2060,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'inspect-s6-ai-conv-state',
+            'inspect-ai-conv-state',
             '--database',
             databaseName,
             '--run-id',
@@ -2074,9 +2074,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`核验 S6 AI 会话删除状态失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`核验 AI 会话删除状态失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'inspect-s6-ai-conv-state')
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-ai-conv-state')
         return {
           conversationExists: Boolean(parsed.conversation_exists),
           deletedAt: typeof parsed.deleted_at === 'string' ? parsed.deleted_at : null,
@@ -2085,7 +2085,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           confirmationCount: Number(parsed.confirmation_count),
         }
       },
-      async inspectS6AiAuditEvent(input) {
+      async inspectAiAuditEvent(input) {
         const result = await runHelperCommand(
           'uv',
           [
@@ -2095,7 +2095,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             'python',
             '-m',
             'scripts.e2e_db',
-            'inspect-s6-ai-audit',
+            'inspect-ai-audit',
             '--database',
             databaseName,
             '--run-id',
@@ -2109,9 +2109,9 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`核验 S6 AI 写入审计失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`核验 AI 写入审计失败（exit=${String(result.exitCode)}）：${detail}`)
         }
-        const parsed = parseLastJsonLine(result.stdout, 'inspect-s6-ai-audit')
+        const parsed = parseLastJsonLine(result.stdout, 'inspect-ai-audit')
         return {
           found: Boolean(parsed.found),
           action: typeof parsed.action === 'string' ? parsed.action : null,

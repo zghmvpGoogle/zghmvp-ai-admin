@@ -1,4 +1,4 @@
-"""租户文件元数据与存储用量 ORM 模型（S5A-P1 / #100 / #101）。"""
+"""租户文件元数据与存储用量 ORM 模型（#100 / #101）。"""
 
 from datetime import datetime
 from enum import StrEnum

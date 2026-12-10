@@ -182,7 +182,7 @@ jobs:
       - name: 安装 Playwright Chromium
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
-      - name: 复跑 S1–S7A 安全网（跨租户全路由扫描、权限矩阵、路由白名单、公告门禁、审计只追加与架构守卫）
+      - name: 复跑 v1 安全网（跨租户全路由扫描、权限矩阵、路由白名单、公告门禁、审计只追加与架构守卫）
         working-directory: backend
         env:
           TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
@@ -192,14 +192,14 @@ jobs:
         run: |
           mkdir -p /tmp/zghmvp-ci-e2e-storage
           uv run pytest \
-            tests/db/test_s5a_migrations_and_audit_partitions.py \
-            tests/api/test_s5b_announcement_gate_api.py \
-            tests/api/test_v1_cross_tenant_route_scanner.py \
+            tests/db/test_files_and_audit_partitions_migrations.py \
+            tests/api/test_announcement_gate_api.py \
+            tests/api/test_cross_tenant_route_scanner.py \
             tests/architecture/test_routes.py \
             tests/architecture/test_permission_matrix.py \
-            tests/architecture/test_s6_architecture.py \
-            tests/architecture/test_s7a_ops_architecture.py
-      - name: 执行 S1–S6 全栈端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18 + 本地模拟 AI）
+            tests/architecture/test_ai_architecture.py \
+            tests/architecture/test_ops_architecture.py
+      - name: 执行全栈端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18 + 本地模拟 AI）
         working-directory: frontend
         env:
           E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
@@ -300,4 +300,4 @@ jobs:
     needs: [frontend, backend, contract, migrations, e2e, v1-prod-stack]
     steps:
       - name: 汇总确认 v1 核心交付全部门禁通过
-        run: echo "v1 全链路总验收通过：frontend + backend + contract + migrations + e2e(S1–S6) + v1-prod-stack(C1) 100% 绿灯。"
+        run: echo "v1 全链路总验收通过：frontend + backend + contract + migrations + e2e + v1-prod-stack(C1) 100% 绿灯。"

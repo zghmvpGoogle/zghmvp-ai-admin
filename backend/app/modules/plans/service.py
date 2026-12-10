@@ -232,7 +232,7 @@ async def get_plan(session: AsyncSession, plan_id: UUID) -> PlanDetailResponse:
 
 # 不注册为 AI 工具：可选权限码目录查询服务于平台套餐管理界面，按签定表禁止开放给 AI。
 def list_plan_permission_options() -> list[PlanPermissionOptionGroup]:
-    """返回按模块分组的已登记租户类权限码选项（S2 切片尚无租户类权限码，返回空列表属预期）。"""
+    """返回按模块分组的已登记租户类权限码选项（未登记任何租户类权限码时返回空列表属预期）。"""
     groups = list_grouped_permission_options(scope=PermissionScope.TENANT)
     return [
         PlanPermissionOptionGroup(

@@ -12,7 +12,7 @@ import {
   WORD_LOCAL_IMAGE_PASTE_NOTICE,
 } from '@/components/common/rich-text/validation'
 
-describe('安全富文本组件（S5B F2）', () => {
+describe('安全富文本组件（F2）', () => {
   const createdUrls: string[] = []
   let revokeObjectUrlSpy: { mock: { calls: unknown[][] } }
 

@@ -450,7 +450,7 @@ def test_create_tenant_new_and_existing_modes_persist_atomically_and_hide_secret
     assert body_existing["initial_admin_password"] is None
     tenant_existing_id = UUID(body_existing["tenant"]["tenant_id"])
 
-    # 核对数据库列：initial_admin_account_id 已登记供 S2-T9 第 4 步消费，pending_admin_* 全为 None
+    # 核对数据库列：initial_admin_account_id 已登记供开通任务第 4 步消费，pending_admin_* 全为 None
     db_tenant_existing = _run_db(platform_db_url, lambda s: s.get(Tenant, tenant_existing_id))
     assert db_tenant_existing is not None
     assert db_tenant_existing.initial_admin_account_id == existing_admin.account_id
@@ -467,7 +467,7 @@ def test_create_tenant_new_and_existing_modes_persist_atomically_and_hide_secret
     assert detail_before_step4.status_code == 200
     assert detail_before_step4.json()["initial_admin"] is None
 
-    # 模拟 S2-T9 第 4 步成功后再查 getTenant -> 返回完整 initial_admin 摘要且 completed_steps=1
+    # 模拟开通任务第 4 步成功后再查 getTenant -> 返回完整 initial_admin 摘要且 completed_steps=1
     async def _mark_step4_succeeded(session: AsyncSession) -> None:
         await session.execute(
             update(TenantProvisioningStep)
@@ -1408,7 +1408,7 @@ def test_create_tenant_rejects_non_active_existing_account_in_service_layer(
     platform_db_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """防御性验证：即使已有账号非 active（如后续切片加入封禁状态），createTenant 必须拒绝并定位 account_id。"""
+    """防御性验证：即使已有账号非 active（如后续加入封禁状态），createTenant 必须拒绝并定位 account_id。"""
     admin, token = _login_and_enter_platform(https_client, platform_db_url, "t_nonact")
     plan = _create_plan_via_api(https_client, token)
 
@@ -2026,7 +2026,7 @@ async def _provision_handler(_payload: TenantProvisionPayload) -> None:
     return None
 
 
-# 1) 模拟 S2-T9 worker 启动：先登记 tenants.provision 任务体（此时尚未导入 app.tasks.contracts）
+# 1) 模拟开通 worker 启动：先登记 tenants.provision 任务体（此时尚未导入 app.tasks.contracts）
 DEFAULT_TASK_REGISTRY.register(
     name=TENANT_PROVISION_TASK_NAME,
     payload_models={1: TenantProvisionPayload},

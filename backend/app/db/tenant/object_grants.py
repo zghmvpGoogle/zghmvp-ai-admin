@@ -1,4 +1,4 @@
-"""租户业务对象级授权 ORM 模型（租户库，S5B-P1 / #114 / #115）。"""
+"""租户业务对象级授权 ORM 模型（租户库，#114 / #115）。"""
 
 from datetime import datetime
 from enum import StrEnum

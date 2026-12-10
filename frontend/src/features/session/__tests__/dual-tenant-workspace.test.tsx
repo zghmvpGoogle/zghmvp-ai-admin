@@ -147,7 +147,7 @@ function createTestTab(initialEntry = '/', bus?: FakeBroadcastBus) {
   return { store, queryClient, manager, router }
 }
 
-describe('S3A-M6 双租户工作区壳层、跨标签同步与迟到响应丢弃', () => {
+describe('双租户工作区壳层、跨标签同步与迟到响应丢弃', () => {
   beforeAll(() => {
     server.listen({ onUnhandledFrame: 'error' })
   })

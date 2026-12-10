@@ -1,4 +1,4 @@
-"""平台运维健康检查项登记表与执行器（S7A / #129 / #130 / #131）。
+"""平台运维健康检查项登记表与执行器（#129 / #130 / #131）。
 
 覆盖全部 11 项检查（platform_db、tenant_dbs、worker、queue_backlog、stalled_jobs、
 platform_task_failed、user_task_failed、disk_files、disk_backups、backup_age、wal_archive）。

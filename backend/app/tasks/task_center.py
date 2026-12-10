@@ -97,7 +97,7 @@ def _kinds_for_workspace(workspace: TaskWorkspace) -> tuple[str, ...]:
     return tuple(sorted(k for k, desc in _TASK_KIND_REGISTRY.items() if desc.workspace is workspace))
 
 
-# 登记 v1 已签定任务类型（S2 开通、S3A 导出、S5A 留存清理）
+# 登记 v1 已签定任务类型（租户开通、员工导出、留存清理）
 for _builtin_kind in (
     TaskKindDescriptor(
         kind="tenants.provision",

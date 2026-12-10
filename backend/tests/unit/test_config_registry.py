@@ -84,7 +84,7 @@ from app.core.config_store import get_config_value
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
-def test_s4_complete_25_declarations_and_categories_and_cross_rules() -> None:
+def test_complete_25_declarations_and_categories_and_cross_rules() -> None:
     declarations = list_config_declarations()
     assert len(declarations) >= 30
     assert len(list_config_categories()) >= 10
@@ -262,7 +262,7 @@ def test_reading_unregistered_config_raises_fail_fast() -> None:
         get_config_value("nonexistent.setting")
 
 
-def test_registry_self_checks_enforce_s4_invariants() -> None:
+def test_registry_self_checks_enforce_declaration_invariants() -> None:
     assert set(ConfigValueType) == {
         ConfigValueType.INT,
         ConfigValueType.BOOL,

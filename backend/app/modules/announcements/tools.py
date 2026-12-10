@@ -4,7 +4,7 @@
 - 全仓仅注册 announcement_update_draft 这一个 CONFIRM_WRITE 工具（requires_approval=True，retries=0）；
 - 严禁注册发布、撤回、删除、协作者管理或强制模式修改工具；
 - <AiFill> 严禁填写强制模式（enforced）、最短阅读、协作者与指定人员目标（employees）；
-- 写作辅助绝不自动保存草稿，正文经 Markdown ↔ S5B 白名单 TiptapDoc 严格复核。
+- 写作辅助绝不自动保存草稿，正文经 Markdown ↔ 公告富文本白名单 TiptapDoc 严格复核。
 """
 
 from __future__ import annotations
@@ -635,7 +635,7 @@ async def prepare_announcement_form_fill(
 
 
 class AnnouncementWritingProposal(BaseModel):
-    """模型产出的公告写作辅助建议（正文须再经 markdown_to_tiptap 与 S5B TiptapDoc 校验）。"""
+    """模型产出的公告写作辅助建议（正文须再经 markdown_to_tiptap 与公告富文本 TiptapDoc 校验）。"""
 
     content_markdown: str = Field(
         min_length=1,
@@ -662,7 +662,7 @@ async def prepare_announcement_writing_assist(
     raw_content = current.get("content")
     content_markdown = ""
     if raw_content is not None:
-        # 先过 S5B TiptapDoc 校验再转 Markdown，确保前端提交内容合法
+        # 先过公告富文本 TiptapDoc 校验再转 Markdown，确保前端提交内容合法
         validate_tiptap_doc(raw_content)
         content_markdown = scrub_pii_text(tiptap_to_markdown(raw_content))
 
