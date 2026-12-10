@@ -10,6 +10,7 @@ import importlib.util
 import inspect
 import json
 import os
+import sys
 import textwrap
 import types
 from collections.abc import Callable, Iterator
@@ -794,6 +795,15 @@ _SIGNED_OPS_LOCK_CLI_COMMANDS: Final[frozenset[tuple[str, ...]]] = frozenset(
     }
 )
 
+# 推导（`_derive_ops_lock_cli_commands`）已覆盖：模块全局与函数内局部 import、以模块/类为根的多级属性链、
+# `getattr(模块或类, "字面量")`、`importlib.import_module("字面量")`、partial、容器型处理函数注册表、
+# app 内类及其实例（按全部方法展开），以及分支内的普通选项条件（不收窄、归属外层子命令）。
+# 对 app 内模块或类的非字面量 getattr / 动态导入、找不到分发分支的子命令、无法读取源码或导入的模块一律直接报错。
+# 已知仍无法静态识别、需人工复核的写法（新增持锁子命令时签定快照测试仍会失败提醒）：
+# - 只经运行期值到达的可调用对象：函数参数、回调、实例属性（如 `self._runner()`），且其所属类从未在调用链上按名称出现；
+# - 对无法解析的对象做动态分发（如 `getattr(self, name)`），以及 exec / eval；
+# - 嵌套超过两层的容器注册表；
+# - 测试文件一侧：运行期拼接的 argv，或把 argv 字面量写在另一个模块的辅助函数里（如 `run_cli("tenants", "restore")`）。
 type _CliLeaf = tuple[tuple[str, str], ...]
 
 
@@ -817,10 +827,14 @@ def _cli_leaves(parser: argparse.ArgumentParser) -> dict[_CliLeaf, int]:
     return leaves
 
 
-def _args_equalities(test: ast.expr) -> frozenset[tuple[str, str]]:
-    """提取条件中 `args.<dest> == "<子命令>"`（含 and 连接）的等值约束；其他条件不收窄上下文。"""
+def _args_equalities(test: ast.expr, subcommand_dests: frozenset[str]) -> frozenset[tuple[str, str]]:
+    """提取条件中 `args.<子命令层 dest> == "<子命令>"`（含 and 连接）的等值约束。
+
+    只有 argparse 子命令层的 dest 收窄分支；普通选项（如 `args.mode == "full"`）与其他条件不收窄，
+    其分支内的引用仍归属外层子命令，宁可多报也不会因约束对不上任何叶子而漏报。
+    """
     if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
-        return frozenset().union(*(_args_equalities(value) for value in test.values))
+        return frozenset().union(*(_args_equalities(value, subcommand_dests) for value in test.values))
     if (
         isinstance(test, ast.Compare)
         and len(test.ops) == 1
@@ -828,6 +842,7 @@ def _args_equalities(test: ast.expr) -> frozenset[tuple[str, str]]:
         and isinstance(test.left, ast.Attribute)
         and isinstance(test.left.value, ast.Name)
         and test.left.value.id == "args"
+        and test.left.attr in subcommand_dests
         and isinstance(test.comparators[0], ast.Constant)
         and isinstance(test.comparators[0].value, str)
     ):
@@ -840,29 +855,117 @@ def _function_ast(fn: object) -> ast.AST:
     return ast.parse(textwrap.dedent(source))
 
 
+def _function_namespace(fn: object, tree: ast.AST) -> dict[str, object]:
+    """函数的名称解析表：模块全局名称，叠加函数体内（含嵌套函数）局部 import 绑定的名称。
+
+    局部导入不分作用域地并入（偏向多报）；无法导入或 `import *` 直接报错，不静默跳过。
+    """
+    namespace = dict(cast("dict[str, object]", getattr(fn, "__globals__", {})))
+    module = sys.modules.get(getattr(fn, "__module__", "") or "")
+    package = getattr(module, "__package__", None)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported = importlib.import_module(alias.name)
+                if alias.asname:
+                    namespace[alias.asname] = imported
+                else:
+                    top = alias.name.partition(".")[0]
+                    namespace[top] = importlib.import_module(top)
+        elif isinstance(node, ast.ImportFrom):
+            base = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+            source_module = importlib.import_module(base)
+            for alias in node.names:
+                assert alias.name != "*", f"{fn!r} 中的 `from {base} import *` 无法静态解析"
+                if hasattr(source_module, alias.name):
+                    namespace[alias.asname or alias.name] = getattr(source_module, alias.name)
+                else:
+                    namespace[alias.asname or alias.name] = importlib.import_module(f"{base}.{alias.name}")
+    return namespace
+
+
+def _is_app_object(obj: object) -> bool:
+    name = obj.__name__ if isinstance(obj, types.ModuleType) else getattr(obj, "__module__", None) or ""
+    return name == "app" or name.startswith("app.")
+
+
+def _resolve_expr(node: ast.AST, namespace: dict[str, object]) -> object | None:
+    resolved = _resolve_reference(node, namespace)
+    return None if resolved is None else resolved[1]
+
+
 def _resolve_reference(node: ast.AST, namespace: dict[str, object]) -> tuple[str, object] | None:
-    """把名称或 `模块.属性` 引用解析为（名称，对象）；无法静态解析的引用返回 None。"""
+    """把引用解析为（名称，对象）。
+
+    支持名称、以模块/类为根的多级属性链、`getattr(对象, "常量")` 与 `importlib.import_module("常量")`。
+
+    无法静态解析的普通引用（局部变量、实例属性等）返回 None；但对 app 内模块或类的动态分发
+    （`getattr` 的属性名、`import_module` / `__import__` 的模块名不是字面量）直接报错，不静默放过。
+    """
     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
         return node.id, namespace.get(node.id, builtins.__dict__.get(node.id))
-    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        owner = namespace.get(node.value.id)
-        if isinstance(owner, types.ModuleType):
-            return node.attr, getattr(owner, node.attr, None)
+    if isinstance(node, ast.Attribute):
+        attrs: list[str] = []
+        root: ast.AST = node
+        while isinstance(root, ast.Attribute):
+            attrs.append(root.attr)
+            root = root.value
+        obj = namespace.get(root.id) if isinstance(root, ast.Name) else _resolve_expr(root, namespace)
+        for attr in reversed(attrs):
+            if not (isinstance(obj, types.ModuleType) or inspect.isclass(obj)):
+                return None
+            obj = getattr(obj, attr, None)
+        return attrs[0], obj
+    if isinstance(node, ast.Call) and node.args:
+        func = _resolve_expr(node.func, namespace)
+        name_arg = node.args[0]
+        if func is getattr and len(node.args) >= 2:
+            owner = _resolve_expr(name_arg, namespace)
+            if owner is None or not _is_app_object(owner):
+                return None
+            attr_arg = node.args[1]
+            if not (isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str)):
+                raise AssertionError(
+                    f"对 app 内对象 {owner!r} 的 getattr 属性名不是字面量，无法静态解析：{ast.unparse(node)}"
+                )
+            return attr_arg.value, getattr(owner, attr_arg.value, None)
+        if func is importlib.import_module or func is builtins.__import__:
+            if isinstance(name_arg, ast.Constant) and isinstance(name_arg.value, str):
+                if not (name_arg.value == "app" or name_arg.value.startswith("app.")):
+                    return None
+                return name_arg.value, importlib.import_module(name_arg.value)
+            raise AssertionError(f"动态导入的模块名不是字面量，无法静态解析：{ast.unparse(node)}")
     return None
 
 
-def _app_callables(obj: object) -> list[object]:
-    """返回 app 包内可继续追踪的函数；类按其全部方法展开（方法调用经属性访问，静态无法精确到单个方法）。"""
-    module = getattr(obj, "__module__", None) or ""
-    if not (module == "app" or module.startswith("app.")):
+def _app_callables(obj: object, _depth: int = 0) -> list[object]:
+    """返回引用对象背后可继续追踪的 app 内函数。
+
+    类按其全部方法展开，app 内类的实例按其类展开（方法调用经属性访问，静态无法精确到单个方法）；
+    `functools.partial` 展开为其目标函数；dict / list / tuple / set 容器（如处理函数注册表）展开为其元素。
+    """
+    if isinstance(obj, functools.partial):
+        return _app_callables(obj.func, _depth)
+    if isinstance(obj, dict | list | tuple | set | frozenset) and _depth < 2:
+        values = obj.values() if isinstance(obj, dict) else obj
+        return [fn for value in list(values) for fn in _app_callables(value, _depth + 1)]
+    if isinstance(obj, types.ModuleType):
         return []
-    if inspect.isclass(obj):
+    if inspect.isfunction(obj) or inspect.ismethod(obj):
+        function = getattr(obj, "__func__", obj)
+        if not _is_app_object(function):
+            return []
+        members: list[object] = [function]
+    else:
+        cls = obj if inspect.isclass(obj) else type(obj)
+        if not _is_app_object(cls):
+            return []
         members = [
             member.fget if isinstance(member, property) else getattr(member, "__func__", member)
-            for member in vars(obj).values()
+            for klass in cls.__mro__
+            if _is_app_object(klass)
+            for member in vars(klass).values()
         ]
-    else:
-        members = [obj]
     return [
         inspect.unwrap(member)
         for member in members
@@ -872,11 +975,12 @@ def _app_callables(obj: object) -> list[object]:
 
 @functools.cache
 def _direct_references(fn: object) -> tuple[bool, tuple[object, ...]]:
-    """函数体是否直接引用运维锁原语，以及它引用的 app 内函数（名称按函数 __globals__ 解析）。"""
-    namespace = cast("dict[str, object]", getattr(fn, "__globals__", {}))
+    """函数体是否直接引用运维锁原语，以及它引用的 app 内函数（名称按 `_function_namespace` 解析）。"""
+    tree = _function_ast(fn)
+    namespace = _function_namespace(fn, tree)
     hits_lock = False
     callees: list[object] = []
-    for node in ast.walk(_function_ast(fn)):
+    for node in ast.walk(tree):
         resolved = _resolve_reference(node, namespace)
         if resolved is None:
             continue
@@ -887,7 +991,10 @@ def _direct_references(fn: object) -> tuple[bool, tuple[object, ...]]:
 
 
 def _reaches_ops_lock(fn: object) -> bool:
-    """沿函数引用图判断 app 内函数是否可达运维锁原语；引用即视为可能调用，偏向多报、不漏报。"""
+    """沿函数引用图判断 app 内函数是否可达运维锁原语；引用即视为可能调用，偏向多报。
+
+    覆盖范围与已知限制见 `_CliLeaf` 上方注释。
+    """
     pending, seen = [fn], set()
     while pending:
         current = pending.pop()
@@ -912,6 +1019,7 @@ def _derive_ops_lock_cli_commands(
     任何叶子找不到自己的分发分支时直接报错（分发写法变化导致推导失效时不允许静默放过）。
     """
     leaves = _cli_leaves(parser)
+    subcommand_dests = frozenset(dest for leaf in leaves for dest, _name in leaf)
     entry_module = entry.__module__
     branch_contexts: set[frozenset[tuple[str, str]]] = set()
     lock_contexts: set[frozenset[tuple[str, str]]] = set()
@@ -921,7 +1029,7 @@ def _derive_ops_lock_cli_commands(
         if isinstance(node, ast.If):
             visit(node.test, ctx, namespace)
             for stmt in node.body:
-                visit(stmt, ctx | _args_equalities(node.test), namespace)
+                visit(stmt, ctx | _args_equalities(node.test, subcommand_dests), namespace)
             for stmt in node.orelse:
                 visit(stmt, ctx, namespace)
             return
@@ -942,7 +1050,8 @@ def _derive_ops_lock_cli_commands(
         if (fn, ctx) in inlined:
             return
         inlined.add((fn, ctx))
-        visit(_function_ast(fn), ctx, cast("dict[str, object]", getattr(fn, "__globals__", {})))
+        tree = _function_ast(fn)
+        visit(tree, ctx, _function_namespace(fn, tree))
 
     inline(inspect.unwrap(entry), frozenset())
 
@@ -1151,3 +1260,110 @@ def test_ops_lock_cli_derivation_catches_new_subcommands(tmp_path: Path) -> None
     orphan = _load_probe_cli(tmp_path, "ops_lock_orphan_cli", orphan_source)
     with pytest.raises(AssertionError, match="widgets x"):
         _derive_ops_lock_cli_commands(orphan.build_parser(), orphan.main)
+
+
+_GAP_PROBE_HELPER_SOURCE: Final[str] = """
+from app.modules.ops.restore import run_tenant_restore_cleanup
+
+
+async def run_via_local_import():
+    from app.modules.ops import restore
+
+    return await restore.run_tenant_restore(tenant_code="alpha")
+
+
+HANDLERS = {"purge": run_tenant_restore_cleanup}
+"""
+
+_GAP_PROBE_CLI_TEMPLATE: Final[str] = """
+import argparse
+import importlib
+
+import app
+import app.modules.ops.restore
+from app.modules.ops import restore as restore_module
+import app._ops_lock_probe_helper as helper
+
+
+def build_parser():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command")
+    widgets = sub.add_parser("widgets").add_subparsers(dest="widgets_command")
+    widgets.add_parser("list")
+    target = widgets.add_parser("target")
+    target.add_argument("--mode", default="quick")
+    return parser
+
+
+async def _dispatch(args):
+    if args.command == "widgets":
+        if args.widgets_command == "list":
+            return print("list")
+        if args.widgets_command == "target":
+{body}
+    return 1
+
+
+def main(argv=None):
+    return _dispatch(build_parser().parse_args(argv))
+"""
+
+
+@pytest.fixture
+def gap_probe_helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """登记一个临时的 app 内模块，模拟被分发分支调用的 app 内辅助函数与处理函数注册表。"""
+    helper = _load_probe_cli(tmp_path, "app._ops_lock_probe_helper", _GAP_PROBE_HELPER_SOURCE)
+    monkeypatch.setitem(sys.modules, "app._ops_lock_probe_helper", helper)
+
+
+@pytest.mark.usefixtures("gap_probe_helper")
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            "from app.modules.ops.restore import run_tenant_restore_cleanup as cleanup\nreturn await cleanup()",
+            id="dispatch-local-import",
+        ),
+        pytest.param("return await helper.run_via_local_import()", id="app-helper-local-import"),
+        pytest.param(
+            'if args.mode == "full":\n    return await restore_module.run_tenant_restore_cleanup()\nreturn 0',
+            id="option-level-equality",
+        ),
+        pytest.param("return await app.modules.ops.restore.run_tenant_restore_cleanup()", id="dotted-module-path"),
+        pytest.param('return await getattr(restore_module, "run_tenant_restore_cleanup")()', id="getattr-literal"),
+        pytest.param(
+            'return await importlib.import_module("app.modules.ops.restore").run_tenant_restore_cleanup()',
+            id="import-module-literal",
+        ),
+        pytest.param('return await helper.HANDLERS["purge"]()', id="handler-registry"),
+    ],
+)
+def test_ops_lock_cli_derivation_resolves_indirect_constructs(tmp_path: Path, body: str) -> None:
+    """推导自检（#233 复审建议 1）：局部导入、选项级条件、多级模块路径、getattr 与注册表分发都要识别为持锁。"""
+    source = _GAP_PROBE_CLI_TEMPLATE.format(body=textwrap.indent(body, " " * 12))
+    probe = _load_probe_cli(tmp_path, f"ops_lock_gap_cli_{uuid4().hex[:8]}", source)
+    assert _derive_ops_lock_cli_commands(probe.build_parser(), probe.main) == {("widgets", "target")}
+
+
+@pytest.mark.usefixtures("gap_probe_helper")
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        pytest.param(
+            'name = "run_tenant_restore_cleanup"\nreturn await getattr(restore_module, name)()',
+            "getattr 属性名不是字面量",
+            id="getattr-dynamic",
+        ),
+        pytest.param(
+            'name = "app.modules.ops.restore"\nreturn await importlib.import_module(name).run_tenant_restore_cleanup()',
+            "动态导入的模块名不是字面量",
+            id="import-module-dynamic",
+        ),
+    ],
+)
+def test_ops_lock_cli_derivation_rejects_unresolvable_dispatch(tmp_path: Path, body: str, message: str) -> None:
+    """推导自检：对 app 内模块的动态分发无法静态解析时直接报错，而不是当作不持锁。"""
+    source = _GAP_PROBE_CLI_TEMPLATE.format(body=textwrap.indent(body, " " * 12))
+    probe = _load_probe_cli(tmp_path, f"ops_lock_gap_cli_{uuid4().hex[:8]}", source)
+    with pytest.raises(AssertionError, match=message):
+        _derive_ops_lock_cli_commands(probe.build_parser(), probe.main)
