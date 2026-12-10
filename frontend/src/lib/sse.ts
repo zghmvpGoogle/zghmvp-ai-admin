@@ -63,6 +63,8 @@ export interface CreateSseClientOptions extends SseBackoffOptions {
   onSessionClosed?: (event: SseSessionClosedEvent, originLocalVersion: number) => Promise<void> | void
   onConnectError?: (error: ApiError, originLocalVersion: number) => Promise<void> | void
   onStateChange?: (state: SseConnectionState) => void
+  /** 每个事件分发给订阅者之前同步调用（强制公告门禁据此先作废放行结论，订阅者随后发出的请求必经重新核对）。 */
+  onBeforeEvent?: (event: SseEvent) => void
   setTimeoutImpl?: (callback: () => void, ms: number) => ReturnType<typeof globalThis.setTimeout>
   clearTimeoutImpl?: (id: ReturnType<typeof globalThis.setTimeout>) => void
 }
@@ -506,6 +508,7 @@ export function createSseClient(options: CreateSseClientOptions): SseClient {
   const isRunCurrent = (runId: number): boolean => running && activeRunId === runId
 
   const emitEvent = (event: SseEvent): void => {
+    options.onBeforeEvent?.(event)
     switch (event.type) {
       case 'ready':
         for (const handler of [...listeners.ready]) {

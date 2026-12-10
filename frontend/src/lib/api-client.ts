@@ -103,12 +103,26 @@ export class UntrustedApiOriginError extends Error {
   }
 }
 
+/** 强制公告门禁核对失败或超时：门禁未知时非白名单请求在本地拒绝、不发出，由工作区提示重试。 */
+export class AnnouncementGateUnavailableError extends Error {
+  constructor() {
+    super('暂时无法确认是否有待确认的强制公告，请重试')
+    this.name = 'AnnouncementGateUnavailableError'
+  }
+}
+
+export function isAnnouncementGateUnavailableError(error: unknown): error is AnnouncementGateUnavailableError {
+  return error instanceof AnnouncementGateUnavailableError
+}
+
 export function isStaleSessionResponseError(error: unknown): error is StaleSessionResponseError {
   return error instanceof StaleSessionResponseError
 }
 
 export function isGloballyHandledClientError(error: unknown): boolean {
-  return isStaleSessionResponseError(error) || isSchemaChunkLoadError(error)
+  return (
+    isStaleSessionResponseError(error) || isSchemaChunkLoadError(error) || isAnnouncementGateUnavailableError(error)
+  )
 }
 
 export function resolveTrustedApiUrl(rawUrl: string, trustedOrigin: string = window.location.origin): URL {
@@ -157,6 +171,8 @@ export interface ApiClientRuntime {
   getServerWorkspace?: () => ServerWorkspaceSnapshot | null
   getSessionAbortSignal: () => AbortSignal
   isRequestBlockedByHold?: (method: string, pathname: string) => boolean
+  /** 强制公告门禁闸门：非白名单请求发出前确认门禁已放行，门禁态或核对失败时抛出本地错误（见 lib/announcement-gate）。 */
+  guardAnnouncementGate?: (method: string, pathname: string) => Promise<void> | undefined
   refreshAccessToken: (options?: { failedToken?: string | null; originEpoch?: number }) => Promise<SessionTokenResponse>
   onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onAuthRequired: (error?: ApiError, originEpoch?: number | null) => Promise<void> | void
@@ -323,6 +339,14 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
       }
       if (!skipAuth && !isPublicNoAuth && runtime?.isRequestBlockedByHold?.(method, requestUrl.pathname)) {
         throw createStaleError()
+      }
+      const pendingAnnouncementGate =
+        !skipAuth && !isPublicNoAuth ? runtime?.guardAnnouncementGate?.(method, requestUrl.pathname) : undefined
+      if (pendingAnnouncementGate !== undefined) {
+        await pendingAnnouncementGate
+        if (isRequestStale()) {
+          throw createStaleError()
+        }
       }
       const headers = new Headers(baseInit.headers)
 
@@ -690,6 +714,12 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
       }
       if (!isPublicNoAuth && runtime?.isRequestBlockedByHold?.(method, requestUrl.pathname)) {
         throw createStaleError()
+      }
+      const pendingAnnouncementGate = !isPublicNoAuth
+        ? runtime?.guardAnnouncementGate?.(method, requestUrl.pathname)
+        : undefined
+      if (pendingAnnouncementGate !== undefined) {
+        await pendingAnnouncementGate
       }
 
       const headers = new Headers(input instanceof Request ? input.headers : undefined)

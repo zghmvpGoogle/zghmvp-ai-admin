@@ -2,10 +2,10 @@ import { Badge, Button, Popover, ProgressBar } from '@heroui/react'
 import { useRouter } from '@tanstack/react-router'
 import { ArrowRight, ListChecks } from 'lucide-react'
 import { useState } from 'react'
+import { useStore } from 'zustand'
 
 import { TaskStatus, type TaskItem } from '@/api/generated/model'
 import { ProChip, ProStatusDot } from '@/components/common/ProChip'
-import { useAnnouncementGateState } from '@/features/notifications/hooks'
 import {
   TASK_INDICATOR_FETCH_SIZE,
   TASK_INDICATOR_PREVIEW_LIMIT,
@@ -38,12 +38,12 @@ function resolveProgressBarColor(status: TaskStatus): 'accent' | 'success' | 'da
 export function TaskIndicator({ workspace, sessionManager = defaultSessionManager }: TaskIndicatorProps) {
   const router = useRouter()
   const [isOpen, setIsOpen] = useState(false)
-  const announcementGateOpen = useAnnouncementGateState(sessionManager) === 'open'
+  const announcementAckBlocked = useStore(sessionManager.store, (state) => state.announcementAckBlocked)
 
-  useTaskCenterSseSync(sessionManager, announcementGateOpen)
+  useTaskCenterSseSync(sessionManager, !announcementAckBlocked)
 
   const tasksQuery = useMyTasksQuery({ page: 1, page_size: TASK_INDICATOR_FETCH_SIZE }, sessionManager, {
-    enabled: announcementGateOpen,
+    enabled: !announcementAckBlocked,
   })
   const items: readonly TaskItem[] = tasksQuery.data?.status === 200 ? tasksQuery.data.data.items : []
   const activeCount = items.filter((item) => isTaskActive(item.status)).length

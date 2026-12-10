@@ -69,7 +69,6 @@ import {
   uploadPlatformAnnouncementAsset,
 } from '@/api/generated/react-query/announcements/announcements'
 import type { AnnouncementsWorkspace } from '@/features/announcements/constants'
-import { runAfterAnnouncementGateCheck } from '@/features/notifications/hooks'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 import { useSseEvent, useSseResync } from '@/lib/sse'
@@ -522,26 +521,23 @@ export function useAnnouncementsSseSync(
   const announcementId = options?.announcementId ?? null
   const versionId = options?.versionId ?? null
 
-  // 公告事件也可能先于强制公告门禁状态到达本页（管理员本人也可能是强制公告收件人）：先核对门禁，放行后才补拉管理列表
   const invalidate = () => {
-    void runAfterAnnouncementGateCheck(sessionManager, queryClient, () => {
-      void queryClient.invalidateQueries({ queryKey: getListQueryKeyPrefix(workspace) })
-      if (announcementId) {
-        void queryClient.invalidateQueries({ queryKey: getDetailQueryKeyPrefix(workspace, announcementId) })
-      }
-      if (announcementId && versionId) {
-        const statsKey =
-          workspace === 'platform'
-            ? getGetPlatformAnnouncementVersionStatsQueryKey(announcementId, versionId)
-            : getGetAnnouncementVersionStatsQueryKey(announcementId, versionId)
-        const recipientsKey =
-          workspace === 'platform'
-            ? getListPlatformAnnouncementVersionRecipientsQueryKey(announcementId, versionId)
-            : getListAnnouncementVersionRecipientsQueryKey(announcementId, versionId)
-        void queryClient.invalidateQueries({ queryKey: statsKey })
-        void queryClient.invalidateQueries({ queryKey: recipientsKey })
-      }
-    })
+    void queryClient.invalidateQueries({ queryKey: getListQueryKeyPrefix(workspace) })
+    if (announcementId) {
+      void queryClient.invalidateQueries({ queryKey: getDetailQueryKeyPrefix(workspace, announcementId) })
+    }
+    if (announcementId && versionId) {
+      const statsKey =
+        workspace === 'platform'
+          ? getGetPlatformAnnouncementVersionStatsQueryKey(announcementId, versionId)
+          : getGetAnnouncementVersionStatsQueryKey(announcementId, versionId)
+      const recipientsKey =
+        workspace === 'platform'
+          ? getListPlatformAnnouncementVersionRecipientsQueryKey(announcementId, versionId)
+          : getListAnnouncementVersionRecipientsQueryKey(announcementId, versionId)
+      void queryClient.invalidateQueries({ queryKey: statsKey })
+      void queryClient.invalidateQueries({ queryKey: recipientsKey })
+    }
   }
 
   useSseEvent('announcement.changed', invalidate, { client: sessionManager.sseClient })

@@ -278,7 +278,10 @@ describe('AssessmentResultDrillDownModal 得分下钻居中弹窗', () => {
     expect(dialog.className).toContain('max-h-[min(85dvh,840px)]')
     expect(within(dialog).getByLabelText('正在加载得分下钻明细')).toBeInTheDocument()
 
-    // 放行接口响应
+    // 放行接口响应（请求先经强制公告门禁核对，等其到达接口后再放行）
+    await waitFor(() => {
+      expect(resolveFetch).not.toBeNull()
+    })
     act(() => {
       resolveFetch?.()
     })

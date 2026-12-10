@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest'
+
+import { ErrorCode } from '@/api/generated/model'
+import {
+  createAnnouncementGate,
+  isAnnouncementGateAllowedRequest,
+  type AnnouncementGateCheckResult,
+} from '@/lib/announcement-gate'
+import { AnnouncementGateUnavailableError, ApiError } from '@/lib/api-client'
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason: unknown) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function createHarness() {
+  const state = { gated: true, blocked: false, sessionVersion: 1 }
+  const sessionListeners = new Set<() => void>()
+  const checks: Array<Deferred<AnnouncementGateCheckResult>> = []
+  const committed: boolean[] = []
+  const gate = createAnnouncementGate({
+    isGatedSession: () => state.gated,
+    isBlocked: () => state.blocked,
+    setBlocked: () => {
+      state.blocked = true
+      for (const listener of sessionListeners) listener()
+    },
+    getSessionVersion: () => state.sessionVersion,
+    checkPending: () => {
+      const check = deferred<AnnouncementGateCheckResult>()
+      checks.push(check)
+      return check.promise
+    },
+    subscribeSession: (listener) => {
+      sessionListeners.add(listener)
+      return () => sessionListeners.delete(listener)
+    },
+  })
+  const result = (hasEnforcedUrgent: boolean): AnnouncementGateCheckResult => ({
+    hasEnforcedUrgent,
+    commit: () => {
+      committed.push(hasEnforcedUrgent)
+    },
+  })
+  const setBlockedFromHost = (blocked: boolean) => {
+    state.blocked = blocked
+    for (const listener of sessionListeners) listener()
+  }
+  return { state, gate, checks, committed, result, setBlockedFromHost }
+}
+
+async function flush() {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve()
+  }
+}
+
+describe('lib/announcement-gate 强制公告门禁闸门', () => {
+  it('白名单与服务端 8 类 9 个 operationId 一致，其他接口均受门禁约束', () => {
+    expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/session/refresh')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/session/me')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/session/logout')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/events/stream')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/me/announcements/pending')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/me/announcements/tenant/v1')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/me/announcements/tenant/v1/assets/f1')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/me/announcements/tenant/v1/view')).toBe(true)
+    expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/me/announcements/tenant/v1/ack')).toBe(true)
+
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/me/announcements')).toBe(false)
+    expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/me/announcements/tenant/v1/dismiss')).toBe(false)
+    expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/me/tasks')).toBe(false)
+    expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/session/me')).toBe(false)
+  })
+
+  it('同一轮作废只发起一次核对，多个请求共用其结论', async () => {
+    const { gate, checks, result } = createHarness()
+    const requests = [
+      gate.guardRequest('GET', '/api/v1/me/tasks'),
+      gate.guardRequest('GET', '/api/v1/me/notifications/summary'),
+      gate.guardRequest('GET', '/api/v1/tenant/users/exports/e1'),
+    ]
+    expect(checks).toHaveLength(1)
+    checks[0]?.resolve(result(false))
+    await Promise.all(requests.map((request) => request ?? Promise.resolve()))
+    expect(gate.getStatus()).toBe('open')
+    // 放行后未作废前不再核对，同步放行
+    expect(gate.guardRequest('GET', '/api/v1/me/tasks')).toBeUndefined()
+    expect(checks).toHaveLength(1)
+  })
+
+  it('作废晚于在途核对发出时不复用该核对，而是再发一次', async () => {
+    const { gate, checks, result } = createHarness()
+    const first = gate.guardRequest('GET', '/api/v1/me/tasks')
+    expect(checks).toHaveLength(1)
+    gate.invalidate()
+    const second = gate.guardRequest('GET', '/api/v1/me/tasks')
+    checks[0]?.resolve(result(false))
+    await flush()
+    expect(checks).toHaveLength(2)
+    expect(gate.getStatus()).toBe('checking')
+    checks[1]?.resolve(result(false))
+    await Promise.all([first ?? Promise.resolve(), second ?? Promise.resolve()])
+    expect(gate.getStatus()).toBe('open')
+  })
+
+  it('门禁解除后迟到的旧核对结果被丢弃，不写回缓存、不重新拦截', async () => {
+    const { state, gate, checks, committed, result, setBlockedFromHost } = createHarness()
+    void gate.ensureChecked()
+    expect(checks).toHaveLength(1)
+    setBlockedFromHost(true)
+    setBlockedFromHost(false)
+    checks[0]?.resolve(result(true))
+    await flush()
+    expect(state.blocked).toBe(false)
+    expect(committed).toEqual([])
+  })
+
+  it('核对发现强制公告即转入门禁态，之后的请求在本地拒绝', async () => {
+    const { state, gate, checks, committed, result } = createHarness()
+    const request = gate.guardRequest('GET', '/api/v1/me/tasks')
+    checks[0]?.resolve(result(true))
+    const error = await request?.catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).code).toBe(ErrorCode.ANNOUNCEMENT_ACK_REQUIRED)
+    expect(state.blocked).toBe(true)
+    expect(committed).toEqual([true])
+    expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(ApiError)
+    expect(checks).toHaveLength(1)
+  })
+
+  it('核对失败时请求在本地拒绝并保持关闭，重新作废后再核对放行', async () => {
+    const { gate, checks, result } = createHarness()
+    const request = gate.guardRequest('GET', '/api/v1/me/tasks')
+    checks[0]?.reject(new TypeError('Failed to fetch'))
+    expect(await request?.catch((reason: unknown) => reason)).toBeInstanceOf(AnnouncementGateUnavailableError)
+    expect(gate.getStatus()).toBe('failed')
+    expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(AnnouncementGateUnavailableError)
+
+    gate.invalidate()
+    const retry = gate.ensureChecked()
+    checks[1]?.resolve(result(false))
+    await retry
+    expect(gate.getStatus()).toBe('open')
+  })
+
+  it('不受门禁约束的会话与白名单接口直接放行，不发起核对', () => {
+    const { state, gate, checks } = createHarness()
+    expect(gate.guardRequest('GET', '/api/v1/me/announcements/pending')).toBeUndefined()
+    state.gated = false
+    expect(gate.getStatus()).toBe('exempt')
+    expect(gate.guardRequest('GET', '/api/v1/me/tasks')).toBeUndefined()
+    expect(checks).toHaveLength(0)
+  })
+})

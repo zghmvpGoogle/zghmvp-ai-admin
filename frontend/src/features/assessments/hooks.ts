@@ -14,7 +14,7 @@ import type {
   ListDataSourcesParams,
   ListEmployeesParams,
 } from '@/api/generated/model'
-import { runAfterAnnouncementGateCheck } from '@/features/notifications/hooks'
+import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
 import {
   downloadAssessmentResultExport,
   getAssessmentResultExport,
@@ -194,13 +194,11 @@ export function useAssessmentFormulaExtractionSync(options: {
   const queryClient = useQueryClient()
 
   const invalidateFormulaQueries = useCallback(() => {
-    void runAfterAnnouncementGateCheck(sessionManager, queryClient, () => {
-      void queryClient.invalidateQueries({ queryKey: getGetAssessmentFormulaVersionQueryKey(schemeId, versionId) })
-      void queryClient.invalidateQueries({ queryKey: getDiffAssessmentFormulaVersionQueryKey(schemeId, versionId) })
-      void queryClient.invalidateQueries({ queryKey: getListAssessmentFormulaVersionsQueryKey(schemeId) })
-      void queryClient.invalidateQueries({ queryKey: getListMyTasksQueryKey() })
-    })
-  }, [queryClient, schemeId, sessionManager, versionId])
+    void queryClient.invalidateQueries({ queryKey: getGetAssessmentFormulaVersionQueryKey(schemeId, versionId) })
+    void queryClient.invalidateQueries({ queryKey: getDiffAssessmentFormulaVersionQueryKey(schemeId, versionId) })
+    void queryClient.invalidateQueries({ queryKey: getListAssessmentFormulaVersionsQueryKey(schemeId) })
+    void queryClient.invalidateQueries({ queryKey: getListMyTasksQueryKey() })
+  }, [queryClient, schemeId, versionId])
 
   useSseEvent(
     'task.updated',
@@ -343,12 +341,16 @@ export function useAssessmentRunsSseSync(
   const activeBatchId = options?.activeBatchId ?? null
 
   const invalidateRuns = () => {
-    void runAfterAnnouncementGateCheck(sessionManager, queryClient, () => {
-      void queryClient.invalidateQueries({ queryKey: getListAssessmentRunsQueryKey() })
-      if (activeBatchId) {
-        void queryClient.invalidateQueries({ queryKey: getGetAssessmentRunQueryKey(activeBatchId) })
-      }
-    })
+    if (
+      sessionManager.store.getState().announcementAckBlocked ||
+      queryClient.isFetching({ queryKey: getListPendingAnnouncementsQueryKey() }) > 0
+    ) {
+      return
+    }
+    void queryClient.invalidateQueries({ queryKey: getListAssessmentRunsQueryKey() })
+    if (activeBatchId) {
+      void queryClient.invalidateQueries({ queryKey: getGetAssessmentRunQueryKey(activeBatchId) })
+    }
   }
 
   useSseEvent(
