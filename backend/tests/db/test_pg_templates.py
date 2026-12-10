@@ -26,7 +26,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app import cli as app_cli
-from app.db.audit_partitioning import APP_RUNTIME_ROLE
+from app.db.audit_partitioning import APP_RUNTIME_ROLE, ensure_audit_cluster_roles
 from scripts._pg_admin import to_psycopg_dsn
 from tests.conftest import (
     _SERIAL_TEST_FILE_GROUPS,
@@ -444,6 +444,18 @@ def test_template_cloned_tenant_db_matches_freshly_migrated_db(platform_admin_ur
         _assert_runtime_connect_grant_present(cloned_snap)
 
 
+@pytest.fixture
+def audit_cluster_roles(platform_admin_url: str) -> None:
+    """测试直接对集群级运行角色授权：先经迁移同款引导确保角色存在，不依赖其他用例先跑过迁移（全新实例单独运行也成立）。"""
+    engine = create_engine(platform_admin_url, poolclass=NullPool)
+    try:
+        with engine.begin() as conn:
+            ensure_audit_cluster_roles(conn)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.usefixtures("audit_cluster_roles")
 def test_replay_template_database_attributes_replays_revokes_grants_and_settings(platform_admin_url: str) -> None:
     """库级属性重放能够准确还原模板库上的 REVOKE PUBLIC、显式 GRANT 与 ALTER DATABASE SET 配置。"""
     tmpl_db = f"test_attr_tmpl_{uuid4().hex[:8]}"
@@ -506,6 +518,7 @@ def test_replay_template_database_attributes_replays_revokes_grants_and_settings
         drop_database_force(platform_admin_url, tmpl_db)
 
 
+@pytest.mark.usefixtures("audit_cluster_roles")
 def test_replay_template_database_attributes_preserves_list_valued_settings(platform_admin_url: str) -> None:
     """列表型库级参数（search_path 等）按元素原样重放，克隆库与模板库的 setconfig 逐字一致（#224）。"""
     tmpl_db = f"test_attr_list_tmpl_{uuid4().hex[:8]}"
@@ -799,7 +812,7 @@ _SIGNED_OPS_LOCK_CLI_COMMANDS: Final[frozenset[tuple[str, ...]]] = frozenset(
 # `getattr(模块或类, "字面量")`、`importlib.import_module("字面量")`、partial、容器型处理函数注册表、
 # app 内类及其实例（按全部方法展开），以及分支内的普通选项条件（不收窄、归属外层子命令）。
 # 对 app 内模块或类的非字面量 getattr / 动态导入、找不到分发分支的子命令、无法读取源码或导入的模块一律直接报错。
-# 已知仍无法静态识别、需人工复核的写法（新增持锁子命令时签定快照测试仍会失败提醒）：
+# 已知仍无法静态识别的写法：推导不到时推导结果不变，签定快照测试也不会提醒，需要在评审时人工复核：
 # - 只经运行期值到达的可调用对象：函数参数、回调、实例属性（如 `self._runner()`），且其所属类从未在调用链上按名称出现；
 # - 对无法解析的对象做动态分发（如 `getattr(self, name)`），以及 exec / eval；
 # - 嵌套超过两层的容器注册表；
