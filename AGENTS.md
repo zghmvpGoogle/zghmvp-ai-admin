@@ -35,7 +35,7 @@
 2. `/to-spec`：把讨论结果写成规格，发 GitHub Issue。
 3. `/to-tickets`：把规格拆成竖切工单（每张一个全新上下文能做完，标明阻塞关系），发 GitHub Issues。
 4. `/implement-spec`：所有工单汇总到同一条集成分支，每张工单用 `/tdd` 实现；小改动直接 `/implement`。
-5. 收尾 `/retro`。bug 用 `/diagnosing-bugs`；大而模糊的需求用 `/wayfinder`；PR 正文按 `/pr`。
+5. 收尾 `/retro`：它禁止模型自行调用，由协调方或主人在派发的任务说明里显式调用，实现工单的代理不自行运行。bug 用 `/diagnosing-bugs`；大而模糊的需求用 `/wayfinder`；PR 正文按 `/pr`。
 
 本项目的约定：
 
@@ -45,6 +45,7 @@
   - 子代理并行时，各自在基于集成分支的独立分支与 git worktree 中开发，并使用独立 PostgreSQL 18 实例与独立端口（后端、前端 dev/preview、Playwright）；完成后由合并子代理合入集成分支，合入时保持两套 Alembic 迁移树各单 head、契约变更时重跑 `pnpm api:generate`，并重跑受影响的安全网测试。
 - 开发中只跑类型检查和相关测试文件；提交 PR 前在本机跑一次全量（后端 ruff、ty、pytest，前端 lint、typecheck、vitest、build，迁移与契约检查，全仓 Playwright E2E）。只跑本机测试，不触发 GitHub Actions。`backend/AGENTS.md` 中“每次修改后必须通过 ruff、ty 和全部测试才算完成”的“完成”指提交 PR 前。
 - 自带的 `code-review` 用作开发者自查；合并前再由另一个模型审查一次，禁止同一模型自写自审。
+- 前端 PR 的审查任务说明里要显式写出 `/interface-review`（Codex 写 `$interface-review`），由审查方运行，见 `frontend/AGENTS.md`“设计类技能使用约定”。
 
 ## Agent skills
 

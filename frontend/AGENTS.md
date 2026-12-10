@@ -51,8 +51,8 @@ Before editing files for a substantial task:
 - **`jakubkrehel/skills`（日常打磨与评审）**：用于日常 B 端后台页面与组件实现后的细节打磨和回归检查，重点覆盖布局密度（`better-layout`）、排版层次与数字对齐（`better-typography`）、语义色与对比度（`better-colors`）、微交互（`better-motion`）、键盘与 WCAG 2.2 可访问性（`better-accessibility`）、中文确认卡/表单态/错误与空态文案（`better-writing`）、表面与图标细节（`better-ui`），以及整屏审计（`better-interface`）与手动触发的 `/interface-review`、`/break`、`/state-machine`、`/variant`。
 - **强制调用（凡涉及前端页面开发、组件封装或 UI 优化）**：
   - 动手前按改动内容主动加载对应的 `better-*` 技能，以及 HeroUI（`heroui-react`、`heroui-theming`）、`react-aria` 和 TanStack Intent 技能，按技能要求实现。
-  - 提交 PR 前必须手动运行 `/interface-review`，对照实际页面自检（亮暗模式、多视口窄屏、[DESIGN.md](./DESIGN.md) 中的居中弹窗、右侧固定操作列、不用浏览器原生控件等规则），结论写进 PR 正文。
-  - 前端 PR 的审查同样按 `/interface-review` 把关视觉质感与上述规则。
+  - 提交 PR 前，作者加载 `better-interface`（按需加上对应的 `better-*`）对照实际页面自检（亮暗模式、多视口窄屏、[DESIGN.md](./DESIGN.md) 中的居中弹窗、右侧固定操作列、不用浏览器原生控件等规则），结论写进 PR 正文。
+  - `/interface-review` 由审查方（另一模型）在前端 PR 审查时运行，结论写进审查意见。它和 `/break`、`/state-machine`、`/variant` 一样禁止模型自行调用（Claude Code 的 `disable-model-invocation`、Codex 的 `allow_implicit_invocation: false`），所以派发审查时，派发方要在任务说明里显式写出调用（Claude Code 写 `/interface-review`，Codex 写 `$interface-review`）。不要为放开调用去改上游技能文件，升级时会被还原。
 - **防冲突与技术栈红线**：上述技能仅作为视觉、交互与评审参考，**不得覆盖**本项目已确立的技术栈与架构约束——包括 HeroUI v3 + React Aria 组件与语义类、TanStack（Router / Query / Table / Virtual）、AI SDK 及后端确认凭证写操作、Orval 接口契约、权限与脱敏规则、简体中文与 `lib/format.ts`、以及禁止私自引入 shadcn/ui、Radix UI、GSAP 等未批准依赖。
 
 ## 文档索引（按需读取）
