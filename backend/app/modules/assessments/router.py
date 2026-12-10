@@ -133,6 +133,7 @@ _SAMPLE_SCHEME = AssessmentSchemeItem(
 _SCHEME_LIST_EXAMPLE = AssessmentSchemeListResponse(items=[_SAMPLE_SCHEME], total=1, page=1, page_size=20)
 _COLLAB_EXAMPLE = AssessmentCollaboratorsResponse(
     scheme_id=_SAMPLE_SCHEME_ID,
+    collaborators_version=2,
     grants=[
         AssessmentCollaboratorItem(
             id=UUID("00000000-0000-4000-8000-000000000956"),
@@ -313,6 +314,11 @@ _STATE_CONFLICT_EXAMPLE = ErrorResponse(
     code=ErrorCode.ASSESSMENT_STATE_CONFLICT,
     message="已发布的考核公式版本已永久锁定，不可修改；请新建修订版本",
     detail={"status": "published", "reason": "published_immutable"},
+)
+_COLLAB_VERSION_CONFLICT_EXAMPLE = ErrorResponse(
+    code=ErrorCode.OBJECT_VERSION_CONFLICT,
+    message="协作者清单已被他人修改，请刷新后重试",
+    detail={"current_version": 3},
 )
 _FETCH_CONFIG_EXAMPLE = AssessmentSchemeFetchConfigResponse(
     scheme_id=_SAMPLE_SCHEME_ID,
@@ -892,11 +898,11 @@ async def list_assessment_scheme_collaborators(
 @router.put(
     "/schemes/{scheme_id}/collaborators",
     operation_id="updateAssessmentSchemeCollaborators",
-    summary="整体更新考核方案对象级协作者授权（只读/可编辑）",
+    summary="整体更新考核方案对象级协作者授权（只读/可编辑，按协作者清单版本号乐观锁）",
     openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_SCHEME_MANAGE),
     responses=contract_examples(
         _COLLAB_EXAMPLE,
-        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE},
+        errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _COLLAB_VERSION_CONFLICT_EXAMPLE},
     ),
 )
 async def update_assessment_scheme_collaborators(

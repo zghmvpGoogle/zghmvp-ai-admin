@@ -923,7 +923,11 @@ async def get_scheme_collaborators(
         require_edit=False,
     )
     grants = await _serialize_collaborators(tenant_session, scheme_id=scheme.id)
-    return AssessmentCollaboratorsResponse(scheme_id=scheme.id, grants=grants)
+    return AssessmentCollaboratorsResponse(
+        scheme_id=scheme.id,
+        collaborators_version=scheme.collaborators_version,
+        grants=grants,
+    )
 
 
 async def update_scheme_collaborators(
@@ -983,6 +987,12 @@ async def update_scheme_collaborators(
             if not access.can_read:
                 raise AppError(ErrorCode.NOT_FOUND, _SCHEME_NOT_FOUND_MSG)
             raise AppError(ErrorCode.PERMISSION_DENIED, "仅考核方案创建人或具备方案管理权限的成员可配置协作者")
+        if scheme.collaborators_version != payload.expected_collaborators_version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "协作者清单已被他人修改，请刷新后重试",
+                detail={"current_version": scheme.collaborators_version},
+            )
 
         emp_ids = {g.grantee_id for g in payload.grants if g.grantee_type is ObjectGrantGranteeType.EMPLOYEE}
         dept_ids = {g.grantee_id for g in payload.grants if g.grantee_type is ObjectGrantGranteeType.DEPARTMENT}
@@ -1038,9 +1048,15 @@ async def update_scheme_collaborators(
             target_id=scheme.id,
             detail={"code": scheme.code, "grant_count": len(saved)},
         )
+        scheme.collaborators_version += 1
+        collaborators_version = scheme.collaborators_version
         grants = await _serialize_collaborators(tenant_session, scheme_id=scheme.id)
         await tenant_session.commit()
-        return AssessmentCollaboratorsResponse(scheme_id=scheme.id, grants=grants)
+        return AssessmentCollaboratorsResponse(
+            scheme_id=scheme.id,
+            collaborators_version=collaborators_version,
+            grants=grants,
+        )
     except BaseException:
         await _rollback_sessions(tenant_session, platform_session)
         raise

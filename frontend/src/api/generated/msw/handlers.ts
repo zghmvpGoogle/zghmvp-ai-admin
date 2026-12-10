@@ -6339,6 +6339,7 @@ export const responseExamples = {
   "listAssessmentSchemeCollaborators": {
     "200": {
       "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "collaborators_version": 2,
       "grants": [
         {
           "id": "00000000-0000-4000-8000-000000000956",
@@ -10742,6 +10743,7 @@ export const responseExamples = {
   "updateAssessmentSchemeCollaborators": {
     "200": {
       "scheme_id": "00000000-0000-4000-8000-000000000951",
+      "collaborators_version": 2,
       "grants": [
         {
           "id": "00000000-0000-4000-8000-000000000956",
@@ -10764,6 +10766,13 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "考核方案或公式版本不存在",
       "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "协作者清单已被他人修改，请刷新后重试",
+      "detail": {
+        "current_version": 3
+      }
     }
   },
   "updateAssessmentSchemeFetchConfig": {
@@ -13551,6 +13560,7 @@ export const errorHandlers = {
   "updateAssessmentSchemeCollaborators": {
     "403": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["403"], { status: 403 })),
     "404": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["404"], { status: 404 })),
+    "409": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["409"], { status: 409 })),
   },
   "updateAssessmentSchemeFetchConfig": {
     "403": http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["updateAssessmentSchemeFetchConfig"]["403"], { status: 403 })),

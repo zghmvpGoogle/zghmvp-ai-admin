@@ -72,6 +72,7 @@ class AssessmentScheme(TenantBase):
         ),
         CheckConstraint("status IN ('active', 'archived')", name="status"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("collaborators_version >= 1", name="collaborators_version_positive"),
         CheckConstraint(
             "fetch_sql IS NULL OR (btrim(fetch_sql) <> '' AND char_length(fetch_sql) <= 20000)",
             name="fetch_sql_not_blank",
@@ -125,6 +126,13 @@ class AssessmentScheme(TenantBase):
         server_default=text("'active'"),
     )
     version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    # 协作者整表替换的乐观锁版本号，与方案主体 version 独立计数
+    collaborators_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=1,

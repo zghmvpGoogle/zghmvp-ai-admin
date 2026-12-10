@@ -30309,6 +30309,7 @@
                 },
                 "example": {
                   "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "collaborators_version": 2,
                   "grants": [
                     {
                       "id": "00000000-0000-4000-8000-000000000956",
@@ -30358,7 +30359,7 @@
         "tags": [
           "assessments"
         ],
-        "summary": "整体更新考核方案对象级协作者授权（只读/可编辑）",
+        "summary": "整体更新考核方案对象级协作者授权（只读/可编辑，按协作者清单版本号乐观锁）",
         "operationId": "updateAssessmentSchemeCollaborators",
         "security": [
           {
@@ -30399,6 +30400,7 @@
                 },
                 "example": {
                   "scheme_id": "00000000-0000-4000-8000-000000000951",
+                  "collaborators_version": 2,
                   "grants": [
                     {
                       "id": "00000000-0000-4000-8000-000000000956",
@@ -30454,6 +30456,23 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "协作者清单已被他人修改，请刷新后重试",
+                  "detail": {
+                    "current_version": 3
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "x-route-category": "tenant",
@@ -40782,6 +40801,11 @@
             "format": "uuid",
             "title": "Scheme Id"
           },
+          "collaborators_version": {
+            "type": "integer",
+            "title": "Collaborators Version",
+            "description": "协作者清单乐观锁版本号（整表替换成功后加 1）"
+          },
           "grants": {
             "items": {
               "$ref": "#/components/schemas/AssessmentCollaboratorItem"
@@ -40794,6 +40818,7 @@
         "type": "object",
         "required": [
           "scheme_id",
+          "collaborators_version",
           "grants"
         ],
         "title": "AssessmentCollaboratorsResponse",
@@ -59849,6 +59874,12 @@
       },
       "UpdateAssessmentCollaboratorsRequest": {
         "properties": {
+          "expected_collaborators_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Collaborators Version",
+            "description": "客户端当前持有的协作者清单乐观锁版本号"
+          },
           "grants": {
             "items": {
               "$ref": "#/components/schemas/AssessmentCollaboratorInput"
@@ -59856,11 +59887,14 @@
             "type": "array",
             "maxItems": 200,
             "title": "Grants",
-            "description": "协作者授权清单"
+            "description": "协作者授权清单（整表替换）"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "expected_collaborators_version"
+        ],
         "title": "UpdateAssessmentCollaboratorsRequest",
         "description": "整体更新考核方案对象级协作者请求体。"
       },
