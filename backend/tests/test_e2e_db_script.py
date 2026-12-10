@@ -292,6 +292,68 @@ def test_b2_cleanup_covers_run_id_and_probe_namespace_without_touching_others(
                 _force_drop_test_db(platform_admin_url, db)
 
 
+def test_cleanup_scopes_parallel_worker_run_ids(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并行 E2E：worker 子运行标识 <run_id>-w<N> 的清理只作用于本 worker，CI 级按 <run_id> 的清理覆盖全部 worker。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    base_run = f"ci-par-{uuid4().hex[:8]}"
+    worker_run = f"{base_run}-w3"
+    worker_probe_run = f"{worker_run}-probe-kill-{uuid4().hex[:6]}"
+    sibling_run = f"{base_run}-w30"
+
+    created: dict[str, str | None] = {}
+
+    def create(prefix: str, run_id: str) -> str:
+        out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", prefix, "--run-id", run_id], stdout=out) == 0
+        return json.loads(out.getvalue())["database"]
+
+    def assert_clean(run_id: str) -> int:
+        return e2e_db.main(
+            ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+            stdout=io.StringIO(),
+            stderr=io.StringIO(),
+        )
+
+    def cleanup(run_id: str) -> None:
+        assert (
+            e2e_db.main(
+                ["cleanup", "--run-id", run_id, "--prefix", "zghmvp_e2e_"],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+
+    try:
+        created["worker"] = create("zghmvp_e2e_w", worker_run)
+        created["worker_probe"] = create("zghmvp_e2e_wp", worker_probe_run)
+        created["sibling"] = create("zghmvp_e2e_ws", sibling_run)
+
+        # 本 worker 的清理只删自己及其探针，不碰 -w30 这个兄弟 worker
+        assert assert_clean(worker_run) == 1
+        cleanup(worker_run)
+        assert _db_exists_and_comment(platform_admin_url, created["worker"])[0] is False
+        assert _db_exists_and_comment(platform_admin_url, created["worker_probe"])[0] is False
+        assert _db_exists_and_comment(platform_admin_url, created["sibling"])[0] is True
+        created["worker"] = None
+        created["worker_probe"] = None
+        assert assert_clean(worker_run) == 0
+
+        # CI 级按基准 run_id 核验与兜底清理覆盖所有 worker 子运行标识
+        assert assert_clean(base_run) == 1
+        cleanup(base_run)
+        assert _db_exists_and_comment(platform_admin_url, created["sibling"])[0] is False
+        created["sibling"] = None
+        assert assert_clean(base_run) == 0
+    finally:
+        for db in created.values():
+            if db is not None:
+                _force_drop_test_db(platform_admin_url, db)
+
+
 def test_e2e_db_cli_create_drop_and_assert_clean(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -658,9 +720,9 @@ def test_b1_conflict_cleanup_refuses_to_drop_db_replaced_by_provisioned_tenant_d
             url: e2e_db.URL,
             *,
             run_id: str | None = None,
-            include_probes: bool = False,
+            include_descendants: bool = False,
         ) -> list[str]:
-            discovered = orig_list_conflicts(url, run_id=run_id, include_probes=include_probes)
+            discovered = orig_list_conflicts(url, run_id=run_id, include_descendants=include_descendants)
             assert shared_db in discovered
             with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as conn:
                 _force_drop_test_db(conn, shared_db)

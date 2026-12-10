@@ -9,6 +9,7 @@ import { expect, test } from '@playwright/test'
 
 import {
   isProcessGroupAlive,
+  resolveWorkerScopedRunId,
   startFullstackEnv,
   stopProcessGroup,
   stopProcessGroupSync,
@@ -29,12 +30,13 @@ interface ProbeEvent {
   frontendPid: number
 }
 
+// 本用例按基准运行标识执行 cleanup / assert-clean，并行时必须限定在本 worker 的子运行标识内（见 resolveWorkerScopedRunId）
 function resolveBaseRunId(): string {
   const fromEnv = process.env.E2E_RUN_ID?.trim()
   if (fromEnv && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/.test(fromEnv)) {
-    return fromEnv
+    return resolveWorkerScopedRunId(fromEnv)
   }
-  return `local-${randomBytes(4).toString('hex')}`
+  return resolveWorkerScopedRunId(`local-${randomBytes(4).toString('hex')}`)
 }
 
 function listMemberPidsInProcessGroup(targetPgid: number): number[] {
@@ -129,9 +131,13 @@ function waitForProbeEvent(
   exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
 }> {
   return new Promise((resolveReady, rejectReady) => {
+    // 探针是独立进程，不能共用所在 worker 的端口区段（各自的游标会从同一起点分配），改用系统临时端口
+    const probeEnv: NodeJS.ProcessEnv = { ...process.env }
+    delete probeEnv.E2E_PORT_BASE
+    delete probeEnv.TEST_PARALLEL_INDEX
     const child = spawn(process.execPath, [PROBE_SCRIPT, mode, runId], {
       cwd: FRONTEND_DIR,
-      env: process.env,
+      env: probeEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 

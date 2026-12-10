@@ -203,12 +203,15 @@ test.describe.serial('V2-Pack 3 季度权限复核与分片断点续传全栈 E2
 
       const retainButtons = detailDialog.getByRole('button', { name: '保留' })
       await expect(retainButtons.first()).toBeVisible({ timeout: 10_000 })
+      const pendingBeforeRetain = await retainButtons.count()
       await retainButtons.first().click()
       const retainConfirm = page.getByRole('dialog', { name: '确认保留该权限条目' })
       await expect(retainConfirm).toBeVisible()
       await retainConfirm.getByLabel(/复核备注/).fill('E2E 确认继续保留')
       await retainConfirm.getByRole('button', { name: '确认保留权限' }).click()
       await expect(detailDialog.getByText(/已确认保留/)).toBeVisible({ timeout: 10_000 })
+      // 成功提示先于列表刷新出现：等刚保留的条目退出待复核行，否则下面的“收回”可能点到同一条目而被后端拒绝
+      await expect(retainButtons).toHaveCount(pendingBeforeRetain - 1, { timeout: 10_000 })
 
       const revokeButtons = detailDialog.getByRole('button', { name: '收回' })
       if ((await revokeButtons.count()) > 0) {

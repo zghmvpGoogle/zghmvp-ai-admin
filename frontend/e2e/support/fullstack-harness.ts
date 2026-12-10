@@ -273,8 +273,31 @@ function resolveDbPrefix(rawPrefix?: string): string {
   return clean
 }
 
+/**
+ * 并行 Playwright worker 内把运行标识细分为 `<base>-w<TEST_WORKER_INDEX>`：环境拆除与 resilience 用例按运行标识
+ * 执行的 cleanup / assert-clean 只作用于本 worker，不会删掉或看到其他 worker 正在用的临时库；
+ * `e2e_db` 把 `-w<N>` 视为基准运行标识的后代，CI 级按 E2E_RUN_ID 的兜底清理仍覆盖全部 worker。
+ * 不在 Playwright worker 中（如独立探针进程）时原样返回。
+ */
+export function resolveWorkerScopedRunId(baseRunId: string): string {
+  const workerIndex = process.env.TEST_WORKER_INDEX
+  if (workerIndex === undefined) {
+    return baseRunId
+  }
+  if (!/^\d+$/.test(workerIndex)) {
+    throw new Error(`无效的 TEST_WORKER_INDEX：${workerIndex}`)
+  }
+  const scoped = `${baseRunId}-w${workerIndex}`
+  if (!RUN_ID_PATTERN.test(scoped)) {
+    throw new Error(`E2E run_id 加 worker 后缀后不合法：${scoped}（基准运行标识须留出后缀长度，总长不超过 64 位）`)
+  }
+  return scoped
+}
+
 function resolveRunId(rawRunId?: string): string {
-  const candidate = (rawRunId ?? process.env[E2E_RUN_ID_ENV] ?? '').trim() || `local-${randomBytes(6).toString('hex')}`
+  const candidate =
+    rawRunId?.trim() ||
+    resolveWorkerScopedRunId(process.env[E2E_RUN_ID_ENV]?.trim() || `local-${randomBytes(6).toString('hex')}`)
   if (!RUN_ID_PATTERN.test(candidate)) {
     throw new Error(`无效的 E2E run_id：${candidate}（须为 1–64 位，以字母或数字开头，仅允许字母、数字、.、_、-）`)
   }
@@ -285,7 +308,53 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-function allocateFreePort(host: string): Promise<number> {
+// 并行 worker 的端口区段：playwright.config.ts 每轮选一个随机基址写入 E2E_PORT_BASE，
+// 每个并行槽位（TEST_PARALLEL_INDEX）独占其后 PORT_SLOT_SIZE 个端口，均低于 macOS 临时端口区（49152 起）。
+// 先 listen(0) 再交给 uvicorn / Vite 绑定存在窗口期，并行 worker 之间可能拿到同一端口；按槽位划分后不会互撞。
+const E2E_PORT_BASE_ENV = 'E2E_PORT_BASE'
+const PORT_SLOT_SIZE = 100
+let portSlotCursor = 0
+
+function canListen(host: string, port: number): Promise<boolean> {
+  return new Promise((resolveListen) => {
+    const server = createServer()
+    server.unref()
+    server.once('error', () => {
+      resolveListen(false)
+    })
+    server.listen(port, host, () => {
+      server.close(() => {
+        resolveListen(true)
+      })
+    })
+  })
+}
+
+async function allocateFreePort(host: string): Promise<number> {
+  const rawBase = process.env[E2E_PORT_BASE_ENV]
+  const parallelIndex = process.env.TEST_PARALLEL_INDEX
+  if (rawBase === undefined || parallelIndex === undefined) {
+    return allocateEphemeralPort(host)
+  }
+  const base = Number.parseInt(rawBase, 10)
+  const slot = Number.parseInt(parallelIndex, 10)
+  if (!Number.isInteger(base) || !Number.isInteger(slot) || slot < 0) {
+    throw new Error(`无效的端口区段配置：${E2E_PORT_BASE_ENV}=${rawBase} TEST_PARALLEL_INDEX=${parallelIndex}`)
+  }
+  const slotStart = base + slot * PORT_SLOT_SIZE
+  for (let attempt = 0; attempt < PORT_SLOT_SIZE; attempt += 1) {
+    const port = slotStart + (portSlotCursor % PORT_SLOT_SIZE)
+    portSlotCursor += 1
+    if (await canListen(host, port)) {
+      return port
+    }
+  }
+  throw new Error(
+    `并行槽位 ${String(slot)} 的端口区段 ${String(slotStart)}–${String(slotStart + PORT_SLOT_SIZE - 1)} 已无可用端口`,
+  )
+}
+
+function allocateEphemeralPort(host: string): Promise<number> {
   return new Promise((resolvePort, rejectPort) => {
     const server = createServer()
     server.unref()

@@ -40,40 +40,9 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
 
-from app.auth import PolicyChangePublisher
-from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
-from app.auth.guard import build_cli_tenant_context
-from app.auth.permissions import (
-    AUDIT_LOG_EXPORT,
-    AUDIT_LOG_READ,
-    ORG_DEPARTMENT_READ,
-    PermissionScope,
-    list_permission_codes,
-)
-from app.core.security import hash_password
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
-from app.db.tenant.departments import Department
-from app.db.tenant.rbac import TenantDataScopeType
-from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput
-from app.modules.plans.service import create_plan
-from app.modules.platform.service import create_platform_admin
-from app.modules.roles.schemas import (
-    CreateRoleAssignmentRequest,
-    CreateRoleRequest,
-    RoleDataScopeConfig,
-    RoleFieldPolicyItem,
-)
-from app.modules.roles.service import create_role, create_role_assignment
-from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
-from app.modules.tenants.service import create_tenant_by_platform_admin
-from app.modules.users.schemas import (
-    CreateEmployeeRequest,
-    ExistingEmployeeAccountInput,
-    NewEmployeeAccountInput,
-)
-from app.modules.users.service import create_employee
 from app.tenancy import (
     TENANT_IDENTITY_COMMENT_PREFIX,
     TenantEnginePool,
@@ -92,14 +61,6 @@ from scripts._pg_admin import (
 from scripts._pg_admin import (
     lookup_database_and_comment as _lookup_database_and_comment,
 )
-from scripts.dev_env import (
-    _ALPHA_ASSIGNMENT_SPECS,
-    _ALPHA_EMPLOYEE_SPECS,
-    _ALPHA_ROLE_SPECS,
-    _BETA_ASSIGNMENT_SPECS,
-    _BETA_EMPLOYEE_SPECS,
-    _BETA_ROLE_SPECS,
-)
 
 BACKEND_DIR: Final[Path] = Path(__file__).resolve().parent.parent
 ALEMBIC_INI: Final[Path] = BACKEND_DIR / "alembic.ini"
@@ -116,6 +77,8 @@ _E2E_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^zghmvp_e2e_[a-z0-9_]{0,24
 _E2E_DB_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^zghmvp_e2e_[a-z0-9_]{4,48}$")
 _E2E_TENANT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^e2e_[a-z0-9_]{2,26}$")
 _RUN_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+# 并行 Playwright worker 的子运行标识后缀：-w<N>，可再带该 worker 的探针后缀 -probe-*
+_WORKER_RUN_ID_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"-w\d+(?:-probe-.+)?")
 _OWNER_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"^zghmvp-ai-admin:e2e-temp-db:run=([a-zA-Z0-9][a-zA-Z0-9._-]{0,63});db=(zghmvp_e2e_[a-z0-9_]{4,48})$"
 )
@@ -320,10 +283,20 @@ def _lookup_database_oid_and_comment(
     return int(str(row[0])), comment if isinstance(comment, str) else None
 
 
-def _matches_run_id_scope(marker_run_id: str, target_run_id: str, *, include_probes: bool) -> bool:
+def _matches_run_id_scope(marker_run_id: str, target_run_id: str, *, include_descendants: bool) -> bool:
+    """判断归属 run_id 是否落在目标范围内：精确匹配，或（include_descendants 时）属于目标的后代命名空间。
+
+    后代命名空间有两种：resilience 探针 `<target>-probe-*`，以及并行 Playwright worker 的子运行标识
+    `<target>-w<N>`（含其探针 `<target>-w<N>-probe-*`）。`<target>-w3` 不会误匹配 `<target>-w30`。
+    """
     if marker_run_id == target_run_id:
         return True
-    return include_probes and marker_run_id.startswith(f"{target_run_id}-probe-")
+    if not include_descendants:
+        return False
+    if marker_run_id.startswith(f"{target_run_id}-probe-"):
+        return True
+    suffix = marker_run_id.removeprefix(target_run_id)
+    return suffix != marker_run_id and _WORKER_RUN_ID_SUFFIX_RE.fullmatch(suffix) is not None
 
 
 def _assert_postgres_18(conn: psycopg.Connection[tuple[object, ...]]) -> None:
@@ -510,13 +483,13 @@ def _drop_run_conflict_databases(
     admin_url: URL,
     *,
     run_id: str,
-    include_probes: bool,
+    include_descendants: bool,
 ) -> list[str]:
-    """按库名咨询锁逐一核验并优先删除归属本轮 run_id（可选含 probe）的冲突库，绝不触碰真实租户库。"""
+    """按库名咨询锁逐一核验并优先删除归属本轮 run_id（可选含后代命名空间）的冲突库，绝不触碰真实租户库。"""
     conflict_candidates = _list_lingering_conflict_databases(
         admin_url,
         run_id=run_id,
-        include_probes=include_probes,
+        include_descendants=include_descendants,
     )
     return [
         conflict_db
@@ -525,7 +498,7 @@ def _drop_run_conflict_databases(
             admin_url,
             db_name=conflict_db,
             expected_run_id=run_id,
-            include_probes=include_probes,
+            include_descendants=include_descendants,
             raise_on_mismatch=False,
         )
     ]
@@ -549,7 +522,7 @@ def _drop_temp_platform_database_with_details(
         dropped_conflicts = _drop_run_conflict_databases(
             admin_url,
             run_id=clean_run_id,
-            include_probes=False,
+            include_descendants=False,
         )
         dropped_tenants = _drop_registered_tenant_databases_for_platform(admin_conn, admin_url, platform_db=clean_db)
         drop_database_force(admin_conn, clean_db)
@@ -673,7 +646,7 @@ def _drop_verified_conflict_database(
     *,
     db_name: str,
     expected_run_id: str,
-    include_probes: bool,
+    include_descendants: bool,
     raise_on_mismatch: bool,
 ) -> bool:
     """在 postgres 同名库咨询锁内，于当前物理库与管理连接双重核验冲突库归属 COMMENT 匹配且非租户库后删除。"""
@@ -697,7 +670,7 @@ def _drop_verified_conflict_database(
         if marker_run_id is None or not _matches_run_id_scope(
             marker_run_id,
             expected_run_id,
-            include_probes=include_probes,
+            include_descendants=include_descendants,
         ):
             if raise_on_mismatch:
                 raise E2EDbError(
@@ -755,7 +728,7 @@ def drop_conflict_tenant_database(
         admin_url,
         db_name=db_name,
         expected_run_id=clean_run_id,
-        include_probes=False,
+        include_descendants=False,
         raise_on_mismatch=True,
     )
 
@@ -983,14 +956,42 @@ async def _seed_org_auth_golden_async(
     beta_code: str,
 ) -> dict[str, object]:
     """在已核验归属的 E2E 临时平台库上经服务层开通双租户并写入跨部门权限黄金样表与全路由扫描辅助账号。"""
-    from app.auth.permissions import USER_EMPLOYEE_EXPORT
+    # 仅种子命令需要的服务层与种子定义在函数内导入：清理类子命令（cleanup / drop / assert-clean）
+    # 不必加载整个应用，每次调用省约 1.2 秒，E2E 拆除与有界报错路径不再受 CPU 争用放大
+    from app.auth import PolicyChangePublisher
+    from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
+    from app.auth.guard import build_cli_tenant_context
+    from app.auth.permissions import ORG_DEPARTMENT_READ, USER_EMPLOYEE_EXPORT, PermissionScope, list_permission_codes
     from app.core.config_store import ConfigStore, set_default_config_store
     from app.core.secret_box import SecretBox, generate_encryption_key
-    from app.db.tenant.rbac import TenantDenyRuleType
+    from app.db.tenant.departments import Department
+    from app.db.tenant.rbac import TenantDataScopeType, TenantDenyRuleType
     from app.modules.grants.schemas import CreateDenyRuleRequest
     from app.modules.grants.service import create_deny_rule
     from app.modules.org.schemas import CreateDepartmentRequest
     from app.modules.org.service import create_department
+    from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput
+    from app.modules.plans.service import create_plan
+    from app.modules.platform.service import create_platform_admin
+    from app.modules.roles.schemas import (
+        CreateRoleAssignmentRequest,
+        CreateRoleRequest,
+        RoleDataScopeConfig,
+        RoleFieldPolicyItem,
+    )
+    from app.modules.roles.service import create_role, create_role_assignment
+    from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
+    from app.modules.tenants.service import create_tenant_by_platform_admin
+    from app.modules.users.schemas import CreateEmployeeRequest, ExistingEmployeeAccountInput, NewEmployeeAccountInput
+    from app.modules.users.service import create_employee
+    from scripts.dev_env import (
+        _ALPHA_ASSIGNMENT_SPECS,
+        _ALPHA_EMPLOYEE_SPECS,
+        _ALPHA_ROLE_SPECS,
+        _BETA_ASSIGNMENT_SPECS,
+        _BETA_EMPLOYEE_SPECS,
+        _BETA_ROLE_SPECS,
+    )
 
     engine = create_platform_engine(platform_db_url)
     factory = create_platform_session_factory(engine)
@@ -1372,6 +1373,12 @@ async def _seed_org_auth_bulk_employees_async(
     count: int,
 ) -> int:
     """经服务层 users.service.create_employee 批量补足 > 2000 行员工记录以触发真实异步导出链路。"""
+    from app.auth.guard import build_cli_tenant_context
+    from app.core.security import hash_password
+    from app.db.tenant.departments import Department
+    from app.modules.users.schemas import CreateEmployeeRequest, ExistingEmployeeAccountInput
+    from app.modules.users.service import create_employee
+
     engine = create_platform_engine(platform_db_url)
     factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
@@ -1508,6 +1515,21 @@ def _verify_and_lookup_tenant_db(
 
 async def _seed_auditor_sample_async(platform_db_url: str, *, tenant_code: str) -> dict[str, object]:
     """经服务层在目标 E2E 租户中幂等预置租户审计员角色（audit:log:read + audit:log:export）与账号 sun_lin。"""
+    from app.auth import PolicyChangePublisher
+    from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
+    from app.auth.guard import build_cli_tenant_context
+    from app.auth.permissions import AUDIT_LOG_EXPORT, AUDIT_LOG_READ
+    from app.db.tenant.departments import Department
+    from app.db.tenant.rbac import TenantDataScopeType
+    from app.modules.roles.schemas import (
+        CreateRoleAssignmentRequest,
+        CreateRoleRequest,
+        RoleDataScopeConfig,
+        RoleFieldPolicyItem,
+    )
+    from app.modules.roles.service import create_role, create_role_assignment
+    from app.modules.users.schemas import CreateEmployeeRequest, NewEmployeeAccountInput
+    from app.modules.users.service import create_employee
     from scripts.dev_env import (
         AUDITOR_SAMPLE_DISPLAY_NAME,
         AUDITOR_SAMPLE_EMAIL,
@@ -2198,7 +2220,7 @@ def _list_lingering_conflict_databases(
     admin_url: URL,
     *,
     run_id: str | None = None,
-    include_probes: bool = False,
+    include_descendants: bool = False,
 ) -> list[str]:
     """扫描携带 E2E 冲突库归属 COMMENT 的冲突库候选清单。"""
     clean_run_id = validate_run_id(run_id) if run_id is not None else None
@@ -2222,7 +2244,9 @@ def _list_lingering_conflict_databases(
         marker_run_id = parse_conflict_marker_run_id(comment)
         if marker_run_id is None:
             continue
-        if clean_run_id is None or _matches_run_id_scope(marker_run_id, clean_run_id, include_probes=include_probes):
+        if clean_run_id is None or _matches_run_id_scope(
+            marker_run_id, clean_run_id, include_descendants=include_descendants
+        ):
             candidates.append(db_name)
     return candidates
 
@@ -2231,7 +2255,7 @@ def list_lingering_e2e_tenant_databases(
     admin_url: URL,
     *,
     run_id: str | None = None,
-    include_probes: bool = False,
+    include_descendants: bool = False,
     prefix: str = DEFAULT_E2E_PREFIX,
 ) -> list[str]:
     """列出残留的 E2E 专属租户库：冲突库、现存 E2E 平台库登记的物理租户库，以及全局核验下全部已打标 E2E 租户库。"""
@@ -2240,7 +2264,7 @@ def list_lingering_e2e_tenant_databases(
         _list_lingering_conflict_databases(
             admin_url,
             run_id=clean_run_id,
-            include_probes=include_probes,
+            include_descendants=include_descendants,
         )
     )
 
@@ -2249,7 +2273,7 @@ def list_lingering_e2e_tenant_databases(
         admin_url,
         prefix=prefix,
         run_id=clean_run_id,
-        include_probes=include_probes,
+        include_descendants=include_descendants,
     )
     if owned_platform_markers:
         with psycopg.connect(to_psycopg_dsn(admin_url), autocommit=True) as admin_conn:
@@ -2284,7 +2308,7 @@ def _list_owned_e2e_database_markers(
     *,
     prefix: str = DEFAULT_E2E_PREFIX,
     run_id: str | None = None,
-    include_probes: bool = False,
+    include_descendants: bool = False,
 ) -> list[E2EOwnerMarker]:
     clean_prefix = validate_e2e_prefix(prefix)
     clean_run_id = validate_run_id(run_id) if run_id is not None else None
@@ -2310,7 +2334,7 @@ def _list_owned_e2e_database_markers(
         if clean_run_id is not None and not _matches_run_id_scope(
             marker.run_id,
             clean_run_id,
-            include_probes=include_probes,
+            include_descendants=include_descendants,
         ):
             continue
         matched.append(marker)
@@ -2322,16 +2346,16 @@ def list_owned_e2e_databases(
     *,
     prefix: str = DEFAULT_E2E_PREFIX,
     run_id: str | None = None,
-    include_probes: bool = False,
+    include_descendants: bool = False,
 ) -> list[str]:
-    """仅列出同时满足专属前缀且具备有效本脚本归属标记（可选限定 run_id 及 probe 命名空间）的 E2E 临时库。"""
+    """仅列出同时满足专属前缀且具备有效本脚本归属标记（可选限定 run_id 及其后代命名空间）的 E2E 临时库。"""
     return [
         marker.database
         for marker in _list_owned_e2e_database_markers(
             admin_url,
             prefix=prefix,
             run_id=run_id,
-            include_probes=include_probes,
+            include_descendants=include_descendants,
         )
     ]
 
@@ -2342,7 +2366,7 @@ def cleanup_run_databases(
     run_id: str,
     prefix: str = DEFAULT_E2E_PREFIX,
 ) -> list[str]:
-    """按 run_id 及其 probe 命名空间兜底清理本轮已打归属标记的冲突库、临时平台库及其登记租户库。
+    """按 run_id 及其 probe 与 worker 子命名空间兜底清理本轮已打归属标记的冲突库、临时平台库及其登记租户库。
 
     - 先逐库获取 postgres 同名咨询锁核验并删除本轮冲突库（绝不触碰携带 zghmvp-tenant: 的真实租户库）；
     - 再读取并核验每个临时平台库登记的物理租户库标记后级联删除；读取失败或标记不符立即中止并保留平台库。
@@ -2351,13 +2375,13 @@ def cleanup_run_databases(
     dropped = _drop_run_conflict_databases(
         admin_url,
         run_id=clean_run_id,
-        include_probes=True,
+        include_descendants=True,
     )
     targets = _list_owned_e2e_database_markers(
         admin_url,
         prefix=prefix,
         run_id=clean_run_id,
-        include_probes=True,
+        include_descendants=True,
     )
     for marker in targets:
         platform_dropped, dropped_children = _drop_temp_platform_database_with_details(
@@ -2613,12 +2637,12 @@ def main(
                 admin_url,
                 prefix=args.prefix,
                 run_id=args.run_id,
-                include_probes=args.run_id is not None,
+                include_descendants=args.run_id is not None,
             )
             lingering_tenants = list_lingering_e2e_tenant_databases(
                 admin_url,
                 run_id=args.run_id,
-                include_probes=args.run_id is not None,
+                include_descendants=args.run_id is not None,
                 prefix=args.prefix,
             )
             lingering = [*lingering_platform, *lingering_tenants]
