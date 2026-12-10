@@ -19,9 +19,10 @@ export interface AnnouncementGateBootHoldProps {
  */
 export function AnnouncementGateBootHold({ sessionManager, children }: AnnouncementGateBootHoldProps) {
   const status = useAnnouncementGateStatus(sessionManager)
-  const canRender = status === 'open' || status === 'exempt' || status === 'checking'
-  const [released, setReleased] = useState(canRender)
   const [isRetrying, setIsRetrying] = useState(false)
+  // 重试期间保持提示与焦点原位，取得放行结论后才首次挂载页面
+  const canRender = status === 'open' || status === 'exempt' || (status === 'checking' && !isRetrying)
+  const [released, setReleased] = useState(canRender)
   if (canRender && !released) {
     setReleased(true)
   }
@@ -45,7 +46,7 @@ export function AnnouncementGateBootHold({ sessionManager, children }: Announcem
 
   return (
     <>
-      {status === 'failed' ? (
+      {status === 'failed' || (isRetrying && status === 'checking') ? (
         <div className="mb-3">
           <Alert status="warning" role="alert" data-testid="announcement-gate-unavailable">
             <Alert.Indicator />

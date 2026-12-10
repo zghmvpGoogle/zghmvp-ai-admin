@@ -6,10 +6,16 @@ import { AnnouncementGateUnavailableError, ApiError } from '@/lib/api-client'
  *
  * 服务端在强制公告收件记录提交后即对非白名单接口返回 403 `ANNOUNCEMENT_ACK_REQUIRED`，而 `announcement.changed`
  * 与其他 SSE 事件各自投递、顺序不定，联网恢复与轮询也不经过任何事件。为使任何请求来源都无法绕过，闸门挂在请求客户端上：
- * 门禁约束的会话里，非白名单请求先确认门禁已放行；收到任何 SSE 事件、断网或门禁解除后，放行结论作废，下一次
- * 非白名单请求先经白名单接口重新取得待处理公告（同一轮作废只合并为一次核对，且核对请求晚于作废发出）。
- * 存在强制公告则转入门禁态，门禁态与核对失败时请求在本地拒绝、不发出网络请求；核对期间作废过的结果一律丢弃，
- * 迟到的旧响应不会在确认后重新拦截。
+ * 门禁约束的会话里，非白名单请求在发出前的同一同步步骤内确认门禁已放行；收到任何 SSE 事件、断网、门禁解除或会话
+ * 切换后，放行结论作废，请求先等待经白名单接口重新取得待处理公告，再在发出前重新判定（期间又作废则继续等待）。
+ * - 同一时间只有一次核对在途；只有在核对开始后未再作废时，核对结果才能放行；
+ * - 核对发现强制公告即转入门禁态；门禁解除或会话切换后返回的结果一律丢弃，迟到的旧响应不会在确认后重新拦截；
+ * - 单次核对与每次等待放行都有截止时间（不依赖中止信号，令牌刷新挂起也会超时），持续作废也不会无限等待：
+ *   截止时仍未放行即转入可重试的失败态；
+ * - 门禁态与失败态下请求在本地拒绝、不发出网络请求。
+ *
+ * 已放行后、下一次作废前，门禁在服务端提交而客户端尚未收到任何事件时，此期间发出的请求仍可能收到服务端 403；
+ * 请求客户端统一转入遮罩（见前端方案第 06 章）。
  */
 
 /** 强制公告生效期间服务端放行的 8 类 9 个 operationId（与 `app/auth/announcement_gate.py` 一致）。 */
@@ -68,13 +74,17 @@ export interface AnnouncementGate {
   subscribe: (listener: () => void) => () => void
   /** 放行结论作废（收到 SSE 事件、断网、门禁解除、会话切换时调用）。 */
   invalidate: () => void
-  /** 确保门禁已核对（加入或发起核对），从不抛错；核对失败时状态为 `failed`。 */
-  ensureChecked: () => Promise<void>
   /**
-   * 非白名单请求发出前的放行判定：放行则同步返回，门禁态或核对失败则同步抛出本地错误；
-   * 仅在需要核对时返回 Promise，核对后再按同样规则放行或拒绝。
+   * 等待门禁核对出结论（加入或发起核对），从不抛错；截止时仍未放行则转入 `failed`。
+   * `waitStartedAt` 为调用方开始等待的时刻（默认现在），截止时间从这一刻起算。
    */
-  guardRequest: (method: string, pathname: string) => Promise<void> | undefined
+  ensureChecked: (waitStartedAt?: number) => Promise<void>
+  /**
+   * 非白名单请求发出前的放行判定，须在发出请求的同一同步步骤内调用：放行返回 `undefined`，门禁态或失败态同步抛出
+   * 本地错误；尚需核对时返回等待核对的 Promise（从不拒绝），调用方等待后必须再次调用本函数判定，直到返回 `undefined`。
+   * 同一请求的多次调用传入首次开始等待的时刻，使整个等待过程共用一个截止时间。
+   */
+  guardRequest: (method: string, pathname: string, waitStartedAt?: number) => Promise<void> | undefined
   dispose: () => void
 }
 
@@ -89,11 +99,12 @@ function createLocalAckRequiredError(): ApiError {
 export function createAnnouncementGate(deps: AnnouncementGateDeps): AnnouncementGate {
   const timeoutMs = deps.checkTimeoutMs ?? DEFAULT_ANNOUNCEMENT_GATE_CHECK_TIMEOUT_MS
   const listeners = new Set<() => void>()
-  // 每次作废推进代次；只有在同一代次内完成的核对才能放行或转入门禁态
+  // 任何作废推进 epoch；门禁解除与会话切换另推进 resetEpoch，使此前发出的核对结果整体作废
   let epoch = 0
+  let resetEpoch = 0
   let openEpoch = -1
   let failedEpoch = -1
-  let inFlight: { epoch: number; promise: Promise<void> } | null = null
+  let inFlight: { promise: Promise<void>; abort: () => void } | null = null
 
   const notify = (): void => {
     for (const listener of [...listeners]) {
@@ -131,63 +142,113 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
     const sessionChanged = sessionVersion !== lastSessionVersion
     lastBlocked = blocked
     lastSessionVersion = sessionVersion
-    // 门禁解除或会话切换都使在途核对作废，迟到的旧结果不得重新拦截
     if (unblocked || sessionChanged) {
+      resetEpoch += 1
+      // 在途核对属于旧门禁态或旧会话，直接中止
+      inFlight?.abort()
       invalidate()
       return
     }
     notify()
   })
 
-  const runCheck = (checkEpoch: number): Promise<void> => {
+  /** 在截止时间前等待 promise；超时返回 false。 */
+  const waitUntil = async (promise: Promise<unknown>, deadlineAt: number): Promise<boolean> => {
+    const remaining = deadlineAt - Date.now()
+    if (remaining <= 0) {
+      return false
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<false>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false)
+      }, remaining)
+    })
+    try {
+      return await Promise.race([promise.then(() => true as const), timedOut])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const startCheck = (): { promise: Promise<void>; abort: () => void } => {
+    const checkEpoch = epoch
+    const checkResetEpoch = resetEpoch
     const sessionVersion = deps.getSessionVersion()
-    const isCurrent = () => epoch === checkEpoch && deps.getSessionVersion() === sessionVersion
-    return (async () => {
-      let result: AnnouncementGateCheckResult
-      try {
-        result = await deps.checkPending(AbortSignal.timeout(timeoutMs))
-      } catch {
-        if (isCurrent()) {
-          failedEpoch = checkEpoch
-          notify()
-        }
+    const controller = new AbortController()
+    const isReset = () => resetEpoch !== checkResetEpoch || deps.getSessionVersion() !== sessionVersion
+    const markFailed = () => {
+      // 只有核对开始后未再作废时，失败才代表当前门禁态未知
+      if (!isReset() && epoch === checkEpoch) {
+        failedEpoch = checkEpoch
+        notify()
+      }
+    }
+    const promise = (async () => {
+      const deadlineAt = Date.now() + timeoutMs
+      const pending = deps.checkPending(controller.signal)
+      // 结果在截止后才返回时直接丢弃，不留未处理的拒绝
+      pending.catch(() => undefined)
+      const outcome: { result: AnnouncementGateCheckResult | null } = { result: null }
+      const settled = await waitUntil(
+        pending.then(
+          (value) => {
+            outcome.result = value
+          },
+          () => undefined,
+        ),
+        deadlineAt,
+      )
+      if (!settled) {
+        controller.abort()
+        markFailed()
         return
       }
-      if (!isCurrent()) {
+      const checked = outcome.result
+      if (checked === null) {
+        markFailed()
         return
       }
-      result.commit()
-      if (result.hasEnforcedUrgent) {
+      if (isReset()) {
+        return
+      }
+      checked.commit()
+      if (checked.hasEnforcedUrgent) {
+        // 发现强制公告是确定的事实，即便核对期间又有普通事件作废也转入门禁态
         deps.setBlocked()
-      } else {
+      } else if (epoch === checkEpoch) {
         openEpoch = checkEpoch
       }
       notify()
     })()
-  }
-
-  const assertReleased = (): void => {
-    const status = getStatus()
-    if (status === 'blocked') {
-      throw createLocalAckRequiredError()
+    const entry = {
+      promise,
+      abort: () => {
+        controller.abort()
+      },
     }
-    if (status === 'failed') {
-      throw new AnnouncementGateUnavailableError()
-    }
-  }
-
-  const ensureChecked = async (): Promise<void> => {
-    while (getStatus() === 'checking') {
-      if (inFlight === null || inFlight.epoch !== epoch) {
-        const checkEpoch = epoch
-        const promise = runCheck(checkEpoch).finally(() => {
-          if (inFlight?.promise === promise) {
-            inFlight = null
-          }
-        })
-        inFlight = { epoch: checkEpoch, promise }
+    void promise.finally(() => {
+      if (inFlight === entry) {
+        inFlight = null
       }
-      await inFlight.promise
+    })
+    return entry
+  }
+
+  const ensureChecked = async (waitStartedAt: number = Date.now()): Promise<void> => {
+    const deadlineAt = waitStartedAt + timeoutMs
+    while (getStatus() === 'checking') {
+      // 同一时间只保留一次在途核对；它若早于最近一次作废发出，结束后再发下一次
+      inFlight ??= startCheck()
+      const current = inFlight
+      const settled = await waitUntil(current.promise, deadlineAt)
+      if (!settled && getStatus() === 'checking') {
+        // 持续作废或核对挂起：截止后转入可重试的失败态，并中止在途核对
+        current.abort()
+        failedEpoch = epoch
+        notify()
+        return
+      }
     }
   }
 
@@ -201,19 +262,24 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
     },
     invalidate,
     ensureChecked,
-    guardRequest(method, pathname) {
+    guardRequest(method, pathname, waitStartedAt) {
       if (isAnnouncementGateAllowedRequest(method, pathname)) {
         return undefined
       }
-      if (getStatus() === 'checking') {
-        return ensureChecked().then(() => {
-          assertReleased()
-        })
+      const status = getStatus()
+      if (status === 'checking') {
+        return ensureChecked(waitStartedAt)
       }
-      assertReleased()
+      if (status === 'blocked') {
+        throw createLocalAckRequiredError()
+      }
+      if (status === 'failed') {
+        throw new AnnouncementGateUnavailableError()
+      }
       return undefined
     },
     dispose() {
+      inFlight?.abort()
       unsubscribeSession()
       listeners.clear()
     },

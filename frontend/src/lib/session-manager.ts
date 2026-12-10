@@ -1038,7 +1038,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
       return true
     },
-    guardAnnouncementGate: (method, pathname) => announcementGate.guardRequest(method, pathname),
+    guardAnnouncementGate: (method, pathname, waitStartedAt) =>
+      announcementGate.guardRequest(method, pathname, waitStartedAt),
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
     onSessionRevoked: async (error, originEpoch) => {
       if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {

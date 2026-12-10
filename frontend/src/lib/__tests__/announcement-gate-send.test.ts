@@ -1,0 +1,254 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { operationContracts } from '@/api/generated/response-schemas'
+import {
+  createAnnouncementGate,
+  type AnnouncementGate,
+  type AnnouncementGateCheckResult,
+  type AnnouncementGateStatus,
+} from '@/lib/announcement-gate'
+import {
+  createApiFetch,
+  createApiStreamFetch,
+  StaleSessionResponseError,
+  type ApiClientRuntime,
+} from '@/lib/api-client'
+
+/**
+ * #238 终审第 2 轮：门禁闸门与请求客户端的发送时序。
+ * - 判定放行与真正发出请求之间不得有异步间隔，期间收到的 SSE 事件必须使请求重新等待核对；
+ * - 等待门禁期间会话切换或调用方中止，请求必须拒绝，不得改用新会话令牌发出；
+ * - 持续作废或核对挂起都不能让等待越过截止时间。
+ */
+
+const OPEN_RESULT: AnnouncementGateCheckResult = { hasEnforcedUrgent: false, commit: () => undefined }
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+interface FakeSession {
+  version: number
+  token: string
+  controller: AbortController
+}
+
+function createRuntime(session: FakeSession, guard: ApiClientRuntime['guardAnnouncementGate']): ApiClientRuntime {
+  return {
+    getAccessToken: () => session.token,
+    getSessionVersion: () => session.version,
+    getSessionAbortSignal: () => session.controller.signal,
+    guardAnnouncementGate: guard,
+    refreshAccessToken: () => Promise.reject(new Error('本用例不刷新令牌')),
+    onSessionRevoked: () => undefined,
+    onAuthRequired: () => undefined,
+    onSessionStale: () => undefined,
+    onPasswordChangeRequired: () => undefined,
+    onTenantSelectionRequired: () => undefined,
+    onPermissionDenied: () => undefined,
+  }
+}
+
+function createGate(options: {
+  checkPending: (signal: AbortSignal) => Promise<AnnouncementGateCheckResult>
+  checkTimeoutMs?: number
+}): AnnouncementGate {
+  return createAnnouncementGate({
+    isGatedSession: () => true,
+    isBlocked: () => false,
+    setBlocked: () => undefined,
+    getSessionVersion: () => 1,
+    checkPending: options.checkPending,
+    subscribeSession: () => () => undefined,
+    checkTimeoutMs: options.checkTimeoutMs,
+  })
+}
+
+describe('门禁判定与发出请求之间无异步间隔（#238 终审第 2 轮阻塞 1）', () => {
+  it.each(Array.from({ length: 13 }, (_, depth) => ({ depth })))(
+    '核对放行后第 $depth 个微任务收到 SSE 事件：请求只在门禁放行时发出',
+    async ({ depth }) => {
+      const gate = createGate({
+        checkPending: () =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              resolve(OPEN_RESULT)
+            }, 0)
+          }),
+      })
+      let injected = false
+      gate.subscribe(() => {
+        if (injected || gate.getStatus() !== 'open') {
+          return
+        }
+        injected = true
+        // 模拟 SSE 事件恰在核对放行之后、请求发出之前的某个微任务到达
+        let remaining = depth
+        const hop = () => {
+          if (remaining > 0) {
+            remaining -= 1
+            queueMicrotask(hop)
+            return
+          }
+          gate.invalidate()
+        }
+        hop()
+      })
+
+      const statusAtSend: AnnouncementGateStatus[] = []
+      const session: FakeSession = { version: 1, token: 'token-a', controller: new AbortController() }
+      const apiFetch = createApiFetch(operationContracts, {
+        getRuntime: () =>
+          createRuntime(session, (method, pathname, waitStartedAt) =>
+            gate.guardRequest(method, pathname, waitStartedAt),
+          ),
+        fetchImpl: () => {
+          statusAtSend.push(gate.getStatus())
+          return Promise.reject(new TypeError('本用例只观察发出时刻'))
+        },
+      })
+
+      await apiFetch('/api/v1/me/tasks').catch(() => undefined)
+
+      expect(injected).toBe(true)
+      expect(statusAtSend).toEqual(['open'])
+    },
+  )
+})
+
+describe('等待门禁期间会话切换或中止（#238 终审第 2 轮阻塞 2）', () => {
+  it('AI 流式请求等待门禁时切换会话：以旧会话拒绝，不用新会话令牌发出', async () => {
+    const session: FakeSession = { version: 1, token: 'token-old-session', controller: new AbortController() }
+    const gateWait = deferred<undefined>()
+    let guardCalls = 0
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response('data: {}\n\n', { status: 200 })))
+    const streamFetch = createApiStreamFetch({
+      getRuntime: () =>
+        createRuntime(session, () => {
+          guardCalls += 1
+          return guardCalls === 1 ? gateWait.promise : undefined
+        }),
+      fetchImpl,
+    })
+
+    const pending = streamFetch('/api/v1/tenant/ai/conversations/c1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ text: '旧会话里的问题' }),
+    }).catch((error: unknown) => error)
+    await sleep(0)
+
+    // 切换工作区：旧会话信号中止，令牌与代次换成新会话
+    session.controller.abort()
+    session.version = 2
+    session.token = 'token-new-session'
+    session.controller = new AbortController()
+    gateWait.resolve(undefined)
+
+    expect(await pending).toBeInstanceOf(StaleSessionResponseError)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('普通请求等待门禁时会话切换：立即以旧会话拒绝，不发出', async () => {
+    const session: FakeSession = { version: 1, token: 'token-old-session', controller: new AbortController() }
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new TypeError('不应发出')))
+    const apiFetch = createApiFetch(operationContracts, {
+      getRuntime: () => createRuntime(session, () => new Promise<void>(() => undefined)),
+      fetchImpl,
+    })
+
+    const pending = apiFetch('/api/v1/me/tasks').catch((error: unknown) => error)
+    await sleep(0)
+    session.controller.abort()
+    session.version = 2
+    session.token = 'token-new-session'
+    session.controller = new AbortController()
+
+    const outcome = await Promise.race([pending, sleep(500).then(() => 'still-waiting')])
+    expect(outcome).toBeInstanceOf(StaleSessionResponseError)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('调用方中止等待中的请求：立即以中止原因拒绝，不发出', async () => {
+    const session: FakeSession = { version: 1, token: 'token-a', controller: new AbortController() }
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new TypeError('不应发出')))
+    const apiFetch = createApiFetch(operationContracts, {
+      getRuntime: () => createRuntime(session, () => new Promise<void>(() => undefined)),
+      fetchImpl,
+    })
+    const caller = new AbortController()
+
+    const pending = apiFetch('/api/v1/me/tasks', { signal: caller.signal }).catch((error: unknown) => error)
+    await sleep(0)
+    caller.abort()
+
+    const outcome = await Promise.race([pending, sleep(500).then(() => 'still-waiting')])
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).name).toBe('AbortError')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+})
+
+describe('门禁等待有覆盖整个过程的截止时间（#238 终审第 2 轮阻塞 3）', () => {
+  it('持续作废时等待在截止时间内结束并转入失败态，同一时间只有一次核对在途', async () => {
+    let active = 0
+    let maxActive = 0
+    const gate = createGate({
+      checkTimeoutMs: 150,
+      checkPending: () => {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            active -= 1
+            resolve(OPEN_RESULT)
+          }, 60)
+        })
+      },
+    })
+    const storm = setInterval(() => {
+      gate.invalidate()
+    }, 20)
+    const stopStorm = setTimeout(() => {
+      clearInterval(storm)
+    }, 1_500)
+    try {
+      const startedAt = Date.now()
+      await gate.ensureChecked()
+      const elapsed = Date.now() - startedAt
+      expect(elapsed).toBeLessThan(500)
+      expect(gate.getStatus()).toBe('failed')
+      expect(maxActive).toBe(1)
+    } finally {
+      clearInterval(storm)
+      clearTimeout(stopStorm)
+    }
+  })
+
+  it('核对挂起且不响应中止（如令牌刷新挂起）：等待在截止时间内结束并转入失败态', async () => {
+    const gate = createGate({
+      checkTimeoutMs: 150,
+      checkPending: () => new Promise<AnnouncementGateCheckResult>(() => undefined),
+    })
+    const outcome = await Promise.race([
+      gate.ensureChecked().then(() => 'settled'),
+      sleep(1_000).then(() => 'still-waiting'),
+    ])
+    expect(outcome).toBe('settled')
+    expect(gate.getStatus()).toBe('failed')
+  })
+})

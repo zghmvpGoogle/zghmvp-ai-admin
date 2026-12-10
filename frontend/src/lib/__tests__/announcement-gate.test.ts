@@ -106,8 +106,12 @@ describe('lib/announcement-gate 强制公告门禁闸门', () => {
     expect(checks).toHaveLength(1)
     gate.invalidate()
     const second = gate.guardRequest('GET', '/api/v1/me/tasks')
+    // 同一时间只有一次核对在途：第一次结束后才发第二次
+    expect(checks).toHaveLength(1)
     checks[0]?.resolve(result(false))
-    await flush()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0)
+    })
     expect(checks).toHaveLength(2)
     expect(gate.getStatus()).toBe('checking')
     checks[1]?.resolve(result(false))
@@ -131,12 +135,18 @@ describe('lib/announcement-gate 强制公告门禁闸门', () => {
     const { state, gate, checks, committed, result } = createHarness()
     const request = gate.guardRequest('GET', '/api/v1/me/tasks')
     checks[0]?.resolve(result(true))
-    const error = await request?.catch((reason: unknown) => reason)
-    expect(error).toBeInstanceOf(ApiError)
-    expect((error as ApiError).code).toBe(ErrorCode.ANNOUNCEMENT_ACK_REQUIRED)
+    // 等待从不拒绝：调用方等待后重新判定，由同步判定抛出本地错误
+    await request
     expect(state.blocked).toBe(true)
     expect(committed).toEqual([true])
-    expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(ApiError)
+    let error: unknown = null
+    try {
+      void gate.guardRequest('GET', '/api/v1/me/tasks')
+    } catch (reason) {
+      error = reason
+    }
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).code).toBe(ErrorCode.ANNOUNCEMENT_ACK_REQUIRED)
     expect(checks).toHaveLength(1)
   })
 
@@ -144,7 +154,7 @@ describe('lib/announcement-gate 强制公告门禁闸门', () => {
     const { gate, checks, result } = createHarness()
     const request = gate.guardRequest('GET', '/api/v1/me/tasks')
     checks[0]?.reject(new TypeError('Failed to fetch'))
-    expect(await request?.catch((reason: unknown) => reason)).toBeInstanceOf(AnnouncementGateUnavailableError)
+    await request
     expect(gate.getStatus()).toBe('failed')
     expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(AnnouncementGateUnavailableError)
 

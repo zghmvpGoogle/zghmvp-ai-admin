@@ -172,7 +172,7 @@ export interface ApiClientRuntime {
   getSessionAbortSignal: () => AbortSignal
   isRequestBlockedByHold?: (method: string, pathname: string) => boolean
   /** 强制公告门禁闸门：非白名单请求发出前确认门禁已放行，门禁态或核对失败时抛出本地错误（见 lib/announcement-gate）。 */
-  guardAnnouncementGate?: (method: string, pathname: string) => Promise<void> | undefined
+  guardAnnouncementGate?: (method: string, pathname: string, waitStartedAt?: number) => Promise<void> | undefined
   refreshAccessToken: (options?: { failedToken?: string | null; originEpoch?: number }) => Promise<SessionTokenResponse>
   onSessionRevoked: (error: ApiError, originEpoch: number | null) => Promise<void> | void
   onAuthRequired: (error?: ApiError, originEpoch?: number | null) => Promise<void> | void
@@ -292,6 +292,49 @@ export function loadDefaultOperationContracts(): readonly OperationContract[] | 
   return defaultOperationContractsPromise
 }
 
+/**
+ * 等待强制公告门禁核对，期间调用方或会话的中止信号触发即拒绝。等待结束后调用方须重新同步判定门禁，
+ * 并在判定放行的同一同步步骤内发出请求（见 lib/announcement-gate）。
+ */
+function waitForAnnouncementGate(
+  pending: Promise<void>,
+  signals: ReadonlyArray<AbortSignal | null | undefined>,
+): Promise<void> {
+  const active = signals.filter((signal): signal is AbortSignal => signal != null)
+  const alreadyAborted = active.find((signal) => signal.aborted)
+  if (alreadyAborted) {
+    return Promise.reject(toAbortReason(alreadyAborted))
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (event: Event) => {
+      cleanup()
+      reject(toAbortReason(event.target as AbortSignal))
+    }
+    const cleanup = () => {
+      for (const signal of active) {
+        signal.removeEventListener('abort', onAbort)
+      }
+    }
+    for (const signal of active) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    pending.then(
+      () => {
+        cleanup()
+        resolve()
+      },
+      (error: unknown) => {
+        cleanup()
+        reject(error instanceof Error ? error : new Error(String(error)))
+      },
+    )
+  })
+}
+
+function toAbortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException('请求已中止', 'AbortError')
+}
+
 export function createApiFetch(contracts: OperationContractsSource, options?: CreateApiFetchOptions): ApiFetchFn {
   const resolveRuntime = options?.getRuntime ?? (() => null)
 
@@ -340,13 +383,26 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
       if (!skipAuth && !isPublicNoAuth && runtime?.isRequestBlockedByHold?.(method, requestUrl.pathname)) {
         throw createStaleError()
       }
-      const pendingAnnouncementGate =
-        !skipAuth && !isPublicNoAuth ? runtime?.guardAnnouncementGate?.(method, requestUrl.pathname) : undefined
-      if (pendingAnnouncementGate !== undefined) {
-        await pendingAnnouncementGate
+      // 会话中止信号在请求开始时绑定：等待门禁期间会话切换，请求随旧会话一起中止，绝不改用新会话发出
+      const sessionAbortSignal = shouldCheckSessionVersion && runtime ? runtime.getSessionAbortSignal() : undefined
+      const guardGate = !skipAuth && !isPublicNoAuth ? runtime?.guardAnnouncementGate : undefined
+      let pendingAnnouncementGate = guardGate?.(method, requestUrl.pathname)
+      let gateWaitStartedAt: number | undefined
+      while (pendingAnnouncementGate !== undefined) {
+        gateWaitStartedAt ??= Date.now()
+        try {
+          await waitForAnnouncementGate(pendingAnnouncementGate, [baseInit.signal, sessionAbortSignal])
+        } catch (waitError) {
+          if (isRequestStale()) {
+            throw createStaleError()
+          }
+          throw waitError
+        }
         if (isRequestStale()) {
           throw createStaleError()
         }
+        // 等待期间可能又收到 SSE 事件：发出前重新判定，判定与发出之间不再有异步间隔
+        pendingAnnouncementGate = guardGate?.(method, requestUrl.pathname, gateWaitStartedAt)
       }
       const headers = new Headers(baseInit.headers)
 
@@ -373,7 +429,6 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
         }
       }
 
-      const sessionAbortSignal = shouldCheckSessionVersion && runtime ? runtime.getSessionAbortSignal() : undefined
       const { signal, cleanup } = combineAbortSignals(baseInit.signal, sessionAbortSignal)
 
       let response: Response
@@ -715,11 +770,26 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
       if (!isPublicNoAuth && runtime?.isRequestBlockedByHold?.(method, requestUrl.pathname)) {
         throw createStaleError()
       }
-      const pendingAnnouncementGate = !isPublicNoAuth
-        ? runtime?.guardAnnouncementGate?.(method, requestUrl.pathname)
-        : undefined
-      if (pendingAnnouncementGate !== undefined) {
-        await pendingAnnouncementGate
+      // 会话中止信号在请求开始时绑定：等待门禁期间会话切换，请求随旧会话一起中止，绝不改用新会话令牌发出
+      const sessionAbortSignal = !isPublicNoAuth && runtime ? runtime.getSessionAbortSignal() : undefined
+      const guardGate = !isPublicNoAuth ? runtime?.guardAnnouncementGate : undefined
+      let pendingAnnouncementGate = guardGate?.(method, requestUrl.pathname)
+      let gateWaitStartedAt: number | undefined
+      while (pendingAnnouncementGate !== undefined) {
+        gateWaitStartedAt ??= Date.now()
+        try {
+          await waitForAnnouncementGate(pendingAnnouncementGate, [init?.signal, sessionAbortSignal])
+        } catch (waitError) {
+          if (isRequestStale()) {
+            throw createStaleError()
+          }
+          throw waitError
+        }
+        if (isRequestStale()) {
+          throw createStaleError()
+        }
+        // 等待期间可能又收到 SSE 事件：发出前重新判定，判定与发出之间不再有异步间隔
+        pendingAnnouncementGate = guardGate?.(method, requestUrl.pathname, gateWaitStartedAt)
       }
 
       const headers = new Headers(input instanceof Request ? input.headers : undefined)
@@ -749,7 +819,6 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
         }
       }
 
-      const sessionAbortSignal = !isPublicNoAuth && runtime ? runtime.getSessionAbortSignal() : undefined
       const { signal, cleanup } = combineAbortSignals(init?.signal, sessionAbortSignal)
 
       let response: Response

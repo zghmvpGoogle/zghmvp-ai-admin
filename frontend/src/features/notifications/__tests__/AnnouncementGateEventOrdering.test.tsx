@@ -575,10 +575,14 @@ describe('任何请求来源都先经门禁闸门（#237 终审）', () => {
       expect(screen.queryByTestId('urgent-overlay-dialog')).not.toBeInTheDocument()
     })
 
-    // 迟到的旧核对结果（仍含强制公告）此时才返回
+    // 迟到的旧核对结果（仍含强制公告）此时才返回；门禁解除时客户端已中止这次核对，模拟服务端不再报告其结束
     act(() => {
       gate.releaseHeldPending?.()
     })
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50)
+    })
+    forgetAbandonedRequests('/api/v1/me/announcements/pending')
     await waitForNetworkSettled(queryClient)
     expect(sessionStore.getState().announcementAckBlocked).toBe(false)
     expect(screen.queryByTestId('urgent-overlay-dialog')).not.toBeInTheDocument()
