@@ -137,6 +137,9 @@ def audit_owner_context(conn: Connection) -> Generator[None]:
     granted_here = bool(
         conn.execute(text("SELECT current_setting('zghmvp.audit_owner_granted') = 'true'")).scalar_one()
     )
+    # 进入时记下被授予的用户，退出时核对：调用方须在上下文内 RESET ROLE，否则以明确错误中止而非撤销失败
+    granted_role = str(conn.execute(text("SELECT current_user")).scalar_one())
+    quoted_user = '"' + granted_role.replace('"', '""') + '"'
     conn.execute(
         text(
             f"""
@@ -156,7 +159,13 @@ def audit_owner_context(conn: Connection) -> Generator[None]:
         raise
     else:
         if granted_here:
-            conn.execute(text(f"REVOKE {AUDIT_OWNER_ROLE} FROM CURRENT_USER"))
+            exit_role = str(conn.execute(text("SELECT current_user")).scalar_one())
+            if exit_role != granted_role:
+                raise RuntimeError(
+                    f"audit_owner_context 退出时当前角色为 {exit_role!r}，与进入时的 {granted_role!r} 不一致："
+                    "调用方须在上下文内 RESET ROLE 后再退出，才能撤销临时授予的审计属主成员关系"
+                )
+            conn.execute(text(f"REVOKE {AUDIT_OWNER_ROLE} FROM {quoted_user}"))
 
 
 def shanghai_month_start(dt: datetime) -> tuple[int, int]:

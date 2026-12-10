@@ -104,6 +104,7 @@ def _run_round(admin_url: str, databases: list[str]) -> list[BaseException]:
         thread.start()
     for thread in threads:
         thread.join(timeout=120)
+    assert not any(thread.is_alive() for thread in threads), "并发迁移线程 120 秒内未结束"
     return errors
 
 
@@ -139,3 +140,27 @@ def test_concurrent_role_bootstrap_across_databases_is_race_free(
                 engine.dispose()
         finally:
             _drop_roles(platform_admin_url, fresh_databases, [owner_role, runtime_role])
+
+
+def test_audit_owner_context_rejects_role_left_switched_on_exit(
+    platform_admin_url: str,
+    fresh_databases: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """调用方在上下文内切到审计属主角色后未 RESET ROLE 就退出时，以明确错误中止，而不是撤销失败或撤错对象。"""
+    suffix = uuid4().hex[:8]
+    owner_role = f"test_audit_owner_{suffix}"
+    runtime_role = f"test_app_runtime_{suffix}"
+    monkeypatch.setattr(audit_partitioning, "AUDIT_OWNER_ROLE", owner_role)
+    monkeypatch.setattr(audit_partitioning, "APP_RUNTIME_ROLE", runtime_role)
+    engine = create_engine(make_url(platform_admin_url).set(database=fresh_databases[0]), poolclass=NullPool)
+    try:
+        with engine.connect() as conn, conn.begin():
+            with pytest.raises(RuntimeError, match="RESET ROLE"), audit_owner_context(conn):
+                conn.execute(text(f'SET LOCAL ROLE "{owner_role}"'))
+            conn.execute(text("RESET ROLE"))
+            # 授予未被撤销，由外层事务回滚清理
+            assert _member_of(conn, owner_role)
+    finally:
+        engine.dispose()
+        _drop_roles(platform_admin_url, fresh_databases, [owner_role, runtime_role])
