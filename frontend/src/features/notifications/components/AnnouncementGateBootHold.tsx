@@ -47,7 +47,7 @@ export function AnnouncementGateBootHold({ sessionManager, children }: Announcem
     <>
       {status === 'failed' ? (
         <div className="mb-3">
-          <Alert status="warning" data-testid="announcement-gate-unavailable">
+          <Alert status="warning" role="alert" data-testid="announcement-gate-unavailable">
             <Alert.Indicator />
             <Alert.Content>
               <Alert.Title>暂时无法确认是否有待确认的强制公告</Alert.Title>
