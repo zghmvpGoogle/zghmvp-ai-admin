@@ -582,8 +582,11 @@ export function AssessmentCollaboratorsSection(props: AssessmentCollaboratorsSec
     )
   }
 
-  const serverGrants = collaboratorsQuery.data.status === 200 ? collaboratorsQuery.data.data.grants : []
-  const serverVersion = collaboratorsQuery.data.status === 200 ? collaboratorsQuery.data.data.collaborators_version : 1
+  if (collaboratorsQuery.data.status !== 200) {
+    throw new Error(`加载协作者列表返回了非预期的状态码 ${String(collaboratorsQuery.data.status)}`)
+  }
+  const serverGrants = collaboratorsQuery.data.data.grants
+  const serverVersion = collaboratorsQuery.data.data.collaborators_version
   const resetKey = `${schemeId}:${String(refreshToken)}`
 
   return (
