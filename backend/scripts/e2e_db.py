@@ -77,14 +77,17 @@ _E2E_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^zghmvp_e2e_[a-z0-9_]{0,24
 _E2E_DB_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^zghmvp_e2e_[a-z0-9_]{4,48}$")
 _E2E_TENANT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^e2e_[a-z0-9_]{2,26}$")
 _RUN_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-# 并行 Playwright worker 的子运行标识后缀：-w<N>，可再带该 worker 的探针后缀 -probe-*
-_WORKER_RUN_ID_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"-w\d+(?:-probe-.+)?")
+# 运行标识结构 <root>[-w<N>][-probe-<tag>]：-w<N> 为并行 Playwright worker，-probe-<tag> 为 resilience 探针。
+# 根标识不得含 w<数字> 或 probe 段，保证任意运行标识只有一种解析，跨轮前缀相交时也不会互认后代
+_WORKER_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"w(?:0|[1-9]\d*)")
+_RESERVED_ROOT_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"w\d+|probe")
+_RUN_SCOPE_FIELDS_RE: Final[str] = (
+    r"run=([a-zA-Z0-9][a-zA-Z0-9._-]{0,63});root=([a-zA-Z0-9._-]{1,64});worker=(\d*);probe=([a-zA-Z0-9._-]*)"
+)
 _OWNER_MARKER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^zghmvp-ai-admin:e2e-temp-db:run=([a-zA-Z0-9][a-zA-Z0-9._-]{0,63});db=(zghmvp_e2e_[a-z0-9_]{4,48})$"
+    rf"^zghmvp-ai-admin:e2e-temp-db:{_RUN_SCOPE_FIELDS_RE};db=(zghmvp_e2e_[a-z0-9_]{{4,48}})$"
 )
-_CONFLICT_MARKER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^zghmvp-ai-admin:e2e-conflict-db:run=([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})$"
-)
+_CONFLICT_MARKER_RE: Final[re.Pattern[str]] = re.compile(rf"^zghmvp-ai-admin:e2e-conflict-db:{_RUN_SCOPE_FIELDS_RE}$")
 _CONFLICT_SENTINEL_TABLE: Final[str] = "_e2e_conflict_sentinel"
 _STEP5_FAIL_TRIGGER_FN: Final[str] = "_e2e_block_step5_membership"
 _STEP5_FAIL_TRIGGER: Final[str] = "trg_e2e_block_step5_membership"
@@ -103,14 +106,44 @@ class TerminationSignalError(BaseException):
 
 
 @dataclass(frozen=True, slots=True)
-class E2EOwnerMarker:
-    """PostgreSQL 数据库注释中的权威 E2E 归属标记（同时绑定 run_id 与数据库名）。"""
+class E2ERunScope:
+    """运行标识的显式作用域：根运行、并行 worker 序号与 resilience 探针标签。"""
 
-    run_id: str
+    root: str
+    worker: int | None
+    probe: str | None
+
+    def render(self) -> str:
+        worker = "" if self.worker is None else f"-w{self.worker}"
+        probe = "" if self.probe is None else f"-probe-{self.probe}"
+        return f"{self.root}{worker}{probe}"
+
+    def to_marker_fields(self) -> str:
+        worker = "" if self.worker is None else str(self.worker)
+        return f"run={self.render()};root={self.root};worker={worker};probe={self.probe or ''}"
+
+    def covers(self, marker: E2ERunScope, *, include_descendants: bool) -> bool:
+        """精确匹配，或（include_descendants 时）按字段判定后代：根运行覆盖其全部 worker 与探针，worker 覆盖其探针。"""
+        if marker == self:
+            return True
+        if not include_descendants or marker.root != self.root or self.probe is not None:
+            return False
+        return self.worker is None or marker.worker == self.worker
+
+
+@dataclass(frozen=True, slots=True)
+class E2EOwnerMarker:
+    """PostgreSQL 数据库注释中的权威 E2E 归属标记（同时绑定运行作用域与数据库名）。"""
+
+    scope: E2ERunScope
     database: str
 
+    @property
+    def run_id(self) -> str:
+        return self.scope.render()
+
     def to_comment(self) -> str:
-        return f"{OWNER_MARKER_PREFIX}run={self.run_id};db={self.database}"
+        return f"{OWNER_MARKER_PREFIX}{self.scope.to_marker_fields()};db={self.database}"
 
 
 def require_admin_url(raw_url: str | None = None) -> URL:
@@ -152,10 +185,41 @@ def validate_e2e_database_name(db_name: str) -> str:
     return clean
 
 
+def parse_run_scope(run_id: str) -> E2ERunScope:
+    """按 <root>[-w<N>][-probe-<tag>] 解析运行标识；不符合结构（如嵌套 worker 段）直接拒绝。"""
+    clean = run_id.strip()
+    invalid = E2EDbError(
+        f"run_id 格式无效：「{clean}」须为 1–64 位，以字母或数字开头，仅允许字母、数字、.、_、-，"
+        "结构为 <root>[-w<N>][-probe-<tag>]，根标识不得含 w<数字> 或 probe 段"
+    )
+    if not _RUN_ID_RE.fullmatch(clean):
+        raise invalid
+    segments = clean.split("-")
+    root_end = next(
+        (i for i, segment in enumerate(segments) if _RESERVED_ROOT_SEGMENT_RE.fullmatch(segment)),
+        len(segments),
+    )
+    if root_end == 0:
+        raise invalid
+    rest = segments[root_end:]
+    worker: int | None = None
+    if rest and _WORKER_SEGMENT_RE.fullmatch(rest[0]):
+        worker = int(rest[0][1:])
+        rest = rest[1:]
+    probe: str | None = None
+    if rest:
+        if rest[0] != "probe" or len(rest) < 2 or not all(rest[1:]):
+            raise invalid
+        probe = "-".join(rest[1:])
+    scope = E2ERunScope(root="-".join(segments[:root_end]), worker=worker, probe=probe)
+    if scope.render() != clean:
+        raise invalid
+    return scope
+
+
 def validate_run_id(run_id: str) -> str:
     clean = run_id.strip()
-    if not _RUN_ID_RE.fullmatch(clean):
-        raise E2EDbError("run_id 格式无效：须为 1–64 位，以字母或数字开头，仅允许字母、数字、.、_、-")
+    parse_run_scope(clean)
     return clean
 
 
@@ -179,7 +243,7 @@ def _e2e_tenant_db_prefix() -> str:
 
 def build_owner_marker(*, run_id: str, db_name: str) -> E2EOwnerMarker:
     return E2EOwnerMarker(
-        run_id=validate_run_id(run_id),
+        scope=parse_run_scope(run_id),
         database=validate_e2e_database_name(db_name),
     )
 
@@ -191,7 +255,22 @@ def parse_owner_marker(comment: str | None) -> E2EOwnerMarker | None:
     matched = _OWNER_MARKER_RE.fullmatch(comment.strip())
     if matched is None:
         return None
-    return E2EOwnerMarker(run_id=matched.group(1), database=matched.group(2))
+    scope = _scope_from_marker_fields(matched)
+    if scope is None:
+        return None
+    return E2EOwnerMarker(scope=scope, database=matched.group(5))
+
+
+def _scope_from_marker_fields(matched: re.Match[str]) -> E2ERunScope | None:
+    """标记中显式记录的根运行、worker、探针须与 run 字段的唯一解析一致，否则视为不可信标记。"""
+    try:
+        scope = parse_run_scope(matched.group(1))
+    except E2EDbError:
+        return None
+    worker = "" if scope.worker is None else str(scope.worker)
+    if (matched.group(2), matched.group(3), matched.group(4)) != (scope.root, worker, scope.probe or ""):
+        return None
+    return scope
 
 
 def _verify_database_ownership(
@@ -217,19 +296,18 @@ def _verify_database_ownership(
 
 
 def conflict_marker_comment(run_id: str) -> str:
-    """构造与租户身份标记彻底隔离的 E2E 冲突库归属注释（zghmvp-ai-admin:e2e-conflict-db:run=<run_id>）。"""
-    clean_run_id = validate_run_id(run_id)
-    return f"{CONFLICT_MARKER_PREFIX}run={clean_run_id}"
+    """构造与租户身份标记彻底隔离的 E2E 冲突库归属注释（e2e-conflict-db:run=…;root=…;worker=…;probe=…）。"""
+    return f"{CONFLICT_MARKER_PREFIX}{parse_run_scope(run_id).to_marker_fields()}"
 
 
-def parse_conflict_marker_run_id(comment: str | None) -> str | None:
-    """解析冲突库 COMMENT ON DATABASE 中的 run_id；格式不符或非冲突库标记返回 None。"""
+def parse_conflict_marker_scope(comment: str | None) -> E2ERunScope | None:
+    """解析冲突库 COMMENT ON DATABASE 中的运行作用域；格式不符或非冲突库标记返回 None。"""
     if not comment:
         return None
     matched = _CONFLICT_MARKER_RE.fullmatch(comment.strip())
     if matched is None:
         return None
-    return matched.group(1)
+    return _scope_from_marker_fields(matched)
 
 
 def advisory_lock_key_for_conflict_database(db_name: str) -> int:
@@ -281,22 +359,6 @@ def _lookup_database_oid_and_comment(
         return None, None
     comment = row[1]
     return int(str(row[0])), comment if isinstance(comment, str) else None
-
-
-def _matches_run_id_scope(marker_run_id: str, target_run_id: str, *, include_descendants: bool) -> bool:
-    """判断归属 run_id 是否落在目标范围内：精确匹配，或（include_descendants 时）属于目标的后代命名空间。
-
-    后代命名空间有两种：resilience 探针 `<target>-probe-*`，以及并行 Playwright worker 的子运行标识
-    `<target>-w<N>`（含其探针 `<target>-w<N>-probe-*`）。`<target>-w3` 不会误匹配 `<target>-w30`。
-    """
-    if marker_run_id == target_run_id:
-        return True
-    if not include_descendants:
-        return False
-    if marker_run_id.startswith(f"{target_run_id}-probe-"):
-        return True
-    suffix = marker_run_id.removeprefix(target_run_id)
-    return suffix != marker_run_id and _WORKER_RUN_ID_SUFFIX_RE.fullmatch(suffix) is not None
 
 
 def _assert_postgres_18(conn: psycopg.Connection[tuple[object, ...]]) -> None:
@@ -666,10 +728,9 @@ def _drop_verified_conflict_database(
                 raise E2EDbError(f"拒绝删除冲突库「{db_name}」：该库已携带租户身份标记，禁止误删真实租户库")
             return False
 
-        marker_run_id = parse_conflict_marker_run_id(comment)
-        if marker_run_id is None or not _matches_run_id_scope(
-            marker_run_id,
-            expected_run_id,
+        marker_scope = parse_conflict_marker_scope(comment)
+        if marker_scope is None or not parse_run_scope(expected_run_id).covers(
+            marker_scope,
             include_descendants=include_descendants,
         ):
             if raise_on_mismatch:
@@ -678,7 +739,7 @@ def _drop_verified_conflict_database(
                 )
             return False
 
-        expected_comment = conflict_marker_comment(marker_run_id)
+        expected_comment = conflict_marker_comment(marker_scope.render())
         target_url = admin_url.set(database=db_name)
         try:
             with psycopg.connect(to_psycopg_dsn(target_url), autocommit=True) as target_conn:
@@ -2241,11 +2302,11 @@ def _list_lingering_conflict_databases(
     for raw_name, raw_comment in rows:
         db_name = str(raw_name)
         comment = raw_comment if isinstance(raw_comment, str) else None
-        marker_run_id = parse_conflict_marker_run_id(comment)
-        if marker_run_id is None:
+        marker_scope = parse_conflict_marker_scope(comment)
+        if marker_scope is None:
             continue
-        if clean_run_id is None or _matches_run_id_scope(
-            marker_run_id, clean_run_id, include_descendants=include_descendants
+        if clean_run_id is None or parse_run_scope(clean_run_id).covers(
+            marker_scope, include_descendants=include_descendants
         ):
             candidates.append(db_name)
     return candidates
@@ -2331,9 +2392,8 @@ def _list_owned_e2e_database_markers(
         marker = parse_owner_marker(comment)
         if marker is None or marker.database != db_name:
             continue
-        if clean_run_id is not None and not _matches_run_id_scope(
-            marker.run_id,
-            clean_run_id,
+        if clean_run_id is not None and not parse_run_scope(clean_run_id).covers(
+            marker.scope,
             include_descendants=include_descendants,
         ):
             continue

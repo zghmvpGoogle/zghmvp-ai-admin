@@ -15,6 +15,9 @@ const apiProxy = {
 }
 
 export default defineConfig({
+  // E2E 全栈夹具为每个 Vite 实例指定独立的依赖预构建缓存目录（位于 node_modules/.vite-e2e 下），
+  // 避免并发实例互相删除或替换共享的 node_modules/.vite
+  cacheDir: process.env.E2E_VITE_CACHE_DIR?.trim() || undefined,
   build: {
     sourcemap: 'hidden',
   },
@@ -23,9 +26,6 @@ export default defineConfig({
   },
   server: {
     proxy: apiProxy,
-    // 启动后即预转换入口及其静态依赖（React Compiler 转换较重）；E2E 并行时每个 worker 各起冷 Vite，
-    // 不预热则首个页面在 CPU 争用下要数秒才渲染完
-    warmup: { clientFiles: ['./src/main.tsx'] },
   },
   preview: {
     proxy: apiProxy,

@@ -20,7 +20,7 @@ Before editing files for a substantial task:
 
 - `pnpm install`
 - `pnpm lint` / `pnpm typecheck` / `pnpm format:check`
-- `pnpm test`（Vitest）/ `pnpm test:e2e`（Playwright）
+- `pnpm test`（Vitest）/ `pnpm test:e2e`（Playwright 全仓，分并行与串行两段依次执行，两段都会运行，见 `e2e/support/run-e2e-phases.ts`；按项目或文件排障用 `pnpm exec playwright test …`）/ `pnpm test:e2e-support`（E2E 支撑代码的 node --test 单测）
 - `pnpm dev` / `pnpm build`（含 `pnpm check:bundle` 首屏体积与代码分割门禁）
 - `pnpm api:generate`（导出后端 OpenAPI → Orval 生成 → 样例 MSW，需本机有 uv）
 

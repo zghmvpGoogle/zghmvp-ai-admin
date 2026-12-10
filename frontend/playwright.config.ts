@@ -1,45 +1,45 @@
-import { randomInt } from 'node:crypto'
-
 import { defineConfig, devices, type Project } from '@playwright/test'
 
 const channel = process.env.PLAYWRIGHT_CHANNEL?.trim() || (process.env.CI ? undefined : 'chrome')
 const brandThemePort = process.env.PLAYWRIGHT_BRAND_THEME_PORT?.trim() || '5173'
 const brandThemeBaseURL = `http://localhost:${brandThemePort}`
 
-// 并行 worker 的端口区段基址：主进程每轮随机选定并写入环境变量，worker 继承同一个值；每个并行槽位独占其后 100 个端口
-// （见 e2e/support/fullstack-harness.ts 的 allocateFreePort）。区段整体低于 macOS 临时端口区（49152 起）
-process.env.E2E_PORT_BASE ??= String(20_000 + randomInt(0, 190) * 100)
-
-// 串行收尾项目：org-auth-e2e 场景 5 经服务层逐条补足 2005 名员工（单进程 CPU 密集，空闲时约 60 秒），
-// 与其他项目并行时 CPU 争用会把它推过 120 秒用例预算。它依赖其余全部项目，等它们结束后独占机器运行，不放宽预算。
-// 依赖项目有失败时它会被跳过（整轮已失败）；单独跑它用 --project=org-auth-e2e --no-deps。
-const SERIAL_TAIL_PROJECT = 'org-auth-e2e'
-
-function withSerialTail(projects: Project[]): Project[] {
-  const others = projects.flatMap((project) =>
-    project.name !== undefined && project.name !== SERIAL_TAIL_PROJECT ? [project.name] : [],
-  )
-  return projects.map((project) =>
-    project.name === SERIAL_TAIL_PROJECT ? { ...project, dependencies: others } : project,
-  )
+// 全仓 E2E 分两段（pnpm test:e2e 经 e2e/support/run-e2e-phases.ts 依次执行，两段都必定运行）：
+// - parallel：各全栈项目在 worker 级夹具内自建临时库、按实际绑定分配端口、独立存储与 Vite 缓存目录，可按项目并行；
+// - serial：org-auth-e2e 场景 5 经服务层逐条补足 2005 名员工（单进程 CPU 密集，空闲时约 60 秒），与其他项目并行时
+//   CPU 争用会把它推过 120 秒用例预算，单独以 1 个 worker 运行，不放宽预算。
+// 不设 E2E_PHASE（直接 pnpm exec playwright test …）时包含全部项目，供按项目或文件排障。
+const SERIAL_PHASE_PROJECTS: readonly string[] = ['org-auth-e2e']
+const phase = process.env.E2E_PHASE?.trim() || undefined
+if (phase !== undefined && phase !== 'parallel' && phase !== 'serial') {
+  throw new Error(`无效的 E2E_PHASE：${phase}（只允许 parallel 或 serial）`)
 }
+
+function selectPhaseProjects(projects: Project[]): Project[] {
+  if (phase === undefined) {
+    return projects
+  }
+  return projects.filter((project) => SERIAL_PHASE_PROJECTS.includes(project.name ?? '') === (phase === 'serial'))
+}
+
+// 并行度按本机实测选定；CI（GitHub Actions）上没有验证过并行，保持串行
+const workers = process.env.CI || phase === 'serial' ? 1 : 4
+const phaseDir = phase === undefined ? '' : `/${phase}`
 
 export default defineConfig({
   testDir: './e2e',
   forbidOnly: !!process.env.CI,
   retries: 0,
-  // 各全栈项目在 worker 级夹具内自建临时平台库与租户库、随机端口与存储目录，运行标识按 worker 细分
-  // （见 resolveWorkerScopedRunId），可按项目并行；串行排障用 --workers=1。并行度按本机实测选定，
-  // CI（GitHub Actions）上没有验证过并行，保持串行
-  workers: process.env.CI ? 1 : 4,
-  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  workers,
+  outputDir: `test-results${phaseDir}`,
+  reporter: [['list'], ['html', { open: 'never', outputFolder: `playwright-report${phaseDir}` }]],
   use: {
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: withSerialTail([
+  projects: selectPhaseProjects([
     {
       name: 'chromium',
       testIgnore: [

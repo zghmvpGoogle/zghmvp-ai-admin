@@ -12,6 +12,7 @@ async function main(): Promise<void> {
   if (mode === 'running') {
     const env = await startFullstackEnv({
       dbPrefix: 'zghmvp_e2e_probe',
+      warmFrontend: false,
       runId,
     })
     process.stdout.write(
@@ -39,6 +40,7 @@ async function main(): Promise<void> {
 
   const env = await startFullstackEnv({
     dbPrefix: 'zghmvp_e2e_probe',
+    warmFrontend: false,
     runId,
     beforeDropDatabase: async () => {
       if (startedInfo !== null) {

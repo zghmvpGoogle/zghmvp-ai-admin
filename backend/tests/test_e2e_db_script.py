@@ -135,7 +135,7 @@ def test_b1_refuses_to_drop_unmarked_or_wrong_marker_or_missing_or_mismatched_ru
 
         exists, comment = _db_exists_and_comment(platform_admin_url, owned_db_b)
         assert exists is True
-        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={run_b};db={owned_db_b}"
+        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={run_b};root={run_b};worker=;probe=;db={owned_db_b}"
 
         with psycopg.connect(_psycopg_dsn(owned_db_b_url), autocommit=True) as active_b_conn:
             with active_b_conn.cursor() as cur:
@@ -352,6 +352,51 @@ def test_cleanup_scopes_parallel_worker_run_ids(
         for db in created.values():
             if db is not None:
                 _force_drop_test_db(platform_admin_url, db)
+
+
+def test_run_scope_records_root_worker_probe_and_rejects_nested_worker_suffix() -> None:
+    """运行标识按 <root>[-w<N>][-probe-<tag>] 显式解析；根标识不得含保留段，避免跨轮前缀相交。"""
+    assert e2e_db.parse_run_scope("ci-a") == e2e_db.E2ERunScope(root="ci-a", worker=None, probe=None)
+    assert e2e_db.parse_run_scope("ci-a-w3") == e2e_db.E2ERunScope(root="ci-a", worker=3, probe=None)
+    assert e2e_db.parse_run_scope("ci-a-w3-probe-kill-ab12") == e2e_db.E2ERunScope(
+        root="ci-a", worker=3, probe="kill-ab12"
+    )
+    assert e2e_db.parse_run_scope("ci-a-probe-td-1") == e2e_db.E2ERunScope(root="ci-a", worker=None, probe="td-1")
+    for bad in ("ci-a-w3-w0", "w3", "ci-probe", "ci-a-w03", "ci-a-probe-", "ci-a-w3-x"):
+        with pytest.raises(e2e_db.E2EDbError, match="run_id 格式无效"):
+            e2e_db.validate_run_id(bad)
+
+
+def test_cleanup_does_not_cross_independent_runs_with_intersecting_prefix(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """独立两轮 E2E_RUN_ID=<x> 与 <x>-w3：后者的 worker 标识 <x>-w3-w0 不合法，不能落库后被前者 worker 3 清理误删。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    base_run = f"mhproof-{uuid4().hex[:8]}"
+    created: list[str] = []
+    try:
+        own_out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_mh", "--run-id", f"{base_run}-w3"], stdout=own_out) == 0
+        created.append(json.loads(own_out.getvalue())["database"])
+        owned_db = created[-1]
+        _, comment = _db_exists_and_comment(platform_admin_url, owned_db)
+        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={base_run}-w3;root={base_run};worker=3;probe=;db={owned_db}"
+
+        foreign_out = io.StringIO()
+        foreign_err = io.StringIO()
+        rc = e2e_db.main(
+            ["create", "--prefix", "zghmvp_e2e_mh", "--run-id", f"{base_run}-w3-w0"],
+            stdout=foreign_out,
+            stderr=foreign_err,
+        )
+        if rc == 0:
+            created.append(json.loads(foreign_out.getvalue())["database"])
+        assert rc != 0
+        assert "run_id 格式无效" in foreign_err.getvalue()
+    finally:
+        for db in created:
+            _force_drop_test_db(platform_admin_url, db)
 
 
 def test_e2e_db_cli_create_drop_and_assert_clean(
@@ -584,7 +629,7 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
 
         exists, comment = _db_exists_and_comment(platform_admin_url, db_name)
         assert exists is True
-        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={run_id};db={db_name}"
+        assert comment == f"zghmvp-ai-admin:e2e-temp-db:run={run_id};root={run_id};worker=;probe=;db={db_name}"
 
         proc.send_signal(signal.SIGTERM)
         exit_code = proc.wait(timeout=10)
@@ -630,7 +675,7 @@ def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
         assert created_info == {"database": conflict_db, "tenant_code": conflict_code, "run_id": run_id}
 
         # 携带独立冲突库归属 COMMENT（非租户身份标记）且 inspect 可检出
-        expected_conflict_comment = f"zghmvp-ai-admin:e2e-conflict-db:run={run_id}"
+        expected_conflict_comment = f"zghmvp-ai-admin:e2e-conflict-db:run={run_id};root={run_id};worker=;probe="
         exists, comment = _db_exists_and_comment(platform_admin_url, conflict_db)
         assert exists is True
         assert comment == expected_conflict_comment
@@ -1147,7 +1192,7 @@ def test_r2_b2_cleanup_and_drop_remove_conflict_db_before_verifying_failed_regis
             )
             assert _db_exists_and_comment(platform_admin_url, conflict_db) == (
                 True,
-                f"zghmvp-ai-admin:e2e-conflict-db:run={run_id}",
+                f"zghmvp-ai-admin:e2e-conflict-db:run={run_id};root={run_id};worker=;probe=",
             )
 
             with psycopg.connect(_psycopg_dsn(platform_admin_url), autocommit=True) as a_conn:

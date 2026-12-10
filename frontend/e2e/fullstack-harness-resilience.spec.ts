@@ -60,9 +60,12 @@ function listMemberPidsInProcessGroup(targetPgid: number): number[] {
 }
 
 function buildProbeRunId(baseRunId: string, tag: string): string {
-  const suffix = `-probe-${tag}-${randomBytes(3).toString('hex')}`
-  const maxBaseLength = Math.max(1, 64 - suffix.length)
-  return `${baseRunId.slice(0, maxBaseLength)}${suffix}`
+  // 不截断基准标识：截断后探针的根运行与基准不同，按基准运行标识的清理就覆盖不到它
+  const runId = `${baseRunId}-probe-${tag}-${randomBytes(3).toString('hex')}`
+  if (runId.length > 64) {
+    throw new Error(`探针运行标识超过 64 位：${runId}（缩短 E2E_RUN_ID）`)
+  }
+  return runId
 }
 
 function runE2EDbAssertClean(runId: string): { status: number; output: string } {
@@ -131,13 +134,9 @@ function waitForProbeEvent(
   exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
 }> {
   return new Promise((resolveReady, rejectReady) => {
-    // 探针是独立进程，不能共用所在 worker 的端口区段（各自的游标会从同一起点分配），改用系统临时端口
-    const probeEnv: NodeJS.ProcessEnv = { ...process.env }
-    delete probeEnv.E2E_PORT_BASE
-    delete probeEnv.TEST_PARALLEL_INDEX
     const child = spawn(process.execPath, [PROBE_SCRIPT, mode, runId], {
       cwd: FRONTEND_DIR,
-      env: probeEnv,
+      env: process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -407,6 +406,7 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
     const runId = buildProbeRunId(baseRunId, 'b4grp')
     const env = await startFullstackEnv({
       dbPrefix: 'zghmvp_e2e_probe',
+      warmFrontend: false,
       runId,
     })
     const backendMemberPids = listMemberPidsInProcessGroup(env.backendPid)
@@ -463,6 +463,7 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
 
     const env = await startFullstackEnv({
       dbPrefix: 'zghmvp_e2e_probe',
+      warmFrontend: false,
       runId,
       processOps: {
         isAlive: (pgid) => isProcessGroupAlive(pgid),
@@ -556,6 +557,7 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
       const okPidFile = resolve(sandboxDir, 'async-ok-pids.txt')
       const okEnv = await startFullstackEnv({
         dbPrefix: 'zghmvp_e2e_probe',
+        warmFrontend: false,
         runId: okRunId,
         processOps: {
           graceTimeoutMs: 120,
@@ -610,6 +612,7 @@ test.describe.serial('B2 回归：fullstack-harness 进程组清理、SIGTERM �
       let unkillableHelperPgid: number | null = null
       const survEnv = await startFullstackEnv({
         dbPrefix: 'zghmvp_e2e_probe',
+        warmFrontend: false,
         runId: survRunId,
         processOps: {
           isAlive: (pgid) => isProcessGroupAlive(pgid),
