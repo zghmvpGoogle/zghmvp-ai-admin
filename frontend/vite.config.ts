@@ -42,6 +42,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // 整应用测试在高负载机器上的墙钟预算（Vitest 默认 5 秒）：负载下实测单个用例最长约 6.8 秒，取约 3 倍余量；
+    // 须高于 src/test/setup.ts 的 asyncUtilTimeout（#234）。不要给单个用例另加超时或重试
+    testTimeout: 20_000,
     include: ['src/**/*.test.{ts,tsx}'],
     passWithNoTests: true,
   },

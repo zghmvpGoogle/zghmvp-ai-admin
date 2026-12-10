@@ -606,10 +606,11 @@ describe('双租户工作区壳层、跨标签同步与迟到响应丢弃', () =
       const dialog1 = await screen.findByRole('dialog', { name: '切换工作区列表' })
       await user.click(await within(dialog1).findByRole('button', { name: /华东示范单位/ }))
 
+      // 路由 location 先于租户布局提交更新，顶栏要和路径一起等到位
       await waitFor(() => {
         expect(tab.router.state.location.pathname).toBe('/workspace')
+        expect(screen.getByTestId('tenant-header-name')).toHaveTextContent('华东示范单位')
       })
-      expect(screen.getByTestId('tenant-header-name')).toHaveTextContent('华东示范单位')
 
       // 从租户布局切回平台管理
       await user.click(screen.getByTestId('workspace-switcher-trigger'))

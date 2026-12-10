@@ -14,8 +14,8 @@ if (typeof Element !== 'undefined' && typeof Element.prototype.getAnimations !==
   Element.prototype.getAnimations = () => []
 }
 
-// findBy*/waitFor 的墙钟等待预算（默认 1 秒）。大量用例挂载整个路由应用，冷启动在空闲机器上约 0.2 秒，
-// 但与后端 pytest -n5、其他 E2E 同时运行时 CPU 被抢占，启动与弹窗打开会超过 1 秒（#234）。
-// 这里只放宽“正确状态允许多久出现”，不改变断言内容；须低于 Vitest 默认 testTimeout（5 秒），
-// 不要在单个用例里再加 timeout 或重试。
-configure({ asyncUtilTimeout: 3000 })
+// findBy*/waitFor 的墙钟等待预算（RTL 默认 1 秒），与 vite.config.ts 的 testTimeout 是同一套整应用测试预算。
+// 大量用例挂载整个路由应用；与后端 pytest -n5 及其他 worktree 的测试同机运行时（load average 11–44，8 核），
+// 实测单个用例整体最长约 6.8 秒（空闲时多在 1 秒内），1 秒的单次等待会因 CPU 被抢占而超时（#234）。
+// 这里只放宽“正确状态允许多久出现”，不改断言；须低于 testTimeout。不要在单个用例里再加 timeout 或重试。
+configure({ asyncUtilTimeout: 10_000 })
