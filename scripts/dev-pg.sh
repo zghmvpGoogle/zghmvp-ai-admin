@@ -11,6 +11,8 @@
 #     所以 initdb 用 --locale=C，启停都在 LC_ALL=C 下执行；
 #   - Unix 套接字路径上限 103 字节，深层临时目录（如代理 scratchpad）会超长，所以关闭 Unix 套接字，只走 TCP。
 # start / stop 幂等：已在运行时 start 直接报告连接串，未运行时 stop 直接返回成功。
+# 归属：只操作本脚本 initdb 出来的数据目录（目录内 zghmvp-dev-pg.owner 记录创建时的端口），不认领其他方式
+# 创建的集群，端口参数必须与登记端口一致；连接串只在经 TCP 连上并核对 data_directory 属于本目录后输出。
 set -euo pipefail
 
 readonly REQUIRED_MAJOR=18
@@ -135,7 +137,25 @@ max_connections = $max_connections
 EOF
 }
 
+# 只给出能证明属于本数据目录的 TCP 端点：postmaster.pid 里的端口在实例只监听 Unix 套接字时同样存在，
+# 端口也可能被别的实例占着。所以经 127.0.0.1 与 ::1 分别连接并核对 data_directory：
+# 任一地址连到其他集群、或两个地址都连不上，都直接报错，不输出连接串。
+require_tcp_endpoint_owned() {
+  local expected addr actual matched=0
+  expected=$(cd -P "$data_dir" && pwd)
+  for addr in 127.0.0.1 ::1; do
+    actual=$(PGCONNECT_TIMEOUT=5 "$pg_bin/psql" "hostaddr=$addr port=$port user=postgres dbname=postgres" \
+      -XAtqc 'SHOW data_directory' 2>/dev/null) || continue
+    actual=$(cd -P "$actual" 2>/dev/null && pwd) || actual="(不可访问的目录 $actual)"
+    [[ "$actual" == "$expected" ]] ||
+      die "$addr:$port 上的实例数据目录是 ${actual}，不是 ${expected}，不输出连接串。"
+    matched=1
+  done
+  ((matched)) || die "无法经 localhost:$port 连接到 $data_dir 的实例（可能未监听 TCP），不输出连接串。"
+}
+
 print_url() {
+  require_tcp_endpoint_owned
   printf 'TEST_POSTGRES_ADMIN_URL=postgresql+psycopg://postgres@localhost:%s/postgres\n' "$port"
 }
 
@@ -145,6 +165,7 @@ case "$action" in
       require_owned
       if is_running; then
         require_running_port
+        require_tcp_endpoint_owned
         printf '已在运行：%s（端口 %s）\n' "$data_dir" "$port"
         print_url
         exit 0
@@ -156,7 +177,7 @@ case "$action" in
     "$pg_bin/pg_ctl" -D "$data_dir" -l "$log_file" -w start >/dev/null ||
       die "启动失败，见 $log_file"
     require_running_port
-    "$pg_bin/pg_isready" -q -h localhost -p "$port" || die "实例已启动但端口 $port 未就绪，见 $log_file"
+    require_tcp_endpoint_owned
     printf '已启动：%s（端口 %s，日志 %s）\n' "$data_dir" "$port" "$log_file"
     print_url
     ;;
@@ -179,6 +200,7 @@ case "$action" in
       require_owned
       if is_running; then
         require_running_port
+        require_tcp_endpoint_owned
         printf '运行中：%s（端口 %s）\n' "$data_dir" "$port"
         print_url
         exit 0
