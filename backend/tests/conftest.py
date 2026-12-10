@@ -33,7 +33,6 @@ from scripts._git_env import sanitized_git_env
 from tests.support.pg_templates import (
     SESSION_ADMIN_URL_ENV,
     SESSION_RUN_ID_ENV,
-    bootstrap_audit_cluster_roles,
     cleanup_stale_template_databases,
     drop_session_templates,
     get_worker_id,
@@ -152,7 +151,6 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     admin_url = require_test_pg_admin_url()
     if not is_worker and not session.config.option.collectonly:
         cleanup_stale_template_databases(admin_url)
-        bootstrap_audit_cluster_roles(admin_url)
         run_id = make_session_run_id()
         os.environ[SESSION_RUN_ID_ENV] = run_id
         os.environ[SESSION_ADMIN_URL_ENV] = admin_url

@@ -20,7 +20,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
 
-from app.db.audit_partitioning import AUDIT_OWNER_ROLE, ensure_audit_cluster_roles
 from app.tenancy.schema_version import load_alembic_config
 from scripts import _pg_admin
 from scripts._pg_admin import to_psycopg_dsn
@@ -47,13 +46,6 @@ SESSION_ADMIN_URL_ENV: Final[str] = "_ZGHMVP_PYTEST_SESSION_ADMIN_URL"
 # 崩溃残留清理使用的跨进程固定咨询锁键（落在维护库上）
 _STALE_SWEEP_LOCK_KEY: Final[int] = int.from_bytes(
     hashlib.blake2b(b"zghmvp:pytest:template_stale_sweep:v1", digest_size=8).digest(),
-    byteorder="big",
-    signed=True,
-)
-
-# 集群角色会话启动引导使用的维护库事务咨询锁键（序列化并发启动的测试会话）
-_ROLE_BOOTSTRAP_LOCK_KEY: Final[int] = int.from_bytes(
-    hashlib.blake2b(b"zghmvp:pytest:cluster_role_bootstrap:v1", digest_size=8).digest(),
     byteorder="big",
     signed=True,
 )
@@ -164,44 +156,6 @@ def _is_ready_template_comment(raw_comment: str | None, *, section: MigrationSec
         and payload.get("section") == section
         and payload.get("ready") is True
     )
-
-
-def bootstrap_audit_cluster_roles(admin_url: str | URL) -> None:
-    """在测试会话并发开始前一次性引导集群级审计/运行角色并完成当前测试管理员授权。
-
-    背景：app.db.audit_partitioning.ensure_audit_cluster_roles 使用的 pg_advisory_xact_lock
-    仅在单库内互斥；在全新 PG 实例上首次并发建库/迁移时，不同库中的迁移进程会同时 CREATE ROLE
-    或修改 pg_auth_members 引发 UniqueViolation。此处在主控 / -n0 会话启动阶段经维护库事务咨询锁
-    一次性完成角色创建与当前用户的 zghmvp_audit_owner 授权，保证后续并发阶段零集群角色竞态。
-    """
-    parsed_admin_url = make_url(admin_url) if isinstance(admin_url, str) else admin_url
-    engine = create_engine(parsed_admin_url, poolclass=NullPool)
-    try:
-        with engine.begin() as conn:
-            conn.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": _ROLE_BOOTSTRAP_LOCK_KEY})
-            ensure_audit_cluster_roles(conn)
-            already_member = bool(
-                conn.execute(
-                    text(
-                        """
-                        SELECT EXISTS (
-                            SELECT 1
-                            FROM pg_auth_members m
-                            JOIN pg_roles r ON r.oid = m.roleid
-                            JOIN pg_roles u ON u.oid = m.member
-                            WHERE r.rolname = :audit_owner AND u.rolname = current_user
-                        )
-                        """
-                    ),
-                    {"audit_owner": AUDIT_OWNER_ROLE},
-                ).scalar_one()
-            )
-            if not already_member:
-                current_role = str(conn.execute(text("SELECT current_user")).scalar_one())
-                quoted_user = '"' + current_role.replace('"', '""') + '"'
-                conn.execute(text(f"GRANT {AUDIT_OWNER_ROLE} TO {quoted_user} WITH SET TRUE"))
-    finally:
-        engine.dispose()
 
 
 def replay_template_database_attributes(
