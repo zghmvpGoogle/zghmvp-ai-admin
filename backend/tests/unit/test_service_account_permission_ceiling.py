@@ -3,6 +3,9 @@
 前缀清单与其在当前权限目录上的命中结果均为签定内容，增删须另写 ADR，不得为通过测试而改期望值。
 """
 
+import re
+from pathlib import Path
+
 import pytest
 
 from app.auth.permissions import (
@@ -53,6 +56,9 @@ _EXPECTED_FORBIDDEN_CODES = frozenset(
 
 
 def test_forbidden_prefixes_match_signed_adr() -> None:
+    adr = Path(__file__).resolve().parents[3] / "docs/adr/0015-service-account-forbidden-permission-prefixes.md"
+    documented = re.findall(r"^\|\s*`([^`]+)`\s*\|", adr.read_text(encoding="utf-8"), re.MULTILINE)
+    assert sorted(documented) == sorted(_SIGNED_FORBIDDEN_PREFIXES)
     assert len(SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES) == len(_SIGNED_FORBIDDEN_PREFIXES)
     assert frozenset(SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES) == _SIGNED_FORBIDDEN_PREFIXES
 

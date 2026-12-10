@@ -33,7 +33,7 @@ _SECRET_PART_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
 
 def is_service_account_forbidden_permission(permission_code: str) -> bool:
-    """判定权限码是否属于服务账号硬禁区（服务账号自身管理或高危审批）。"""
+    """判定权限码是否超出 ADR 0015 签定的服务账号硬权限天花板。"""
     clean = permission_code.strip()
     return clean.startswith(SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES)
 
