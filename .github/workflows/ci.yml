@@ -124,7 +124,7 @@ jobs:
         run: ./deploy/scripts/render-egress.sh --check
       - name: 运维脚本语法与 shellcheck 检查
         run: |
-          bash -n deploy/scripts/upgrade.sh deploy/scripts/render-egress.sh deploy/scripts/ci-prepare-secrets.sh deploy/postgres/initdb/10-roles.sh scripts/dev-pg.sh
+          for script in deploy/scripts/upgrade.sh deploy/scripts/render-egress.sh deploy/scripts/ci-prepare-secrets.sh deploy/postgres/initdb/10-roles.sh scripts/dev-pg.sh; do bash -n "$script"; done
           shellcheck deploy/scripts/upgrade.sh deploy/scripts/render-egress.sh deploy/scripts/ci-prepare-secrets.sh scripts/dev-pg.sh
 
   migrations:

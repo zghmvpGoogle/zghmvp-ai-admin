@@ -15,6 +15,8 @@ set -euo pipefail
 
 readonly REQUIRED_MAJOR=18
 readonly CONF_NAME=zghmvp-dev-pg.conf
+readonly OWNER_NAME=zghmvp-dev-pg.owner
+readonly OWNER_SCHEMA=zghmvp-ai-admin.dev-pg.v1
 
 die() {
   printf 'dev-pg: %s\n' "$*" >&2
@@ -53,14 +55,19 @@ find_pg_bin() {
 
 [[ $# -ge 2 && $# -le 3 ]] || usage
 readonly action=$1 port=$2
-if ! [[ "$port" =~ ^[0-9]+$ ]] || ((port < 1024 || port > 65535)); then
-  die "端口必须是 1024–65535 之间的整数：$port"
+case "$action" in
+  start | stop | status) ;;
+  *) usage ;;
+esac
+# 先按十进制字面量校验再比较，避免前导零被 Bash 算术当作八进制。
+if ! [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((10#$port < 1024 || 10#$port > 65535)); then
+  die "端口必须是 1024–65535 之间的十进制整数（不带前导零）：$port"
 fi
 readonly data_dir=${3:-${DEV_PG_ROOT:-$HOME/.zghmvp-pg}/$port}
 readonly max_connections=${DEV_PG_MAX_CONNECTIONS:-200}
-[[ "$max_connections" =~ ^[0-9]+$ ]] || die "DEV_PG_MAX_CONNECTIONS 必须是整数：$max_connections"
+[[ "$max_connections" =~ ^[1-9][0-9]*$ ]] || die "DEV_PG_MAX_CONNECTIONS 必须是正整数：$max_connections"
 readonly log_file=$data_dir.log
-readonly admin_url="postgresql+psycopg://postgres@localhost:${port}/postgres"
+readonly owner_file=$data_dir/$OWNER_NAME
 
 export LC_ALL=C
 pg_bin=$(find_pg_bin)
@@ -80,6 +87,34 @@ port_taken() {
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$port") 2>/dev/null
 }
 
+has_cluster() {
+  [[ -f "$data_dir/PG_VERSION" ]]
+}
+
+# 已有集群必须带本脚本写入的归属标记且登记端口与参数一致，否则拒绝做任何修改或启停。
+require_owned() {
+  local owner_port
+  [[ -f "$owner_file" ]] && [[ "$(sed -n '1p' "$owner_file")" == "$OWNER_SCHEMA" ]] ||
+    die "$data_dir 不是 scripts/dev-pg.sh 创建的实例（缺少归属标记 $OWNER_NAME），拒绝操作。"
+  owner_port=$(sed -n 's/^port=//p' "$owner_file")
+  [[ "$owner_port" == "$port" ]] ||
+    die "$data_dir 登记的端口是 ${owner_port}，与参数 $port 不一致，拒绝操作。"
+  grep -qxF "include_if_exists = '$CONF_NAME'" "$data_dir/postgresql.conf" ||
+    die "$data_dir/postgresql.conf 未包含 $CONF_NAME，归属标记与配置不符，拒绝操作。"
+  local cluster_major
+  cluster_major=$(<"$data_dir/PG_VERSION")
+  [[ "$cluster_major" == "$REQUIRED_MAJOR" ]] ||
+    die "$data_dir 是 PostgreSQL ${cluster_major} 的数据目录，需要 ${REQUIRED_MAJOR}。"
+}
+
+# 运行中的实例必须正监听参数端口，否则报错且不给出连接串。
+require_running_port() {
+  local actual
+  actual=$(running_port)
+  [[ "$actual" == "$port" ]] ||
+    die "$data_dir 的实例实际监听端口 ${actual}，与参数 $port 不一致，拒绝操作。"
+}
+
 init_cluster() {
   if [[ -e "$data_dir" && -n "$(ls -A "$data_dir")" ]]; then
     die "$data_dir 已存在且不是 PostgreSQL 数据目录，拒绝覆盖。"
@@ -87,6 +122,7 @@ init_cluster() {
   mkdir -p "$data_dir"
   "$pg_bin/initdb" -D "$data_dir" -U postgres --auth=trust -E UTF8 --locale=C >/dev/null
   printf "include_if_exists = '%s'\n" "$CONF_NAME" >>"$data_dir/postgresql.conf"
+  printf '%s\nport=%s\n' "$OWNER_SCHEMA" "$port" >"$owner_file"
 }
 
 write_conf() {
@@ -100,47 +136,55 @@ EOF
 }
 
 print_url() {
-  printf 'TEST_POSTGRES_ADMIN_URL=%s\n' "$admin_url"
+  printf 'TEST_POSTGRES_ADMIN_URL=postgresql+psycopg://postgres@localhost:%s/postgres\n' "$port"
 }
 
 case "$action" in
   start)
-    if [[ -f "$data_dir/PG_VERSION" ]]; then
-      cluster_major=$(<"$data_dir/PG_VERSION")
-      [[ "$cluster_major" == "$REQUIRED_MAJOR" ]] || die "$data_dir 是 PostgreSQL ${cluster_major} 的数据目录，需要 ${REQUIRED_MAJOR}。"
+    if has_cluster; then
+      require_owned
       if is_running; then
-        [[ "$(running_port)" == "$port" ]] || die "$data_dir 的实例已在端口 $(running_port) 上运行，与请求的 $port 不一致。"
+        require_running_port
         printf '已在运行：%s（端口 %s）\n' "$data_dir" "$port"
         print_url
         exit 0
       fi
     fi
     port_taken && die "端口 $port 已被其他进程占用，请换一个端口。"
-    [[ -f "$data_dir/PG_VERSION" ]] || init_cluster
+    has_cluster || init_cluster
     write_conf
     "$pg_bin/pg_ctl" -D "$data_dir" -l "$log_file" -w start >/dev/null ||
       die "启动失败，见 $log_file"
+    require_running_port
+    "$pg_bin/pg_isready" -q -h localhost -p "$port" || die "实例已启动但端口 $port 未就绪，见 $log_file"
     printf '已启动：%s（端口 %s，日志 %s）\n' "$data_dir" "$port" "$log_file"
     print_url
     ;;
   stop)
-    if [[ ! -f "$data_dir/PG_VERSION" ]] || ! is_running; then
+    if ! has_cluster; then
       printf '未在运行：%s\n' "$data_dir"
       exit 0
     fi
+    require_owned
+    if ! is_running; then
+      printf '未在运行：%s\n' "$data_dir"
+      exit 0
+    fi
+    require_running_port
     "$pg_bin/pg_ctl" -D "$data_dir" -m fast -w stop >/dev/null
     printf '已停止：%s\n' "$data_dir"
     ;;
   status)
-    if [[ -f "$data_dir/PG_VERSION" ]] && is_running; then
-      printf '运行中：%s（端口 %s）\n' "$data_dir" "$(running_port)"
-      print_url
-    else
-      printf '未在运行：%s\n' "$data_dir"
-      exit 3
+    if has_cluster; then
+      require_owned
+      if is_running; then
+        require_running_port
+        printf '运行中：%s（端口 %s）\n' "$data_dir" "$port"
+        print_url
+        exit 0
+      fi
     fi
-    ;;
-  *)
-    usage
+    printf '未在运行：%s\n' "$data_dir"
+    exit 3
     ;;
 esac
