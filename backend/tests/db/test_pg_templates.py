@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
+import builtins
+import functools
+import importlib.util
+import inspect
 import json
 import os
-from collections.abc import Iterator
-from itertools import pairwise
+import textwrap
+import types
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, cast
 from uuid import uuid4
@@ -18,6 +24,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
+from app import cli as app_cli
 from app.db.audit_partitioning import APP_RUNTIME_ROLE
 from scripts._pg_admin import to_psycopg_dsn
 from tests.conftest import (
@@ -771,20 +778,195 @@ _OPS_LOCK_INDIRECT_SYMBOLS: Final[frozenset[str]] = frozenset(
     {"run_daily_backup_service", "run_ops_daily_backup_task", "OPS_DAILY_BACKUP_TASK_NAME", "OPS_DAILY_BACKUP_CONTRACT"}
 )
 _OPS_LOCK_TASK_NAMES: Final[frozenset[str]] = frozenset({"ops.daily_backup"})
-# 经 app.cli（cli_main(argv) 或 python -m app.cli 子进程）进入运维锁的命令前缀
-_OPS_LOCK_CLI_COMMANDS: Final[frozenset[tuple[str, str]]] = frozenset(
+# 运维锁原语（app/tenancy/backup.py）：代码路径引用其一即视为进入或探测 PG_OPS_LOCK_KEY
+_OPS_LOCK_PRIMITIVES: Final[frozenset[str]] = frozenset(
+    {"acquire_platform_ops_lock", "is_platform_ops_lock_free", "PG_OPS_LOCK_KEY"}
+)
+# 当前 app.cli 中持锁的子命令（签定快照）：推导结果与之不一致时失败，迫使新增或移除持锁子命令时显式复核
+_SIGNED_OPS_LOCK_CLI_COMMANDS: Final[frozenset[tuple[str, ...]]] = frozenset(
     {
         ("maintenance", "preflight"),
         ("maintenance", "upgrade"),
         ("maintenance", "rollback-platform"),
-        ("ops", "backup"),
+        ("ops", "backup", "run"),
+        ("tenants", "restore"),
+        ("tenants", "restore-cleanup"),
     }
 )
+
+type _CliLeaf = tuple[tuple[str, str], ...]
+
+
+def _cli_leaves(parser: argparse.ArgumentParser) -> dict[_CliLeaf, int]:
+    """枚举 argparse 子命令树的全部叶子：((dest, 子命令名), …) → 判别层下标（最后一个有多个候选的子命令层）。"""
+    leaves: dict[_CliLeaf, int] = {}
+
+    def walk(current: argparse.ArgumentParser, prefix: _CliLeaf, discriminator: int) -> None:
+        sub_actions = [a for a in current._actions if isinstance(a, argparse._SubParsersAction)]
+        if not sub_actions:
+            leaves[prefix] = discriminator
+            return
+        assert len(sub_actions) == 1, f"子命令层只应有一个 subparsers：{prefix!r}"
+        action = sub_actions[0]
+        choices = cast("dict[str, argparse.ArgumentParser]", action.choices)
+        for name, child in choices.items():
+            level = len(prefix) if len(choices) > 1 else discriminator
+            walk(child, (*prefix, (str(action.dest), name)), level)
+
+    walk(parser, (), -1)
+    return leaves
+
+
+def _args_equalities(test: ast.expr) -> frozenset[tuple[str, str]]:
+    """提取条件中 `args.<dest> == "<子命令>"`（含 and 连接）的等值约束；其他条件不收窄上下文。"""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return frozenset().union(*(_args_equalities(value) for value in test.values))
+    if (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
+        and isinstance(test.left, ast.Attribute)
+        and isinstance(test.left.value, ast.Name)
+        and test.left.value.id == "args"
+        and isinstance(test.comparators[0], ast.Constant)
+        and isinstance(test.comparators[0].value, str)
+    ):
+        return frozenset({(test.left.attr, test.comparators[0].value)})
+    return frozenset()
+
+
+def _function_ast(fn: object) -> ast.AST:
+    source = inspect.getsource(cast("Callable[..., object]", fn))
+    return ast.parse(textwrap.dedent(source))
+
+
+def _resolve_reference(node: ast.AST, namespace: dict[str, object]) -> tuple[str, object] | None:
+    """把名称或 `模块.属性` 引用解析为（名称，对象）；无法静态解析的引用返回 None。"""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        return node.id, namespace.get(node.id, builtins.__dict__.get(node.id))
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        owner = namespace.get(node.value.id)
+        if isinstance(owner, types.ModuleType):
+            return node.attr, getattr(owner, node.attr, None)
+    return None
+
+
+def _app_callables(obj: object) -> list[object]:
+    """返回 app 包内可继续追踪的函数；类按其全部方法展开（方法调用经属性访问，静态无法精确到单个方法）。"""
+    module = getattr(obj, "__module__", None) or ""
+    if not (module == "app" or module.startswith("app.")):
+        return []
+    if inspect.isclass(obj):
+        members = [
+            member.fget if isinstance(member, property) else getattr(member, "__func__", member)
+            for member in vars(obj).values()
+        ]
+    else:
+        members = [obj]
+    return [
+        inspect.unwrap(member)
+        for member in members
+        if inspect.isfunction(member) and inspect.unwrap(member).__code__.co_filename.endswith(".py")
+    ]
+
+
+@functools.cache
+def _direct_references(fn: object) -> tuple[bool, tuple[object, ...]]:
+    """函数体是否直接引用运维锁原语，以及它引用的 app 内函数（名称按函数 __globals__ 解析）。"""
+    namespace = cast("dict[str, object]", getattr(fn, "__globals__", {}))
+    hits_lock = False
+    callees: list[object] = []
+    for node in ast.walk(_function_ast(fn)):
+        resolved = _resolve_reference(node, namespace)
+        if resolved is None:
+            continue
+        name, target = resolved
+        hits_lock = hits_lock or name in _OPS_LOCK_PRIMITIVES
+        callees.extend(_app_callables(target))
+    return hits_lock, tuple(callees)
+
+
+def _reaches_ops_lock(fn: object) -> bool:
+    """沿函数引用图判断 app 内函数是否可达运维锁原语；引用即视为可能调用，偏向多报、不漏报。"""
+    pending, seen = [fn], set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        hits_lock, callees = _direct_references(current)
+        if hits_lock:
+            return True
+        pending.extend(callees)
+    return False
+
+
+def _derive_ops_lock_cli_commands(
+    parser: argparse.ArgumentParser, entry: Callable[..., object]
+) -> frozenset[tuple[str, ...]]:
+    """从 CLI 自身推导持有平台运维锁的子命令，而不是手抄清单。
+
+    1. 由 argparse 树枚举全部叶子子命令；
+    2. 从入口函数起内联分析同模块的分发函数，按 `args.<dest> == "<子命令>"` 条件记录每处引用所处的分支上下文；
+    3. 引用到运维锁原语、或引用的 app 内函数沿调用图可达运维锁原语时，该分支上下文覆盖的叶子视为持锁。
+    任何叶子找不到自己的分发分支时直接报错（分发写法变化导致推导失效时不允许静默放过）。
+    """
+    leaves = _cli_leaves(parser)
+    entry_module = entry.__module__
+    branch_contexts: set[frozenset[tuple[str, str]]] = set()
+    lock_contexts: set[frozenset[tuple[str, str]]] = set()
+    inlined: set[tuple[object, frozenset[tuple[str, str]]]] = set()
+
+    def visit(node: ast.AST, ctx: frozenset[tuple[str, str]], namespace: dict[str, object]) -> None:
+        if isinstance(node, ast.If):
+            visit(node.test, ctx, namespace)
+            for stmt in node.body:
+                visit(stmt, ctx | _args_equalities(node.test), namespace)
+            for stmt in node.orelse:
+                visit(stmt, ctx, namespace)
+            return
+        resolved = _resolve_reference(node, namespace)
+        if resolved is not None:
+            branch_contexts.add(ctx)
+            name, target = resolved
+            if name in _OPS_LOCK_PRIMITIVES:
+                lock_contexts.add(ctx)
+            if inspect.isfunction(target) and target.__module__ == entry_module:
+                inline(inspect.unwrap(target), ctx)
+            elif any(_reaches_ops_lock(callee) for callee in _app_callables(target)):
+                lock_contexts.add(ctx)
+        for child in ast.iter_child_nodes(node):
+            visit(child, ctx, namespace)
+
+    def inline(fn: object, ctx: frozenset[tuple[str, str]]) -> None:
+        if (fn, ctx) in inlined:
+            return
+        inlined.add((fn, ctx))
+        visit(_function_ast(fn), ctx, cast("dict[str, object]", getattr(fn, "__globals__", {})))
+
+    inline(inspect.unwrap(entry), frozenset())
+
+    undispatched = [
+        " ".join(name for _dest, name in leaf)
+        for leaf, level in leaves.items()
+        if not any(ctx and ctx <= frozenset(leaf) and (level < 0 or leaf[level] in ctx) for ctx in branch_contexts)
+    ]
+    assert not undispatched, f"未能在 {entry_module} 的分发代码中定位以下子命令的分支：{sorted(undispatched)!r}"
+    return frozenset(
+        tuple(name for _dest, name in leaf) for leaf in leaves if any(ctx <= frozenset(leaf) for ctx in lock_contexts)
+    )
+
+
+@functools.cache
+def _ops_lock_cli_commands() -> frozenset[tuple[str, ...]]:
+    return _derive_ops_lock_cli_commands(app_cli.build_parser(), app_cli.main)
 
 
 def _references_app_cli(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "app.cli":
+            return True
+        if isinstance(node, ast.ImportFrom) and node.module == "app" and any(a.name == "cli" for a in node.names):
             return True
         if isinstance(node, ast.Import) and any(alias.name == "app.cli" for alias in node.names):
             return True
@@ -794,7 +976,7 @@ def _references_app_cli(tree: ast.AST) -> bool:
 
 
 def _string_sequences(tree: ast.AST) -> Iterator[list[str | None]]:
-    """枚举列表/元组字面量与调用位置参数中的元素序列（非字符串常量记为 None），用于匹配 CLI 命令前缀。"""
+    """枚举列表/元组字面量与调用位置参数中的元素序列（非字符串常量记为 None），用于匹配 CLI 子命令路径。"""
     for node in ast.walk(tree):
         elements: list[ast.expr] | None = None
         if isinstance(node, ast.List | ast.Tuple):
@@ -810,8 +992,8 @@ def _find_ops_lock_symbols_in_file(path: Path) -> set[str]:
     """静态识别测试文件中进入平台运维互斥锁（PG_OPS_LOCK_KEY）的入口。
 
     覆盖范围：直接调用运维锁函数/常量；每日备份服务入口与 ops.daily_backup 周期任务；
-    经 app.cli 的 cli_main(argv) 或 `python -m app.cli` 子进程执行 maintenance preflight/upgrade/rollback-platform
-    与 ops backup 命令（argv 须以字面量写出，运行期拼接的命令无法静态识别）。
+    经 app.cli 的 cli_main(argv) 或 `python -m app.cli` 子进程执行的持锁子命令（由 `_ops_lock_cli_commands`
+    从 app.cli 推导，argv 须以字面量写出，运行期拼接的命令无法静态识别）。
     """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     found: set[str] = set()
@@ -829,10 +1011,12 @@ def _find_ops_lock_symbols_in_file(path: Path) -> set[str]:
         elif isinstance(node, ast.Constant) and node.value in _OPS_LOCK_TASK_NAMES:
             found.add(str(node.value))
     if _references_app_cli(tree):
+        commands = _ops_lock_cli_commands()
         for seq in _string_sequences(tree):
-            for first, second in pairwise(seq):
-                if (first, second) in _OPS_LOCK_CLI_COMMANDS:
-                    found.add(f"app.cli {first} {second}")
+            for start in range(len(seq)):
+                for command in commands:
+                    if tuple(seq[start : start + len(command)]) == command:
+                        found.add("app.cli " + " ".join(command))
     return found
 
 
@@ -874,8 +1058,17 @@ def test_all_ops_lock_callers_are_in_pg_ops_lock_group() -> None:
         ),
         (
             'import sys, subprocess\nsubprocess.run([sys.executable, "-m", "app.cli", "ops", "backup", "run"])\n',
-            {"app.cli ops backup"},
+            {"app.cli ops backup run"},
         ),
+        (
+            'from app.cli import main as cli_main\ncli_main(["tenants", "restore", "--tenant", "alpha"])\n',
+            {"app.cli tenants restore"},
+        ),
+        (
+            'from app.cli import main as cli_main\ncli_main(["tenants", "restore-cleanup", "--run", "r1"])\n',
+            {"app.cli tenants restore-cleanup"},
+        ),
+        ('from app import cli\ncli.main(["tenants", "restore", "--tenant", "alpha"])\n', {"app.cli tenants restore"}),
         # 非运维锁命令与普通状态字符串不得误判
         ('from app.cli import main as cli_main\ncli_main(["tenants", "migrate"])\n', set()),
         ('STATUSES = ["ready", "maintenance", "disabled"]\n', set()),
@@ -887,3 +1080,74 @@ def test_ops_lock_scanner_detects_indirect_entry_points(tmp_path: Path, source: 
     probe = tmp_path / "probe.py"
     probe.write_text(source, encoding="utf-8")
     assert _find_ops_lock_symbols_in_file(probe) == expected
+
+
+def test_ops_lock_cli_commands_are_derived_from_app_cli() -> None:
+    """推导出的持锁子命令须与签定快照一致：新增持锁子命令会被扫描器自动覆盖，同时在此显式失败提醒复核。"""
+    derived = _ops_lock_cli_commands()
+    assert derived == _SIGNED_OPS_LOCK_CLI_COMMANDS, (
+        f"app.cli 持锁子命令发生变化：新增 {sorted(derived - _SIGNED_OPS_LOCK_CLI_COMMANDS)!r}，"
+        f"移除 {sorted(_SIGNED_OPS_LOCK_CLI_COMMANDS - derived)!r}；请核对后更新签定快照与 pg_ops_lock 分组"
+    )
+
+
+_PROBE_CLI_SOURCE: Final[str] = """
+import argparse
+
+from app.modules.ops.restore import run_tenant_restore_cleanup
+from app.tenancy.backup import acquire_platform_ops_lock
+
+
+def build_parser():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command")
+    widgets = sub.add_parser("widgets").add_subparsers(dest="widgets_command")
+    widgets.add_parser("list")
+    widgets.add_parser("purge")
+    widgets.add_parser("lock")
+    return parser
+
+
+async def _dispatch(args):
+    if args.command == "widgets":
+        if args.widgets_command == "list":
+            return print("list")
+        if args.widgets_command == "purge":
+            return await run_tenant_restore_cleanup()
+        if args.widgets_command == "lock":
+            async with acquire_platform_ops_lock(""):
+                return 0
+    return 1
+
+
+def main(argv=None):
+    return _dispatch(build_parser().parse_args(argv))
+"""
+
+
+def _load_probe_cli(tmp_path: Path, name: str, source: str) -> types.ModuleType:
+    path = tmp_path / f"{name}.py"
+    path.write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_ops_lock_cli_derivation_catches_new_subcommands(tmp_path: Path) -> None:
+    """推导自检：模拟新增的持锁子命令（直接持锁或经 app 内函数间接持锁）必被识别，不持锁的不误报。"""
+    probe = _load_probe_cli(tmp_path, "ops_lock_probe_cli", _PROBE_CLI_SOURCE)
+    assert _derive_ops_lock_cli_commands(probe.build_parser(), probe.main) == {
+        ("widgets", "purge"),
+        ("widgets", "lock"),
+    }
+
+    # 分发分支无法定位的子命令直接报错，而不是当作不持锁
+    orphan_source = _PROBE_CLI_SOURCE.replace(
+        'widgets.add_parser("lock")', 'widgets.add_parser("lock")\n    widgets.add_parser("x")'
+    )
+    orphan = _load_probe_cli(tmp_path, "ops_lock_orphan_cli", orphan_source)
+    with pytest.raises(AssertionError, match="widgets x"):
+        _derive_ops_lock_cli_commands(orphan.build_parser(), orphan.main)

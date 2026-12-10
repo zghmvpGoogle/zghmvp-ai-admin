@@ -276,6 +276,12 @@ def replay_template_database_attributes(
                 # setconfig 中的值是参数展开后的文本：列表型参数（如 search_path）为逗号分隔并带标识符引号，
                 # 直接作为单个字面量重放会被当成一个元素。改为在事务内用 set_config 让服务器按参数自身规则解析，
                 # 再以 FROM CURRENT 写回（列表按元素还原，带单位数值按服务器规范形式写回）。
+                # 已知限制：
+                # - set_config 在当前（维护库）连接上执行并触发参数校验，引用目标库内对象的参数
+                #   （如 default_text_search_config = 'public.mycfg'）会直接报 invalid value 而非静默写错；
+                #   目前迁移未设置此类库级参数，出现时需改为连到目标库执行 set_config + FROM CURRENT。
+                # - 带单位的值按服务器规范形式写回（如 60s → 1min），与原始写法语义相同但文本可能不同；
+                #   比较克隆库与全新迁移库的 setconfig 时应两边都经服务器规范化，不要逐字比对原始写入文本。
                 with conn.transaction():
                     cur.execute("SELECT pg_catalog.set_config(%s, %s, true)", (param, value))
                     if role_name is None:
