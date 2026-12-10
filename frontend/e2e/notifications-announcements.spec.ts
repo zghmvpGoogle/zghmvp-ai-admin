@@ -808,6 +808,11 @@ test.describe
       await wfSse
       const wfErrors = trackConsoleAndPageErrors(wfPage)
 
+      // 导出与发布期间收件人页面离线（#237）：worker 并发执行导出与发布，导出的 task.updated 可能在门禁生效提交前送达，
+      // 页面据此发出的补拉若晚于提交到达服务端会被合法拒为 403（浏览器必记一条控制台错误，任何客户端都无法避免）。
+      // 在线收件人对事件的即时反应由场景 1-5 与 Vitest AnnouncementGateEventOrdering 确定性覆盖；本场景只验证在途任务本身。
+      await wfPage.goto('about:blank')
+
       // 预先创建 5 秒强制紧急公告草稿，随后在发起异步导出后立即发布，模拟在途任务与强制门禁并发
       const draftResp = await adminPage.request.post(`${fullstack.backendURL}/api/v1/tenant/announcements`, {
         headers: { Authorization: `Bearer ${adminToken.getToken()}`, 'Content-Type': 'application/json' },
@@ -852,8 +857,24 @@ test.describe
       )
       expect(publishResp.status()).toBe(200)
 
-      const wfOverlay = wfPage.getByTestId('urgent-overlay-dialog')
-      await expect(wfOverlay).toBeVisible({ timeout: 15_000 })
+      // 发布为异步任务：经白名单待处理公告接口确认门禁已对王芳生效
+      await expect
+        .poll(
+          async () => {
+            const pendingResp = await wfPage.request.get(`${fullstack.backendURL}/api/v1/me/announcements/pending`, {
+              headers: { Authorization: `Bearer ${wfToken.getToken()}` },
+            })
+            if (pendingResp.status() !== 200) {
+              return false
+            }
+            const pending = (await pendingResp.json()) as {
+              urgent_pending: Array<{ announcement_id: string; enforced: boolean }>
+            }
+            return pending.urgent_pending.some((item) => item.enforced && item.announcement_id === draft.id)
+          },
+          { timeout: 30_000, intervals: [200, 400, 600] },
+        )
+        .toBe(true)
 
       // 轮询管理员侧任务列表，确认王芳的在途导出任务在强制期间仍由 worker 顺利跑到 succeeded
       await expect
@@ -881,6 +902,11 @@ test.describe
       )
       expect(blockedDownload.status()).toBe(403)
       expect(((await blockedDownload.json()) as { code: string }).code).toBe('ANNOUNCEMENT_ACK_REQUIRED')
+
+      // 收件人重新打开应用：首屏即弹出强制公告遮罩
+      await wfPage.goto('/')
+      const wfOverlay = wfPage.getByTestId('urgent-overlay-dialog')
+      await expect(wfOverlay).toBeVisible({ timeout: 15_000 })
 
       // 满 5 秒后确认强制公告
       const confirmBtn = wfOverlay.getByTestId('urgent-overlay-confirm-btn')
