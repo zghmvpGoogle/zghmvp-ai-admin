@@ -128,6 +128,8 @@ export function TenantsPage({
   const updatePlanMutation = useUpdateTenantPlan()
   const updateExpiryMutation = useUpdateTenantExpiry()
   const retryProvisioningMutation = useRetryTenantProvisioning()
+  // 回调只依赖稳定的 mutateAsync：useMutation 每次渲染返回新对象，依赖整个对象会让表格列定义每次渲染都变、单元格重挂（#234）
+  const retryTenantProvisioning = retryProvisioningMutation.mutateAsync
   const abandonProvisioningMutation = useAbandonTenantProvisioning()
 
   const isConfirmMutating =
@@ -336,9 +338,7 @@ export function TenantsPage({
       try {
         bumpProvisioningGeneration(tenant.tenant_id)
         await cancelInFlightProvisioningQueries(tenant.tenant_id)
-        const response = await runTenantWrite(() =>
-          retryProvisioningMutation.mutateAsync({ tenantId: tenant.tenant_id }),
-        )
+        const response = await runTenantWrite(() => retryTenantProvisioning({ tenantId: tenant.tenant_id }))
 
         if (response.status === 202) {
           bumpProvisioningGeneration(tenant.tenant_id, {
@@ -400,7 +400,7 @@ export function TenantsPage({
       provisioningTarget?.tenant_id,
       queryClient,
       refreshTenantsList,
-      retryProvisioningMutation,
+      retryTenantProvisioning,
       runTenantWrite,
     ],
   )

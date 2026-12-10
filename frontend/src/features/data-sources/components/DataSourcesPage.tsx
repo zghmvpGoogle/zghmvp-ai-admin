@@ -149,6 +149,8 @@ export function DataSourcesPage({
   const enableMutation = useEnableDataSource()
   const disableMutation = useDisableDataSource()
   const testMutation = useTestDataSourceConnection()
+  // 回调只依赖稳定的 mutateAsync：useMutation 每次渲染返回新对象，依赖整个对象会让表格列定义每次渲染都变、单元格重挂（#234）
+  const testDataSourceConnection = testMutation.mutateAsync
 
   const listData = listQuery.data?.status === 200 ? listQuery.data.data : undefined
   const items: DataSourceItem[] = listData?.items ?? []
@@ -174,7 +176,7 @@ export function DataSourcesPage({
       setFeedback(null)
       setTestingId(item.id)
       try {
-        const res = await testMutation.mutateAsync({ dataSourceId: item.id })
+        const res = await testDataSourceConnection({ dataSourceId: item.id })
         if (res.status === 200) {
           setTestModalState({ item, result: res.data })
           await refreshDataSources(item.id)
@@ -188,7 +190,7 @@ export function DataSourcesPage({
         setTestingId(null)
       }
     },
-    [refreshDataSources, testMutation],
+    [refreshDataSources, testDataSourceConnection],
   )
 
   const handleConfirmToggleStatus = async () => {

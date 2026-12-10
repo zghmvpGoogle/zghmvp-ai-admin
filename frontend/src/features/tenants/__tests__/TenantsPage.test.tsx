@@ -721,6 +721,8 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
         return button
       })
       await user.click(reopenExpiryButton)
+      // 打开弹窗引起的页面重渲染不得重挂表格单元格，否则跨越重渲染的按压会丢失（#234）
+      expect(reopenExpiryButton).toBeInTheDocument()
       dialog = await screen.findByRole('dialog')
       await user.click(within(dialog).getByRole('button', { name: '清空为不到期' }))
       await user.click(within(dialog).getByRole('button', { name: '保存' }))

@@ -196,6 +196,9 @@ export function TasksPage({
 
   const retryMutation = useRetryTaskMutation()
   const downloadMutation = useDownloadTaskExportMutation(triggerDownload)
+  // 回调只依赖稳定的 mutateAsync：useMutation 每次渲染返回新对象，依赖整个对象会让表格列定义每次渲染都变、单元格重挂（#234）
+  const retryTask = retryMutation.mutateAsync
+  const downloadTaskExport = downloadMutation.mutateAsync
 
   const listData = activeQuery.data?.status === 200 ? activeQuery.data.data : undefined
   const items: TaskItem[] = listData?.items ?? []
@@ -228,7 +231,7 @@ export function TasksPage({
       setFeedback(null)
       setBusyTaskId(task.task_id)
       try {
-        await retryMutation.mutateAsync({
+        await retryTask({
           retryOperation: task.retry_operation,
           subjectId: task.subject_id,
         })
@@ -247,7 +250,7 @@ export function TasksPage({
         setBusyTaskId(null)
       }
     },
-    [invalidateAllTaskQueries, retryMutation],
+    [invalidateAllTaskQueries, retryTask],
   )
 
   const handleDownloadResult = useCallback(
@@ -259,7 +262,7 @@ export function TasksPage({
       setFeedback(null)
       setBusyTaskId(task.task_id)
       try {
-        const fileName = await downloadMutation.mutateAsync({
+        const fileName = await downloadTaskExport({
           exportId,
           kind: task.kind,
           fallbackName: `${task.title}.xlsx`,
@@ -278,7 +281,7 @@ export function TasksPage({
         setBusyTaskId(null)
       }
     },
-    [downloadMutation, invalidateAllTaskQueries],
+    [downloadTaskExport, invalidateAllTaskQueries],
   )
 
   const columns = useMemo<readonly ProTableColumn<TaskItem>[]>(() => {
