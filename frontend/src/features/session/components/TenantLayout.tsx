@@ -8,6 +8,7 @@ import type { SessionMenuItem } from '@/api/generated/model'
 import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
 import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantToggleButton'
+import { AnnouncementGateBootHold } from '@/features/notifications/components/AnnouncementGateBootHold'
 import { NotificationBell } from '@/features/notifications/components/NotificationBell'
 import { ReminderHost } from '@/features/notifications/components/ReminderHost'
 import { HeaderAccountMenu } from '@/features/session/components/HeaderAccountMenu'
@@ -377,7 +378,9 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
               </div>
             </Card>
           ) : (
-            <WorkspaceShellProvider>{children}</WorkspaceShellProvider>
+            <WorkspaceShellProvider>
+              <AnnouncementGateBootHold sessionManager={sessionManager}>{children}</AnnouncementGateBootHold>
+            </WorkspaceShellProvider>
           )}
         </main>
 

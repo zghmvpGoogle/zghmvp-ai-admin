@@ -102,6 +102,65 @@ export function usePendingAnnouncementsQuery(
 }
 
 /**
+ * 进入租户工作区前先经白名单接口取得待处理公告（#237），使首屏渲染时即可判定强制公告门禁，页面不必等待一次往返。
+ * 已有缓存时不重复请求；请求失败时错误留在待处理公告查询里，与布局内的查询失败一样按未知门禁态处理。
+ */
+export async function prefetchAnnouncementGate(
+  sessionManager: SessionManager,
+  queryClient: QueryClient,
+): Promise<void> {
+  const session = sessionManager.store.getState().session
+  const tenantId = session?.session_type === SessionType.tenant ? (session.tenant?.tenant_id ?? null) : null
+  if (session == null || tenantId === null || session.support != null || session.password_change_required) {
+    return
+  }
+  await queryClient
+    .query({
+      queryKey: withTenantQueryKey(getListPendingAnnouncementsQueryKey(), tenantId),
+      queryFn: ({ signal }) => listPendingAnnouncements({ signal }),
+      staleTime: 'static',
+      retry: false,
+    })
+    .catch(() => undefined)
+}
+
+/** 强制公告门禁态：`checking` 表示尚未经白名单接口取得待处理公告。 */
+export type AnnouncementGateState = 'open' | 'blocked' | 'checking'
+
+/**
+ * 当前会话的强制公告门禁态（#237）。
+ *
+ * 门禁约束的租户工作会话（非排障、无需改密）以待处理公告（白名单接口）为准：存在强制公告或已处于门禁态为 `blocked`，
+ * 尚未取得为 `checking`，非白名单请求应等到 `open` 再发出，避免在得知门禁前发出注定被拒为 403 `ANNOUNCEMENT_ACK_REQUIRED`
+ * 的请求。取得失败按放行处理，与请求客户端统一拦截 403 的兜底一致。其他会话只看门禁态。
+ */
+export function useAnnouncementGateState(
+  sessionManager: SessionManager = defaultSessionManager,
+): AnnouncementGateState {
+  const announcementAckBlocked = useStore(sessionManager.store, (state) => state.announcementAckBlocked)
+  const isGatedSession = useStore(sessionManager.store, (state) => {
+    const session = state.session
+    return (
+      session?.session_type === SessionType.tenant &&
+      session.tenant?.tenant_id != null &&
+      session.support == null &&
+      !session.password_change_required
+    )
+  })
+  const pendingQuery = usePendingAnnouncementsQuery(sessionManager, { enabled: isGatedSession })
+  if (announcementAckBlocked) {
+    return 'blocked'
+  }
+  if (!isGatedSession) {
+    return 'open'
+  }
+  if (pendingQuery.data?.status === 200 && pendingQuery.data.data.urgent_pending.some((item) => item.enforced)) {
+    return 'blocked'
+  }
+  return pendingQuery.isFetched ? 'open' : 'checking'
+}
+
+/**
  * SSE 驱动的非白名单补拉，先经白名单接口核对强制公告门禁（#237）。
  *
  * 服务端在强制公告收件记录提交后立即开启门禁，但 `announcement.changed` 与其他事件（本人任务的 `task.updated`、

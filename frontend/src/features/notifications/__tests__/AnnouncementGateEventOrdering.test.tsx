@@ -38,8 +38,13 @@ const VER_ID = '00000000-0000-4000-8000-00000000b101'
 const TASK_ID = '00000000-0000-4000-8000-00000000e101'
 const NOTIF_ID = '00000000-0000-4000-8000-00000000c101'
 
-// 受强制公告门禁约束、会被 SSE 事件触发补拉的收件人侧接口
-const GATED_ME_PATHS = ['/api/v1/me/tasks', '/api/v1/me/notifications/summary', '/api/v1/me/notifications'] as const
+// 受强制公告门禁约束、首屏加载并会被 SSE 事件与 ready 重同步补拉的收件人侧接口
+const RESYNCED_GATED_PATHS = [
+  '/api/v1/me/tasks',
+  '/api/v1/me/notifications/summary',
+  '/api/v1/me/notifications',
+  '/api/v1/me/announcements',
+] as const
 
 function createNoopChannel(): SessionBroadcastChannel {
   return {
@@ -53,6 +58,7 @@ function createNoopChannel(): SessionBroadcastChannel {
 
 interface ControllableSseStream {
   fetchImpl: typeof fetch
+  isConnected: () => boolean
   pushEvent: (event: string, data: unknown) => void
 }
 
@@ -85,6 +91,7 @@ function createControllableSseStream(): ControllableSseStream {
 
   return {
     fetchImpl,
+    isConnected: () => controllers.length > 0,
     pushEvent(event: string, data: unknown) {
       const chunk = encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
       for (const controller of controllers) {
@@ -153,11 +160,19 @@ function envelope(type: string, data: unknown) {
   return { type, tenant_id: TENANT_ID, session_version: 5, emitted_at: new Date().toISOString(), data }
 }
 
-/** 模拟服务端：门禁开启后，非白名单的收件人侧接口一律返回 403 ANNOUNCEMENT_ACK_REQUIRED，并记录这些被拒请求。 */
+/** 模拟服务端：门禁开启后，非白名单的收件人侧接口一律返回 403 ANNOUNCEMENT_ACK_REQUIRED，并记录这些被拒请求与各接口放行次数。 */
 function installGateServer(session: CurrentSessionResponse) {
-  const state = { gateActive: false, rejected: [] as string[], pendingCalls: 0 }
+  const state = {
+    gateActive: false,
+    rejected: [] as string[],
+    pendingCalls: 0,
+    served: Object.fromEntries(RESYNCED_GATED_PATHS.map((path) => [path, 0])) as Record<string, number>,
+  }
   const gated = (path: string) =>
     http.get(`*${path}`, ({ request }) => {
+      if (!state.gateActive) {
+        state.served[path] = (state.served[path] ?? 0) + 1
+      }
       if (state.gateActive) {
         state.rejected.push(new URL(request.url).pathname)
         return HttpResponse.json(
@@ -193,19 +208,19 @@ function installGateServer(session: CurrentSessionResponse) {
         active_banners: [],
       })
     }),
-    ...GATED_ME_PATHS.map(gated),
-    gated('/api/v1/me/announcements'),
+    ...RESYNCED_GATED_PATHS.map(gated),
   )
   return state
 }
 
 const activeManagers: Array<{ dispose: () => void }> = []
 
-function mountTenantApp() {
+function mountTenantApp(options?: { gateActive?: boolean }) {
   const queryClient = createAppQueryClient()
   const sseStream = createControllableSseStream()
   const session = makeTenantSession()
   const gate = installGateServer(session)
+  gate.gateActive = options?.gateActive ?? false
   const sessionManager = createSessionManager({
     store: sessionStore,
     queryClient,
@@ -295,12 +310,18 @@ describe('强制公告门禁窗口：其他事件先于 announcement.changed 到
   ])('$name 不直接补拉非白名单接口，而是先核对门禁并弹出遮罩', async ({ event, data }) => {
     const { queryClient, sseStream, gate } = mountTenantApp()
 
-    // 首屏放行：任务、通知摘要等非白名单接口正常加载
+    // 首屏放行：任务、通知摘要等非白名单接口正常加载，SSE 已建连
     await waitFor(() => {
       expect(sessionStore.getState().session?.session_type).toBe(SessionType.tenant)
-      expect(queryClient.isFetching()).toBe(0)
       expect(gate.pendingCalls).toBeGreaterThan(0)
+      expect(sseStream.isConnected()).toBe(true)
+      for (const path of RESYNCED_GATED_PATHS) {
+        expect(gate.served[path]).toBeGreaterThan(0)
+      }
     })
+    await waitForNetworkSettled(queryClient)
+    // ready 触发的重同步须全部完成后再开启门禁，否则其在途请求晚于门禁到达会被拒，与本用例要验证的窗口无关
+    const servedBeforeReady = { ...gate.served }
     act(() => {
       sseStream.pushEvent(
         'ready',
@@ -313,6 +334,14 @@ describe('强制公告门禁窗口：其他事件先于 announcement.changed 到
         }),
       )
     })
+    await waitFor(
+      () => {
+        for (const path of RESYNCED_GATED_PATHS) {
+          expect(gate.served[path]).toBeGreaterThan(servedBeforeReady[path] ?? 0)
+        }
+      },
+      { timeout: 5_000 },
+    )
     await waitForNetworkSettled(queryClient)
     expect(sessionStore.getState().announcementAckBlocked).toBe(false)
     expect(gate.rejected).toEqual([])
@@ -330,6 +359,18 @@ describe('强制公告门禁窗口：其他事件先于 announcement.changed 到
     expect(await screen.findByTestId('urgent-overlay-dialog')).toBeInTheDocument()
     await waitForNetworkSettled(queryClient)
     expect(gate.pendingCalls).toBeGreaterThan(pendingCallsBefore)
+    expect(gate.rejected).toEqual([])
+  })
+})
+
+describe('打开应用时强制公告门禁已生效（#237）', () => {
+  it('首屏先经白名单接口核对门禁，直接弹出遮罩且不发出非白名单请求', async () => {
+    const { queryClient, gate } = mountTenantApp({ gateActive: true })
+
+    expect(await screen.findByTestId('urgent-overlay-dialog')).toBeInTheDocument()
+    expect(sessionStore.getState().announcementAckBlocked).toBe(true)
+    await waitForNetworkSettled(queryClient)
+    expect(screen.queryByRole('heading', { name: '消息中心' })).not.toBeInTheDocument()
     expect(gate.rejected).toEqual([])
   })
 })
