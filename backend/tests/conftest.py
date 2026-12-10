@@ -101,7 +101,8 @@ atexit.register(_cleanup_session_templates_if_needed)
 
 # 共用 PostgreSQL 集群级固定资源的测试文件映射为串行分组（其余全部用例保持逐条动态均衡分发）。
 # 本映射是串行分组清单的唯一来源（文档只引用此处）：新增共用固定库名、PG_OPS_LOCK_KEY 或全局库名前缀巡检的
-# 测试文件时在此登记并注明共用的资源；tests/db/test_pg_templates.py 校验登记文件存在且运维锁调用方无遗漏。
+# 测试文件时在此登记并注明共用的资源；tests/db/test_pg_templates.py 校验登记文件存在且运维锁调用方无遗漏，
+# 固定种子库与全局前缀巡检两类没有遗漏扫描，须新增时自行登记。
 # 说明：pytest 9.2 将 Item.nodeid 改为基于 _id 属性，pytest-xdist 3.8 内置 loadgroup 写 item._nodeid 失效，
 # 因此通过公开的 pytest_xdist_make_scheduler 钩子按文件前缀稳定归组。
 _SERIAL_TEST_FILE_GROUPS: Final[dict[str, str]] = {
@@ -279,8 +280,11 @@ def _temporary_database(
 
     默认 use_template=True：本次测试会话内按 section 懒建一次已迁移到 head 的模板库（tests/support/pg_templates.py），
     再 CREATE DATABASE ... TEMPLATE 克隆并重放库级 ACL 与 pg_db_role_setting；模板库不跨会话复用。
-    验证迁移本身（迁移脚本、基线、约束与授权落地）的测试必须传 use_template=False 走完整 Alembic 迁移，
-    这些调用点即“始终真实迁移”的清单；tests/db/test_pg_templates.py 校验克隆库与全新迁移库完全一致。
+    use_template=False 是临时库夹具绕过模板、全新执行 Alembic 迁移的唯一显式入口，验证迁移本身（迁移脚本、基线、
+    约束与授权落地）且经由本夹具建库的测试必须传它；这些调用点只是夹具层面的绕过清单。模板机制只作用于本夹具与
+    tests/support/pg.py 的 temporary_tenant_database(migrate=True)，测试里直接调用 command.upgrade、租户开通、
+    迁移器、dev_env、e2e_db 与维护升级等真实运行链路自行迁移，不经过模板；migrate=False 的裸库不做任何迁移，
+    只包含调用方随后显式执行的步骤。tests/db/test_pg_templates.py 校验克隆库与全新迁移库完全一致。
     """
     admin_url = _validate_admin_url(raw_admin_url)
     temp_db = f"test_{section}_{get_worker_id()}_{uuid4().hex[:10]}"

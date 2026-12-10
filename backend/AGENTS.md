@@ -28,7 +28,7 @@
 
 - 迁移：`migrations/platform`、`migrations/tenant` 两套迁移树（`uv run alembic -n platform|tenant …`）各保持单 head 且过 `alembic check`；未合入且未被其他工单依赖的迁移可直接改，已合入 `main` 只增不改。
 - 测试与隔离：库、迁移、租户隔离、权限、发件箱去重跑真实 PostgreSQL（纯权限判定可单测）；每个 worktree 用独立 PG 实例（不同端口），测试自建自删库，`reset` 须核对当前 worktree 独占平台库与租户库后才允许删除。
-- 并发测试与模板库：`uv run pytest` 默认用 `pytest-xdist` 并发，`-n0` 串行排障。共用 PG 集群级固定资源的测试文件必须登记在 `tests/conftest.py` 的 `_SERIAL_TEST_FILE_GROUPS`；需要验证迁移本身的测试给临时库夹具传 `use_template=False`。清单与机制以这两处代码及其注释为准，背景见 `docs/dev/本地开发环境.md`。
+- 并发测试与模板库：`uv run pytest` 默认用 `pytest-xdist` 并发，`-n0` 串行排障。共用 PG 集群级固定资源的测试文件必须登记在 `tests/conftest.py` 的 `_SERIAL_TEST_FILE_GROUPS`；经由临时库夹具建库又要验证迁移本身的测试传 `use_template=False` 绕过模板（直接迁移与真实运行链路不经过模板）。清单与机制以这两处代码及其注释为准，背景见 `docs/dev/本地开发环境.md`。
 - 种子：一条命令重建开发环境，种子只调用服务层与开通任务（不直接写表），随功能增量扩充，重复运行保留已改口令，非开发环境拒绝运行。
 
 ## 文档与技能（按需读取）
