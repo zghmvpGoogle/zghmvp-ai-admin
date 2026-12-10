@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -318,7 +318,12 @@ describe('考核方案取数配置与居中取数预览弹窗 (#212)', () => {
     )
     await user.click(screen.getByRole('button', { name: '保存取数配置' }))
 
-    expect(await screen.findByText(/已保存考核方案「销售部月度绩效考核方案」取数配置/)).toBeInTheDocument()
+    // 保存成功后刷新取数配置，版本号变化会让取数配置区按 key 重新挂载：findBy* 返回的节点可能在断言前
+    // 已被替换下来（#234），所以在 waitFor 内对重新挂载后的最终状态整体断言，而不是持有旧节点
+    await waitFor(() => {
+      expect(screen.getByText(/已保存考核方案「销售部月度绩效考核方案」取数配置/)).toBeInTheDocument()
+      expect(screen.getByText('已配置')).toBeInTheDocument()
+    })
     expect(savedBodies).toHaveLength(2)
     expect(savedBodies[1]).toMatchObject({
       expected_version: 1,

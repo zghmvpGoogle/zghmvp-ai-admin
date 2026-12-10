@@ -218,18 +218,19 @@ export function ProTable<TRow extends RowData>({
 
   const stableData = useMemo(() => [...data], [data])
 
+  // 列定义只依赖 columns：FlexRender 把 cell 函数当作组件类型渲染，函数身份一变整列单元格就会卸载重挂，
+  // 正在进行的按压（pointerdown 与 pointerup 之间）随之丢失。调用方普遍内联传 getRowId，不能放进依赖。
   const tanstackColumns = useMemo<ColumnDef<typeof proTableFeatures, TRow>[]>(
     () =>
       columns.map((spec) => ({
         id: spec.id,
         header: () => spec.header,
-        accessorFn: (row) => getRowId(row),
         cell: (info) => spec.cell(info.row.original, info.row.index),
         enableHiding: spec.enableHiding ?? (!spec.isRowHeader && spec.id !== 'actions'),
         enableSorting: Boolean(spec.sortable),
         meta: { spec } satisfies ProTableCellMeta<TRow>,
       })),
-    [columns, getRowId],
+    [columns],
   )
 
   const table = useTable({

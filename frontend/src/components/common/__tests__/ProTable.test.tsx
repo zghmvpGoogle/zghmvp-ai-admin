@@ -233,3 +233,35 @@ describe('ProTable 固定列（fixed: right / left）、单行操作栏与横向
     expect(scrollContainer).toHaveAttribute('data-ping-right', 'false')
   })
 })
+
+describe('ProTable 父组件重渲染时单元格保持挂载（#234）', () => {
+  test('内联 getRowId 每次渲染都是新函数时，操作按钮节点不被卸载重挂，按压不会被重渲染打断', () => {
+    const columns: readonly ProTableColumn<StickyRow>[] = [
+      { id: 'code', header: '编码', isRowHeader: true, cell: (row) => row.code },
+      {
+        id: 'actions',
+        header: '操作',
+        cell: (row) => <ProRowActions items={[{ key: 'detail', label: `详情 ${row.code}`, onPress: () => {} }]} />,
+      },
+    ]
+    const renderTable = (activeRowId: string) => (
+      <ProTable
+        title="重渲染测试"
+        ariaLabel="重渲染测试"
+        columns={columns}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        activeRowId={activeRowId}
+      />
+    )
+
+    const { rerender } = render(renderTable('r1'))
+    const before = screen.getByRole('button', { name: '详情 EMP-001' })
+
+    rerender(renderTable('r2'))
+
+    const after = screen.getByRole('button', { name: '详情 EMP-001' })
+    expect(after).toBe(before)
+    expect(before.isConnected).toBe(true)
+  })
+})

@@ -712,8 +712,17 @@ describe('TenantsPage 租户管理列表与生命周期操作', () => {
       expect(within(table).getByText('2030-06-15 18:30:00')).toBeInTheDocument()
 
       // 4. 再次打开并点击“清空为不到期” → 提交 { expires_at: null }，列表显示“不到期”
-      const refreshedRow = within(table).getByRole('row', { name: 'alpha' })
-      await user.click(within(refreshedRow).getByRole('button', { name: '改到期' }))
+      // 弹窗关闭时写操作的 pending 状态可能还没通知到页面，此时行操作仍禁用、点击无效（#234），
+      // 先等“改到期”恢复可用再点
+      const reopenExpiryButton = await waitFor(() => {
+        const refreshedRow = within(table).getByRole('row', { name: 'alpha' })
+        const button = within(refreshedRow).getByRole('button', { name: '改到期' })
+        expect(button).toBeEnabled()
+        return button
+      })
+      await user.click(reopenExpiryButton)
+      // 打开弹窗引起的页面重渲染不得重挂表格单元格，否则跨越重渲染的按压会丢失（#234）
+      expect(reopenExpiryButton).toBeInTheDocument()
       dialog = await screen.findByRole('dialog')
       await user.click(within(dialog).getByRole('button', { name: '清空为不到期' }))
       await user.click(within(dialog).getByRole('button', { name: '保存' }))
