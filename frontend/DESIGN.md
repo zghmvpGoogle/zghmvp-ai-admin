@@ -68,6 +68,7 @@ frontend/src/themes/brand/
 - **整体气质**：**极客蓝混合（Geek Blue · Mix ProLayout）**——纯白浮卡 × 净浅灰画布、高对比极客蓝主强调、克制的微圆角与清晰信息层级，天然承载「平台管理 + 租户工作台」双工作区与多租户切换。
 - **语义优先**：业务代码**只允许使用语义类**（`bg-background`、`bg-surface`、`text-foreground`、`text-muted`、`border-separator`、`bg-accent`、`bg-accent-soft` 等），严禁写死 hex/rgb/oklch 任意色值类名（ESLint `better-tailwindcss/no-restricted-classes` 已强制拦截）。
 - **中文本地化**：全站界面文字采用简体中文；字体使用系统中文无衬线栈（`-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`），**不引入大型中文网络字体**；日期、千分位、百分比与大数统一调用 `lib/format.ts`（`zh-CN` / `Asia/Shanghai`），列表数字、指标值、分页总数、金额与比例**必须添加 `tabular-nums`**。
+- **纯白表面**：顶栏、侧栏、卡片、表格、弹窗等容器一律纯白 `bg-surface`（亮色 `#FFFFFF`），不得换成带灰调的底色；浅灰只用于画布 `bg-background` 与表头、悬停等次级层级。
 - **身份展示红线**：系统采用纯账号密码登录，顶栏身份区仅展示用户头像、姓名与角色标签（如「租户管理员」）。
 
 ---
@@ -205,6 +206,7 @@ frontend/src/themes/brand/
    - 全站所有含「操作」列的数据表格（`ProTable` 及自定义表如 `DictionaryItemsTable`）一律将操作列固定在表格右侧（`ProTable` 支持 `fixed?: 'left' | 'right' | false`，`id === 'actions'` 默认 `fixed: 'right'`，业务列显式声明 `fixed: 'right'`）；
    - 操作列内按钮容器严禁 `flex-wrap`，统一采用 `inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap`（`ProRowActions` 已内置），单个按钮使用 `shrink-0 whitespace-nowrap` 与 `text-link` / `text-danger`，确保 2–6 个操作按钮始终单行排布、不换行撑高表行；
    - 固定列表头（`sticky right-0 z-20`）与固定列单元格（`sticky right-0 z-10`）在亮暗双模式下必须使用 **100% 不透明语义背景色**（表头 `bg-surface-secondary`，普通行 `bg-surface` + `group-hover/tr:bg-surface-secondary`，选中行 `bg-accent-soft`，危险行 `bg-danger-soft`，停用行 `bg-surface-tertiary`），严禁半透明背景防止底层滚动内容透出；
+   - 操作列宽度按该表最多可同时出现的按钮数单行完整显示来设定，不得截断、省略或挤压按钮文字；
    - 表格横向滚动容器通过 `useTableScrollPing` 实时维护 `data-ping-left` / `data-ping-right`；仅当右侧仍存在未滚到的横向溢出（`data-ping-right="true"`）时，在固定列左侧边缘呈现 `1px var(--separator)` 细分隔线与 Ant Design 5 风格柔和方向投影（`--brand-table-sticky-shadow`），滚动至最右或无横向溢出时自动隐去。
 5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
 
@@ -268,6 +270,7 @@ ECharts、AntV S2、React Flow（`@xyflow/react`）**严禁写死颜色值**，�
 - **键盘导航**：全部交互元素必须有清晰焦点环（`focus-ring` / `focus-field-ring`），不得使用 `outline-none` 且不提供替代焦点指示。
 - **中文输入法**：所有搜索框、筛选输入与 AI `Sender` 输入框必须正确处理 IME 组合态（`compositionstart` / `compositionend`），拼音输入未上屏时不提前触发请求或提交。
 - **双模式自检**：每完成一个页面，必须使用 Playwright 实测 `brand-light` 与 `brand-dark` 渲染效果、无横向溢出且控制台 **0 error**。
+- **多视口自检**：界面改动须在真实浏览器里按多个视口宽度检查（含窄屏，以及左侧导航与右侧 AI 助手侧栏同时展开时的最窄工作区），不得出现文字被挤成竖排、按钮或列内容重叠、操作列换行。
 
 ---
 
