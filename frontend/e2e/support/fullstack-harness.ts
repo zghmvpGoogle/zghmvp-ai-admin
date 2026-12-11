@@ -861,33 +861,15 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         databaseName,
         '--run-id',
         runId,
+        '--cleanup-run',
       ],
       { cwd: REPO_ROOT, env: dbEnv },
     )
     if (dropResult.exitCode !== 0) {
       const detail = redactSensitiveText(dropResult.stderr.trim() || dropResult.stdout.trim())
-      throw new Error(`删除 E2E 临时测试库 ${databaseName} 失败（exit=${String(dropResult.exitCode)}）：${detail}`)
-    }
-    const cleanupResult = await runCommand(
-      'uv',
-      [
-        'run',
-        '--directory',
-        BACKEND_DIR,
-        'python',
-        '-m',
-        'scripts.e2e_db',
-        'cleanup',
-        '--run-id',
-        runId,
-        '--prefix',
-        'zghmvp_e2e_',
-      ],
-      { cwd: REPO_ROOT, env: dbEnv },
-    )
-    if (cleanupResult.exitCode !== 0) {
-      const detail = redactSensitiveText(cleanupResult.stderr.trim() || cleanupResult.stdout.trim())
-      throw new Error(`兜底清理本轮 E2E 冲突/临时库失败（exit=${String(cleanupResult.exitCode)}）：${detail}`)
+      throw new Error(
+        `删除 E2E 临时测试库 ${databaseName} 并兜底清理本轮库失败（exit=${String(dropResult.exitCode)}）：${detail}`,
+      )
     }
     databaseDropped = true
     writeHarnessLog(`已完成临时库与关联租户库清理：database=${databaseName} run_id=${runId}`)
@@ -943,27 +925,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             databaseName,
             '--run-id',
             runId,
+            '--cleanup-run',
           ],
           { cwd: REPO_ROOT, env: dbEnv, stdio: 'ignore' },
         )
-        const cleanupRes = spawnSync(
-          'uv',
-          [
-            'run',
-            '--directory',
-            BACKEND_DIR,
-            'python',
-            '-m',
-            'scripts.e2e_db',
-            'cleanup',
-            '--run-id',
-            runId,
-            '--prefix',
-            'zghmvp_e2e_',
-          ],
-          { cwd: REPO_ROOT, env: dbEnv, stdio: 'ignore' },
-        )
-        if (dropRes.status === 0 && cleanupRes.status === 0) {
+        if (dropRes.status === 0) {
           databaseDropped = true
         }
       }
