@@ -12,7 +12,8 @@
 #   - Unix 套接字路径上限 103 字节，深层临时目录（如代理 scratchpad）会超长，所以关闭 Unix 套接字，只走 TCP。
 # start / stop 幂等：已在运行时 start 直接报告连接串，未运行时 stop 直接返回成功。
 # 归属：只操作本脚本 initdb 出来的数据目录（目录内 zghmvp-dev-pg.owner 记录创建时的端口），不认领其他方式
-# 创建的集群，端口参数必须与登记端口一致；连接串只在经 TCP 连上并核对 data_directory 属于本目录后输出。
+# 创建的集群，端口参数必须与登记端口一致；连接串只在经 TCP 连上并核对 data_directory 属于本目录后输出，
+# 主机写已核验的确切 IP（127.0.0.1 或 [::1]）；127.0.0.1 与 ::1 上任一处有监听却无法核验归属即报错。
 set -euo pipefail
 
 readonly REQUIRED_MAJOR=18
@@ -138,25 +139,44 @@ EOF
 }
 
 # 只给出能证明属于本数据目录的 TCP 端点：postmaster.pid 里的端口在实例只监听 Unix 套接字时同样存在，
-# 端口也可能被别的实例占着。所以经 127.0.0.1 与 ::1 分别连接并核对 data_directory：
-# 任一地址连到其他集群、或两个地址都连不上，都直接报错，不输出连接串。
+# 端口也可能被别的实例占着（包括只占 127.0.0.1 与 ::1 中的一个）。所以分别经 127.0.0.1 与 ::1 连接并核对
+# data_directory：只有“拒绝连接”算该地址无人监听；连到其他集群、或已有监听却无法核验（认证失败、无权读取
+# data_directory、超时等）都直接报错。核验通过后记下第一个属于本实例的 IP，连接串直接用它而不用 localhost，
+# 避免 localhost 解析到未核验的地址。启动与状态分支各核验一次，输出连接串时沿用这次核验的结果。
+verified_host=''
 require_tcp_endpoint_owned() {
-  local expected addr actual matched=0
+  local expected addr actual err reason
   expected=$(cd -P "$data_dir" && pwd)
+  verified_host=''
   for addr in 127.0.0.1 ::1; do
-    actual=$(PGCONNECT_TIMEOUT=5 "$pg_bin/psql" "hostaddr=$addr port=$port user=postgres dbname=postgres" \
-      -XAtqc 'SHOW data_directory' 2>/dev/null) || continue
-    actual=$(cd -P "$actual" 2>/dev/null && pwd) || actual="(不可访问的目录 $actual)"
-    [[ "$actual" == "$expected" ]] ||
-      die "$addr:$port 上的实例数据目录是 ${actual}，不是 ${expected}，不输出连接串。"
-    matched=1
+    err=$(mktemp)
+    if actual=$(PGCONNECT_TIMEOUT=5 "$pg_bin/psql" "hostaddr=$addr port=$port user=postgres dbname=postgres" \
+      -XAtqc 'SHOW data_directory' 2>"$err"); then
+      rm -f "$err"
+      actual=$(cd -P "$actual" 2>/dev/null && pwd) || actual="(不可访问的目录 $actual)"
+      [[ "$actual" == "$expected" ]] ||
+        die "$addr:$port 上的实例数据目录是 ${actual}，不是 ${expected}，不输出连接串。"
+      [[ -n "$verified_host" ]] || verified_host=$addr
+      continue
+    fi
+    if grep -q 'Connection refused' "$err"; then
+      rm -f "$err"
+      continue
+    fi
+    reason=$(head -n 1 "$err")
+    rm -f "$err"
+    die "$addr:$port 上有监听但无法核验其归属（${reason}），不输出连接串。"
   done
-  ((matched)) || die "无法经 localhost:$port 连接到 $data_dir 的实例（可能未监听 TCP），不输出连接串。"
+  [[ -n "$verified_host" ]] ||
+    die "127.0.0.1 与 ::1 的端口 $port 上都没有 $data_dir 的实例（可能未监听 TCP），不输出连接串。"
 }
 
+# 输出 require_tcp_endpoint_owned 核验过的地址，IPv6 加方括号。
 print_url() {
-  require_tcp_endpoint_owned
-  printf 'TEST_POSTGRES_ADMIN_URL=postgresql+psycopg://postgres@localhost:%s/postgres\n' "$port"
+  [[ -n "$verified_host" ]] || die "内部错误：输出连接串前未核验 TCP 端点归属。"
+  local host=$verified_host
+  [[ "$host" == *:* ]] && host="[$host]"
+  printf 'TEST_POSTGRES_ADMIN_URL=postgresql+psycopg://postgres@%s:%s/postgres\n' "$host" "$port"
 }
 
 case "$action" in
