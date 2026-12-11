@@ -2582,6 +2582,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cleanup_run_after_failed_drop(admin_url: URL, *, run_id: str, out: TextIO, err: TextIO) -> None:
+    """drop --cleanup-run 删除目标库失败后的兜底扫尾；扫尾自身失败只记录，不覆盖删库的原始错误。"""
+    try:
+        dropped = cleanup_run_databases(admin_url, run_id=run_id)
+    except E2EDbError as exc:
+        err.write(f"错误：按 run_id={run_id} 兜底清理失败：{exc}\n")
+    except psycopg.Error as exc:
+        err.write(f"错误：按 run_id={run_id} 兜底清理时数据库操作失败（{type(exc).__name__}）\n")
+    else:
+        out.write(f"已按 run_id={run_id} 清理 {len(dropped)} 个临时测试库\n")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -2617,10 +2629,17 @@ def main(
             )
             return 0
         if args.command == "drop":
-            drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
-            if args.cleanup_run:
-                dropped = cleanup_run_databases(admin_url, run_id=args.run_id)
-                out.write(f"已按 run_id={args.run_id} 清理 {len(dropped)} 个临时测试库\n")
+            if not args.cleanup_run:
+                drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
+                return 0
+            try:
+                drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
+            except E2EDbError, psycopg.Error:
+                # 目标库拒删（如归属不符）时仍按本轮 run_id 兜底扫尾，再以删库的原始失败退出
+                _cleanup_run_after_failed_drop(admin_url, run_id=args.run_id, out=out, err=err)
+                raise
+            dropped = cleanup_run_databases(admin_url, run_id=args.run_id)
+            out.write(f"已按 run_id={args.run_id} 清理 {len(dropped)} 个临时测试库\n")
             return 0
         if args.command == "cleanup":
             dropped = cleanup_run_databases(admin_url, run_id=args.run_id, prefix=args.prefix)

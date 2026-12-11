@@ -619,6 +619,62 @@ def test_drop_with_cleanup_run_removes_platform_and_run_conflict_db_in_one_invoc
             _force_drop_test_db(platform_admin_url, db)
 
 
+def test_drop_with_cleanup_run_still_sweeps_run_when_target_drop_is_refused(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """紧急清理：目标库因归属其他运行被拒删时，仍按本轮 run_id 扫尾本轮平台库与冲突库，并以拒删失败退出。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    run_id = f"dcf-run-{uuid4().hex[:8]}"
+    other_run = f"dcf-other-{uuid4().hex[:8]}"
+    conflict_code = f"e2e_dcf_{uuid4().hex[:6]}"
+    created: list[str] = []
+    try:
+        foreign_out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_dcf", "--run-id", other_run], stdout=foreign_out) == 0
+        foreign_db = json.loads(foreign_out.getvalue())["database"]
+        created.append(foreign_db)
+        leftover_out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_dcf", "--run-id", run_id], stdout=leftover_out) == 0
+        leftover_db = json.loads(leftover_out.getvalue())["database"]
+        created.append(leftover_db)
+        assert (
+            e2e_db.main(
+                ["create-conflict-tenant-db", "--tenant-code", conflict_code, "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        created.append(f"tenant_{conflict_code}")
+
+        drop_out = io.StringIO()
+        drop_err = io.StringIO()
+        rc = e2e_db.main(
+            ["drop", "--database", foreign_db, "--run-id", run_id, "--cleanup-run"],
+            stdout=drop_out,
+            stderr=drop_err,
+        )
+        assert rc == 1
+        assert foreign_db in drop_err.getvalue()
+        # 拒删发生在删除本轮冲突库之前，扫尾同时删掉本轮平台库与冲突库
+        assert f"已按 run_id={run_id} 清理 2 个临时测试库" in drop_out.getvalue()
+        assert _db_exists_and_comment(platform_admin_url, foreign_db)[0] is True
+        assert _db_exists_and_comment(platform_admin_url, leftover_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, f"tenant_{conflict_code}")[0] is False
+        assert (
+            e2e_db.main(
+                ["assert-clean", "--prefix", "zghmvp_e2e_", "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+    finally:
+        for db in created:
+            _force_drop_test_db(platform_admin_url, db)
+
+
 def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,
