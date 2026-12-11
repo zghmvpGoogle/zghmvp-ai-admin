@@ -42,17 +42,15 @@ Before editing files for a substantial task:
 - 每完成一个页面，用 Playwright MCP 打开页面，检查显示、亮暗模式和控制台报错。
 - 图表、透视表、画布只能通过 components/charts/ 和 features/canvas/ 的封装使用。
 - 不得自行引入本方案未列出的依赖；确需新增时，先按“AI 优先选型原则”评估，在本方案中写明用途和版本并经主人批准后才能加入锁文件。
-- 当前处于 v2 开发阶段（含并入的 v1 尾批服务账号、季度权限复核、分片续传与 v2 考核业务）；v3-v4 的功能只保留扩展点，不得提前实现。
+- 当前处于 v3 开发阶段（数据分析与 AI 问答：透视表、SQL 编辑器、数据集、AI 数据问答）；v4 节点画布只保留扩展点，不得提前实现。
 
 ## 设计类技能使用约定
 
-仓库安装了 `jakubkrehel/skills` 设计类项目技能（完整清单与版本见 [docs/agents/dev-environment.md](../docs/agents/dev-environment.md)），使用时遵守以下分工与边界：
+仓库安装了 `jakubkrehel/skills` 设计类项目技能（清单与版本见 [docs/agents/dev-environment.md](../docs/agents/dev-environment.md)），按需使用：
 
-- **`jakubkrehel/skills`（日常打磨与评审）**：用于日常 B 端后台页面与组件实现后的细节打磨和回归检查，重点覆盖布局密度（`better-layout`）、排版层次与数字对齐（`better-typography`）、语义色与对比度（`better-colors`）、微交互（`better-motion`）、键盘与 WCAG 2.2 可访问性（`better-accessibility`）、中文确认卡/表单态/错误与空态文案（`better-writing`）、表面与图标细节（`better-ui`），以及整屏审计（`better-interface`）与手动触发的 `/interface-review`、`/break`、`/state-machine`、`/variant`。
-- **强制调用（凡涉及前端页面开发、组件封装或 UI 优化）**：
-  - 动手前按改动内容主动加载对应的 `better-*` 技能，以及 HeroUI（`heroui-react`、`heroui-theming`）、`react-aria` 和 TanStack Intent 技能，按技能要求实现。
-  - 提交 PR 前，作者加载 `better-interface`（按需加上对应的 `better-*`）对照实际页面自检（亮暗模式、多视口窄屏、[DESIGN.md](./DESIGN.md) 中的居中弹窗、右侧固定操作列、不用浏览器原生控件等规则），结论写进 PR 正文。
-  - `/interface-review` 由审查方（另一模型）在前端 PR 审查时运行，结论写进审查意见。它和 `/break`、`/state-machine`、`/variant` 一样禁止模型自行调用（Claude Code 的 `disable-model-invocation`、Codex 的 `allow_implicit_invocation: false`），所以派发审查时，派发方要在任务说明里显式写出调用（Claude Code 写 `/interface-review`，Codex 写 `$interface-review`）。不要为放开调用去改上游技能文件，升级时会被还原。
+- **用到哪个加载哪个**：`better-*`（`better-layout` 布局密度、`better-typography` 排版与数字对齐、`better-colors` 语义色与对比度、`better-motion` 微交互、`better-accessibility` 键盘与 WCAG 2.2、`better-writing` 中文文案、`better-ui` 表面与图标、`better-interface` 整屏审计）、HeroUI（`heroui-react`、`heroui-theming`）、`react-aria`、TanStack Intent 等，按改动内容挑相关的加载，不强制全部加载。
+- **界面自检**：有可见界面改动时，提 PR 前由作者跑一次 `/interface-review`（Codex 写 `$interface-review`），并对照 [DESIGN.md](./DESIGN.md) 在真实浏览器里检查（亮暗模式、多视口宽度含左右侧栏同时展开、居中弹窗、右侧固定操作列、不用浏览器原生控件），结论写进 PR 正文。
+- `/interface-review`、`/break`、`/state-machine`、`/variant` 禁止模型自行调用（Claude Code 的 `disable-model-invocation`、Codex 的 `allow_implicit_invocation: false`），需要时在消息里显式写出调用。不要为放开调用去改上游技能文件，升级时会被还原。
 - **防冲突与技术栈红线**：上述技能仅作为视觉、交互与评审参考，**不得覆盖**本项目已确立的技术栈与架构约束——包括 HeroUI v3 + React Aria 组件与语义类、TanStack（Router / Query / Table / Virtual）、AI SDK 及后端确认凭证写操作、Orval 接口契约、权限与脱敏规则、简体中文与 `lib/format.ts`、以及禁止私自引入 shadcn/ui、Radix UI、GSAP 等未批准依赖。
 
 ## 文档索引（按需读取）
@@ -70,7 +68,7 @@ Before editing files for a substantial task:
 
 后端方案“前后端契约也提供给 AI”要求：写页面前先从后端 OpenAPI 重新生成接口类型（Orval，输出到 `src/api/generated/`，禁止手改）。
 
-改后端 schema、`operationId` 或错误码枚举时，同一 PR 内运行 `pnpm api:generate` 并修好调用处；提 PR 前在本机重新生成，确认 `backend/openapi.json` 与 `src/api/generated/` 和提交完全一致（`ci.yml` 只能手动触发，同样做这项检查）。
+改后端 schema、`operationId` 或错误码枚举时，同一 PR 内运行 `pnpm api:generate` 并修好调用处；合并前在本机重新生成，确认 `backend/openapi.json` 与 `src/api/generated/` 和提交完全一致（`ci.yml` 只能手动触发，同样做这项检查，平时不触发）。
 
 ## AI 工具清单
 

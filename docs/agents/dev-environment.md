@@ -73,7 +73,7 @@
 - **`jakubkrehel/skills` 的落地清单与安全裁剪**：
   - 已落地的 14 个设计/界面评审技能均为纯 Markdown 规范（无可执行脚本或二进制）：
     - 日常自动/按需触发的 9 个领域技能：`better-accessibility`（WCAG 2.2 可访问性/键盘焦点）、`better-colors`（语义色/对比度）、`better-interface`（整屏综合审计）、`better-layout`（分组/对齐/响应式与信息密度）、`better-motion`（微交互与动效节奏）、`better-typography`（字阶/行高/等宽数字与截断）、`better-ui`（圆角/阴影/图标状态打磨）、`better-writing`（标签/错误/空态/确认文案）、`build-design`（按 Figma 或设计稿还原）。
-    - 手动调用的 5 个专项技能（frontmatter 含 `disable-model-invocation: true`，Codex 侧 `agents/openai.yaml` 为 `allow_implicit_invocation: false`，代理不能自行调用，只能由用户或派发方在消息里显式调用；本仓库不改这两处上游设置，`interface-review` 的调用方约定见 `frontend/AGENTS.md`）：`interface-review`（分支/PR 界面回归审查）、`break`（组件极端状态压测）、`state-machine`（枚举并预览组件全部状态）、`variant`（多方案变体对比）、`explain-interface`（拆解参考页面或动效实现）。
+    - 手动调用的 5 个专项技能（frontmatter 含 `disable-model-invocation: true`，Codex 侧 `agents/openai.yaml` 为 `allow_implicit_invocation: false`，代理不能自行调用，只能在消息里显式调用；本仓库不改这两处上游设置，`interface-review` 的使用约定见 `frontend/AGENTS.md`）：`interface-review`（分支/PR 界面回归审查）、`break`（组件极端状态压测）、`state-machine`（枚举并预览组件全部状态）、`variant`（多方案变体对比）、`explain-interface`（拆解参考页面或动效实现）。
   - 审阅中排除了同仓库的 2 个非设计技能：`upskill`（读取本机 `~/.claude`、`~/.codex` 等跨客户端历史会话并生成持久化钩子，被 Gen Agent Trust Hub 标为 High Risk）和 `afk`（无人值守长时自动探索提交脚本，非设计用途）。
   - 与项目既有规则的边界约定见 `frontend/AGENTS.md` 的“设计类技能使用约定”。
 - HeroUI 官方安装方式是 `curl https://heroui.com/install | bash`，远程脚本的内容随时可能变化，执行的不一定是审阅过的代码，所以不直接执行它。`scripts/install-heroui-skills.sh` 先下载官方安装脚本并比对审阅时的 sha256（`9e438a7ae364044d8104399d729c639ed4861bfd16a439d942f043789bfbab06`），再下载技能压缩包并比对上表的完整 sha256，任何一项不一致都会停下；校验通过后，按官方脚本 project 模式的做法解压到 `.agents/skills/`，并在 `.claude/skills/` 建相对链接。官方脚本本身只做“下载压缩包并解压到各工具的 skills 目录”这一件事。
@@ -85,7 +85,7 @@
 
 ## mattpocock 工程技能（用户级插件）
 
-开发流程（见根目录 `AGENTS.md`“开发流程”）依赖 [mattpocock/skills](https://github.com/mattpocock/skills)。它装在各客户端的用户级配置里，不入本仓库，避免和项目级技能重复：
+大功能可选用 [mattpocock/skills](https://github.com/mattpocock/skills) 的 `/grill-with-docs` → `/to-spec` → `/to-tickets`，bug 用 `/diagnosing-bugs`（见根目录 `AGENTS.md`“开发流程”）。它装在各客户端的用户级配置里，不入本仓库，避免和项目级技能重复：
 
 | 客户端 | 安装位置 | 技能名写法 |
 | --- | --- | --- |
@@ -93,7 +93,7 @@
 | Codex | 用户级插件 `mattpocock-skills@mattpocock`（不要再装同名插件，否则技能重复） | `/to-tickets` |
 | Antigravity（`agy`） | 用户级插件 `~/.gemini/config/plugins/mattpocock-skills/`（从 Claude Code 导入） | `/to-tickets` |
 
-本仓库对这套技能的配置（工单放 GitHub Issues、五个默认分拣标签、单上下文领域文档）写在 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md` 和根目录 `AGENTS.md` 的 `## Agent skills` 一节。标有 `disable-model-invocation` 的技能（如 `to-spec`、`to-tickets`、`implement-spec`、`retro`）只能手动调用，或在任务说明里明确要求调用；规格收尾的 `retro` 由协调方或主人显式调用（见根目录 `AGENTS.md`“开发流程”）。
+本仓库对这套技能的配置（工单放 GitHub Issues、五个默认分拣标签、单上下文领域文档）写在 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md` 和根目录 `AGENTS.md` 的 `## Agent skills` 一节。标有 `disable-model-invocation` 的技能（如 `to-spec`、`to-tickets`、`retro`）只能手动调用，或在任务说明里明确要求调用；`retro` 只在主人要求时做。
 
 ## 其他 AI 资源
 
