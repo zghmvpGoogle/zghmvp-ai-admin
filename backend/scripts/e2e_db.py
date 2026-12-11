@@ -2480,6 +2480,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"待删除的 E2E 临时库名（须以 {DEFAULT_E2E_PREFIX} 开头且具备有效归属标记）",
     )
     drop_parser.add_argument("--run-id", required=True, help="必填：目标库归属标记必须精确匹配该 run_id")
+    drop_parser.add_argument(
+        "--cleanup-run",
+        action="store_true",
+        help="删除后在同一进程内再按 --run-id 兜底清理本轮其余带归属标记的临时库（省去一次脚本启动）",
+    )
 
     cleanup_parser = subparsers.add_parser("cleanup", help="按 run_id 兜底清理本轮所有带归属标记的临时库")
     cleanup_parser.add_argument("--run-id", required=True, help="待清理的 E2E 运行标识")
@@ -2687,6 +2692,9 @@ def main(
             return 0
         if args.command == "drop":
             drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
+            if args.cleanup_run:
+                dropped = cleanup_run_databases(admin_url, run_id=args.run_id)
+                out.write(f"已按 run_id={args.run_id} 清理 {len(dropped)} 个临时测试库\n")
             return 0
         if args.command == "cleanup":
             dropped = cleanup_run_databases(admin_url, run_id=args.run_id, prefix=args.prefix)

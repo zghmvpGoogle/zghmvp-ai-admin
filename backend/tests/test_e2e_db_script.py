@@ -645,6 +645,59 @@ def test_b2_sigterm_during_migration_cleans_up_temp_database(
         _force_drop_test_db(platform_admin_url, db_name)
 
 
+def test_drop_with_cleanup_run_removes_platform_and_run_conflict_db_in_one_invocation(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """夹具停止时一次脚本调用完成删库与本轮兜底清理（省一次脚本启动），且不触碰其他运行的库。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    run_id = f"dc-run-{uuid4().hex[:8]}"
+    other_run = f"dc-other-{uuid4().hex[:8]}"
+    conflict_code = f"e2e_dc_{uuid4().hex[:6]}"
+    created: list[str] = []
+    try:
+        out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_dc", "--run-id", run_id], stdout=out) == 0
+        platform_db = json.loads(out.getvalue())["database"]
+        created.append(platform_db)
+        # 同一运行此前遗留的另一个临时平台库（如被 SIGKILL 的环境），只有兜底清理会删它
+        leftover_out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_dc", "--run-id", run_id], stdout=leftover_out) == 0
+        leftover_db = json.loads(leftover_out.getvalue())["database"]
+        created.append(leftover_db)
+        other_out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_dc", "--run-id", other_run], stdout=other_out) == 0
+        other_db = json.loads(other_out.getvalue())["database"]
+        created.append(other_db)
+        assert (
+            e2e_db.main(
+                ["create-conflict-tenant-db", "--tenant-code", conflict_code, "--run-id", run_id],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        created.append(f"tenant_{conflict_code}")
+
+        drop_out = io.StringIO()
+        assert (
+            e2e_db.main(
+                ["drop", "--database", platform_db, "--run-id", run_id, "--cleanup-run"],
+                stdout=drop_out,
+                stderr=io.StringIO(),
+            )
+            == 0
+        )
+        assert f"已按 run_id={run_id} 清理 1 个临时测试库" in drop_out.getvalue()
+        assert _db_exists_and_comment(platform_admin_url, platform_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, f"tenant_{conflict_code}")[0] is False
+        assert _db_exists_and_comment(platform_admin_url, leftover_db)[0] is False
+        assert _db_exists_and_comment(platform_admin_url, other_db)[0] is True
+    finally:
+        for db in created:
+            _force_drop_test_db(platform_admin_url, db)
+
+
 def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,

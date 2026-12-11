@@ -721,6 +721,17 @@ function matchSingleLine(output: string, pattern: RegExp, label: string): string
 // 进程被 SIGKILL（如 B2-b 探针）时来不及删除自己的 Vite 缓存目录；任何一轮都不会跑满一天，按修改时间清掉陈旧目录
 const STALE_VITE_CACHE_MS = 24 * 60 * 60 * 1000
 
+/**
+ * 为一个 E2E Vite 实例组创建独立的依赖预构建缓存根目录（见 vite.config.ts 的 E2E_VITE_CACHE_DIR）。必须放在
+ * node_modules 下：React Compiler 的 Babel 转换按 node_modules 路径排除第三方代码，放到别处会把预构建的依赖也
+ * 编译掉、打乱其 Hook 顺序。调用方负责停止时删除。
+ */
+export function createE2EViteCacheRoot(label: string): string {
+  mkdirSync(VITE_E2E_CACHE_PARENT, { recursive: true })
+  sweepStaleViteCacheDirs()
+  return mkdtempSync(join(VITE_E2E_CACHE_PARENT, `${label}-`))
+}
+
 function sweepStaleViteCacheDirs(): void {
   const now = Date.now()
   for (const entry of readdirSync(VITE_E2E_CACHE_PARENT)) {
@@ -794,11 +805,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
   let databaseDropped = false
   let syncCleanupRunning = false
   const storageDir = mkdtempSync(join(tmpdir(), `zghmvp-e2e-storage-${runId}-`))
-  // 每个 Vite 实例独立的依赖预构建缓存目录（见 vite.config.ts 的 E2E_VITE_CACHE_DIR）。必须放在 node_modules 下：
-  // React Compiler 的 Babel 转换按 node_modules 路径排除第三方代码，放到别处会把预构建的依赖也编译掉、打乱其 Hook 顺序
-  mkdirSync(VITE_E2E_CACHE_PARENT, { recursive: true })
-  sweepStaleViteCacheDirs()
-  const viteCacheRoot = mkdtempSync(join(VITE_E2E_CACHE_PARENT, `${runId}-`))
+  const viteCacheRoot = createE2EViteCacheRoot(runId)
 
   const runHelperCommand = (
     command: string,
@@ -886,6 +893,8 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
       return
     }
     writeHarnessLog(`开始执行带归属校验的临时库删除：database=${databaseName} run_id=${runId}`)
+    // 删库与按本轮 run_id 兜底清理在同一次脚本调用内完成：每次脚本启动在 CPU 争用下要 1 秒以上，
+    // 而 stop() 的整体耗时有界（R2-B4）
     const dropResult = await runCommand(
       'uv',
       [
@@ -900,33 +909,15 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         databaseName,
         '--run-id',
         runId,
+        '--cleanup-run',
       ],
       { cwd: REPO_ROOT, env: dbEnv },
     )
     if (dropResult.exitCode !== 0) {
       const detail = redactSensitiveText(dropResult.stderr.trim() || dropResult.stdout.trim())
-      throw new Error(`删除 E2E 临时测试库 ${databaseName} 失败（exit=${String(dropResult.exitCode)}）：${detail}`)
-    }
-    const cleanupResult = await runCommand(
-      'uv',
-      [
-        'run',
-        '--directory',
-        BACKEND_DIR,
-        'python',
-        '-m',
-        'scripts.e2e_db',
-        'cleanup',
-        '--run-id',
-        runId,
-        '--prefix',
-        'zghmvp_e2e_',
-      ],
-      { cwd: REPO_ROOT, env: dbEnv },
-    )
-    if (cleanupResult.exitCode !== 0) {
-      const detail = redactSensitiveText(cleanupResult.stderr.trim() || cleanupResult.stdout.trim())
-      throw new Error(`兜底清理本轮 E2E 冲突/临时库失败（exit=${String(cleanupResult.exitCode)}）：${detail}`)
+      throw new Error(
+        `删除 E2E 临时测试库 ${databaseName} 并兜底清理本轮库失败（exit=${String(dropResult.exitCode)}）：${detail}`,
+      )
     }
     databaseDropped = true
     writeHarnessLog(`已完成临时库与关联租户库清理：database=${databaseName} run_id=${runId}`)
@@ -982,27 +973,11 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
             databaseName,
             '--run-id',
             runId,
+            '--cleanup-run',
           ],
           { cwd: REPO_ROOT, env: dbEnv, stdio: 'ignore' },
         )
-        const cleanupRes = spawnSync(
-          'uv',
-          [
-            'run',
-            '--directory',
-            BACKEND_DIR,
-            'python',
-            '-m',
-            'scripts.e2e_db',
-            'cleanup',
-            '--run-id',
-            runId,
-            '--prefix',
-            'zghmvp_e2e_',
-          ],
-          { cwd: REPO_ROOT, env: dbEnv, stdio: 'ignore' },
-        )
-        if (dropRes.status === 0 && cleanupRes.status === 0) {
+        if (dropRes.status === 0) {
           databaseDropped = true
         }
       }

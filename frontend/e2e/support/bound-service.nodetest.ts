@@ -5,7 +5,13 @@ import { createServer as createHttpServer, type Server } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { after, test } from 'node:test'
 
-import { allocateEphemeralPort, listListeningPids, PortConflictError, startOnBoundPort } from './bound-service.ts'
+import {
+  allocateEphemeralPort,
+  listListeningPids,
+  PortConflictError,
+  requireLsof,
+  startOnBoundPort,
+} from './bound-service.ts'
 
 const HOST = '127.0.0.1'
 const servers: Server[] = []
@@ -180,6 +186,50 @@ void test('子进程因端口被占用绑定失败（EADDRINUSE）时换端口�
   }
 })
 
+void test('前一次尝试的端口占用不影响下一次尝试的失败判定（各次尝试共用追加日志时）', async () => {
+  // 全栈夹具里同一服务的各次尝试写同一份追加日志，就绪等待抛出的错误带整份日志尾部
+  const blocker = createNetServer()
+  await new Promise<void>((resolveListen) => blocker.listen(0, HOST, resolveListen))
+  const address = blocker.address()
+  assert.ok(address !== null && typeof address !== 'string')
+  let sharedLog = ''
+  let spawns = 0
+  try {
+    await assert.rejects(
+      startOnBoundPort({
+        label: '测试服务',
+        host: HOST,
+        allocatePort: allocatorReturningFirst(address.port),
+        spawnOnPort: (p) => {
+          spawns += 1
+          // 第 1 次绑定被占端口而 EADDRINUSE；之后每次都是与端口无关的配置错误
+          const child = spawnHealthService(
+            p,
+            spawns === 1 ? '' : "process.stderr.write('invalid startup configuration\\n'); process.exit(3);",
+          )
+          child.stderr?.on('data', (chunk: Buffer) => {
+            sharedLog += chunk.toString()
+          })
+          return child
+        },
+        waitReady: async (child, p) => {
+          try {
+            await waitHealthy(child, p)
+          } catch {
+            throw new Error(`服务在就绪前退出，日志尾部：\n${sharedLog}`)
+          }
+        },
+        stopAttempt,
+      }),
+      /invalid startup configuration/,
+    )
+    assert.equal(spawns, 2)
+    assert.match(sharedLog, /EADDRINUSE/)
+  } finally {
+    blocker.close()
+  }
+})
+
 void test('与端口无关的启动失败直接抛出，不重试', async () => {
   const retries: string[] = []
   await assert.rejects(
@@ -210,4 +260,11 @@ void test('端口冲突持续出现时按次数上限失败，不无限重试', 
     }),
     PortConflictError,
   )
+})
+
+void test('缺少 lsof 时开跑前即报错', () => {
+  requireLsof()
+  assert.throws(() => {
+    requireLsof({ ...process.env, PATH: '/nonexistent' })
+  }, /E2E 需要 lsof/)
 })

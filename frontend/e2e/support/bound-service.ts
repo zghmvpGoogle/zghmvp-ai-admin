@@ -1,4 +1,5 @@
 import { spawnSync, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { createServer } from 'node:net'
 
 // 全栈服务端口以实际绑定为准：先向系统要一个空闲端口再交给子进程绑定，中间的窗口期可能被其他进程（并行 worker、
@@ -37,6 +38,14 @@ export function allocateEphemeralPort(host: string): Promise<number> {
       })
     })
   })
+}
+
+/** 端口归属核验依赖 lsof；全量运行开始前调用，缺失时直接报错，而不是等到第一个服务就绪后才失败。 */
+export function requireLsof(env: NodeJS.ProcessEnv = process.env): void {
+  const result = spawnSync('lsof', ['-v'], { encoding: 'utf8', env })
+  if (result.error) {
+    throw new Error(`E2E 需要 lsof 核验服务端口的监听进程，但无法调用：${result.error.message}`)
+  }
 }
 
 /** 列出在 TCP 端口上处于 LISTEN 状态的进程号（任意地址族）。 */
@@ -104,11 +113,39 @@ export function assertPortOwnedByProcessTree(label: string, port: number, rootPi
   }
 }
 
-function isPortConflict(error: unknown): boolean {
-  if (error instanceof PortConflictError) {
-    return true
+const ATTEMPT_OUTPUT_LIMIT = 64 * 1024
+const ATTEMPT_CLOSE_GRACE_MS = 1_000
+
+/**
+ * 只收集本次尝试子进程自己的 stdout/stderr（保留末尾 64 KiB）。端口占用的判定只看这里：
+ * 同一服务的各次尝试共用追加日志，错误消息里的日志尾部会带上前几次尝试的 EADDRINUSE。
+ */
+function captureAttemptOutput(child: ChildProcess): () => string {
+  let output = ''
+  const append = (chunk: Buffer): void => {
+    output = (output + chunk.toString('utf8')).slice(-ATTEMPT_OUTPUT_LIMIT)
   }
-  return error instanceof Error && ADDRESS_IN_USE_PATTERN.test(error.message)
+  child.stdout?.on('data', append)
+  child.stderr?.on('data', append)
+  return () => output
+}
+
+async function waitForAttemptClose(child: ChildProcess): Promise<void> {
+  const pipesEnded = [child.stdout, child.stderr].every((pipe) => pipe === null || pipe.readableEnded)
+  if ((child.exitCode !== null || child.signalCode !== null) && pipesEnded) {
+    return
+  }
+  // 进程刚被停掉时管道里可能还有未读完的输出，等 close 让本次尝试的输出收齐
+  await Promise.race([
+    once(child, 'close'),
+    new Promise((resolveGrace) => {
+      setTimeout(resolveGrace, ATTEMPT_CLOSE_GRACE_MS)
+    }),
+  ])
+}
+
+function isPortConflict(error: unknown, attemptOutput: string): boolean {
+  return error instanceof PortConflictError || ADDRESS_IN_USE_PATTERN.test(attemptOutput)
 }
 
 export interface StartOnBoundPortParams {
@@ -116,7 +153,7 @@ export interface StartOnBoundPortParams {
   host: string
   /** 以 detached 方式在给定端口启动服务，子进程即进程组组长。 */
   spawnOnPort: (port: number) => ChildProcess
-  /** 等待服务就绪；子进程提前退出时须抛出带日志尾部的错误，以便识别端口占用。 */
+  /** 等待服务就绪；子进程提前退出时抛错。是否端口占用只按本次尝试子进程自己的输出判定，与错误消息无关。 */
   waitReady: (child: ChildProcess, port: number) => Promise<void>
   /** 停掉一次失败尝试的整个进程组。 */
   stopAttempt: (child: ChildProcess) => Promise<void>
@@ -132,6 +169,7 @@ export async function startOnBoundPort(params: StartOnBoundPortParams): Promise<
   for (let attempt = 1; ; attempt += 1) {
     const port = await allocatePort(params.host)
     const child = params.spawnOnPort(port)
+    const attemptOutput = captureAttemptOutput(child)
     try {
       if (child.pid === undefined) {
         throw new Error(`${params.label}未能启动（没有进程号）`)
@@ -141,7 +179,8 @@ export async function startOnBoundPort(params: StartOnBoundPortParams): Promise<
       return { port, child }
     } catch (error) {
       await params.stopAttempt(child)
-      if (!isPortConflict(error) || attempt >= maxAttempts) {
+      await waitForAttemptClose(child)
+      if (!isPortConflict(error, attemptOutput()) || attempt >= maxAttempts) {
         throw error
       }
       params.onRetry?.(

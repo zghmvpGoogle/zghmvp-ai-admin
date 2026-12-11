@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { requireLsof } from './bound-service.ts'
+
 // 全仓 E2E 分两段运行（pnpm test:e2e）：先按配置的 worker 数并行跑可隔离项目，再以单 worker 跑 CPU 密集的串行项目
 // （见 playwright.config.ts 的 E2E_PHASE）。两段都必定执行，任一段失败整体即失败；各段的报告与产物目录分开保留。
 // 不用 Playwright 项目依赖实现先后顺序：依赖项目失败会让后段用例整组跳过、失去结果。
@@ -68,5 +70,6 @@ function spawnPlaywrightPhase(phase: E2EPhase, args: readonly string[]): Promise
 }
 
 if (import.meta.main) {
+  requireLsof()
   process.exitCode = await runE2EPhases(process.argv.slice(2), spawnPlaywrightPhase)
 }

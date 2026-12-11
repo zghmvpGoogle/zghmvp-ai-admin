@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 import { clearProDateSegment } from './support/ui-helpers'
+import { expect, test } from './support/brand-vite'
 
 const SAMPLE_SESSION = {
   session_type: 'platform',

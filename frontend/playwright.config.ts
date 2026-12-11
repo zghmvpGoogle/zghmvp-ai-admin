@@ -1,8 +1,6 @@
 import { defineConfig, devices, type Project } from '@playwright/test'
 
 const channel = process.env.PLAYWRIGHT_CHANNEL?.trim() || (process.env.CI ? undefined : 'chrome')
-const brandThemePort = process.env.PLAYWRIGHT_BRAND_THEME_PORT?.trim() || '5173'
-const brandThemeBaseURL = `http://localhost:${brandThemePort}`
 
 // 全仓 E2E 分两段（pnpm test:e2e 经 e2e/support/run-e2e-phases.ts 依次执行，两段都必定运行）：
 // - parallel：各全栈项目在 worker 级夹具内自建临时库、按实际绑定分配端口、独立存储与 Vite 缓存目录，可按项目并行；
@@ -22,8 +20,9 @@ function selectPhaseProjects(projects: Project[]): Project[] {
   return projects.filter((project) => SERIAL_PHASE_PROJECTS.includes(project.name ?? '') === (phase === 'serial'))
 }
 
-// 并行度按本机实测选定；CI（GitHub Actions）上没有验证过并行，保持串行
-const workers = process.env.CI || phase === 'serial' ? 1 : 4
+// 并行度按本机实测选定（8 核，常驻后台负载约 3 核）：4 个 worker 时峰值 load average 约 25–50，终审复核中有用例因
+// CPU 争用超出原有时间预算；3 个 worker 留出余量（测量见 PR #248）。CI（GitHub Actions）上没有验证过并行，保持串行
+const workers = process.env.CI || phase === 'serial' ? 1 : 3
 const phaseDir = phase === undefined ? '' : `/${phase}`
 
 export default defineConfig({
@@ -50,7 +49,6 @@ export default defineConfig({
       ],
       use: {
         ...devices['Desktop Chrome'],
-        baseURL: brandThemeBaseURL,
         ...(channel ? { channel } : {}),
       },
     },
@@ -159,11 +157,4 @@ export default defineConfig({
       },
     },
   ]),
-  webServer: {
-    command: `pnpm exec vite --host localhost --port ${brandThemePort} --strictPort`,
-    url: `${brandThemeBaseURL}/e2e/brand-theme-harness.html`,
-    reuseExistingServer: !process.env.CI,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
 })

@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './support/brand-vite'
 
 const HARNESS_URL = '/e2e/brand-theme-harness.html'
 

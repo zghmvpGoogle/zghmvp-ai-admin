@@ -81,6 +81,11 @@ void test('项目之间没有依赖：任一项目失败都不会让其他项目
   }
 })
 
+void test('没有全局 webServer：品牌主题 Vite 由用到它的项目按 worker 启动，不会卡住与它无关的段', async () => {
+  const { default: config } = await import('../../playwright.config.ts')
+  assert.equal(config.webServer, undefined)
+})
+
 void test('两段的用例互不重叠且合起来等于不分段的全部用例', () => {
   const all = listProjects(undefined)
   const parallel = listProjects('parallel')

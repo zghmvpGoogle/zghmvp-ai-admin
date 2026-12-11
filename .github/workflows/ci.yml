@@ -199,6 +199,8 @@ jobs:
             tests/architecture/test_permission_matrix.py \
             tests/architecture/test_ai_architecture.py \
             tests/architecture/test_ops_architecture.py
+      - name: 核对 E2E 端口归属核验依赖 lsof
+        run: command -v lsof
       - name: 执行全栈端到端验收测试（真实 uvicorn + Procrastinate worker + PostgreSQL 18 + 本地模拟 AI）
         working-directory: frontend
         env:
