@@ -8,8 +8,10 @@ import { AnnouncementGateUnavailableError, ApiError } from '@/lib/api-client'
  * 与其他 SSE 事件各自投递、顺序不定，联网恢复与轮询也不经过任何事件。为使任何请求来源都无法绕过，闸门挂在请求客户端上：
  * 门禁约束的会话里，非白名单请求在发出前的同一同步步骤内确认门禁已放行；收到任何 SSE 事件、断网、门禁解除或会话
  * 切换后，放行结论作废，请求先等待经白名单接口重新取得待处理公告，再在发出前重新判定（期间又作废则继续等待）。
- * - 同一时间只有一次核对在途；只有在核对开始后未再作废时，核对结果才能放行；
- * - 核对发现强制公告即转入门禁态；门禁解除或会话切换后返回的结果一律丢弃，迟到的旧响应不会在确认后重新拦截；
+ * - 同一时间只有一次核对在途；核对结果只有在其开始后未再作废、未被中止（截止、门禁解除、会话切换、销毁）时
+ *   才生效（写回缓存、转入门禁态或放行），否则整体丢弃、由等待方重新核对：确认公告的 SSE 事件早于本页进入门禁态
+ *   抵达时，迟到的旧“有强制公告”响应也不会重新拦截；
+ * - 核对发现强制公告即转入门禁态；
  * - 单次核对与每次等待放行都有截止时间（不依赖中止信号，令牌刷新挂起也会超时），持续作废也不会无限等待：
  *   截止时仍未放行即转入可重试的失败态；
  * - 门禁态与失败态下请求在本地拒绝、不发出网络请求。
@@ -184,6 +186,8 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
         notify()
       }
     }
+    // 结果只属于发起时的代次：中止（含整体截止、销毁）、门禁解除、会话切换或其后的任何作废都使其永久失效
+    const isStale = () => controller.signal.aborted || isReset() || epoch !== checkEpoch
     const promise = (async () => {
       const deadlineAt = Date.now() + timeoutMs
       const pending = deps.checkPending(controller.signal)
@@ -200,23 +204,28 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
         deadlineAt,
       )
       if (!settled) {
-        controller.abort()
-        markFailed()
+        if (!controller.signal.aborted) {
+          controller.abort()
+          markFailed()
+        }
         return
       }
       const checked = outcome.result
       if (checked === null) {
-        markFailed()
+        if (!controller.signal.aborted) {
+          markFailed()
+        }
         return
       }
-      if (isReset()) {
+      if (isStale()) {
+        // 核对期间公告可能已被确认或撤回：旧结论既不写回缓存、不拦截也不放行，等待方会再发一次核对
+        notify()
         return
       }
       checked.commit()
       if (checked.hasEnforcedUrgent) {
-        // 发现强制公告是确定的事实，即便核对期间又有普通事件作废也转入门禁态
         deps.setBlocked()
-      } else if (epoch === checkEpoch) {
+      } else {
         openEpoch = checkEpoch
       }
       notify()

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ErrorCode } from '@/api/generated/model'
 import {
@@ -24,7 +24,7 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-function createHarness() {
+function createHarness(options?: { checkTimeoutMs?: number }) {
   const state = { gated: true, blocked: false, sessionVersion: 1 }
   const sessionListeners = new Set<() => void>()
   const checks: Array<Deferred<AnnouncementGateCheckResult>> = []
@@ -46,6 +46,7 @@ function createHarness() {
       sessionListeners.add(listener)
       return () => sessionListeners.delete(listener)
     },
+    checkTimeoutMs: options?.checkTimeoutMs,
   })
   const result = (hasEnforcedUrgent: boolean): AnnouncementGateCheckResult => ({
     hasEnforcedUrgent,
@@ -67,6 +68,10 @@ async function flush() {
 }
 
 describe('lib/announcement-gate 强制公告门禁闸门', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('白名单与服务端 8 类 9 个 operationId 一致，其他接口均受门禁约束', () => {
     expect(isAnnouncementGateAllowedRequest('POST', '/api/v1/session/refresh')).toBe(true)
     expect(isAnnouncementGateAllowedRequest('GET', '/api/v1/session/me')).toBe(true)
@@ -129,6 +134,61 @@ describe('lib/announcement-gate 强制公告门禁闸门', () => {
     await flush()
     expect(state.blocked).toBe(false)
     expect(committed).toEqual([])
+  })
+
+  it('本页尚未进入门禁态时公告已确认：迟到的旧“有强制公告”结果被丢弃，重新核对后放行', async () => {
+    const { state, gate, checks, committed, result } = createHarness()
+    const request = gate.guardRequest('GET', '/api/v1/me/tasks')
+    expect(checks).toHaveLength(1)
+    // 第一次核对已读到强制公告但响应挂起；其间公告被确认，SSE 事件作废放行结论（本页从未进入门禁态）
+    gate.invalidate()
+    checks[0]?.resolve(result(true))
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0)
+    })
+    expect(state.blocked).toBe(false)
+    expect(committed).toEqual([])
+    // 等待方重新核对，确认后的待处理列表为空即放行
+    expect(checks).toHaveLength(2)
+    checks[1]?.resolve(result(false))
+    await request
+    expect(state.blocked).toBe(false)
+    expect(committed).toEqual([false])
+    expect(gate.getStatus()).toBe('open')
+  })
+
+  it('整体截止已判失败并中止核对后，晚于截止、早于单次计时返回的结果不再写回或放行', async () => {
+    vi.useFakeTimers()
+    const { gate, checks, committed, result } = createHarness({ checkTimeoutMs: 100 })
+    const request = gate.guardRequest('GET', '/api/v1/me/tasks')
+    expect(checks).toHaveLength(1)
+    // 第一次核对在 60ms 时返回，但期间被作废：第二次核对 60ms 才发出，单次计时到 160ms，整体截止在 100ms
+    await vi.advanceTimersByTimeAsync(50)
+    gate.invalidate()
+    await vi.advanceTimersByTimeAsync(10)
+    checks[0]?.resolve(result(false))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(checks).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(40)
+    await request
+    expect(gate.getStatus()).toBe('failed')
+    // 120ms 时第二次核对（忽略中止信号）才返回
+    await vi.advanceTimersByTimeAsync(20)
+    checks[1]?.resolve(result(false))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(committed).toEqual([])
+    expect(gate.getStatus()).toBe('failed')
+    expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(AnnouncementGateUnavailableError)
+  })
+
+  it('销毁后在途核对的结果不再写回', async () => {
+    const { state, gate, checks, committed, result } = createHarness()
+    void gate.ensureChecked()
+    gate.dispose()
+    checks[0]?.resolve(result(true))
+    await flush()
+    expect(committed).toEqual([])
+    expect(state.blocked).toBe(false)
   })
 
   it('核对发现强制公告即转入门禁态，之后的请求在本地拒绝', async () => {

@@ -181,6 +181,9 @@ function installGateServer(session: CurrentSessionResponse) {
     holdNextPending: false,
     heldPendingCount: 0,
     releaseHeldPending: null as (() => void) | null,
+    /** 被挂起的那次待处理公告请求的 MSW 请求 ID，及其处理函数是否已返回应答。 */
+    heldRequestId: null as string | null,
+    heldPendingResponded: false,
   }
   const gated = (path: string) =>
     http.get(`*${path}`, ({ request }) => {
@@ -213,7 +216,7 @@ function installGateServer(session: CurrentSessionResponse) {
       }),
     ),
     http.get('*/api/v1/session/me', () => HttpResponse.json(session)),
-    http.get('*/api/v1/me/announcements/pending', async () => {
+    http.get('*/api/v1/me/announcements/pending', async ({ requestId }) => {
       state.pendingCalls += 1
       if (state.pendingMode === 'error') {
         return HttpResponse.json(
@@ -229,12 +232,17 @@ function installGateServer(session: CurrentSessionResponse) {
         return HttpResponse.error()
       }
       const enforcedAtRequest = state.gateActive
-      if (state.holdNextPending) {
+      const held = state.holdNextPending
+      if (held) {
         state.holdNextPending = false
         state.heldPendingCount += 1
+        state.heldRequestId = requestId
         await new Promise<void>((resolve) => {
           state.releaseHeldPending = resolve
         })
+      }
+      if (held) {
+        state.heldPendingResponded = true
       }
       return HttpResponse.json({
         server_now: new Date().toISOString(),
@@ -251,7 +259,11 @@ function installGateServer(session: CurrentSessionResponse) {
 
 const activeManagers: Array<{ dispose: () => void }> = []
 
-function mountTenantApp(options?: { gateActive?: boolean; pendingMode?: 'normal' | 'error' | 'hang' }) {
+function mountTenantApp(options?: {
+  gateActive?: boolean
+  pendingMode?: 'normal' | 'error' | 'hang'
+  checkTimeoutMs?: number
+}) {
   const queryClient = createAppQueryClient()
   const sseStream = createControllableSseStream()
   const session = makeTenantSession()
@@ -264,7 +276,7 @@ function mountTenantApp(options?: { gateActive?: boolean; pendingMode?: 'normal'
     lockProvider: createInMemoryLockProvider(),
     broadcastChannel: createNoopChannel(),
     sseFetchImpl: sseStream.fetchImpl,
-    announcementGateCheckTimeoutMs: GATE_CHECK_TIMEOUT_MS,
+    announcementGateCheckTimeoutMs: options?.checkTimeoutMs ?? GATE_CHECK_TIMEOUT_MS,
   })
   activeManagers.push(sessionManager)
   setDefaultApiRuntime(sessionManager.apiRuntime)
@@ -294,6 +306,12 @@ server.events.on('request:end', ({ requestId }) => {
   inflightRequests.delete(requestId)
   lastRequestActivityAt = performance.now()
 })
+
+/** 客户端中止的那一个请求不会再触发 request:end，按请求 ID 从在途集合中剔除。 */
+function forgetAbandonedRequest(requestId: string | null) {
+  expect(requestId).not.toBeNull()
+  inflightRequests.delete(requestId ?? '')
+}
 
 /** 客户端超时中止的请求不会再触发 request:end，按路径从在途集合中剔除。 */
 function forgetAbandonedRequests(pathname: string) {
@@ -579,11 +597,78 @@ describe('任何请求来源都先经门禁闸门（#237 终审）', () => {
     act(() => {
       gate.releaseHeldPending?.()
     })
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50)
+    await waitFor(() => {
+      expect(gate.heldPendingResponded).toBe(true)
     })
-    forgetAbandonedRequests('/api/v1/me/announcements/pending')
+    // 只剔除被中止的这一个请求，其余同路径核对仍由网络静止检查覆盖
+    forgetAbandonedRequest(gate.heldRequestId)
     await waitForNetworkSettled(queryClient)
+    expect(sessionStore.getState().announcementAckBlocked).toBe(false)
+    expect(screen.queryByTestId('urgent-overlay-dialog')).not.toBeInTheDocument()
+    expect(gate.rejected).toEqual([])
+  })
+})
+
+describe('公告在本页进入门禁态前已确认（#238 终审第 3 轮）', () => {
+  it('迟到的旧“有强制公告”核对结果不写回、不拦截，等待中的业务请求重新核对后放行', async () => {
+    // 本用例要验证代次判定而非截止时间，单次核对给足时间
+    const app = mountTenantApp({ checkTimeoutMs: 10_000 })
+    const { queryClient, sseStream, gate } = app
+    await bringRecipientOnline(app)
+    const tasksServedBefore = gate.served['/api/v1/me/tasks'] ?? 0
+
+    // 门禁生效后先到 task.updated：补拉 /me/tasks 前发起的门禁核对读到强制公告，但响应迟迟不返回
+    gate.gateActive = true
+    gate.holdNextPending = true
+    act(() => {
+      sseStream.pushEvent(
+        'task.updated',
+        envelope('task.updated', {
+          task_id: TASK_ID,
+          kind: 'exports.generate',
+          status: TaskStatus.succeeded,
+          state_version: 3,
+          progress_percent: 100,
+          subject_type: 'export_job',
+          subject_id: TASK_ID,
+        }),
+      )
+    })
+    await waitFor(() => {
+      expect(gate.heldPendingCount).toBe(1)
+    })
+
+    // announcement.changed 尚未送达本页（本页从未进入门禁态）时公告已在别处确认，门禁解除
+    gate.gateActive = false
+    act(() => {
+      sseStream.pushEvent(
+        'announcement.acknowledged',
+        envelope('announcement.acknowledged', {
+          source: AnnouncementSource.tenant,
+          version_id: VER_ID,
+          acknowledged_at: new Date().toISOString(),
+        }),
+      )
+    })
+    expect(sessionStore.getState().announcementAckBlocked).toBe(false)
+    // 记录此后门禁态的每次变化：哪怕短暂重新锁定（随后被提醒中心的补拉解除）也算失败
+    const blockedTransitions: boolean[] = []
+    const unsubscribe = sessionStore.subscribe((state, previous) => {
+      if (state.announcementAckBlocked !== previous.announcementAckBlocked) {
+        blockedTransitions.push(state.announcementAckBlocked)
+      }
+    })
+
+    // 旧核对结果（仍含强制公告）此时才返回
+    act(() => {
+      gate.releaseHeldPending?.()
+    })
+    await waitFor(() => {
+      expect(gate.served['/api/v1/me/tasks']).toBeGreaterThan(tasksServedBefore)
+    })
+    await waitForNetworkSettled(queryClient)
+    unsubscribe()
+    expect(blockedTransitions).toEqual([])
     expect(sessionStore.getState().announcementAckBlocked).toBe(false)
     expect(screen.queryByTestId('urgent-overlay-dialog')).not.toBeInTheDocument()
     expect(gate.rejected).toEqual([])
