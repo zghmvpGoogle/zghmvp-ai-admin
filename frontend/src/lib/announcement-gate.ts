@@ -13,7 +13,8 @@ import { AnnouncementGateUnavailableError, ApiError } from '@/lib/api-client'
  *   抵达时，迟到的旧“有强制公告”响应也不会重新拦截；
  * - 核对发现强制公告即转入门禁态；
  * - 单次核对与每次等待放行都有截止时间（不依赖中止信号，令牌刷新挂起也会超时），持续作废也不会无限等待：
- *   截止时仍未放行即转入可重试的失败态；
+ *   截止时仍未放行即转入可重试的失败态；主线程繁忙时已到期的计时回调可能晚于核对结果执行，所以采用结果与
+ *   重新放行前都按时钟比对实际截止时间（单次截止与在等各方的整体截止），不只依赖计时回调；
  * - 门禁态与失败态下请求在本地拒绝、不发出网络请求。
  *
  * 已放行后、下一次作废前，门禁在服务端提交而客户端尚未收到任何事件时，此期间发出的请求仍可能收到服务端 403；
@@ -98,6 +99,13 @@ function createLocalAckRequiredError(): ApiError {
   })
 }
 
+interface InFlightCheck {
+  promise: Promise<void>
+  abort: () => void
+  /** 把采用结果的截止时间收紧到等待方的整体截止时间。 */
+  limitTo: (deadlineAt: number) => void
+}
+
 export function createAnnouncementGate(deps: AnnouncementGateDeps): AnnouncementGate {
   const timeoutMs = deps.checkTimeoutMs ?? DEFAULT_ANNOUNCEMENT_GATE_CHECK_TIMEOUT_MS
   const listeners = new Set<() => void>()
@@ -106,7 +114,8 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
   let resetEpoch = 0
   let openEpoch = -1
   let failedEpoch = -1
-  let inFlight: { promise: Promise<void>; abort: () => void } | null = null
+  let disposed = false
+  let inFlight: InFlightCheck | null = null
 
   const notify = (): void => {
     for (const listener of [...listeners]) {
@@ -173,7 +182,7 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
     }
   }
 
-  const startCheck = (): { promise: Promise<void>; abort: () => void } => {
+  const startCheck = (): InFlightCheck => {
     const checkEpoch = epoch
     const checkResetEpoch = resetEpoch
     const sessionVersion = deps.getSessionVersion()
@@ -188,13 +197,14 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
     }
     // 结果只属于发起时的代次：中止（含整体截止、销毁）、门禁解除、会话切换或其后的任何作废都使其永久失效
     const isStale = () => controller.signal.aborted || isReset() || epoch !== checkEpoch
+    // 单次截止；等待方加入时收紧到其整体截止，任一截止过后都不再采用结果
+    let deadlineAt = Date.now() + timeoutMs
     const promise = (async () => {
-      const deadlineAt = Date.now() + timeoutMs
       const pending = deps.checkPending(controller.signal)
       // 结果在截止后才返回时直接丢弃，不留未处理的拒绝
       pending.catch(() => undefined)
       const outcome: { result: AnnouncementGateCheckResult | null } = { result: null }
-      const settled = await waitUntil(
+      const settledInTime = await waitUntil(
         pending.then(
           (value) => {
             outcome.result = value
@@ -203,7 +213,8 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
         ),
         deadlineAt,
       )
-      if (!settled) {
+      // 截止计时回调可能晚于已在截止后返回的结果执行：按时钟判定是否超时
+      if (!settledInTime || Date.now() >= deadlineAt) {
         if (!controller.signal.aborted) {
           controller.abort()
           markFailed()
@@ -230,10 +241,13 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
       }
       notify()
     })()
-    const entry = {
+    const entry: InFlightCheck = {
       promise,
       abort: () => {
         controller.abort()
+      },
+      limitTo: (waiterDeadlineAt) => {
+        deadlineAt = Math.min(deadlineAt, waiterDeadlineAt)
       },
     }
     void promise.finally(() => {
@@ -246,12 +260,14 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
 
   const ensureChecked = async (waitStartedAt: number = Date.now()): Promise<void> => {
     const deadlineAt = waitStartedAt + timeoutMs
-    while (getStatus() === 'checking') {
+    while (!disposed && getStatus() === 'checking') {
       // 同一时间只保留一次在途核对；它若早于最近一次作废发出，结束后再发下一次
       inFlight ??= startCheck()
       const current = inFlight
-      const settled = await waitUntil(current.promise, deadlineAt)
-      if (!settled && getStatus() === 'checking') {
+      current.limitTo(deadlineAt)
+      const settledInTime = await waitUntil(current.promise, deadlineAt)
+      // 截止计时回调可能晚于核对结束执行：按时钟判定，截止后不再发起下一次核对
+      if ((!settledInTime || Date.now() >= deadlineAt) && getStatus() === 'checking') {
         // 持续作废或核对挂起：截止后转入可重试的失败态，并中止在途核对
         current.abort()
         failedEpoch = epoch
@@ -277,6 +293,9 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
       }
       const status = getStatus()
       if (status === 'checking') {
+        if (disposed) {
+          throw new AnnouncementGateUnavailableError()
+        }
         return ensureChecked(waitStartedAt)
       }
       if (status === 'blocked') {
@@ -288,6 +307,8 @@ export function createAnnouncementGate(deps: AnnouncementGateDeps): Announcement
       return undefined
     },
     dispose() {
+      // 结束已有的等待循环，不再发起核对
+      disposed = true
       inFlight?.abort()
       unsubscribeSession()
       listeners.clear()

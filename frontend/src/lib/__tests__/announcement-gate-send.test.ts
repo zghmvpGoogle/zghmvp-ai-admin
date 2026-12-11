@@ -8,6 +8,7 @@ import {
   type AnnouncementGateStatus,
 } from '@/lib/announcement-gate'
 import {
+  AnnouncementGateUnavailableError,
   createApiFetch,
   createApiStreamFetch,
   StaleSessionResponseError,
@@ -19,6 +20,7 @@ import {
  * - 判定放行与真正发出请求之间不得有异步间隔，期间收到的 SSE 事件必须使请求重新等待核对；
  * - 等待门禁期间会话切换或调用方中止，请求必须拒绝，不得改用新会话令牌发出；
  * - 持续作废或核对挂起都不能让等待越过截止时间。
+ * 第 4 轮：主线程繁忙时，已在截止后返回的核对结果可能先于到期的计时回调执行，不得因此写回缓存或放行请求。
  */
 
 const OPEN_RESULT: AnnouncementGateCheckResult = { hasEnforcedUrgent: false, commit: () => undefined }
@@ -40,6 +42,14 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms)
   })
+}
+
+/** 同步占用主线程，模拟大响应的校验。 */
+function blockMainThread(ms: number): void {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    // 忙等
+  }
 }
 
 interface FakeSession {
@@ -249,6 +259,91 @@ describe('门禁等待有覆盖整个过程的截止时间（#238 终审第 2 �
       sleep(1_000).then(() => 'still-waiting'),
     ])
     expect(outcome).toBe('settled')
+    expect(gate.getStatus()).toBe('failed')
+  })
+})
+
+describe('截止后返回的核对结果先于到期计时回调执行（#238 终审第 4 轮）', () => {
+  function createProbe(gate: AnnouncementGate) {
+    const session: FakeSession = { version: 1, token: 'token-a', controller: new AbortController() }
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.reject(new TypeError('截止后不应发出')))
+    const apiFetch = createApiFetch(operationContracts, {
+      getRuntime: () =>
+        createRuntime(session, (method, pathname, waitStartedAt) => gate.guardRequest(method, pathname, waitStartedAt)),
+      fetchImpl,
+    })
+    return { apiFetch, fetchImpl }
+  }
+
+  it('整体截止已过、单次截止未到：不写回缓存，请求以门禁不可用拒绝且不发出', async () => {
+    let commits = 0
+    const openResult: AnnouncementGateCheckResult = {
+      hasEnforcedUrgent: false,
+      commit: () => {
+        commits += 1
+      },
+    }
+    let calls = 0
+    const gate = createGate({
+      checkTimeoutMs: 300,
+      checkPending: () => {
+        calls += 1
+        if (calls === 1) {
+          // 第一次核对 150ms 返回，其间 100ms 时被作废
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              resolve(openResult)
+            }, 150)
+          })
+        }
+        // 第二次核对的响应校验同步占用 200ms：结果晚于整体截止（300ms）、早于本次单次截止（约 450ms）
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            blockMainThread(200)
+            resolve(openResult)
+          }, 0)
+        })
+      },
+    })
+    const invalidateTimer = setTimeout(() => {
+      gate.invalidate()
+    }, 100)
+    const { apiFetch, fetchImpl } = createProbe(gate)
+    try {
+      const outcome = await apiFetch('/api/v1/me/tasks').catch((error: unknown) => error)
+      expect(calls).toBe(2)
+      expect(outcome).toBeInstanceOf(AnnouncementGateUnavailableError)
+      expect(fetchImpl).not.toHaveBeenCalled()
+      expect(commits).toBe(0)
+      expect(gate.getStatus()).toBe('failed')
+    } finally {
+      clearTimeout(invalidateTimer)
+    }
+  })
+
+  it('单次截止已过：不写回缓存，请求以门禁不可用拒绝且不发出', async () => {
+    let commits = 0
+    const gate = createGate({
+      checkTimeoutMs: 100,
+      checkPending: () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            // 响应校验同步占用 145ms，越过 100ms 的单次截止
+            blockMainThread(145)
+            resolve({
+              hasEnforcedUrgent: false,
+              commit: () => {
+                commits += 1
+              },
+            })
+          }, 0)
+        }),
+    })
+    const { apiFetch, fetchImpl } = createProbe(gate)
+    const outcome = await apiFetch('/api/v1/me/tasks').catch((error: unknown) => error)
+    expect(outcome).toBeInstanceOf(AnnouncementGateUnavailableError)
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(commits).toBe(0)
     expect(gate.getStatus()).toBe('failed')
   })
 })

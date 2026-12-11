@@ -181,14 +181,23 @@ describe('lib/announcement-gate 强制公告门禁闸门', () => {
     expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(AnnouncementGateUnavailableError)
   })
 
-  it('销毁后在途核对的结果不再写回', async () => {
+  it('销毁后在途核对的结果不再写回，已有的等待结束且不再发起核对', async () => {
     const { state, gate, checks, committed, result } = createHarness()
-    void gate.ensureChecked()
+    let waitSettled = false
+    void gate.ensureChecked().then(() => {
+      waitSettled = true
+    })
     gate.dispose()
     checks[0]?.resolve(result(true))
-    await flush()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0)
+    })
     expect(committed).toEqual([])
     expect(state.blocked).toBe(false)
+    expect(waitSettled).toBe(true)
+    expect(checks).toHaveLength(1)
+    expect(() => gate.guardRequest('GET', '/api/v1/me/tasks')).toThrow(AnnouncementGateUnavailableError)
+    expect(checks).toHaveLength(1)
   })
 
   it('核对发现强制公告即转入门禁态，之后的请求在本地拒绝', async () => {
