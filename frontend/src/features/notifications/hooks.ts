@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -33,6 +34,7 @@ import {
   useGetMyNotificationSummary,
   useListMyNotifications,
 } from '@/api/generated/react-query/notifications/notifications'
+import type { AnnouncementGateStatus } from '@/lib/announcement-gate'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -98,6 +100,14 @@ export function usePendingAnnouncementsQuery(
       retry: false,
     },
   })
+}
+
+/** 订阅强制公告门禁闸门状态（见 lib/announcement-gate）。 */
+export function useAnnouncementGateStatus(
+  sessionManager: SessionManager = defaultSessionManager,
+): AnnouncementGateStatus {
+  const gate = sessionManager.announcementGate
+  return useSyncExternalStore(gate.subscribe, gate.getStatus, gate.getStatus)
 }
 
 export function useMyAnnouncementsQuery(

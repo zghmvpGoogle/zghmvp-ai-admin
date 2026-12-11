@@ -29,6 +29,7 @@ import {
   type SseClient,
 } from '@/lib/sse'
 import { createSessionStore } from '@/stores/session-store'
+import { emptyPendingAnnouncementsResponse, PENDING_ANNOUNCEMENTS_PATH } from '@/test/announcement-gate-helpers'
 
 class InMemoryBroadcastBus {
   private readonly listeners = new Map<symbol, (message: SessionBroadcastMessage) => void>()
@@ -517,6 +518,9 @@ describe('lib/sse.ts（F1 帧解析/退避/补拉/过滤、F2 双标签单次刷
           }
           return secondMeGate
         }
+        if (url.pathname === PENDING_ANNOUNCEMENTS_PATH) {
+          return Promise.resolve(emptyPendingAnnouncementsResponse())
+        }
         throw new Error(`Unexpected path: ${url.pathname}`)
       },
     })
@@ -543,9 +547,10 @@ describe('lib/sse.ts（F1 帧解析/退避/补拉/过滤、F2 双标签单次刷
 
       // 发起切换至租户 B（在 /session/me 尚未返回前，第 1 步必须已中止旧流）
       const enterPromise = manager.enterTenantWorkspace(tenantB)
-      await flushMicrotasks()
-
-      expect(connA.signal?.aborted).toBe(true)
+      // 切换请求先经强制公告门禁核对（白名单待处理公告）再发出
+      await vi.waitFor(() => {
+        expect(connA.signal?.aborted).toBe(true)
+      })
 
       // 切换前旧流推送迟到事件 → 必须被丢弃
       try {

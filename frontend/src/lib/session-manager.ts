@@ -8,6 +8,11 @@ import {
   type SessionTokenResponse,
 } from '@/api/generated/model'
 import {
+  getListPendingAnnouncementsQueryKey,
+  getListPendingAnnouncementsUrl,
+  type listPendingAnnouncementsResponseSuccess,
+} from '@/api/generated/react-query/announcements/announcements'
+import {
   getEnterPlatformUrl,
   getEnterSupportSessionUrl,
   getEnterTenantUrl,
@@ -32,8 +37,9 @@ import {
   type ApiFetchFn,
   type OperationContractsSource,
 } from '@/lib/api-client'
+import { createAnnouncementGate, type AnnouncementGate } from '@/lib/announcement-gate'
 import { isChunkLoadError } from '@/lib/chunk-error'
-import { appQueryClient } from '@/lib/query-client'
+import { appQueryClient, withTenantQueryKey } from '@/lib/query-client'
 import {
   createSessionCoordinator,
   type RefreshedAccessToken,
@@ -144,6 +150,8 @@ export interface CreateSessionManagerOptions {
   notify?: SessionNotifier
   onSessionSynced?: SessionSyncedHandler
   onSyncError?: SessionSyncErrorHandler
+  /** 强制公告门禁单次核对的截止时间（毫秒），默认见 lib/announcement-gate。 */
+  announcementGateCheckTimeoutMs?: number
 }
 
 export interface SessionManager {
@@ -154,6 +162,7 @@ export interface SessionManager {
   readonly apiStreamFetch: typeof fetch
   readonly apiRuntime: ApiClientRuntime
   readonly sseClient: SseClient
+  readonly announcementGate: AnnouncementGate
   initializeSession: () => Promise<CurrentSessionResponse | null>
   refreshAccessToken: (options?: RefreshTokenOptions) => Promise<RefreshedAccessToken>
   syncCurrentSession: () => Promise<CurrentSessionResponse>
@@ -192,6 +201,17 @@ function getKnownServerWorkspace(state: SessionStoreState): TokenSessionMeta | n
     }
   }
   return null
+}
+
+/** 受强制公告门禁约束的会话：租户工作会话，排障与需改密会话除外。 */
+function isAnnouncementGatedSession(session: CurrentSessionResponse | null): boolean {
+  return (
+    session !== null &&
+    session.session_type === SessionType.tenant &&
+    session.tenant?.tenant_id != null &&
+    session.support == null &&
+    !session.password_change_required
+  )
 }
 
 function isSseEligibleSession(session: CurrentSessionResponse | null): boolean {
@@ -369,6 +389,37 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     fetchImpl: options?.fetchImpl,
     allowedOrigin: options?.allowedOrigin,
   })
+  const announcementGate = createAnnouncementGate({
+    isGatedSession: () => isAnnouncementGatedSession(store.getState().session),
+    isBlocked: () => store.getState().announcementAckBlocked,
+    setBlocked: () => {
+      store.getState().setAnnouncementAckBlocked(true)
+    },
+    getSessionVersion: () => store.getState().sessionVersion,
+    checkPending: async (signal) => {
+      const tenantId = store.getState().session?.tenant?.tenant_id ?? null
+      const response = await scopedApiFetch<listPendingAnnouncementsResponseSuccess>(getListPendingAnnouncementsUrl(), {
+        method: 'GET',
+        signal,
+      })
+      return {
+        hasEnforcedUrgent: response.data.urgent_pending.some((item) => item.enforced),
+        commit: () => {
+          queryClient.setQueryData(withTenantQueryKey(getListPendingAnnouncementsQueryKey(), tenantId), response)
+        },
+      }
+    },
+    subscribeSession: (listener) => store.subscribe(listener),
+    checkTimeoutMs: options?.announcementGateCheckTimeoutMs,
+  })
+  const handleConnectivityLost = () => {
+    // 断网期间错过的事件无从得知；React Query 联网恢复补拉晚于本处作废，必经重新核对
+    announcementGate.invalidate()
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('offline', handleConnectivityLost)
+  }
+
   const scopedApiStreamFetch = createApiStreamFetch({
     getRuntime: () => runtimeRef,
     fetchImpl: options?.fetchImpl,
@@ -987,6 +1038,8 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       }
       return true
     },
+    guardAnnouncementGate: (method, pathname, waitStartedAt) =>
+      announcementGate.guardRequest(method, pathname, waitStartedAt),
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
     onSessionRevoked: async (error, originEpoch) => {
       if (originEpoch !== null && store.getState().sessionVersion !== originEpoch) {
@@ -1120,6 +1173,9 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     ...options?.sseBackoff,
     getAccessToken: () => store.getState().accessToken,
     refreshAccessToken: (refreshOptions) => refreshAccessToken(refreshOptions),
+    onBeforeEvent: () => {
+      announcementGate.invalidate()
+    },
     getSessionStamp: () => {
       const state = store.getState()
       const workspace = getKnownServerWorkspace(state)
@@ -1429,6 +1485,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     store,
     queryClient,
     apiFetch: scopedApiFetch,
+    announcementGate,
     apiStreamFetch: scopedApiStreamFetch,
     apiRuntime,
     sseClient,
@@ -1555,6 +1612,10 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
     dispose() {
       clearActiveSelfCredentialHold()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('offline', handleConnectivityLost)
+      }
+      announcementGate.dispose()
       sseClient.stop()
       sessionAbortController.abort()
       coordinator.dispose()

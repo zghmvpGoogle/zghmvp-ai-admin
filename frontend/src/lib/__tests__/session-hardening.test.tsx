@@ -18,6 +18,7 @@ import {
 } from '@/lib/session-coordinator'
 import { createSessionManager } from '@/lib/session-manager'
 import { createSessionStore } from '@/stores/session-store'
+import { emptyPendingAnnouncementsResponse, PENDING_ANNOUNCEMENTS_PATH } from '@/test/announcement-gate-helpers'
 
 const protectedResourceContract: OperationContract = {
   operationId: 'listHardeningResource',
@@ -1905,6 +1906,9 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
         }
         return Promise.resolve(jsonResponse(sessionA, 200))
       }
+      if (url.pathname === PENDING_ANNOUNCEMENTS_PATH) {
+        return Promise.resolve(emptyPendingAnnouncementsResponse())
+      }
       throw new Error(`Unexpected: ${url.pathname}`)
     }
 
@@ -2007,6 +2011,9 @@ describe('B7：refreshSession 核对服务端工作区与版本变化，严禁�
       if (url.pathname === '/api/v1/session/me') {
         expect(authHeader).toBe('Bearer token-pending-v3')
         return Promise.resolve(jsonResponse(pendingSession, 200))
+      }
+      if (url.pathname === PENDING_ANNOUNCEMENTS_PATH) {
+        return Promise.resolve(emptyPendingAnnouncementsResponse())
       }
       throw new Error(`Unexpected: ${url.pathname}`)
     }

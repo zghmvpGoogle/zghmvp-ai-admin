@@ -13,6 +13,11 @@ function TenantLayoutRoute() {
 }
 
 export const Route = createFileRoute('/_tenant')({
-  beforeLoad: async ({ context }) => guardTenantRoute(context.sessionManager),
+  beforeLoad: async ({ context }) => {
+    const routeContext = await guardTenantRoute(context.sessionManager)
+    // 首屏渲染前先核对强制公告门禁（有截止时间，失败时由工作区给出重试入口），页面据此决定是否挂载
+    await context.sessionManager.announcementGate.ensureChecked()
+    return routeContext
+  },
   component: TenantLayoutRoute,
 })
