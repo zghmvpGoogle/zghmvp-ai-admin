@@ -40,40 +40,9 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.pool import NullPool
 
-from app.auth import PolicyChangePublisher
-from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
-from app.auth.guard import build_cli_tenant_context
-from app.auth.permissions import (
-    AUDIT_LOG_EXPORT,
-    AUDIT_LOG_READ,
-    ORG_DEPARTMENT_READ,
-    PermissionScope,
-    list_permission_codes,
-)
-from app.core.security import hash_password
 from app.db.platform.accounts import PlatformAccount
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
-from app.db.tenant.departments import Department
-from app.db.tenant.rbac import TenantDataScopeType
-from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput
-from app.modules.plans.service import create_plan
-from app.modules.platform.service import create_platform_admin
-from app.modules.roles.schemas import (
-    CreateRoleAssignmentRequest,
-    CreateRoleRequest,
-    RoleDataScopeConfig,
-    RoleFieldPolicyItem,
-)
-from app.modules.roles.service import create_role, create_role_assignment
-from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
-from app.modules.tenants.service import create_tenant_by_platform_admin
-from app.modules.users.schemas import (
-    CreateEmployeeRequest,
-    ExistingEmployeeAccountInput,
-    NewEmployeeAccountInput,
-)
-from app.modules.users.service import create_employee
 from app.tenancy import (
     TENANT_IDENTITY_COMMENT_PREFIX,
     TenantEnginePool,
@@ -91,14 +60,6 @@ from scripts._pg_admin import (
 )
 from scripts._pg_admin import (
     lookup_database_and_comment as _lookup_database_and_comment,
-)
-from scripts.dev_env import (
-    _ALPHA_ASSIGNMENT_SPECS,
-    _ALPHA_EMPLOYEE_SPECS,
-    _ALPHA_ROLE_SPECS,
-    _BETA_ASSIGNMENT_SPECS,
-    _BETA_EMPLOYEE_SPECS,
-    _BETA_ROLE_SPECS,
 )
 
 BACKEND_DIR: Final[Path] = Path(__file__).resolve().parent.parent
@@ -983,14 +944,42 @@ async def _seed_org_auth_golden_async(
     beta_code: str,
 ) -> dict[str, object]:
     """在已核验归属的 E2E 临时平台库上经服务层开通双租户并写入跨部门权限黄金样表与全路由扫描辅助账号。"""
-    from app.auth.permissions import USER_EMPLOYEE_EXPORT
+    # 仅种子命令需要的服务层与种子定义在函数内导入：清理类子命令（cleanup / drop / assert-clean）
+    # 不必加载整个应用，每次调用省约 1.2 秒，E2E 拆除与有界报错路径不再受 CPU 争用放大
+    from app.auth import PolicyChangePublisher
+    from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
+    from app.auth.guard import build_cli_tenant_context
+    from app.auth.permissions import ORG_DEPARTMENT_READ, USER_EMPLOYEE_EXPORT, PermissionScope, list_permission_codes
     from app.core.config_store import ConfigStore, set_default_config_store
     from app.core.secret_box import SecretBox, generate_encryption_key
-    from app.db.tenant.rbac import TenantDenyRuleType
+    from app.db.tenant.departments import Department
+    from app.db.tenant.rbac import TenantDataScopeType, TenantDenyRuleType
     from app.modules.grants.schemas import CreateDenyRuleRequest
     from app.modules.grants.service import create_deny_rule
     from app.modules.org.schemas import CreateDepartmentRequest
     from app.modules.org.service import create_department
+    from app.modules.plans.schemas import CreatePlanRequest, PlanQuotasInput
+    from app.modules.plans.service import create_plan
+    from app.modules.platform.service import create_platform_admin
+    from app.modules.roles.schemas import (
+        CreateRoleAssignmentRequest,
+        CreateRoleRequest,
+        RoleDataScopeConfig,
+        RoleFieldPolicyItem,
+    )
+    from app.modules.roles.service import create_role, create_role_assignment
+    from app.modules.tenants.schemas import CreateTenantRequest, ExistingInitialAdminInput
+    from app.modules.tenants.service import create_tenant_by_platform_admin
+    from app.modules.users.schemas import CreateEmployeeRequest, ExistingEmployeeAccountInput, NewEmployeeAccountInput
+    from app.modules.users.service import create_employee
+    from scripts.dev_env import (
+        _ALPHA_ASSIGNMENT_SPECS,
+        _ALPHA_EMPLOYEE_SPECS,
+        _ALPHA_ROLE_SPECS,
+        _BETA_ASSIGNMENT_SPECS,
+        _BETA_EMPLOYEE_SPECS,
+        _BETA_ROLE_SPECS,
+    )
 
     engine = create_platform_engine(platform_db_url)
     factory = create_platform_session_factory(engine)
@@ -1372,6 +1361,12 @@ async def _seed_org_auth_bulk_employees_async(
     count: int,
 ) -> int:
     """经服务层 users.service.create_employee 批量补足 > 2000 行员工记录以触发真实异步导出链路。"""
+    from app.auth.guard import build_cli_tenant_context
+    from app.core.security import hash_password
+    from app.db.tenant.departments import Department
+    from app.modules.users.schemas import CreateEmployeeRequest, ExistingEmployeeAccountInput
+    from app.modules.users.service import create_employee
+
     engine = create_platform_engine(platform_db_url)
     factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
@@ -1508,6 +1503,21 @@ def _verify_and_lookup_tenant_db(
 
 async def _seed_auditor_sample_async(platform_db_url: str, *, tenant_code: str) -> dict[str, object]:
     """经服务层在目标 E2E 租户中幂等预置租户审计员角色（audit:log:read + audit:log:export）与账号 sun_lin。"""
+    from app.auth import PolicyChangePublisher
+    from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
+    from app.auth.guard import build_cli_tenant_context
+    from app.auth.permissions import AUDIT_LOG_EXPORT, AUDIT_LOG_READ
+    from app.db.tenant.departments import Department
+    from app.db.tenant.rbac import TenantDataScopeType
+    from app.modules.roles.schemas import (
+        CreateRoleAssignmentRequest,
+        CreateRoleRequest,
+        RoleDataScopeConfig,
+        RoleFieldPolicyItem,
+    )
+    from app.modules.roles.service import create_role, create_role_assignment
+    from app.modules.users.schemas import CreateEmployeeRequest, NewEmployeeAccountInput
+    from app.modules.users.service import create_employee
     from scripts.dev_env import (
         AUDITOR_SAMPLE_DISPLAY_NAME,
         AUDITOR_SAMPLE_EMAIL,
@@ -2396,6 +2406,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"待删除的 E2E 临时库名（须以 {DEFAULT_E2E_PREFIX} 开头且具备有效归属标记）",
     )
     drop_parser.add_argument("--run-id", required=True, help="必填：目标库归属标记必须精确匹配该 run_id")
+    drop_parser.add_argument(
+        "--cleanup-run",
+        action="store_true",
+        help="删除后在同一进程内再按 --run-id 兜底清理本轮其余带归属标记的临时库（省去一次脚本启动）",
+    )
 
     cleanup_parser = subparsers.add_parser("cleanup", help="按 run_id 兜底清理本轮所有带归属标记的临时库")
     cleanup_parser.add_argument("--run-id", required=True, help="待清理的 E2E 运行标识")
@@ -2567,6 +2582,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cleanup_run_after_failed_drop(admin_url: URL, *, run_id: str, out: TextIO, err: TextIO) -> None:
+    """drop --cleanup-run 删除目标库失败后的兜底扫尾；扫尾自身失败只记录，不覆盖删库的原始错误。"""
+    try:
+        dropped = cleanup_run_databases(admin_url, run_id=run_id)
+    except E2EDbError as exc:
+        err.write(f"错误：按 run_id={run_id} 兜底清理失败：{exc}\n")
+    except psycopg.Error as exc:
+        err.write(f"错误：按 run_id={run_id} 兜底清理时数据库操作失败（{type(exc).__name__}）\n")
+    else:
+        out.write(f"已按 run_id={run_id} 清理 {len(dropped)} 个临时测试库\n")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -2602,7 +2629,17 @@ def main(
             )
             return 0
         if args.command == "drop":
-            drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
+            if not args.cleanup_run:
+                drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
+                return 0
+            try:
+                drop_temp_platform_database(admin_url, db_name=args.database, expected_run_id=args.run_id)
+            except E2EDbError, psycopg.Error:
+                # 目标库拒删（如归属不符）时仍按本轮 run_id 兜底扫尾，再以删库的原始失败退出
+                _cleanup_run_after_failed_drop(admin_url, run_id=args.run_id, out=out, err=err)
+                raise
+            dropped = cleanup_run_databases(admin_url, run_id=args.run_id)
+            out.write(f"已按 run_id={args.run_id} 清理 {len(dropped)} 个临时测试库\n")
             return 0
         if args.command == "cleanup":
             dropped = cleanup_run_databases(admin_url, run_id=args.run_id, prefix=args.prefix)

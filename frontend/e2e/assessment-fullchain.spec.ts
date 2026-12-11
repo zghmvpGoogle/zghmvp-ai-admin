@@ -943,13 +943,18 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await expect(collCard).toBeVisible()
       await expect(collCard).toContainText('回款占比得分')
 
+      // 精确匹配指标工作台中当前指标的“已逐条确认”状态：全部确认后的成功提示也含这几个字，子串匹配会同时命中两处（#246）
+      const confirmedStatus = authorPage
+        .getByTestId('formula-metric-workbench')
+        .getByText('已逐条确认', { exact: true })
+
       await salesCard.click()
       await authorPage.getByRole('button', { name: '确认此指标' }).click()
-      await expect(authorPage.getByText('已逐条确认')).toBeVisible({ timeout: 10_000 })
+      await expect(confirmedStatus).toBeVisible({ timeout: 10_000 })
 
       await collCard.click()
       await authorPage.getByRole('button', { name: '确认此指标' }).click()
-      await expect(authorPage.getByText('已逐条确认')).toBeVisible({ timeout: 10_000 })
+      await expect(confirmedStatus).toBeVisible({ timeout: 10_000 })
 
       // 5. 切换至“标准答案试算”页签 -> 批量粘贴样本 -> 执行标准答案试算 -> 通过
       await authorPage.getByRole('tab', { name: /标准答案试算/ }).click()
