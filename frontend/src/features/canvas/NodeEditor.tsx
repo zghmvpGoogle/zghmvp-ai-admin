@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useController, useForm } from 'react-hook-form'
 import type { DatasetItem, Measure, Parameter } from '@/api/generated/model'
 import { ProSelect } from '@/components/common/ProSelect'
+import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProMonthPicker, getCurrentShanghaiMonthString } from '@/components/common/ProDateTimePicker'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
@@ -187,12 +188,13 @@ interface Props {
   initial: Step
   dataset: DatasetItem
   schema: Results
+  results: Results
   close: () => void
   apply: (next: Draft) => void
   readOnly: boolean
   pending: boolean
 }
-export function NodeEditor({ draft, initial, dataset, schema, apply, close, readOnly, pending }: Props) {
+export function NodeEditor({ draft, initial, dataset, schema, results, apply, close, readOnly, pending }: Props) {
   const existing = draft.plan.nodes.some((n) => n.id === initial.id)
   const original = existing ? (draft.plan.edges.find((e) => e.target === initial.id)?.source ?? '') : draft.selected
   const [parent, setParent] = useState(original)
@@ -201,6 +203,15 @@ export function NodeEditor({ draft, initial, dataset, schema, apply, close, read
   const { control } = useForm<{ node: Step }>({ defaultValues: { node: initial } })
   const { field } = useController({ control, name: 'node' })
   const n = field.value
+  const output = results[parent] ?? (parent === original ? results[n.id] : undefined)
+  const pivotWarning =
+    n.type !== 'output'
+      ? undefined
+      : !s.grouped
+        ? pivotNeedsGrouping
+        : output?.rows.length && !output.suppressed && !output.schema_only
+          ? pivotIssue(output, s.grouped)
+          : undefined
   const set = (node: Step) => {
     field.onChange(node)
   }
@@ -226,6 +237,10 @@ export function NodeEditor({ draft, initial, dataset, schema, apply, close, read
   const submit = () => {
     if (n.type === 'dataset' && s.assessment && !n.scheme_id) {
       fail('请选择考核方案')
+      return
+    }
+    if (n.type === 'output' && n.display === 'pivot' && pivotWarning) {
+      fail('请更改默认展示或调整上游分组。')
       return
     }
     const parameter = n.type === 'filter' && n.parameter ? { name: n.parameter, kind } : undefined
@@ -442,11 +457,13 @@ export function NodeEditor({ draft, initial, dataset, schema, apply, close, read
             label="默认展示"
             value={n.display ?? 'table'}
             options={modes}
+            disabledOption={pivotWarning ? 'pivot' : undefined}
             change={(display) => {
               set({ ...n, display })
             }}
           />
         )}
+        {pivotWarning && <p className="text-sm text-muted">{pivotWarning}</p>}
         {n.type === 'sql' && (
           <>
             <p>从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。</p>

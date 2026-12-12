@@ -62,6 +62,7 @@ export async function layout(plan: Plan) {
   }
 }
 interface Props {
+  fitRequest: number
   draft: Draft
   saved?: CanvasItem
   results: Results
@@ -137,7 +138,7 @@ const Flow = lazy(async () => {
     )
   }
   const nodeTypes = { step: Card }
-  function Navigation({ plan }: { plan: Plan }) {
+  function Navigation({ fitRequest }: { fitRequest: number }) {
     const { fitView, zoomIn, zoomOut } = useReactFlow()
     const width = useViewportStore((state) => state.width)
     const height = useViewportStore((state) => state.height)
@@ -148,7 +149,7 @@ const Flow = lazy(async () => {
       return () => {
         cancelAnimationFrame(frame)
       }
-    }, [fitView, plan, width, height])
+    }, [fitView, fitRequest, width, height])
     return (
       <div className="absolute bottom-2 left-2 z-10 flex gap-1 rounded-md border border-separator bg-surface p-1">
         <Button size="sm" variant="ghost" isIconOnly aria-label="放大" onPress={() => void zoomIn()}>
@@ -169,7 +170,7 @@ const Flow = lazy(async () => {
       </div>
     )
   }
-  function Graph({ draft, saved, results, select, edit, disabled, configure, dataset }: Props) {
+  function Graph({ draft, fitRequest, saved, results, select, edit, disabled, configure, dataset }: Props) {
     const { plan, selected } = draft
     const [moving, move] = useState<{ id: string; point: Position } | null>(null)
     const nodes = plan.nodes.map((node) => {
@@ -244,7 +245,7 @@ const Flow = lazy(async () => {
         }}
       >
         <Background color="var(--border)" gap={20} size={1} />
-        <Navigation plan={plan} />
+        <Navigation fitRequest={fitRequest} />
         {nodes.length > 4 && (
           <MiniMap
             style={{ width: 100, height: 64, background: 'var(--surface)' }}

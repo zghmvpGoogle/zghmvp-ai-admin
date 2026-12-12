@@ -75,6 +75,7 @@ export function CanvasPage() {
   })
   const datasets = query.data?.status === 200 ? query.data.data.items : []
   const [store] = useState(createWorkspace)
+  const [fitRequest, requestFit] = useState(0)
   const { current, past, future, saved, schema, results, open, undo, redo, edit, select } = useStore(store)
   const { plan, selected, parameters } = current
   const node = plan.nodes.find((n) => n.id === selected)
@@ -133,6 +134,7 @@ export function CanvasPage() {
     if (response.status !== 200) throw new Error('画布不可用')
     const item = response.data
     open(item, keep)
+    if (!keep) requestFit((n) => n + 1)
     show(null)
     if (!execute) return
     if (start && !item.parameters?.length) {
@@ -236,6 +238,7 @@ export function CanvasPage() {
                 onPress={() => {
                   action.mutate(async () => {
                     edit({ ...current, plan: await layout(plan) })
+                    requestFit((n) => n + 1)
                   })
                 }}
               >
@@ -396,6 +399,7 @@ export function CanvasPage() {
                 <div className="absolute inset-0">
                   <CanvasGraph
                     draft={current}
+                    fitRequest={fitRequest}
                     saved={saved}
                     results={results}
                     disabled={busy || !editable}
@@ -439,6 +443,7 @@ export function CanvasPage() {
         node={node}
         result={result}
         personal={!!info?.personal}
+        grouped={!!info?.grouped}
         disabled={blocked}
         run={() => {
           preview(selected)
@@ -450,6 +455,7 @@ export function CanvasPage() {
           initial={modal.node}
           dataset={modal.dataset}
           schema={known}
+          results={results}
           close={close}
           pending={needsConfirmation(modal.node, saved)}
           readOnly={!editable || (modal.node.type === 'python' && !author)}

@@ -439,14 +439,7 @@ function AnalysisConversationSlot({ close }: { close: () => void }) {
         </Button>
       </div>
       <p className="text-sm text-muted">选中画布上的节点，即可从这一步继续分析。当前可在节点库中手动添加步骤。</p>
-      <div
-        className="mt-auto rounded-lg border border-separator bg-surface-secondary p-3 text-sm text-muted"
-        role="textbox"
-        aria-label="分析问题"
-        aria-disabled="true"
-      >
-        分析对话暂未开放
-      </div>
+      <p className="mt-auto text-sm text-muted">分析对话暂未开放</p>
     </aside>
   )
 }

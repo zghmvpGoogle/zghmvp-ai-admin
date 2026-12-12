@@ -1,9 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
-import type { NodeResult } from '@/api/generated/model'
+import type { NodeResult, Scalar } from '@/api/generated/model'
 import { observeDocumentThemeChange, readChartThemeTokens } from './chart-theme'
 import { formatNumber } from '@/lib/format'
 
-export function PivotTable({ result }: { result: NodeResult }) {
+function pivotValue(value: Scalar | null | undefined) {
+  return typeof value === 'boolean' ? (value ? '是' : '否') : (value ?? '—')
+}
+
+export const pivotNeedsGrouping = '透视表仅支持汇总结果，请先添加分组汇总。'
+
+export function pivotIssue(result: NodeResult, grouped: boolean) {
+  if (result.suppressed) return '受保护的结果无法显示透视表。'
+  if (!grouped) return pivotNeedsGrouping
+  if (result.schema_only || !result.rows.length) return '有汇总数据后才能查看透视表。'
+  if (!Object.keys(result.columns).some((k) => !result.dimensions.includes(k))) return '请先添加汇总度量。'
+
+  // S2 按行、列维度路径写入，不合并重复单元格。用与渲染一致的值检查所有行，包括无维度的总计。
+  const paths = new Set<string>()
+  for (const row of result.rows) {
+    const path = JSON.stringify(result.dimensions.map((k) => String(pivotValue(row[k]))))
+    if (paths.has(path)) return '多行数据对应同一透视单元格，请保留完整的分组维度或调整分组汇总。'
+    paths.add(path)
+  }
+}
+
+export function PivotTable({ result, grouped }: { result: NodeResult; grouped: boolean }) {
+  const issue = pivotIssue(result, grouped)
+  return issue ? <p role="status">{issue}</p> : <PivotView result={result} />
+}
+
+function PivotView({ result }: { result: NodeResult }) {
   const host = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -19,11 +45,7 @@ export function PivotTable({ result }: { result: NodeResult }) {
           el,
           {
             fields: { rows: first ? [first] : [], columns, values },
-            data: result.rows.map((row) =>
-              Object.fromEntries(
-                Object.entries(row).map(([k, v]) => [k, typeof v === 'boolean' ? (v ? '是' : '否') : (v ?? '—')]),
-              ),
-            ),
+            data: result.rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, pivotValue(v)]))),
             meta: values.map((field) => ({
               field,
               formatter: (v: unknown) =>

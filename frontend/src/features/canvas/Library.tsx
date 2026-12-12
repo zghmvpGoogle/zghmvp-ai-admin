@@ -97,6 +97,7 @@ export function Library({
                     <Button
                       variant="ghost"
                       size="sm"
+                      isDisabled={common.busy}
                       onPress={() => {
                         share(r)
                       }}
@@ -107,6 +108,7 @@ export function Library({
                       variant="ghost"
                       size="sm"
                       className="text-danger"
+                      isDisabled={common.busy}
                       onPress={() => {
                         remove(r)
                       }}

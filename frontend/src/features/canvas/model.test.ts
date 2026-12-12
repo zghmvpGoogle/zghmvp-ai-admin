@@ -125,6 +125,17 @@ describe('单根分析画布', () => {
     expect(structure(fork.plan, 'script', dataset, { script: result }).measures).toEqual(['avg'])
     expect(protection(result)).toBe('2 个分组人数不足 8，已隐藏')
   })
+  it('输出只继承自身分支的汇总状态，非涉人 Python 逐行变换仍是明细', () => {
+    const source = { ...dataset, person_related: false }
+    const output = { id: 'out', type: 'output' } as const
+    const raw = updateNode({ ...fork, selected: 'root' }, output)
+    const transformed = updateNode(fork, output)
+    const grouped = updateNode(aggregate, output)
+    expect(structure(raw.plan, 'out', source, {}).grouped).toBe(false)
+    expect(structure(transformed.plan, 'out', source, {}).grouped).toBe(false)
+    expect(structure(grouped.plan, 'out', source, {}).grouped).toBe(true)
+    expect(structure(transformed.plan, 'out', dataset, {}).grouped).toBe(true)
+  })
   it('未确认草稿和改过代码的草稿不可执行', () => {
     expect(needsConfirmation(python, item)).toBe(true)
     const confirmed = {

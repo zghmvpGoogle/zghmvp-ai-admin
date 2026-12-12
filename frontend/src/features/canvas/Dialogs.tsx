@@ -98,10 +98,12 @@ export function Choice<T extends string>({
   label,
   value,
   options,
+  disabledOption,
   change,
 }: {
   label: string
   value: T
+  disabledOption?: T
   options: Partial<Record<T, string>>
   change: (v: T) => void
 }) {
@@ -109,7 +111,11 @@ export function Choice<T extends string>({
     <ProSelect
       label={label}
       value={value}
-      options={Object.keys(options).map((key) => ({ value: key, label: String(options[key as T]) }))}
+      options={Object.keys(options).map((key) => ({
+        value: key,
+        label: String(options[key as T]),
+        disabled: key === disabledOption,
+      }))}
       onChange={(v) => {
         change(v as T)
       }}
