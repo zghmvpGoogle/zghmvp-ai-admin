@@ -71,6 +71,10 @@ def test_template_can_only_describe_issued_fact_in_same_run() -> None:
     assert card
     assert card.text == "甲的total最高，为 140"
     assert card.node_ids == ["agg"]
+    rows = state.view.frame.select("department_name", "people", "total").to_dicts()
+    facts.check_rows("agg", "output", rows)
+    with pytest.raises(ValueError, match="顺序不一致"):
+        facts.check_rows("agg", "output", rows[::-1])
     point = facts.point("agg", "output", "people", 0)
     assert facts.render_sentence("value", [point.ref]).text.endswith(f"为 {point.value}")
     for template, refs in [

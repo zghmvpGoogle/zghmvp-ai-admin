@@ -1,0 +1,254 @@
+import { Button } from '@heroui/react'
+import { useEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
+import type { Plan, ProposalBase, ProposalRequestAction, ProposalReview } from '@/api/generated/model'
+import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
+import { applyReviewed, captureBase, difference, isCurrent, type ProposalEditor } from '@/features/canvas/proposal'
+import { formatNumber } from '@/lib/format'
+import { analysisBinding } from '@/features/ai/analysis-context'
+
+export interface Ticket {
+  conversation: string
+  base: ProposalBase
+  decision: string
+  cancelled?: boolean
+}
+
+function display(value: unknown): string {
+  if (value === undefined) return '未设置'
+  if (value === null) return '空值'
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'number') return formatNumber(value)
+  if (Array.isArray(value)) return value.map(display).join('、') || '无'
+  if (typeof value === 'object') {
+    const names: Record<string, string> = { op: '运算', column: '列', alias: '输出列名' }
+    return Object.entries(value)
+      .filter(([, v]) => v !== null)
+      .map(([k, v]) => `${names[k] ?? k} ${display(v)}`)
+      .join('，')
+  }
+  if (typeof value !== 'string') throw new Error('字段值类型不支持')
+  const labels: Record<string, string> = {
+    distinct_person: '去重人数',
+    count: '计数',
+    sum: '合计',
+    avg: '平均值',
+    department_name: '部门名称',
+    output: '输出',
+    main: '输入',
+    matched: '匹配',
+    unmatched: '未匹配',
+  }
+  return Object.hasOwn(labels, value) ? (labels[value] ?? value) : value
+}
+
+function Changes({ editor, base, plan }: { editor: ProposalEditor; base: ProposalBase; plan: Plan }) {
+  const before = base.draft.definition as Plan
+  const diff = difference(before, plan)
+  const label = (id: string) => {
+    const item = diff.plan.nodes.find((n) => n.id === id)
+    return item && editor.specs[item.type]?.label
+  }
+  return (
+    <ul className="flex flex-col gap-1 break-words">
+      {diff.plan.nodes.map((n) => {
+        const change = diff.nodes.get(n.id)
+        if (!change || n.type === 'sql' || n.type === 'python') return null
+        const old: Record<string, unknown> = { ...before.nodes.find((b) => b.id === n.id)?.config }
+        const next: Record<string, unknown> = { ...plan.nodes.find((b) => b.id === n.id)?.config }
+        const fields = editor.specs[n.type]?.form.properties ?? {}
+        return (
+          <li key={n.id}>
+            <strong>
+              {change} · {label(n.id)}
+            </strong>
+            {Object.entries(fields).map(([key, field]) => {
+              if (JSON.stringify(old[key]) === JSON.stringify(next[key])) return null
+              const render = (value: unknown) =>
+                key === 'dataset_id' && value
+                  ? editor.datasets.find((d) => d.id === value)?.name
+                  : (field['x-labels']?.[String(value)] ?? display(value))
+              return (
+                <p className="pl-2 text-muted" key={key}>
+                  {field.title} · {render(old[key])} → {render(next[key])}
+                </p>
+              )
+            })}
+          </li>
+        )
+      })}
+      {diff.plan.edges.map(
+        (e) =>
+          diff.edges.has(e.id) && (
+            <li key={e.id}>
+              {diff.edges.get(e.id)}连线 · {label(e.source)}（{display(e.source_port)}）→ {label(e.target)}（
+              {display(e.target_port)}）
+            </li>
+          ),
+      )}
+    </ul>
+  )
+}
+
+async function decide(ticket: Ticket, action: ProposalRequestAction, proposalId?: string, signal?: AbortSignal) {
+  const result = await reviewAnalysisProposal(
+    ticket.conversation,
+    {
+      action,
+      base: ticket.base,
+      proposal_id: proposalId,
+      decision_id: action === 'inspect' ? undefined : ticket.decision,
+    },
+    { signal },
+  )
+  if (result.status !== 200) throw new Error('提案不可用')
+  return result.data
+}
+
+export function ProposalCard({ ticket, editor }: { ticket: Ticket; editor: ProposalEditor }) {
+  const { base } = ticket
+  const [review, setReview] = useState<ProposalReview>()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [retry, reload] = useState(0)
+  const [applied, setApplied] = useState(false)
+  const controller = useRef(new AbortController())
+  const { comparison, branch, proposalId } = useStore(editor.store)
+  const dataset = editor.datasets.find((d) => d.id === base.dataset_id)
+  const current = isCurrent(editor, base)
+  useEffect(() => {
+    const request = new AbortController()
+    controller.current = request
+    void decide(ticket, 'inspect', undefined, request.signal)
+      .then(async (result) => {
+        if (request.signal.aborted) return
+        if (ticket.cancelled) {
+          await decide(ticket, 'cancel', result.proposal_id, request.signal)
+          return
+        }
+        setReview(result)
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFailed(true)
+      })
+    return () => {
+      request.abort()
+    }
+  }, [ticket, retry])
+  if (ticket.cancelled) return null
+  if (!review)
+    return failed ? (
+      <Button
+        size="sm"
+        variant="outline"
+        onPress={() => {
+          setFailed(false)
+          reload((n) => n + 1)
+        }}
+      >
+        重新读取提案
+      </Button>
+    ) : (
+      <p role="status">正在核对提案…</p>
+    )
+  const { state, proposal_id: id, candidate } = review
+  if (state === 'applied_local')
+    return (
+      <p role="status">{proposalId === id ? '已应用到草稿，可一步撤销。保存画布需另行确认。' : '已撤销或继续编辑。'}</p>
+    )
+  if (state === 'rejected' || state === 'cancelled') return <p>已放弃提案。</p>
+  if (state === 'expired') return <p>提案已过期，请重新提问。</p>
+  async function act(action: 'accept' | 'reject' | 'applied_local') {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    const signal = controller.current.signal
+    try {
+      const decision =
+        action === 'accept' && dataset ? { ...ticket, base: await captureBase(editor, dataset, base.turn_id) } : ticket
+      signal.throwIfAborted()
+      const result = await decide(decision, action, id, signal)
+      signal.throwIfAborted()
+      if (result.state === 'accepted' && action === 'accept') {
+        const latest = analysisBinding.getState().editor
+        if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
+          setReview(await decide(ticket, 'cancel', id, signal))
+          return
+        }
+        setApplied(true)
+        setReview(await decide(ticket, 'applied_local', id))
+      } else {
+        if (editor.store.getState().comparison?.proposalId === id) editor.store.setState({ comparison: undefined })
+        setReview(result)
+      }
+    } catch {
+      if (!signal.aborted) setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (applied)
+    return (
+      <div role="status">
+        已应用到本地草稿。
+        {failed && (
+          <Button size="sm" onPress={() => void act('applied_local')}>
+            补交回执
+          </Button>
+        )}
+      </div>
+    )
+  if (!candidate || !dataset || !current || state === 'conflict')
+    return (
+      <p role="alert" className="text-warning-soft-foreground">
+        草稿或权限已变化，旧提案无法应用。请重新提问。
+      </p>
+    )
+  const copy = {
+    draft: { plan: candidate, parameters: base.draft.parameters ?? [], selected: candidate.nodes.at(-1)?.id ?? '' },
+    dataset,
+    proposalId: id,
+  }
+  const comparing = comparison?.proposalId === id
+  return (
+    <section
+      aria-label="画布改动提案"
+      className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-3 text-xs leading-relaxed"
+    >
+      <h3 className="font-semibold">画布改动提案 · {formatNumber(review.operation_count)} 项</h3>
+      <p className="rounded-md bg-surface-secondary p-2 tabular-nums">
+        候选结构 · {formatNumber(candidate.nodes.length)} 个节点 · {formatNumber(candidate.edges.length)} 条连线 ·{' '}
+        {formatNumber(review.column_count ?? 0)} 个输出列
+      </p>
+      <Changes editor={editor} base={base} plan={candidate} />
+      <div className="flex flex-wrap gap-1">
+        <Button
+          size="sm"
+          variant="outline"
+          onPress={() => {
+            editor.store.setState({ comparison: comparing ? undefined : copy })
+          }}
+        >
+          {comparing ? '返回草稿' : '查看差异'}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          isDisabled={branch?.proposalId === id}
+          onPress={() => {
+            editor.store.setState({ branch: copy, comparison: copy })
+          }}
+        >
+          {branch?.proposalId === id ? '已保留分支' : '保留为分支'}
+        </Button>
+        <Button size="sm" isDisabled={busy || editor.blocked} onPress={() => void act('accept')}>
+          应用到草稿
+        </Button>
+        <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => void act('reject')}>
+          放弃
+        </Button>
+      </div>
+      {failed && <p role="alert">未能确认决定，请重试。</p>}
+    </section>
+  )
+}

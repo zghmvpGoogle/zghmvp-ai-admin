@@ -4,6 +4,7 @@ import type { CanvasItem, DatasetItem, Edge, NodeResult, Parameter, Plan, Positi
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
 import { formatNumber } from '@/lib/format'
 import { allowed, specFor, type Catalogue } from './schema'
+import type { Alternative } from './proposal'
 
 export type Step = Plan['nodes'][number]
 export type Display = 'table' | 'chart' | 'pivot'
@@ -336,6 +337,11 @@ export function structure(
 }
 export type Structure = ReturnType<typeof structure>
 interface Workspace {
+  workspaceId: string
+  revision: string
+  comparison?: Alternative
+  branch?: Alternative
+  proposalId?: string
   draftStatus: string
   draftReady: boolean
   draftUnavailable: boolean
@@ -350,7 +356,7 @@ interface Workspace {
   results: Results
   issues: Issue[]
   select: (id: string, port?: string) => void
-  edit: (draft: Draft) => void
+  edit: (draft: Draft, proposalId?: string) => void
   undo: () => void
   redo: () => void
   open: (item?: CanvasItem, keepHistory?: boolean) => void
@@ -366,11 +372,22 @@ function invalidate(s: Workspace, current: Draft) {
       )
     }),
   )
-  return { current, schema, issues: [], results: {}, validationError: '' }
+  return {
+    current,
+    schema,
+    issues: [],
+    results: {},
+    validationError: '',
+    comparison: undefined,
+    proposalId: undefined,
+    revision: crypto.randomUUID(),
+  }
 }
 export function createWorkspace() {
   return createStore<Workspace>((set) => ({
     current: draftOf(),
+    workspaceId: crypto.randomUUID(),
+    revision: crypto.randomUUID(),
     draftStatus: '',
     draftError: '',
     validationError: '',
@@ -385,8 +402,8 @@ export function createWorkspace() {
     select: (id, port) => {
       set((s) => ({ current: { ...s.current, selected: id, port } }))
     },
-    edit: (current) => {
-      set((s) => ({ ...invalidate(s, current), past: [...s.past.slice(-49), s.current], future: [] }))
+    edit: (current, proposalId) => {
+      set((s) => ({ ...invalidate(s, current), proposalId, past: [...s.past.slice(-49), s.current], future: [] }))
     },
     undo: () => {
       set((s) => {
@@ -410,6 +427,11 @@ export function createWorkspace() {
         return {
           saved,
           current,
+          workspaceId: crypto.randomUUID(),
+          revision: crypto.randomUUID(),
+          proposalId: undefined,
+          comparison: undefined,
+          branch: undefined,
           ...(keepHistory ? {} : { past: [], future: [] }),
           schema: {},
           results: {},

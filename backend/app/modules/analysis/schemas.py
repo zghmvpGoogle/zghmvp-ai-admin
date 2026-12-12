@@ -127,6 +127,7 @@ class CanvasFields(Strict):
 
 
 class CanvasSave(CanvasFields):
+    proposal_id: UUID | None = None
     draft_revision: UUID | None = None
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
@@ -231,6 +232,39 @@ class DraftContent(Strict):
         if (self.canvas_id is None) != (self.version is None):
             raise ValueError("画布和版本必须同时指定")
         return self
+
+
+class ProposalBase(Strict):
+    turn_id: UUID
+    workspace_id: UUID
+    revision: UUID
+    draft_revision: UUID | None = None
+    dataset_id: UUID
+    anchor: Identifier | None = None
+    anchor_port: Literal["output", "matched", "unmatched"] | None = None
+    draft: DraftContent
+
+
+class ProposalRequest(Strict):
+    action: Literal["inspect", "accept", "applied_local", "reject", "cancel"]
+    base: ProposalBase
+    proposal_id: UUID | None = None
+    decision_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def decision(self) -> Self:
+        if self.action != "inspect" and (not self.proposal_id or not self.decision_id):
+            raise ValueError("决定须绑定提案和决定编号")
+        return self
+
+
+class ProposalReview(Strict):
+    proposal_id: UUID
+    state: Literal["ready", "accepted", "applied_local", "rejected", "conflict", "expired", "cancelled"]
+    candidate: Plan | None = None
+    operation_count: int
+    output_count: int = 0
+    column_count: int = 0
 
 
 class DraftWrite(DraftContent):

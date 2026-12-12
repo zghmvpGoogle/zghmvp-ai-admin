@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import polars as pl
 from pydantic import Field
 
-from app.engine.analytics.nodes import ChartNode, Node
+from app.engine.analytics.nodes import ChartNode, Node, Scalar
 from app.engine.analytics.plan import Plan, State, digest
 from app.engine.analytics.registry import Strict
 
@@ -150,6 +150,12 @@ class RunFacts:
                 self._number(node_id, port, metric, ranked.item(low, "_row"), "minimum")
             first = first or fact
         return first or self._issue(Fact(self.run_id, self.plan_digest, node_id, port, "unavailable"))
+
+    def check_rows(self, node_id: str, port: str, rows: list[dict[str, Scalar | None]]) -> None:
+        """校验维度和度量的行序，避免绑定到另一个分组的事实。"""
+        table = self._tables.get((node_id, port))
+        if (table.frame.to_dicts() if table else []) != rows:
+            raise ValueError("汇总行与可见事实顺序不一致")
 
     def point(self, node_id: str, port: str, metric: str, index: int) -> Fact:
         """服务端按可见分组顺序选取单元格。隐藏、空集和逐行输入均无可寻址的表。"""

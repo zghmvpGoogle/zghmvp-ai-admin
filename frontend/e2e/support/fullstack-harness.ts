@@ -108,6 +108,7 @@ export interface AiConversationStateInspection {
   messageCount: number
   modelCallCount: number
   confirmationCount: number
+  savedProposals: { proposal_id: string; canvas_id: string; version: number }[]
 }
 
 export interface AiAuditEventInspection {
@@ -2040,7 +2041,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
         )
         if (result.exitCode !== 0) {
           const detail = redactSensitiveText(result.stderr.trim() || result.stdout.trim())
-          throw new Error(`核验 AI 会话删除状态失败（exit=${String(result.exitCode)}）：${detail}`)
+          throw new Error(`核验 AI 会话状态失败（exit=${String(result.exitCode)}）：${detail}`)
         }
         const parsed = parseLastJsonLine(result.stdout, 'inspect-ai-conv-state')
         return {
@@ -2049,6 +2050,7 @@ export async function startFullstackEnv(options?: StartFullstackEnvOptions): Pro
           messageCount: Number(parsed.message_count),
           modelCallCount: Number(parsed.model_call_count),
           confirmationCount: Number(parsed.confirmation_count),
+          savedProposals: parsed.saved_proposals as AiConversationStateInspection['savedProposals'],
         }
       },
       async inspectAiAuditEvent(input) {

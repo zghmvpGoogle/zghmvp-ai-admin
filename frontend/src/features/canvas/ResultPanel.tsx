@@ -91,6 +91,9 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   }
   const labels = result.rows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
   const legend = { type: 'scroll', top: 0, selectedMode: false } as const
+  const ariaLabel = `汇总${type === 'pie' ? '饼' : type === 'line' ? '折线' : '柱状'}图 · ${values.join('、')}`
+  // ECharts 绘制时会重写容器的无障碍名称，显式沿用加载前的名称。
+  const aria = { enabled: true, label: { description: ariaLabel } }
   if (type === 'pie') {
     const [name] = values
     if (!name || values.length !== 1) throw new Error('饼图只能展示一个度量')
@@ -100,8 +103,9 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     return (
       <Chart
         height={250}
-        ariaLabel={`汇总饼图 · ${name}`}
+        ariaLabel={ariaLabel}
         option={{
+          aria,
           tooltip: { trigger: 'item', renderMode: 'richText' },
           legend: { ...legend, data: labels },
           series: [
@@ -120,8 +124,9 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   return (
     <Chart
       height={230}
-      ariaLabel={`汇总${type === 'line' ? '折线' : '柱状'}图 · ${values.join('、')}`}
+      ariaLabel={ariaLabel}
       option={{
+        aria,
         tooltip: { trigger: 'axis', renderMode: 'richText' },
         legend: { ...legend, data: values },
         grid: { top: 44, left: 48, right: 24, bottom: 36 },

@@ -7,6 +7,6 @@
 
 export interface AnalysisProposal {
   proposal_id: string;
-  /** @minimum 1 */
-  base_version: number;
+  turn_id: string;
+  base_version: number | null;
 }

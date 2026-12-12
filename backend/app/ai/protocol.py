@@ -197,7 +197,8 @@ class AnalysisProgressPart(BaseModel):
 
 class AnalysisProposal(BaseModel):
     proposal_id: UUID
-    base_version: int = Field(ge=1)
+    turn_id: UUID
+    base_version: int | None = Field(ge=1)
 
 
 class AnalysisProposalPart(BaseModel):

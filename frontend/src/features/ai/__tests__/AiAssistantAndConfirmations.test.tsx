@@ -21,6 +21,7 @@ import {
   type SaveAiConfirmationDecisionResponse,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
+import { getListAnalysisConversationsQueryKey } from '@/api/generated/react-query/ai/ai'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
 import AnalysisChatPanel from '@/features/ai/components/AnalysisChatPanel'
 import { analysisBinding } from '@/features/ai/analysis-context'
@@ -230,6 +231,12 @@ it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空�
       expect(cancelled).toBe(true)
       expect(screen.queryByTestId('ai-sender-stop-btn')).not.toBeInTheDocument()
     })
+    const cleanup = getListAnalysisConversationsQueryKey({ cleanup: true, page: 1, page_size: 10 })
+    queryClient.setQueryData(cleanup, { total: 1 })
+    server.use(http.delete(`${path}/:id`, () => new HttpResponse(null, { status: 204 })))
+    fireEvent.click(screen.getByRole('button', { name: /删除分析会话 当前对话/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
+    await waitFor(() => { expect(queryClient.getQueryState(cleanup)?.isInvalidated).toBe(true); })
     act(() => {
       analysisBinding.setState({ tenant }, true)
     })

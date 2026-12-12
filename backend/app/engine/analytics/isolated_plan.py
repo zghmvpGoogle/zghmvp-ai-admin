@@ -11,7 +11,7 @@ from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
 from app.engine.analytics.isolation import Job, Pipe
 from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, Scalar
-from app.engine.analytics.plan import Plan, State, step
+from app.engine.analytics.plan import Parameter, Plan, State, step
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
@@ -34,6 +34,7 @@ class Checked(Strict):
     limits: Limits
     scope: str = Field(pattern="^[a-f0-9]{64}$")
     sources: dict[UUID, Source]
+    structure_parameters: list[Parameter] | None = None
 
 
 def _ports(node: Node, target: str | None, selected: str | None) -> Iterator[str]:
@@ -75,10 +76,20 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
 
 def worker(pipe: Pipe) -> None:
     request = Checked.model_validate_json(pipe.receive())
-    views = {
-        key: View(frame=pipe.read_frame(request.limits.source_max_rows), **source.model_dump())
-        for key, source in request.sources.items()
-    }
+    declarations = request.structure_parameters
+    rows = 0 if declarations is not None else request.limits.source_max_rows
+    views = {key: View(frame=pipe.read_frame(rows), **source.model_dump()) for key, source in request.sources.items()}
+    if declarations is not None:
+        # 结构请求只推导空表，不进入运行时算子、Python 沙箱或结果缓存。
+        graph = PlanGraph(request.plan)
+        graph.validate(views, declarations, None, request.limits)
+        if graph.issues:
+            raise ValueError("提案结构无效")
+        for node in graph.order:
+            pipe.send(node.id.encode())
+            for port in node.info.outputs:
+                pipe.write_frame(graph.states[node.id, port.name].shape.visible(True), 0)
+        return
     execute(request, views, pipe, PortCache(request.scope))
 
 
@@ -132,9 +143,19 @@ type Progress = Callable[[str, bool, int, bool], None]
 
 
 def run(
-    job: Job, graph: PlanGraph, views: dict[UUID, View], scope: str, selected: str | None, progress: Progress
+    job: Job,
+    graph: PlanGraph,
+    views: dict[UUID, View],
+    scope: str,
+    selected: str | None,
+    progress: Progress,
+    *,
+    structure_parameters: list[Parameter] | None = None,
 ) -> dict[Address, State]:
     limits = job.limits
+    structure_only = structure_parameters is not None
+    if structure_only and (graph.target or selected or graph.params or any(v.frame.height for v in views.values())):
+        raise ValueError("提案结构推导只允许完整计划、参数声明和零行输入")
     # 预览只发送已校验的祖先闭包，旁支代码、参数和无关数据集不离开父进程。
     keys = {node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)}
     sources = {key: Source.model_validate(views[key], from_attributes=True) for key in sorted(keys)}
@@ -151,13 +172,14 @@ def run(
         limits=limits,
         scope=scope,
         sources=sources,
+        structure_parameters=structure_parameters,
     )
     checks: dict[UUID, Release] = {}
     outputs: dict[Address, State] = {}
     with job, job.process("plan") as pipe:
         pipe.send(request.model_dump_json().encode())
         for key in sources:
-            pipe.write_frame(views[key].frame, limits.source_max_rows)
+            pipe.write_frame(views[key].frame, 0 if structure_only else limits.source_max_rows)
         for node in graph.order:
             if pipe.receive() != node.id.encode():
                 raise ValueError("分析节点顺序无效")
@@ -167,6 +189,14 @@ def run(
                 address = node.id, port
                 checked = graph.states[address]
                 shape = checked.shape
+                if structure_only:
+                    frame = pipe.read_frame(0)
+                    if frame.schema != shape.visible(True).schema:
+                        raise ValueError("提案输出与授权结构不一致")
+                    outputs[address] = (
+                        shape if shape.view.person_key else replace(shape, view=replace(shape.view, frame=frame))
+                    )
+                    continue
                 release = _release(checked, views, checks, limits)
                 event = pipe.receive()
                 if isinstance(node, PythonNode) and event == b"python":

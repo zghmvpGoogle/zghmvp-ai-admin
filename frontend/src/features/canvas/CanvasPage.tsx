@@ -25,6 +25,7 @@ import { formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 import { CanvasGraph, layout } from './CanvasGraph'
+import { difference } from './proposal'
 import { useCanvasRun } from './run'
 import { Dialog } from './Dialogs'
 import { contentOf, indexResults, useDraftSession } from './drafts'
@@ -81,6 +82,9 @@ export function CanvasPage() {
   const [fitRequest, requestFit] = useState(0)
   const {
     current,
+    comparison,
+    branch,
+    proposalId,
     past,
     future,
     saved,
@@ -130,7 +134,7 @@ export function CanvasPage() {
   const outputs = node ? specs[node.type]?.outputs : undefined
   const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
   const key = port ? address(selected, port) : ''
-  useAnalysisBinding(tenant, saved?.id, execute && !dirty && key ? results[key]?.evidence : null)
+  const diff = comparison && difference(plan, comparison.draft.plan)
   const ready = plan.nodes.every((n) => specs[n.type])
   const info = dataset && ready ? structure(plan, selected, dataset, known, specs, port) : undefined
   const problems = useMemo(
@@ -150,6 +154,14 @@ export function CanvasPage() {
     },
   })
   const busy = action.isPending || (manage && !draftReady && !draftError)
+  useAnalysisBinding(
+    tenant,
+    saved?.id,
+    execute && !dirty && key ? results[key]?.evidence : null,
+    editable && ready
+      ? { store, specs, dataset, datasets, flush: () => drafts.flush(), blocked: busy || !!modal || !!draftError }
+      : undefined,
+  )
   const error =
     action.error instanceof ApiError
       ? action.error.code === 'ANALYSIS_TIMEOUT'
@@ -331,7 +343,7 @@ export function CanvasPage() {
               <Button
                 size="sm"
                 variant="outline"
-                isDisabled={!root || busy || conflict || !!draftError}
+                isDisabled={!!comparison || !root || busy || conflict || !!draftError}
                 onPress={() => {
                   show({ type: 'save' })
                 }}
@@ -356,7 +368,7 @@ export function CanvasPage() {
             execute && (
               <Button
                 size="sm"
-                isDisabled={blocked || dirty || !saved}
+                isDisabled={!!comparison || blocked || dirty || !saved}
                 onPress={() => {
                   preview()
                 }}
@@ -506,7 +518,67 @@ export function CanvasPage() {
           aria-label="分析计划"
           className="flex min-h-[380px] min-w-0 flex-col overflow-hidden rounded-lg border border-separator bg-surface shadow-surface"
         >
-          {node ? (
+          {branch && !comparison && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator p-2 text-xs">
+              <span>已保留提案分支（仅本次编辑）</span>
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  store.setState({ comparison: branch })
+                }}
+              >
+                对比分支
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onPress={() => {
+                  store.setState({ branch: undefined })
+                }}
+              >
+                移除分支
+              </Button>
+            </div>
+          )}
+          {comparison && diff ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator p-2 text-xs">
+                <strong>{comparison === branch ? '分支对比' : '提案差异'}</strong>
+                <span>仅预览，当前草稿未改变</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    store.setState({ comparison: undefined })
+                  }}
+                >
+                  返回草稿
+                </Button>
+              </div>
+              <div className="relative min-h-80 flex-1">
+                <div className="absolute inset-0">
+                  <CanvasGraph
+                    key={comparison.proposalId}
+                    specs={specs}
+                    draft={{ ...comparison.draft, plan: diff.plan }}
+                    fitRequest={fitRequest}
+                    diff={diff}
+                    results={{}}
+                    progress={[]}
+                    disabled
+                    edit={() => {}}
+                    select={() => {}}
+                    dataset={comparison.dataset}
+                    schema={{}}
+                    issues={[]}
+                    drop={() => {}}
+                    configure={() => {}}
+                  />
+                </div>
+              </div>
+            </>
+          ) : node ? (
             <>
               <div className="flex flex-wrap items-center gap-2 border-b border-separator p-2">
                 <span className="mr-auto flex min-w-0 items-center gap-1 text-xs text-muted">
@@ -705,6 +777,7 @@ export function CanvasPage() {
               if (issue) throw new Error(issue)
               const draft_revision = await drafts.flush()
               const response = await saveAnalysisCanvas({
+                proposal_id: proposalId,
                 draft_revision,
                 id: saved?.id,
                 version: saved?.version,

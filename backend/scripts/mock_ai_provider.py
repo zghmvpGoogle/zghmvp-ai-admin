@@ -167,6 +167,30 @@ def _decide_response(
 
     if user_text.startswith('[{"source":"intent","intent":'):
         intent = json.loads(user_text)[0]["intent"]
+        if _has_tool_named(tool_list, "analysis_propose"):
+            source = json.loads(user_text)[1]["datasets"][0]
+            operation = "distinct_person" if source["protected"] else "count"
+            operations = [
+                {"op": "add_node", "node": "N1", "config": {"type": "dataset", "dataset": "D1"}},
+                {
+                    "op": "add_node",
+                    "node": "N2",
+                    "config": {"type": "aggregate", "groups": ["F1"], "operation": operation},
+                },
+                {"op": "add_edge", "source": "N1", "target": "N2"},
+            ]
+            if intent == "bar":
+                operations.extend(
+                    [
+                        {
+                            "op": "add_node",
+                            "node": "N3",
+                            "config": {"type": "chart", "chart_type": "bar", "axis": "F1", "measures": ["M1"]},
+                        },
+                        {"op": "add_edge", "source": "N2", "target": "N3"},
+                    ]
+                )
+            return 200, None, [_make_tool_call("analysis_propose", {"operations": operations})]
         name = "analysis_read_facts" if intent == "facts" else "analysis_describe"
         if _has_tool_named(tool_list, name):
             return 200, None, [_make_tool_call(name, {})]

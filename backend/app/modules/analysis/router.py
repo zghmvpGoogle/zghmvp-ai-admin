@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query
 
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
     ANALYSIS_CANVAS_EXECUTE,
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
@@ -22,6 +23,26 @@ from app.modules.analysis.schemas import DatasetChange, DatasetList, DatasetRena
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
+
+
+@router.post(
+    "/proposals/{conversation_id}",
+    operation_id="reviewAnalysisProposal",
+    summary="核对本人画布提案并记录决定",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(dto.ProposalReview(proposal_id=UUID(int=1), state="expired", operation_count=2)),
+)
+async def review_proposal(
+    conversation_id: UUID,
+    payload: dto.ProposalRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> dto.ProposalReview:
+    return await service.proposals.review_proposal(ctx, db, platform, conversation_id, payload, box, settings, clock)
 
 
 @router.get(

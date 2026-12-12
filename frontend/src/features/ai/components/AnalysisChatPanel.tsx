@@ -1,5 +1,9 @@
 import { useChat } from '@ai-sdk/react'
 import { Button } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
+import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
+import { ProposalCard, type Ticket } from './ProposalCard'
+import { DeleteConversationButton } from './AnalysisHistoryCleanup'
 import { DefaultChatTransport, validateUIMessages } from 'ai'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
@@ -25,7 +29,8 @@ interface Props {
 
 function failureMessage(error: Error | undefined) {
   if (error instanceof ApiError) {
-    if (error.status === 422) return '请按示例提问，去掉名称和筛选条件。询问汇总前请重新运行并选中节点。'
+    if (error.status === 422)
+      return '请按示例提问，去掉名称和筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
     if (error.status === 403 || error.status === 404) return '无法访问这段对话，请检查画布和数据集权限。'
     if (error.status === 429) return '已达到问答使用上限，请稍后再试或联系管理员。'
     if (error.status === 409) return '对话仍在处理中，请稍后再试。'
@@ -43,8 +48,18 @@ function Conversation({
   tenant,
   canvasId,
   evidence,
+  editor,
   sessionManager,
-}: Props & { canvasId?: string; evidence?: string | null }) {
+}: Props & { canvasId?: string; evidence?: string | null; editor?: ProposalEditor }) {
+  const client = useQueryClient()
+  const [datasetId, setDatasetId] = useState('')
+  const dataset =
+    editor?.dataset ??
+    (editor?.datasets.length === 1 ? editor.datasets[0] : editor?.datasets.find((d) => d.id === datasetId))
+  const [ticket, setTicket] = useState<Ticket>()
+  const sending = useRef<Ticket | undefined>(undefined)
+  const received = useRef(false)
+  const answered = useRef(false)
   const [id, setId] = useState('')
   const [input, setInput] = useState('')
   const [pending, setPending] = useState(false)
@@ -67,7 +82,11 @@ function Conversation({
             throw new Error('分析问题无效')
           return {
             api: getStreamAnalysisChatUrl(body.conversationId),
-            body: { question: text.text, evidence: typeof body.evidence === 'string' ? body.evidence : null },
+            body: {
+              question: text.text,
+              evidence: typeof body.evidence === 'string' ? body.evidence : null,
+              proposal: body.proposal as unknown,
+            },
           }
         },
       }),
@@ -75,8 +94,25 @@ function Conversation({
   )
   const { messages, status, sendMessage, setMessages, stop, clearError, error } = useChat({
     transport,
-    onFinish: () => {
-      void history.refetch()
+    onData: (part) => {
+      if (
+        part.type === 'data-analysis-proposal' &&
+        part.data &&
+        typeof part.data === 'object' &&
+        'turn_id' in part.data &&
+        part.data.turn_id === sending.current?.base.turn_id
+      )
+        received.current = true
+      if (part.type === 'data-analysis-answer') answered.current = true
+    },
+    onFinish: ({ isAbort, isDisconnect, isError }) => {
+      const active = sending.current
+      sending.current = undefined
+      if (active && (received.current || isDisconnect || (!answered.current && !isError))) {
+        editor?.store.setState({ comparison: undefined })
+        setTicket({ ...active, cancelled: isAbort })
+      }
+      void client.invalidateQueries({ queryKey: getListAnalysisConversationsQueryKey() })
     },
   })
   const streaming = status === 'streaming' || status === 'submitted'
@@ -91,7 +127,7 @@ function Conversation({
   useEffect(() => {
     const list = log.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [messages])
+  }, [messages, ticket])
 
   async function open(next: string) {
     if (pending || streaming) return
@@ -104,6 +140,8 @@ function Conversation({
       const saved = response?.data.messages ?? []
       setMessages(saved.length ? await validateUIMessages({ messages: saved }) : [])
       setId(next)
+      setTicket(undefined)
+      editor?.store.setState({ comparison: undefined })
       setInput('')
     } catch {
       setFailure('无法读取这段对话，请刷新后重试。')
@@ -131,10 +169,17 @@ function Conversation({
         setId(conversationId)
         void history.refetch()
       }
+      const proposal = editor && dataset && !editor.blocked ? await captureBase(editor, dataset) : undefined
+      if (controller.current.signal.aborted) return
+      received.current = false
+      answered.current = false
+      sending.current = proposal
+        ? { base: proposal, conversation: conversationId, decision: crypto.randomUUID() }
+        : undefined
       setInput('')
-      await sendMessage({ text }, { body: { conversationId, evidence } })
+      await sendMessage({ text }, { body: { conversationId, evidence, proposal } })
     } catch {
-      setFailure('无法创建分析会话，请稍后重试。')
+      setFailure('未能发送问题，请检查草稿同步状态后重试。')
     } finally {
       setPending(false)
     }
@@ -169,10 +214,37 @@ function Conversation({
         >
           新对话
         </Button>
+        {id && (
+          <DeleteConversationButton
+            key={id}
+            id={id}
+            label={`当前对话 ${id.slice(-8)}`}
+            disabled={pending || streaming}
+            onDeleted={() => {
+              void open('')
+            }}
+          />
+        )}
       </div>
       <p className="text-xs leading-relaxed text-muted">
-        {canvasId ? '只读已保存的画布。' : '打开或保存画布后可询问结构。'}字段和节点仅使用代号。
+        {editor
+          ? '改图前可查看差异，应用后需另行保存。'
+          : canvasId
+            ? '只读已保存的画布。'
+            : '打开或保存画布后可询问结构。'}
+        字段和节点仅使用代号。
       </p>
+      {editor && !editor.dataset && editor.datasets.length > 1 && (
+        <ProSelect
+          aria-label="提案数据集"
+          placeholder="为提案选择数据集"
+          size="sm"
+          value={datasetId}
+          options={editor.datasets.map((d) => ({ label: d.name, value: d.id }))}
+          disabled={streaming || pending}
+          onChange={setDatasetId}
+        />
+      )}
       <div
         ref={log}
         role="log"
@@ -182,6 +254,7 @@ function Conversation({
         {!messages.length && (
           <div className="flex flex-col items-start gap-2">
             {[
+              ...(dataset ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图'] : []),
               '有哪些可用字段',
               '支持哪些节点类型',
               ...(canvasId ? ['解释当前画布结构'] : []),
@@ -212,6 +285,7 @@ function Conversation({
             {message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}
           </p>
         ))}
+        {ticket && editor && <ProposalCard key={ticket.base.turn_id} ticket={ticket} editor={editor} />}
         {streaming && (
           <p role="status" className="text-xs text-muted">
             正在核对分析依据…

@@ -140,7 +140,7 @@ export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; descriptio
   },
   [AiScene.analysis_chat]: {
     title: '分析画布问答',
-    description: '独立会话，只读获授权的画布结构和本次运行的受保护汇总',
+    description: '解读获授权的画布结构和受保护汇总。改动提案经用户确认后应用到草稿。',
   },
   [AiScene.list_filter]: {
     title: '列表自然语言筛选',
@@ -181,6 +181,7 @@ export const CONNECTION_TEST_RESULT_META: Readonly<
 }
 
 export const AI_TOOL_TITLES: Readonly<Record<string, string>> = {
+  analysis_propose: '提出画布改动',
   analysis_describe: '查看画布结构',
   analysis_read_facts: '读取受保护汇总',
   employee_search: '查询员工列表',

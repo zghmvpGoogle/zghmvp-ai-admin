@@ -76,6 +76,7 @@ export async function layout(plan: Plan) {
   }
 }
 interface Props {
+  diff?: ReturnType<typeof import('./proposal').difference>
   fitRequest: number
   draft: Draft
   saved?: CanvasItem
@@ -124,6 +125,7 @@ const Flow = lazy(async () => {
   }: {
     data: {
       spec: Spec
+      change?: string
       title: string
       status: string
       progress?: NodeStatus
@@ -195,6 +197,13 @@ const Flow = lazy(async () => {
         style={data.spec.outputs.length > 1 ? splitCardSize : cardSize}
         className={`relative flex w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
+        {data.change && (
+          <span
+            className={`absolute -top-3 right-2 rounded-md px-2 text-xs font-semibold ${data.change === '删除' ? 'bg-danger-soft text-danger-soft-foreground' : data.change === '新增' ? 'bg-success-soft text-success-soft-foreground' : 'bg-accent-soft text-accent-soft-foreground'}`}
+          >
+            {data.change}
+          </span>
+        )}
         {ports('target')}
         <div className="flex items-center justify-between gap-1">
           <Button
@@ -287,6 +296,7 @@ const Flow = lazy(async () => {
     )
   }
   function Graph({
+    diff,
     specs,
     draft,
     fitRequest,
@@ -343,7 +353,17 @@ const Flow = lazy(async () => {
       const size = spec.outputs.length > 1 ? splitCardSize : cardSize
       return {
         id: node.id,
-        ariaLabel: [spec.label, title, status, run && stateLabels[run.state], result?.insight?.text]
+        className: diff?.nodes.has(node.id)
+          ? `rounded-lg ring-2 ${diff.nodes.get(node.id) === '新增' ? 'ring-success' : diff.nodes.get(node.id) === '删除' ? 'ring-danger' : 'ring-accent'}`
+          : undefined,
+        ariaLabel: [
+          diff?.nodes.get(node.id),
+          spec.label,
+          title,
+          status,
+          run && stateLabels[run.state],
+          result?.insight?.text,
+        ]
           .filter(Boolean)
           .join('，'),
         type: 'step',
@@ -352,6 +372,7 @@ const Flow = lazy(async () => {
         // 卡片尺寸固定，更新洞察或选中项时保留 React Flow 已测量的端口位置。
         measured: size,
         data: {
+          change: diff?.nodes.get(node.id),
           columns: Object.fromEntries(
             spec.outputs.map((p) => [
               p.name,
@@ -384,6 +405,7 @@ const Flow = lazy(async () => {
     const edges = useMemo(
       () =>
         plan.edges.map((e) => {
+          const change = diff?.edges.get(e.id)
           const target = plan.nodes.find((n) => n.id === e.target)
           const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
           return {
@@ -391,18 +413,27 @@ const Flow = lazy(async () => {
             sourceHandle: e.source_port,
             targetHandle: e.target_port,
             selected: focused === e.id,
-            label: multiple ? formatNumber(e.ordinal + 1) : undefined,
+            label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
+            labelStyle: { fill: 'var(--foreground)' },
+            labelBgStyle: { fill: 'var(--surface)' },
             style: {
-              stroke: issues.some((i) => i.edge_id === e.id)
-                ? 'var(--danger)'
-                : focused === e.id
-                  ? 'var(--accent)'
-                  : 'var(--muted)',
-              strokeWidth: focused === e.id ? 2.5 : 1.6,
+              strokeDasharray: change === '删除' ? '5 4' : undefined,
+              stroke: change
+                ? change === '新增'
+                  ? 'var(--success)'
+                  : change === '删除'
+                    ? 'var(--danger)'
+                    : 'var(--accent)'
+                : issues.some((i) => i.edge_id === e.id)
+                  ? 'var(--danger)'
+                  : focused === e.id
+                    ? 'var(--accent)'
+                    : 'var(--muted)',
+              strokeWidth: change || focused === e.id ? 2.5 : 1.6,
             },
           }
         }),
-      [plan, specs, issues, focused],
+      [plan, specs, issues, focused, diff],
     )
     return (
       <ReactFlow

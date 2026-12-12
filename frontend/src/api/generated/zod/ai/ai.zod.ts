@@ -1022,7 +1022,7 @@ export const DeleteAnalysisConversationDefaultResponse = zod.object({
 })
 
 /**
- * @summary 分析画布只读问答流
+ * @summary 分析画布问答与改动提案流
  */
 export const StreamAnalysisChatParams = zod.object({
   "conversation_id": zod.uuid()
@@ -1031,6 +1031,30 @@ export const StreamAnalysisChatParams = zod.object({
 export const streamAnalysisChatBodyQuestionMin = 1;
 export const streamAnalysisChatBodyQuestionMax = 500;
 
+export const streamAnalysisChatBodyProposalOneAnchorOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftVersionOneMin = 1;
+
+export const streamAnalysisChatBodyProposalOneDraftDatasetVersionMin = 1;
+
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemOrdinalMin = 0;
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesMax = 128;
+
+export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemConfigVersionMin = 1;
+
+export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesMax = 64;
+
+export const streamAnalysisChatBodyProposalOneDraftParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftParametersMax = 32;
+
 export const streamAnalysisChatBodyEvidenceOneMin = 1;
 export const streamAnalysisChatBodyEvidenceOneMax = 8192;
 
@@ -1038,6 +1062,44 @@ export const streamAnalysisChatBodyEvidenceOneMax = 8192;
 
 export const StreamAnalysisChatBody = zod.object({
   "question": zod.string().min(streamAnalysisChatBodyQuestionMin).max(streamAnalysisChatBodyQuestionMax),
+  "proposal": zod.union([zod.object({
+  "turn_id": zod.uuid(),
+  "workspace_id": zod.uuid(),
+  "revision": zod.uuid(),
+  "draft_revision": zod.union([zod.uuid(),zod.null()]).optional(),
+  "dataset_id": zod.uuid(),
+  "anchor": zod.union([zod.string().regex(streamAnalysisChatBodyProposalOneAnchorOneRegExp),zod.null()]).optional(),
+  "anchor_port": zod.union([zod.enum(['output', 'matched', 'unmatched']),zod.null()]).optional(),
+  "draft": zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(streamAnalysisChatBodyProposalOneDraftVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(streamAnalysisChatBodyProposalOneDraftDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemOrdinalMin).lt(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(streamAnalysisChatBodyProposalOneDraftDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(streamAnalysisChatBodyProposalOneDraftParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(streamAnalysisChatBodyProposalOneDraftParametersMax).optional()
+})
+}),zod.null()]).optional(),
   "evidence": zod.union([zod.string().min(streamAnalysisChatBodyEvidenceOneMin).max(streamAnalysisChatBodyEvidenceOneMax),zod.null()]).optional()
 })
 
