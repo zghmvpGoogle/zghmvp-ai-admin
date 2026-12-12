@@ -192,7 +192,9 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
         config={
             "enable_external_access": False,
             "threads": limits.threads,
-            "memory_limit": f"{limits.memory_mb}MB",
+            # DuckDB 2 的异步池独立于查询线程，默认会额外预留 32 个线程栈。
+            "async_threads": limits.threads,
+            "memory_limit": f"{limits.memory_mb}MiB",
             "max_temp_directory_size": "0B",
         },
     ) as con:
@@ -233,6 +235,8 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
             return result.with_columns(pl.lit(hide).alias("suppressed")), small_groups
         except duckdb.InterruptException:
             raise TimeoutError("分析查询超时") from None
+        except duckdb.OutOfMemoryException:
+            raise MemoryError("分析查询超过内存预算") from None
         except duckdb.Error, KeyError, RecursionError, TypeError:
             raise ValueError("无法执行受限分析查询") from None
         finally:

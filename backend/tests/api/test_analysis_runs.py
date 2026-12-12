@@ -3,23 +3,30 @@
 import asyncio
 import secrets
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.auth import TenantContext
+from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
-from app.engine.analytics.isolation import IsolationError, Job
-from app.engine.analytics.sandbox import View
+from app.engine.analytics.isolation import ComputeError, IsolationError, Job
+from app.engine.analytics.sandbox import Limits, View
 from app.main import create_app
+from app.modules.analysis.runs import RunTracker
+from app.modules.analysis.runs import status as run_status
 from tests.api.test_data_sources import _auth, _login_tenant, _make_settings
-from tests.conftest import temporary_platform_database
+from tests.conftest import temporary_platform_database, temporary_tenant_database
 from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup_golden_sample
 
 API = "/api/v1/tenant/analysis"
@@ -51,8 +58,9 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                     json={
                         "expected_version": 1,
                         "changes": [
-                            {"key": "analysis.concurrent_per_" + key, "action": "set", "value": 1}
-                            for key in ("user", "tenant")
+                            {"key": "analysis.concurrent_per_user", "action": "set", "value": 1},
+                            {"key": "analysis.concurrent_per_tenant", "action": "set", "value": 1},
+                            {"key": "analysis.memory_mb", "action": "set", "value": 64},
                         ],
                     },
                 )
@@ -159,7 +167,16 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                 for state in (current, final, success):
                     assert all(set(n) == {"node_id", "state", "duration_ms", "error_code"} for n in state["nodes"])
                     assert "内部" not in str(state)
-                for error, code in ((IsolationError, "ANALYSIS_ISOLATION"), (TimeoutError, "ANALYSIS_TIMEOUT")):
+                worker = Path(__file__).resolve().parents[1] / "fixtures/analysis_memory/worker.py"
+                with patch("app.engine.analytics.isolation.__file__", str(worker)):
+                    exceeded = client.post(execute, headers=owner, json={"version": 1})
+                assert exceeded.json()["code"] == "ANALYSIS_LIMIT", exceeded.text
+                assert exceeded.json()["detail"]["status"]["nodes"][0]["error_code"] == "ANALYSIS_LIMIT"
+                for error, code in (
+                    (IsolationError, "ANALYSIS_ISOLATION"),
+                    (TimeoutError, "ANALYSIS_TIMEOUT"),
+                    (ComputeError, "INTERNAL_ERROR"),
+                ):
                     with patch("app.modules.analysis.service.run", side_effect=error("绝不回传异常内容")):
                         failed = client.post(execute, headers=owner, json={"version": 1})
                     assert failed.json()["code"] == code
@@ -171,3 +188,51 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
         finally:
             local.dispose()
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
+    ctx = Mock(spec=TenantContext, employee_id=uuid4())
+    ctx.require_human_account_id.return_value = uuid4()
+    identifier = uuid4()
+    limits = Limits(5, 64, 1, 5, 100, per_user=1)
+
+    async def exercise(url: str) -> None:
+        engine = create_async_engine(url, poolclass=NullPool)
+        async with AsyncSession(engine) as db, AsyncSession(engine) as other:
+            tracker = RunTracker(ctx, db, identifier, limits, None, candidate=True)
+            cancellation = asyncio.CancelledError("取消请求")
+
+            async def run_and_disconnect() -> None:
+                async with tracker:
+                    await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                    await tracker.protect_snapshot()
+                    await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '2 hours'"))
+                    await other.commit()
+                    with pytest.raises(AppError) as busy:
+                        await RunTracker(ctx, other, uuid4(), limits, None, candidate=True).__aenter__()
+                    assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
+                    await other.rollback()
+                    assert (await run_status(ctx, other, identifier, cancel=False)).state == "queued"
+                    await db.rollback()
+                    with patch("app.modules.analysis.runs.monotonic", return_value=10):
+                        await tracker.checkpoint()
+                        renewed = await other.scalar(text("SELECT expires_at FROM analysis_runs"))
+                        assert await other.scalar(text("SELECT expires_at > now() FROM analysis_runs"))
+                        await tracker.checkpoint()
+                        assert await other.scalar(text("SELECT expires_at FROM analysis_runs")) == renewed
+                    with patch("app.modules.analysis.runs.monotonic", return_value=11):
+                        await tracker.checkpoint()
+                        assert await other.scalar(text("SELECT expires_at FROM analysis_runs")) > renewed
+                    raise cancellation
+
+            with pytest.raises(asyncio.CancelledError) as cancelled:
+                await run_and_disconnect()
+            assert cancelled.value is cancellation
+            result = await run_status(ctx, other, identifier, cancel=False)
+            assert result.state == "cancelled"
+            assert result.error_code == ErrorCode.ANALYSIS_CANCELLED
+            assert not await other.scalar(text("SELECT active FROM analysis_runs"))
+        await engine.dispose()
+
+    with temporary_tenant_database(platform_admin_url) as (_, url):
+        asyncio.run(exercise(url))

@@ -1,5 +1,6 @@
 """单次作业的管道与进程组。父进程持有所有进程句柄，计算和 Python 沙箱互为兄弟。"""
 
+import ctypes
 import io
 import math
 import os
@@ -10,13 +11,17 @@ import subprocess
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
+from enum import IntEnum
+from functools import cache
 from pathlib import Path
-from threading import Lock, Thread, Timer
-from time import monotonic, sleep
+from threading import Event, Lock, Thread, stack_size
+from time import monotonic
 from typing import IO, TYPE_CHECKING, Literal
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.engine.analytics.ipc import InvalidStream, check_stream
 
 if TYPE_CHECKING:
     from app.engine.analytics.sandbox import Limits
@@ -32,6 +37,18 @@ class LimitExceeded(ValueError):
 
 class Cancelled(Exception):
     pass
+
+
+class ComputeError(Exception):
+    pass
+
+
+class Exit(IntEnum):
+    INVALID = 70
+    ISOLATION = 71
+    LIMIT = 72
+    TIMEOUT = 73
+    FAILED = 74
 
 
 class Budget(BaseModel):
@@ -80,17 +97,22 @@ class Pipe:
         if frame.height > rows or frame.estimated_size() > self.outgoing:
             raise LimitExceeded("分析表超过行数或字节上限")
         buf = io.BytesIO()
-        frame.write_ipc(buf)
+        frame.write_ipc_stream(buf, compression="uncompressed", compat_level=pl.CompatLevel.oldest())
         self.send(buf.getvalue())
 
     def read_frame(self, rows: int) -> pl.DataFrame:
         data = self.receive()
-        if data == b"!limit":
-            raise LimitExceeded("分析表超过行数或字节上限")
-        if not data.startswith(b"ARROW1") or not data.endswith(b"ARROW1"):
-            raise ValueError("无效的分析数据帧")
-        frame = pl.read_ipc(io.BytesIO(data), n_rows=rows + 1)
-        if frame.height > rows or frame.width > 68 or pl.Object in frame.dtypes:
+        try:
+            declared = check_stream(data, rows)
+        except InvalidStream as exc:
+            raise LimitExceeded("分析数据帧格式或声明长度不符合要求") from exc
+        frame = pl.read_ipc_stream(data, n_rows=rows + 1)
+        if (
+            frame.height != declared
+            or frame.width > 68
+            or pl.Object in frame.dtypes
+            or frame.estimated_size() > len(data)
+        ):
             raise LimitExceeded("分析数据帧不符合要求")
         return frame
 
@@ -100,28 +122,54 @@ class Job:
         self.limits = limits
         self.deadline = deadline if deadline is not None else monotonic() + limits.timeout_seconds
         self._lock = Lock()
-        self._groups: set[subprocess.Popen[bytes]] = set()
+        self._groups: dict[subprocess.Popen[bytes], int | None] = {}
         self.cancelled = False
-        self._timer = Timer(limits.timeout_seconds, self._stop)
+        self._failure: IsolationError | LimitExceeded | None = None
+        self._closed = Event()
+        self._watchdog = Thread(target=self._watch, daemon=True)
 
     def __enter__(self) -> Job:
-        self._timer.interval = max(0, self.deadline - monotonic())
-        self._timer.start()
+        self._watchdog.start()
         return self
 
     def __exit__(self, *_: object) -> None:
-        self._timer.cancel()
-        self._timer.join()
+        self._closed.set()
+        self._watchdog.join()
+
+    def _watch(self) -> None:
+        while not self._closed.wait(0.01):
+            with self._lock:
+                for proc, cap in self._groups.items():
+                    if cap is None:
+                        continue
+                    try:
+                        if _resident(proc.pid) > cap:
+                            self._failure = LimitExceeded("分析工作内存超过上限")
+                            break
+                    except IsolationError as exc:
+                        # 子进程正常退出后可能不再有常驻记录，退出码由创建方处理。
+                        if proc.poll() is None:
+                            self._failure = exc
+                            break
+                if self._failure or monotonic() >= self.deadline:
+                    for proc in tuple(self._groups):
+                        self._kill(proc)
+                    return
 
     def check(self) -> None:
         if self.cancelled:
             raise Cancelled
+        if self._failure:
+            raise self._failure
         if monotonic() >= self.deadline:
             raise TimeoutError("分析运行超时")
 
     def _kill(self, proc: subprocess.Popen[bytes]) -> None:
         # 持锁登记已发信号的组。取消、超时和管道清理可能并发，只有创建方负责 wait。
         if proc not in self._groups:
+            return
+        if proc.returncode is not None:
+            del self._groups[proc]
             return
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -134,7 +182,7 @@ class Job:
         except ProcessLookupError:
             # 进程组已退出，仍由创建方 wait 回收。
             pass
-        self._groups.remove(proc)
+        del self._groups[proc]
 
     def _stop(self) -> None:
         with self._lock:
@@ -178,7 +226,7 @@ class Job:
         except OSError as exc:
             raise IsolationError("无法启动隔离分析进程") from exc
         with self._lock:
-            self._groups.add(proc)
+            self._groups[proc] = None
         ready = False
         try:
             self.check()
@@ -188,16 +236,40 @@ class Job:
             pipe.send(budget.model_dump_json().encode())
             if pipe.receive() != b"ready":
                 raise IsolationError("无法确认分析进程隔离")
+            # 在任何输入离开父进程之前独立测量常驻基线。不给子进程自报或调高额度的机会。
+            with self._lock:
+                self.check()
+                baseline = _resident(proc.pid)
+                if baseline <= 0:
+                    raise IsolationError("无法测量分析进程内存")
+                self._groups[proc] = baseline + budget.memory
             ready = True
             yield pipe
             if pipe.receive() != b"done":
                 raise ValueError("分析进程未正常结束")
             self.check()
+        except TimeoutError:
+            raise
         except (EOFError, OSError) as exc:
             self.check()
             if not ready:
                 raise IsolationError("无法建立分析进程隔离") from exc
-            raise LimitExceeded("分析计算失败或超过资源上限") from exc
+            # 仅用固定退出码区分错误，不读取或传递子进程异常正文。
+            with self._lock:
+                self.check()
+                try:
+                    code = proc.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    raise IsolationError("分析进程管道中断") from exc
+            if code == Exit.LIMIT:
+                raise LimitExceeded("分析超过资源上限") from exc
+            if code in (Exit.TIMEOUT, -signal.SIGXCPU):
+                raise TimeoutError("分析运行超时") from exc
+            if code == Exit.INVALID:
+                raise ValueError("分析节点计算失败") from exc
+            if code == Exit.ISOLATION:
+                raise IsolationError("分析进程隔离失败") from exc
+            raise ComputeError("分析进程异常退出") from exc
         finally:
             with self._lock:
                 self._kill(proc)
@@ -210,16 +282,35 @@ class Job:
                 proc.stdout.close()
 
 
-def _check_rss(cap: int) -> None:
+@cache
+def _libproc() -> ctypes.CDLL:
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    return lib
+
+
+def _resident(pid: int) -> int:
+    try:
+        if sys.platform == "linux":
+            pages = int(Path(f"/proc/{pid}/statm").read_text().split()[1])
+            return pages * os.sysconf("SC_PAGE_SIZE")
+        # Darwin sys/proc_info.h 的 PROC_PIDTASKINFO = 4，第二个 uint64 为当前常驻字节数。
+        info = ctypes.create_string_buffer(96)
+        if _libproc().proc_pidinfo(pid, 4, 0, info, len(info)) != len(info):
+            raise IsolationError("无法读取分析进程内存")
+        return struct.unpack_from("=Q", info, 8)[0]
+    except OSError, AttributeError, IndexError, ValueError:
+        raise IsolationError("无法监测分析进程内存") from None
+
+
+def _peak() -> int:
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    if (peak * 1024 if sys.platform == "linux" else peak) > cap:
-        os._exit(72)
+    return peak * 1024 if sys.platform == "linux" else peak
 
 
-def _monitor(cap: int) -> None:
-    while True:
-        _check_rss(cap)
-        sleep(0.01)
+def _check_rss(cap: int) -> None:
+    if _peak() > cap:
+        os._exit(Exit.LIMIT)
 
 
 def _restrict_io(event: str, _args: tuple[object, ...]) -> None:
@@ -234,19 +325,18 @@ def restrict() -> Pipe:
         raise IsolationError("分析进程组或线程数无效")
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (budget.cpu, budget.cpu))
+    stack_size(1024**2)
     if sys.platform == "linux":
-        # DuckDB 和 Polars 加载时的文件映射与保留地址也计入地址空间，尚未占用物理内存。
-        # 取数前固定这部分基线，新映射限制为剩余额度，同时独立检查绝对常驻峰值。
-        virtual, resident = map(int, Path("/proc/self/statm").read_text().split()[:2])
-        cap = budget.memory + (virtual - resident) * os.sysconf("SC_PAGE_SIZE")
+        virtual = int(Path("/proc/self/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+        # Polars 线程池已就绪。为 DuckDB 查询池、异步池的原生栈各留 8 MiB/线程，计时线程 1 MiB。
+        stacks = (2 * budget.threads * 8 + 1) * 1024**2
+        cap = virtual + budget.memory + stacks
         resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
     elif sys.platform != "darwin":
         raise IsolationError("不支持当前系统")
-    _check_rss(budget.memory)
-    Thread(target=_monitor, args=(budget.memory,), daemon=True).start()
     sys.addaudithook(_restrict_io)
     pipe.incoming += budget.input_bytes - 1024
     pipe.outgoing = budget.output_bytes
-    pipe.memory = budget.memory
+    pipe.memory = _peak() + budget.memory
     pipe.send(b"ready")
     return pipe

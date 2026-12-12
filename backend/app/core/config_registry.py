@@ -1340,10 +1340,10 @@ for _default_declaration in (
     ConfigDeclaration(
         name=ANALYSIS_MEMORY_MB_KEY,
         title="分析内存上限",
-        description="分析内存上限，租户只能收紧",
+        description="每个分析进程就绪后可新增的工作内存，租户只能收紧",
         category=ConfigCategory.ANALYSIS,
         value_type=ConfigValueType.INT,
-        default=256,
+        default=512,
         allow_tenant_override=True,
         stricter_direction=StricterDirection.LOWER,
         effect=ConfigEffect.IMMEDIATE,

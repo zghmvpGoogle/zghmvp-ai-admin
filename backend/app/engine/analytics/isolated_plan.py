@@ -9,7 +9,7 @@ from pydantic import Field
 
 from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
-from app.engine.analytics.isolation import Job, LimitExceeded, Pipe
+from app.engine.analytics.isolation import Job, Pipe
 from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, Scalar
 from app.engine.analytics.plan import Plan, State, step
 from app.engine.analytics.python_sandbox import compute
@@ -79,25 +79,7 @@ def worker(pipe: Pipe) -> None:
         key: View(frame=pipe.read_frame(request.limits.source_max_rows), **source.model_dump())
         for key, source in request.sources.items()
     }
-    try:
-        execute(request, views, pipe, PortCache(request.scope))
-    except TimeoutError:
-        pipe.send(b"!timeout")
-    except LimitExceeded:
-        pipe.send(b"!limit")
-    except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
-        pipe.send(b"!invalid")
-
-
-def _event(pipe: Pipe) -> bytes:
-    value = pipe.receive()
-    if value == b"!timeout":
-        raise TimeoutError("分析查询超时")
-    if value == b"!limit":
-        raise LimitExceeded("分析结果超过限制")
-    if value == b"!invalid":
-        raise ValueError("分析节点计算失败")
-    return value
+    execute(request, views, pipe, PortCache(request.scope))
 
 
 class Release:
@@ -177,7 +159,7 @@ def run(
         for key in sources:
             pipe.write_frame(views[key].frame, limits.source_max_rows)
         for node in graph.order:
-            if _event(pipe) != node.id.encode():
+            if pipe.receive() != node.id.encode():
                 raise ValueError("分析节点顺序无效")
             progress(node.id, False, 0, False)
             count, hidden = 0, False
@@ -186,11 +168,11 @@ def run(
                 checked = graph.states[address]
                 shape = checked.shape
                 release = _release(checked, views, checks, limits)
-                event = _event(pipe)
+                event = pipe.receive()
                 if isinstance(node, PythonNode) and event == b"python":
                     (edge,) = graph.inputs[node.id]
                     _python(job, pipe, node, graph.states[edge.source, edge.source_port].shape, release)
-                    event = _event(pipe)
+                    event = pipe.receive()
                 small = release.small if release else 0
                 if event != small.to_bytes(4):
                     raise ValueError("分析保护判定不一致")

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 from threading import Timer
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -14,6 +15,7 @@ import polars as pl
 import pytest
 
 from app.auth import TenantContext
+from app.core.config_registry import ANALYSIS_MEMORY_MB_KEY, get_config_declaration
 from app.core.errors import AppError, ErrorCode
 from app.engine.analytics.isolated_plan import Release, run
 from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe
@@ -51,6 +53,67 @@ def test_checked_plan_and_python_have_no_inherited_connections_or_secrets(monkey
                 "MALLOC_ARENA_MAX": "1",
             },
         }
+
+
+@pytest.mark.parametrize("memory", [64, 96, 256, 384, 512])
+def test_working_memory_after_imports(memory: int) -> None:
+    assert get_config_declaration(ANALYSIS_MEMORY_MB_KEY).default == 512
+    limits = replace(LIMITS, memory_mb=memory, threads=2 if memory == 512 else 1, timeout_seconds=15)
+    view = source(6).view
+    graph = check([ROOT, AGG, PY], [link(ROOT.id, n.id) for n in (AGG, PY)], view)
+    result = run(Job(limits), graph, {ROOT.config.dataset_id: view}, "0" * 64, None, lambda *_: None)
+    assert result[AGG.id, "output"].visible(False)["people"].sort().to_list() == [5, 6]
+    assert result[PY.id, "output"].visible(False)["average"].to_list() == [10, 10]
+
+
+def test_parent_kills_over_budget_worker() -> None:
+    worker = Path(__file__).resolve().parents[1] / "fixtures/analysis_memory/worker.py"
+    job = Job(replace(LIMITS, memory_mb=64, timeout_seconds=10))
+    processes: list[subprocess.Popen[bytes]] = []
+
+    def allocate() -> None:
+        with job, job.process("plan") as pipe:
+            processes.extend(job._groups)
+            pipe.send(b"start")
+            pipe.receive()
+
+    with (
+        patch("app.engine.analytics.isolation.__file__", str(worker)),
+        patch("os.killpg", wraps=os.killpg) as kill,
+        pytest.raises(LimitExceeded, match="工作内存"),
+    ):
+        allocate()
+    (proc,) = processes
+    kill.assert_called_once_with(proc.pid, signal.SIGKILL)
+    assert proc.returncode == -signal.SIGKILL
+    assert not job._groups
+
+
+@pytest.mark.parametrize("compressed", ["zstd", "lz4"])
+def test_compressed_ipc_rejected_before_decode(compressed: str) -> None:
+    frame = pl.DataFrame({"text": ["x" * 1024**2]})
+    stream = io.BytesIO()
+    frame.write_ipc_stream(
+        stream, compression="zstd" if compressed == "zstd" else "lz4", compat_level=pl.CompatLevel.oldest()
+    )
+    payload = stream.getvalue()
+    assert len(payload) < 8192 < frame.estimated_size()
+    with patch("polars.read_ipc_stream") as decode:
+        for budget in (LIMITS.input_bytes, LIMITS.output_bytes):
+            wire = io.BytesIO(len(payload).to_bytes(4) + payload)
+            with pytest.raises(LimitExceeded):
+                Pipe(wire, io.BytesIO(), min(budget, 8192), 0).read_frame(1)
+        decode.assert_not_called()
+
+
+def test_ipc_checks_declared_body_before_decode() -> None:
+    stream = io.BytesIO()
+    pl.DataFrame({"n": [1, 2, 3]}).write_ipc_stream(stream)
+    payload = stream.getvalue()[:-16]
+    wire = io.BytesIO(len(payload).to_bytes(4) + payload)
+    with patch("polars.read_ipc_stream") as decode, pytest.raises(LimitExceeded):
+        Pipe(wire, io.BytesIO(), 4096, 0).read_frame(3)
+    decode.assert_not_called()
 
 
 def test_pipe_checks_length_before_allocation_and_cumulative_budget() -> None:
@@ -93,6 +156,28 @@ def test_group_stopped_and_reaped(cancel: bool) -> None:
             os.killpg(pid, 0)
         with pytest.raises(ChildProcessError):
             os.waitpid(pid, os.WNOHANG)
+
+
+def test_invalid_python_request_is_not_a_resource_error() -> None:
+    def send_invalid_request() -> None:
+        with Job(LIMITS) as job, job.process("python") as pipe:
+            pipe.send(b"{}")
+            pipe.receive()
+
+    with pytest.raises(ValueError, match="分析节点计算失败") as failure:
+        send_invalid_request()
+    assert not isinstance(failure.value, LimitExceeded)
+
+
+def test_refuse_if_memory_monitor_is_unavailable() -> None:
+    with (
+        patch("app.engine.analytics.isolation._resident", side_effect=IsolationError("无法监测")),
+        pytest.raises(IsolationError, match="无法监测"),
+        Job(LIMITS) as job,
+        job.process("plan"),
+    ):
+        pytest.fail("未监测工作内存时不得发送输入")
+    assert not job._groups
 
 
 def test_refuse_if_process_creation_fails() -> None:

@@ -59,7 +59,7 @@ from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
-from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded
+from app.engine.analytics.isolation import ComputeError, IsolationError, Job, LimitExceeded
 from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
@@ -1028,8 +1028,12 @@ async def _base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftContent)
     return row
 
 
-async def _snapshot(ctx: TenantContext, db: AsyncSession, platform: AsyncSession) -> TenantContext:
+async def _snapshot(
+    ctx: TenantContext, db: AsyncSession, platform: AsyncSession, tracker: runs.RunTracker | None = None
+) -> TenantContext:
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    if tracker:
+        await tracker.protect_snapshot()
     return await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
 
 
@@ -1254,6 +1258,8 @@ async def _evaluate(
         result = dto.AnalysisResult(nodes=results)
         result._facts = facts
         return result
+    except ComputeError as exc:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
     except IsolationError as exc:
         raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
     except LimitExceeded as exc:
@@ -1371,7 +1377,7 @@ async def preview_draft(
 ) -> dto.DraftResult:
     _require(ctx, ANALYSIS_CANVAS_EXECUTE)
     async with runs.RunTracker(ctx, db, payload.run_id, _limits(ctx), payload.canvas_id, candidate=True) as tracker:
-        ctx = await _snapshot(ctx, db, platform)
+        ctx = await _snapshot(ctx, db, platform, tracker)
         _require(ctx, ANALYSIS_CANVAS_EXECUTE)
         row, plan, validation = await _candidate(ctx, db, payload, box, settings)
         if validation.issues or plan is None:
@@ -1421,7 +1427,7 @@ async def run_canvas(
         if schema_only
         else runs.RunTracker(ctx, db, request.run_id, _limits(ctx), identifier, candidate=False)
     ) as tracker:
-        ctx = await _snapshot(ctx, db, platform)
+        ctx = await _snapshot(ctx, db, platform, tracker)
         row = await _canvas(ctx, db, identifier, request.version)
         plan = _stored(row)
         if not schema_only:

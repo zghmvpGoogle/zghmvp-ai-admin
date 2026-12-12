@@ -23,13 +23,16 @@ from app.engine.analytics.plan import digest
 from app.engine.analytics.sandbox import Limits
 from app.modules.analysis.schemas import NodeStatus, RunStatus
 
+_TTL = timedelta(minutes=5)
+_WRITE_INTERVAL = 0.4
+
 
 def _owner(ctx: TenantContext, identifier: UUID) -> tuple[sa.ColumnElement[bool], ...]:
     return (
         AnalysisRun.id == identifier,
         AnalysisRun.account_id == ctx.require_human_account_id(),
         AnalysisRun.employee_id == ctx.employee_id,
-        AnalysisRun.expires_at > sa.func.now(),
+        sa.or_(AnalysisRun.active, AnalysisRun.expires_at > sa.func.now()),
     )
 
 
@@ -66,13 +69,23 @@ class RunTracker:
         self.counts: dict[str, tuple[int, bool]] = {}
         self.events: SimpleQueue[tuple[str, bool, int, bool, float]] = SimpleQueue()
         self.current: NodeStatus | None = None
+        self._last_write: float | None = None
 
     async def __aenter__(self) -> RunTracker:
         db = self.db
         account = self.ctx.require_human_account_id()
-        # 租户独库，事务锁只覆盖清理、计数和登记，绝不持锁取数或计算。
+        # 租户独库，准入锁只覆盖清理、计数和登记，绝不持准入锁取数或计算。
         await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_runs', 0))"))
-        await db.execute(sa.delete(AnalysisRun).where(AnalysisRun.expires_at <= sa.func.now()))
+        # 活跃行不参与常规清理。额外一小时未续期且取数事务已结束，才回收崩溃遗留的名额。
+        abandoned = sa.and_(
+            AnalysisRun.expires_at < sa.func.now() - timedelta(hours=1),
+            sa.func.pg_try_advisory_xact_lock(sa.func.hashtextextended(sa.cast(AnalysisRun.id, sa.Text), 1)),
+        )
+        await db.execute(
+            sa.delete(AnalysisRun).where(
+                AnalysisRun.expires_at <= sa.func.now(), sa.or_(~AnalysisRun.active, abandoned)
+            )
+        )
         total, personal = (
             await db.execute(
                 sa.select(sa.func.count(), sa.func.count().filter(AnalysisRun.account_id == account)).where(
@@ -94,11 +107,17 @@ class RunTracker:
                 active=True,
                 cancel_requested=False,
                 progress=self.status.model_dump(mode="json"),
-                expires_at=sa.func.now() + timedelta(minutes=5),
+                expires_at=sa.func.now() + _TTL,
             )
         )
         await db.commit()
         return self
+
+    async def protect_snapshot(self) -> None:
+        # 只读快照期间不能更新租期。按运行编号加独占的事务锁，回滚快照时自动释放。
+        await self.db.execute(
+            sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(str(self.status.run_id), 1)))
+        )
 
     def prepare(self, graph: PlanGraph, recipe: bool) -> None:
         self.graph, self.recipe = graph, recipe
@@ -110,9 +129,11 @@ class RunTracker:
     def _progress(self, identifier: str, done: bool, count: int, hidden: bool) -> None:
         self.events.put((identifier, done, count, hidden, monotonic()))
 
-    def _drain(self) -> None:
+    def _drain(self) -> bool:
+        changed = False
         while not self.events.empty():
             identifier, done, count, hidden, at = self.events.get_nowait()
+            changed = True
             node = next(n for n in self.status.nodes if n.node_id == identifier)
             if not done:
                 if self.current is not node:
@@ -126,15 +147,24 @@ class RunTracker:
         if self.current and self.current.state == "running":
             self.current.duration_ms = int((monotonic() - self.since) * 1000)
 
+        return changed
+
     async def checkpoint(self) -> None:
-        self._drain()
-        cancelled = await self.db.scalar(
-            sa.update(AnalysisRun)
-            .where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
-            .values(progress=self.status.model_dump(mode="json"))
-            .returning(AnalysisRun.cancel_requested)
-        )
-        await self.db.commit()
+        changed = self._drain()
+        active = (*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
+        now = monotonic()
+        if changed or self._last_write is None or now - self._last_write >= _WRITE_INTERVAL:
+            cancelled = await self.db.scalar(
+                sa.update(AnalysisRun)
+                .where(*active)
+                .values(progress=self.status.model_dump(mode="json"), expires_at=sa.func.now() + _TTL)
+                .returning(AnalysisRun.cancel_requested)
+            )
+            await self.db.commit()
+            self._last_write = now
+        else:
+            cancelled = await self.db.scalar(sa.select(AnalysisRun.cancel_requested).where(*active))
+            await self.db.rollback()
         if cancelled is not False:
             raise Cancelled
 
@@ -203,6 +233,8 @@ class RunTracker:
             sa.select(AnalysisRun).where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active).with_for_update()
         )
         if row is None:
+            if isinstance(exc, asyncio.CancelledError):
+                return
             raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "运行已过期")
         cancelled = row.cancel_requested or isinstance(exc, (Cancelled, asyncio.CancelledError))
         self.status.state = "cancelled" if cancelled else "failed" if exc else "succeeded"
@@ -231,8 +263,11 @@ class RunTracker:
             await self._audit(None, None)
         row.progress = self.status.model_dump(mode="json")
         row.active = False
-        row.expires_at = sa.func.now() + timedelta(minutes=5)
+        row.expires_at = sa.func.now() + _TTL
         await self.db.commit()
+        if isinstance(exc, asyncio.CancelledError):
+            # 上层任务取消必须原样传播，显式取消接口才返回业务错误。
+            return
         detail = {"status": self.status.model_dump(mode="json")}
         if cancelled:
             raise AppError(ErrorCode.ANALYSIS_CANCELLED, "已取消分析", detail=detail)
