@@ -1,0 +1,177 @@
+import { randomBytes } from 'node:crypto'
+import { test, expect } from '@playwright/test'
+import { startFullstackEnv } from './support/fullstack-harness'
+import { clickSidebarMenuLink, selectProOptionByText } from './support/ui-helpers'
+
+test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布局', async ({ browser }, testInfo) => {
+  test.setTimeout(210_000)
+  const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_canvas', startWorker: true })
+  const ctx = await browser.newContext({
+    baseURL: env.baseURL,
+    viewport: { width: 1440, height: 900 },
+    locale: 'zh-CN',
+  })
+  const page = await ctx.newPage()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog')
+  const library = page.getByRole('complementary', { name: '节点库' })
+  const add = async (name: string) => {
+    await library.getByRole('button', { name, exact: true }).click()
+    await expect(dialog).toBeVisible()
+  }
+  const shot = async (name: string) => {
+    await page.screenshot({ path: testInfo.outputPath(name + '.png'), fullPage: true })
+  }
+  try {
+    const id = randomBytes(3).toString('hex'),
+      alphaCode = `e2e_c_a_${id}`
+    const seed = await env.seedOrgAuthGoldenSample({ alphaCode, betaCode: `e2e_c_b_${id}` })
+    const password = `Test!Canvas26#${id}`
+    await page.goto('/login')
+    await page.getByPlaceholder('请输入用户名或邮箱').fill(seed.adminUsername)
+    const current = seed.initialPasswords[seed.adminUsername]
+    await page.getByPlaceholder('请输入密码').fill(current)
+    await button('登录').click()
+    await expect(page).toHaveURL(/\/change-password$/, { timeout: 15000 })
+    await page.getByPlaceholder('请输入当前密码').fill(current)
+    await page.getByPlaceholder('请输入新密码').fill(password)
+    await page.getByPlaceholder('请再次输入新密码').fill(password)
+    await button('确认修改密码').click()
+    await page.getByRole('button', { name: new RegExp(alphaCode) }).click()
+    await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15000 })
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(m.text())
+    })
+    const go = async (name: string) => {
+      await clickSidebarMenuLink(page, '租户工作区导航', '考核与分析', name)
+    }
+    await go('数据集')
+    await button('新建数据集').click()
+    await dialog.getByLabel('数据集名称').fill('部门概况')
+    await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '部门')
+    await button('保存').click()
+    await expect(page.locator('tbody')).toContainText('部门概况')
+    await button('新建数据集').click()
+    await dialog.getByLabel('数据集名称').fill('员工分布')
+    await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '员工')
+    await button('保存').click()
+    await expect(page.locator('tbody')).toContainText('员工分布')
+    await go('分析画布')
+    await expect(page.getByText('从一个数据集开始分析')).toBeVisible()
+    await shot('空白画布')
+    await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '部门概况')
+    await button('应用').click()
+    await expect(page.locator('.react-flow__node')).toHaveCount(1, { timeout: 15000 })
+    await add('筛选')
+    await button('应用').click()
+    await add('分组汇总')
+    await dialog.getByText('name', { exact: true }).click()
+    await button('应用').click()
+    await button('撤销').click()
+    await expect(page.locator('.react-flow__node')).toHaveCount(2)
+    await button('重做').click()
+    await expect(page.locator('.react-flow__node')).toHaveCount(3)
+    await library.getByText('部门概况').click()
+    await add('SQL')
+    await expect(dialog.locator('.monaco-editor').first()).toBeVisible({ timeout: 20000 })
+    await expect
+      .poll(() =>
+        dialog.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return (
+            Math.abs(r.left + r.width / 2 - window.innerWidth / 2) +
+            Math.abs(r.top + r.height / 2 - window.innerHeight / 2)
+          )
+        }),
+      )
+      .toBeLessThan(3)
+    await shot('代码配置')
+    await button('应用').click()
+    await expect(page.locator('.react-flow__node')).toHaveCount(4)
+    await button('自动布局').click()
+    await button('保存画布').click()
+    await dialog.getByLabel('画布名称').fill('部门统计配方')
+    await button('保存').click()
+    await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
+    await button('运行画布').click()
+    await dialog.getByRole('textbox').fill('测试部门')
+    await button('运行').click()
+    await expect(page.getByRole('region', { name: '节点结果' })).toContainText('metric_0')
+    await page.locator('.react-flow__node').getByText('读取数据集').click()
+    const department = await page.getByRole('region', { name: '节点结果' }).locator('tbody td').first().innerText()
+    await page.locator('.react-flow__node').getByText('分组汇总').click()
+    await button('预览节点').click()
+    await dialog.getByRole('textbox').fill(department)
+    await button('运行').click()
+    await expect(page.getByRole('region', { name: '节点结果' })).toContainText(department)
+    await button('图表').click()
+    await expect(page.locator('[aria-label="节点结果"] canvas').first()).toBeVisible({ timeout: 15000 })
+    await button('透视表').click()
+    await expect(page.locator('[aria-label="透视表结果"] canvas').first()).toBeVisible({ timeout: 15000 })
+    for (const theme of ['亮', '暗']) {
+      if (theme === '暗') await button('切换至暗色模式').click()
+      for (const width of [1440, 1280, 1024, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 })
+        await expect(page.getByRole('complementary', { name: '分析对话' })).toBeVisible()
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+          .toBeLessThanOrEqual(1)
+        await expect
+          .poll(() =>
+            page.locator('.react-flow').evaluate((el) => {
+              const area = el.getBoundingClientRect()
+              return Array.from(el.querySelectorAll('.react-flow__node')).every((n) => {
+                const r = n.getBoundingClientRect()
+                return r.left >= area.left && r.right <= area.right
+              })
+            }),
+          )
+          .toBe(true)
+        const workspace = await page.getByTestId('workspace-switcher-trigger').boundingBox()
+        const assistant = await button('分析对话').boundingBox()
+        if (!workspace || !assistant) throw new Error('未找到顶栏按钮')
+        expect(workspace.x + workspace.width).toBeLessThanOrEqual(assistant.x)
+        await shot(`${theme}-${String(width)}`)
+      }
+      await page.setViewportSize({ width: 1440, height: 900 })
+    }
+    await button('画布与配方').click()
+    await expect(dialog.getByText('部门统计配方')).toBeVisible()
+    await expect(dialog.locator('tbody td').last()).toHaveCSS('position', 'sticky')
+    await shot('配方库')
+    await dialog.getByRole('button', { name: '协作' }).click()
+    await expect(dialog.getByText('设置协作者')).toBeVisible()
+    await button('保存授权').click()
+    await expect(page.getByText('版本 2', { exact: true })).toBeVisible()
+    await button('画布与配方').click()
+    await dialog.getByRole('button', { name: '运行', exact: true }).click()
+    await dialog.getByRole('textbox').fill(department)
+    await button('运行').click()
+    await expect(page.getByRole('region', { name: '节点结果' })).toContainText('metric_0')
+    await button('新建').click()
+    await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工分布')
+    await button('应用').click()
+    await add('分组汇总')
+    await dialog.getByText('department_name', { exact: true }).click()
+    await button('应用').click()
+    await button('保存画布').click()
+    await dialog.getByLabel('画布名称').fill('小样本验证')
+    await button('保存').click()
+    await button('运行画布').click()
+    await expect(page.getByRole('region', { name: '节点结果' })).toContainText('个分组人数不足 5，已隐藏')
+    await expect(page.locator('.react-flow__node').getByText(/人数不足/)).toBeVisible()
+    await page.locator('.react-flow__node').getByText('读取数据集').click()
+    await expect(page.getByRole('region', { name: '节点结果' })).toContainText('department_name · String')
+    await expect(page.getByRole('region', { name: '节点结果' }).locator('table')).toHaveCount(0)
+    expect(errors).toEqual([])
+  } catch (error) {
+    await shot('失败')
+    console.log(errors)
+    throw error
+  } finally {
+    await ctx.close()
+    await env.stop()
+  }
+})

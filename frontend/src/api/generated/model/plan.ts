@@ -9,6 +9,7 @@ import type { DatasetNode } from './datasetNode';
 import type { Edge } from './edge';
 import type { FilterNode } from './filterNode';
 import type { OutputNode } from './outputNode';
+import type { PlanPositions } from './planPositions';
 import type { PythonNode } from './pythonNode';
 import type { RatioNode } from './ratioNode';
 import type { SelectNode } from './selectNode';
@@ -16,6 +17,7 @@ import type { SortNode } from './sortNode';
 import type { SqlNode } from './sqlNode';
 
 export interface Plan {
+  positions?: PlanPositions;
   schema_version?: 1;
   /**
      * @minItems 1

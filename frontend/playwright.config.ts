@@ -21,7 +21,7 @@ export default defineConfig({
       name: 'chromium',
       testIgnore: [
         // 全栈端到端规格（真实后端 + PostgreSQL 18）由下方各业务领域项目独立运行
-        /\/(?:platform-auth|fullstack-harness-resilience|tenant-provisioning|org-auth|settings-profile-dictionaries|sse-tasks-files-audit|notifications-announcements|governance-approvals-support|ai-capabilities|service-accounts|access-reviews-and-multipart|data-sources|assessment-fullchain)\.spec\.ts$/,
+        /\/(?:platform-auth|fullstack-harness-resilience|tenant-provisioning|org-auth|settings-profile-dictionaries|sse-tasks-files-audit|notifications-announcements|governance-approvals-support|ai-capabilities|service-accounts|access-reviews-and-multipart|data-sources|assessment-fullchain|analysis-canvas)\.spec\.ts$/,
         /\/modal-centering-and-responsive\.spec\.ts$/,
         /\/prod-stack\//,
       ],
@@ -121,7 +121,7 @@ export default defineConfig({
     },
     {
       name: 'assessment-e2e',
-      testMatch: /\/assessment-fullchain\.spec\.ts$/,
+      testMatch: /\/(?:assessment-fullchain|analysis-canvas)\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

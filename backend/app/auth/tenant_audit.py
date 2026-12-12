@@ -1828,7 +1828,11 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
-        TenantAuditAction.ANALYSIS_CANVAS_WRITE: _ANALYSIS_ACCESS,
+        TenantAuditAction.ANALYSIS_CANVAS_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({"dataset_id": str, "node_id": str, "sha256": str, "version": int}),
+        ),
         TenantAuditAction.ANALYSIS_CANVAS_EXECUTE: _ANALYSIS_ACCESS,
         TenantAuditAction.ANALYSIS_RECIPE_EXECUTE: _ANALYSIS_ACCESS,
         TenantAuditAction.ANALYSIS_NODE_EXECUTE: _ANALYSIS_ACCESS,

@@ -5,6 +5,9 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * 版本记录确认发生时的画布版本。后续版本仅在节点不变时沿用，执行另核对代码摘要。
+ */
 export interface Stamp {
   /** @minimum 1 */
   version: number;

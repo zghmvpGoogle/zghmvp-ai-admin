@@ -29241,6 +29241,7 @@
                 "example": {
                   "name": "部门分析",
                   "definition": {
+                    "positions": {},
                     "schema_version": 1,
                     "nodes": [
                       {
@@ -29435,6 +29436,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
               "title": "Node Id"
             }
           }
@@ -49825,6 +49827,7 @@
           "MULTIPART_UPLOAD_STATE_CONFLICT",
           "ASSESSMENT_STATE_CONFLICT",
           "VALIDATION_FAILED",
+          "ANALYSIS_TIMEOUT",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
           "INTERNAL_ERROR"
@@ -53189,6 +53192,25 @@
             "type": "boolean",
             "title": "Suppressed"
           },
+          "small_groups": {
+            "type": "integer",
+            "title": "Small Groups"
+          },
+          "min_group_size": {
+            "type": "integer",
+            "title": "Min Group Size"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dimensions"
+          },
+          "schema_only": {
+            "type": "boolean",
+            "title": "Schema Only"
+          },
           "protected_display": {
             "anyOf": [
               {
@@ -53208,6 +53230,10 @@
           "columns",
           "rows",
           "suppressed",
+          "small_groups",
+          "min_group_size",
+          "dimensions",
+          "schema_only",
           "protected_display"
         ],
         "title": "NodeResult"
@@ -54203,6 +54229,16 @@
       },
       "Plan": {
         "properties": {
+          "positions": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Position"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Positions"
+          },
           "schema_version": {
             "type": "integer",
             "const": 1,
@@ -55851,6 +55887,29 @@
           "items"
         ],
         "title": "PlatformSettingsResponse"
+      },
+      "Position": {
+        "properties": {
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X"
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x",
+          "y"
+        ],
+        "title": "Position"
       },
       "PreviewAssessmentFetchRequest": {
         "properties": {
@@ -58588,7 +58647,8 @@
           "confirmed_by",
           "confirmed_at"
         ],
-        "title": "Stamp"
+        "title": "Stamp",
+        "description": "版本记录确认发生时的画布版本。后续版本仅在节点不变时沿用，执行另核对代码摘要。"
       },
       "StorageCategoryUsageItem": {
         "properties": {

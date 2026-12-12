@@ -85,6 +85,7 @@
 | `ANNOUNCEMENT_STATE_CONFLICT` | 409 | 公告或公告版本当前状态不允许该操作（如重复撤回、草稿正在发布、非生效态发起修订或提醒冷却未满 `detail.retry_after_seconds`） | 提示原因并刷新公告状态 |
 | `ANNOUNCEMENT_MIN_READ_NOT_MET` | 409 | 强制公告最短阅读时长尚未满足（按服务端 `first_viewed_at` 计算，`detail.remaining_seconds` 给出剩余秒数） | 按服务端剩余秒数校准倒计时，暂不放行确认 |
 | `VALIDATION_FAILED` | 422 | 入参校验失败 | 按 `detail.fields` 标在表单项上 |
+| `ANALYSIS_TIMEOUT` | 422 | 画布执行超时 | 提示缩小范围或单独预览节点 |
 | `EXPORT_ROW_LIMIT_EXCEEDED` | 422 | 导出行数超过异步导出硬上限（`detail.row_count`、`detail.limit`） | 提示缩小筛选条件 |
 | `RATE_LIMITED` | 429 | 请求过于频繁或登录连续失败被暂时锁定（`detail.retry_after_seconds`） | 提示等待秒数后再试 |
 | `AI_UNAVAILABLE` | 503 | AI 服务不可用（`detail.reason`：`route_not_configured` / `provider_disabled` / `tenant_key_missing` / `upstream_failed` / `invalid_model_output`） | 中文提示稍后重试或联系管理员 |

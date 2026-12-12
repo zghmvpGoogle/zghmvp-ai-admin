@@ -121,7 +121,15 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
   )
 }
 
-function Grants({ items, change }: { items: DatasetGrant[]; change: (g: DatasetGrant[]) => void }) {
+export function Grants({
+  items,
+  change,
+  canvas = false,
+}: {
+  items: DatasetGrant[]
+  change: (g: DatasetGrant[]) => void
+  canvas?: boolean
+}) {
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
   const [type, setType] = useState<DatasetGrant['grantee_type']>('employee')
   const [keyword, setKeyword] = useState('')
@@ -145,7 +153,11 @@ function Grants({ items, change }: { items: DatasetGrant[]; change: (g: DatasetG
   return (
     <section className="flex flex-col gap-2">
       <h3 className="font-medium">协作者</h3>
-      <p className="text-xs text-muted">仅共享定义。可编辑的协作者可以重命名数据集。</p>
+      <p className="text-xs text-muted">
+        {canvas
+          ? '只共享定义。协作者须另获数据集授权，结果按其本人的权限计算。'
+          : '仅共享定义。可编辑的协作者可以重命名数据集。'}
+      </p>
       <ProSelect
         label="授权对象"
         value={type}

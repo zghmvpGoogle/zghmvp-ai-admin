@@ -413,6 +413,7 @@ def extract_tables_from_readonly_pg(
     allowed_tables: Sequence[str],
     table_specs: Sequence[PgTableExtractSpec],
     max_rows: int | None = None,
+    schema_only: bool = False,
 ) -> dict[str, pl.DataFrame]:
     """从已验证的只读 PostgreSQL 连接提取白名单表的指定列，返回表名到 Polars DataFrame 的映射。"""
     _assert_readonly_external_pg_connection(pg_conn)
@@ -437,7 +438,8 @@ def extract_tables_from_readonly_pg(
         )
         if not 1 <= max_rows <= MAX_SOURCE_TABLE_ROWS:
             raise DuckDBSourceError("外表读取行数上限无效")
-        query += pg_sql.SQL(" LIMIT {}").format(pg_sql.Literal(max_rows + 1))
+        # 保存画布只需列类型。沿用相同的白名单、只读连接及列类型转换，不读取业务行。
+        query += pg_sql.SQL(" LIMIT {}").format(pg_sql.Literal(0 if schema_only else max_rows + 1))
         with pg_conn.cursor() as cur:
             cur.execute(query)
             description = cur.description or ()

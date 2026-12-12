@@ -1291,6 +1291,14 @@ def _verify_canvas(
     assert client.post(url + "/execute", headers=admin, json={"version": 3}).status_code == 403
     confirm = url + "/python-nodes/py/confirm"
     stamp = {"version": 3, "code_sha256": digest(code)}
+    renamed = {**python, "id": "another", "code_source": "user"}
+    changed = {
+        **body,
+        "version": 3,
+        "definition": {"nodes": [root, renamed], "edges": [{"source": "root", "target": "another"}]},
+    }
+    assert client.post(canvases, headers=admin, json=changed).json()["code"] == "VALIDATION_FAILED"
+    assert client.post(url + "/python-nodes/Invalid/confirm", headers=admin, json=stamp).status_code == 422
     assert client.post(confirm, headers=runners[0], json=stamp).status_code == 403
     assert (
         client.post(confirm, headers=admin, json={**stamp, "code_sha256": "0" * 64}).json()["code"]
@@ -1302,6 +1310,13 @@ def _verify_canvas(
     assert run.status_code == 200, run.text
     assert sorted(r["twice"] for r in run.json()["nodes"][0]["rows"]) == [20000, 120000, 250000]
     with database.begin() as c:
+        confirmation = c.execute(
+            text(
+                "SELECT detail FROM tenant_audit_events WHERE action='analysis_canvas.write' "
+                "AND detail->>'node_id'='py'"
+            )
+        ).scalar_one()
+        assert confirmation == {"dataset_id": dataset, "version": 4, "node_id": "py", "sha256": digest(code)}
         log = c.execute(
             text("SELECT detail FROM tenant_audit_events WHERE action='analysis_python.execute'")
         ).scalar_one()

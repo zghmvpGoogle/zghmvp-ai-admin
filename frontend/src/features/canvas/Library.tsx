@@ -1,0 +1,227 @@
+import { Button } from '@heroui/react'
+import { useState } from 'react'
+import type { CanvasItem, DatasetGrant, Parameter, RunParameters } from '@/api/generated/model'
+import { getListAnalysisCanvasesQueryKey, useListAnalysisCanvases } from '@/api/generated/react-query/analysis/analysis'
+import { ProTable } from '@/components/common/ProTable'
+import { ProCheckbox } from '@/components/common/ProCheckbox'
+import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
+import { ProNumberInput } from '@/components/common/ProNumberInput'
+import { Grants } from '@/features/analysis/DatasetsPage'
+import { formatDateTimeMinute, formatNumber } from '@/lib/format'
+import { withTenantQueryKey } from '@/lib/query-client'
+import { Dialog, Text } from './Dialogs'
+import { parameterLabels, needsConfirmation } from './model'
+
+type Common = { close: () => void; busy: boolean; error?: string }
+export function Library({
+  tenant,
+  manage,
+  execute,
+  load,
+  remove,
+  share,
+  ...common
+}: Common & {
+  tenant: string | null
+  manage: boolean
+  execute: boolean
+  load: (item: CanvasItem, run: boolean) => void
+  remove: (item: CanvasItem) => void
+  share: (item: CanvasItem) => void
+}) {
+  const [recipes, filter] = useState(false)
+  const query = useListAnalysisCanvases({
+    query: {
+      queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant),
+      enabled: !!tenant,
+      staleTime: 0,
+      gcTime: 0,
+    },
+  })
+  const data = query.data?.status === 200 ? query.data.data.items : []
+  return (
+    <Dialog title="画布与配方库" large {...common}>
+      <ProCheckbox label="只看分析配方" checked={recipes} onChange={filter} />
+      <ProTable<CanvasItem>
+        title={recipes ? '分析配方' : '已保存画布'}
+        ariaLabel="画布列表"
+        data={data.filter((i) => !recipes || i.is_recipe)}
+        getRowId={(r) => r.id}
+        isLoading={query.isLoading}
+        errorMessage={query.isError ? '画布加载失败，请刷新后重试' : null}
+        onRefresh={() => void query.refetch()}
+        columns={[
+          {
+            id: 'name',
+            header: '名称',
+            isRowHeader: true,
+            cell: (r) => (
+              <span className="block max-w-56 truncate" title={r.name}>
+                {r.name}
+              </span>
+            ),
+          },
+          { id: 'type', header: '类型', cell: (r) => (r.is_recipe ? '配方' : '画布') },
+          { id: 'version', header: '版本', cell: (r) => formatNumber(r.version) },
+          { id: 'updated', header: '更新于', cell: (r) => formatDateTimeMinute(r.updated_at) },
+          {
+            id: 'actions',
+            header: '操作',
+            fixed: 'right',
+            cell: (r) => (
+              <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={common.busy}
+                  onPress={() => {
+                    load(r, false)
+                  }}
+                >
+                  打开
+                </Button>
+                {execute && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    isDisabled={common.busy || r.definition.nodes.some((n) => needsConfirmation(n, r))}
+                    onPress={() => {
+                      load(r, true)
+                    }}
+                  >
+                    运行
+                  </Button>
+                )}
+                {manage && r.is_owner && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onPress={() => {
+                        share(r)
+                      }}
+                    >
+                      协作
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-danger"
+                      onPress={() => {
+                        remove(r)
+                      }}
+                    >
+                      删除
+                    </Button>
+                  </>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+    </Dialog>
+  )
+}
+export function SaveDialog({
+  item,
+  parameters,
+  submit,
+  ...common
+}: Common & { item?: CanvasItem; parameters: Parameter[]; submit: (name: string, recipe: boolean) => void }) {
+  const [name, setName] = useState(item?.name ?? '')
+  const [recipe, setRecipe] = useState(!!item?.is_recipe || parameters.length > 0)
+  return (
+    <Dialog
+      title="保存画布"
+      {...common}
+      action="保存"
+      disabled={!name.trim()}
+      submit={() => {
+        submit(name.trim(), recipe)
+      }}
+    >
+      <Text label="画布名称" value={name} maxLength={80} change={setName} />
+      <ProCheckbox label="设为分析配方" checked={recipe} disabled={parameters.length > 0} onChange={setRecipe} />
+      {recipe && (
+        <p className="text-muted">
+          {parameters.length
+            ? `运行时填写 ${parameters.map((p) => p.name + '（' + parameterLabels[p.kind] + '）').join('、')}`
+            : '在筛选节点中勾选「运行时填写参数」可设置参数。'}
+        </p>
+      )}
+    </Dialog>
+  )
+}
+export function RunDialog({
+  parameters,
+  submit,
+  ...common
+}: Common & { parameters: Parameter[]; submit: (values: RunParameters) => void }) {
+  const [values, set] = useState<Record<string, string | number | null>>({})
+  return (
+    <Dialog
+      title="填写运行参数"
+      action="运行"
+      {...common}
+      disabled={parameters.some(
+        (p) => !Object.hasOwn(values, p.name) || values[p.name] == null || String(values[p.name]).trim() === '',
+      )}
+      submit={() => {
+        submit(values)
+      }}
+    >
+      {parameters.map(({ name, kind }) => {
+        const label = `${name} · ${parameterLabels[kind]}`,
+          value = values[name]
+        const change = (v: string | number | null) => {
+          set({ ...values, [name]: v })
+        }
+        if (kind === 'month')
+          return (
+            <div className="grid gap-1" key={name}>
+              {label}
+              <ProMonthPicker aria-label={label} value={typeof value === 'string' ? value : ''} onChange={change} />
+            </div>
+          )
+        if (kind === 'number')
+          return (
+            <ProNumberInput
+              key={name}
+              label={label}
+              value={typeof value === 'number' ? value : null}
+              onChange={change}
+            />
+          )
+        return (
+          <Text
+            key={name}
+            label={label}
+            value={typeof value === 'string' ? value : ''}
+            change={change}
+            maxLength={128}
+          />
+        )
+      })}
+    </Dialog>
+  )
+}
+export function ShareDialog({
+  item,
+  submit,
+  ...common
+}: Common & { item: CanvasItem; submit: (grants: DatasetGrant[]) => void }) {
+  const [items, change] = useState(item.grants)
+  return (
+    <Dialog
+      title="设置协作者"
+      action="保存授权"
+      {...common}
+      submit={() => {
+        submit(items)
+      }}
+    >
+      <Grants items={items} change={change} canvas />
+    </Dialog>
+  )
+}

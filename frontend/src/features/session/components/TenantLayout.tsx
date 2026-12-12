@@ -1,6 +1,6 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Building2, Lock, LogOut, Moon, PanelLeftClose, PanelLeftOpen, Sun } from 'lucide-react'
+import { Building2, Lock, LogOut, Moon, PanelLeftClose, PanelLeftOpen, Sun, Sparkles, X } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
@@ -30,6 +30,7 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/assessment/results', permission: 'assessment:result:read' },
   { prefix: '/assessment/dashboard', permission: 'assessment:dashboard:read' },
   { prefix: '/analysis/datasets', permission: 'analysis:dataset:read' },
+  { prefix: '/analysis/canvas', permission: 'analysis:canvas:read' },
   { prefix: '/assessment/data-sources', permission: 'assessment:data_source:read' },
   { prefix: '/system/departments', permission: 'org:department:read' },
   { prefix: '/system/users', permission: 'user:employee:read' },
@@ -148,6 +149,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const workspaceInstanceKey = `${session?.tenant?.tenant_id ?? 'none'}:${String(session?.session_version ?? 0)}`
   const isAuthorized = session === null || isTenantPathAuthorized(pathname, permissions, { isSupportSession })
 
+  const analysis = isAuthorized && pathname === '/analysis/canvas'
+  const [analysisOpen, setAnalysisOpen] = useState(true)
   const handleToggleTheme = () => {
     const nextTheme: BrandTheme = theme === BRAND_DARK ? BRAND_LIGHT : BRAND_DARK
     if (typeof document !== 'undefined') {
@@ -237,11 +240,29 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
             </span>
           </div>
 
-          <WorkspaceSwitcher sessionManager={sessionManager} />
+          <div className="flex min-w-0 max-[370px]:[&_button]:max-w-16">
+            <WorkspaceSwitcher sessionManager={sessionManager} />
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">
-          <AiAssistantToggleButton sessionManager={sessionManager} />
+          {analysis ? (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="分析对话"
+              className="min-w-8 px-1.5 sm:px-2.5"
+              aria-expanded={analysisOpen}
+              onPress={() => {
+                setAnalysisOpen(!analysisOpen)
+              }}
+            >
+              <Sparkles size={15} />
+              <span className="hidden lg:inline">分析对话</span>
+            </Button>
+          ) : (
+            <AiAssistantToggleButton sessionManager={sessionManager} />
+          )}
           <NotificationBell workspace="tenant" sessionManager={sessionManager} />
           <TaskIndicator workspace="tenant" sessionManager={sessionManager} />
 
@@ -306,7 +327,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
       <SupportSessionBanner sessionManager={sessionManager} />
       <ReminderHost workspace="tenant" sessionManager={sessionManager} />
 
-      <div className="flex min-h-0 flex-1">
+      <div className={`flex min-h-0 flex-1 ${analysis ? 'flex-wrap' : ''}`}>
         <aside
           aria-label="租户工作区侧栏"
           className={`shrink-0 border-r border-separator bg-surface duration-200 motion-reduce:transition-none max-sm:transition-none sm:transition-[width] ${
@@ -385,9 +406,48 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           )}
         </main>
 
-        <AiAssistantSidebar sessionManager={sessionManager} />
+        {analysis ? (
+          analysisOpen && (
+            <AnalysisConversationSlot
+              close={() => {
+                setAnalysisOpen(false)
+              }}
+            />
+          )
+        ) : (
+          <AiAssistantSidebar sessionManager={sessionManager} />
+        )}
       </div>
     </div>
+  )
+}
+
+// 分析场景占用全局助手槽位，不向通用助手传递画布、代码或运行结果。
+function AnalysisConversationSlot({ close }: { close: () => void }) {
+  return (
+    <aside
+      aria-label="分析对话"
+      className="flex min-h-40 w-full shrink-0 flex-col gap-3 border-l border-separator bg-surface p-4 lg:sticky lg:top-[52px] lg:h-[calc(100dvh-52px)] lg:w-[328px]"
+    >
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
+          <Sparkles className="text-link" size={16} />
+          分析对话
+        </h2>
+        <Button size="sm" variant="ghost" isIconOnly aria-label="收起分析对话" onPress={close}>
+          <X size={16} />
+        </Button>
+      </div>
+      <p className="text-sm text-muted">选中画布上的节点，即可从这一步继续分析。当前可在节点库中手动添加步骤。</p>
+      <div
+        className="mt-auto rounded-lg border border-separator bg-surface-secondary p-3 text-sm text-muted"
+        role="textbox"
+        aria-label="分析问题"
+        aria-disabled="true"
+      >
+        分析对话暂未开放
+      </div>
+    </aside>
   )
 }
 
