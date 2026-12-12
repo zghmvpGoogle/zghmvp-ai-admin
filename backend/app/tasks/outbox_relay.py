@@ -471,7 +471,16 @@ async def relay_all_ready_tenants_once(
     paused_tenants = 0
     failed_tenants = 0
 
+    from app.tasks.exports import reconcile_interrupted_exports
+
     for tenant_id in tenant_ids:
+        try:
+            await reconcile_interrupted_exports(tenant_id, platform_session_factory, engine_pool=engine_pool)
+        except Exception as exc:
+            logger.error(
+                "导出任务对账失败，下轮重试，继续转交发件箱",
+                extra={"tenant_id": str(tenant_id), "exception_type": type(exc).__qualname__},
+            )
         try:
             result = await relay_tenant_outbox(
                 tenant_id,

@@ -26,6 +26,10 @@ class TaskError(RuntimeError):
     """平台任务队列底座错误基类。"""
 
 
+class TaskReconciliationRequired(TaskError):
+    """业务提交结果待查，由专用对账流程决定任务中心终态。"""
+
+
 class TaskNonRetryableError(TaskError):
     """不可重试任务错误基类：命中后由重试策略直接中止，不进入退避重试。"""
 

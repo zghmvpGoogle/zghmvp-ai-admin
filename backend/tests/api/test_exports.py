@@ -7,13 +7,14 @@ import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from pydantic import SecretStr
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 
 import app.modules.exports.service as exports_service
 from app.auth import TenantAuditAction
@@ -27,6 +28,7 @@ from app.core.errors import ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
+from app.db.platform.task_dispatches import TaskDispatch
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.employees import Employee, EmployeeDepartment
 from app.db.tenant.exports import ExportJob, ExportSnapshotRow
@@ -35,7 +37,7 @@ from app.db.tenant.rbac import EmployeeRoleAssignment
 from app.main import create_app
 from app.modules.exports.schemas import ExportGeneratePayload
 from app.tasks.app import import_task_modules
-from app.tasks.outbox_relay import relay_tenant_outbox
+from app.tasks.outbox_relay import relay_all_ready_tenants_once, relay_tenant_outbox
 from app.tasks.worker import drain_queued_tasks_once
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
 from tests.conftest import temporary_platform_database
@@ -530,6 +532,145 @@ def test_export_sync_async_thresholds_outbox_worker_permission_loss_and_idempote
                 st, err_msg = asyncio.run(_relay_and_run_for_revoked())
                 assert st == "failed"
                 assert err_msg == "导出权限已变化"
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("fault", ["before_commit", "after_commit", "heartbeat", "terminal"])
+def test_export_worker_recovery(
+    platform_admin_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """提交后写回失败须保留原文件；失联或终态作业须可手动重试，活跃作业不得误回收。"""
+    monkeypatch.setattr(exports_service, "get_export_sync_max_rows", lambda: 0)
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_id = sample.tenants["A"].tenant_id
+        settings = Settings(
+            platform_database_url=SecretStr(url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
+            app_env=AppEnv.TEST,
+            file_storage_root=tmp_path,
+        )
+        try:
+            with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+                token = _login_tenant(
+                    client,
+                    username=sample.accounts["张明"].username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_id,
+                )
+                resp = client.post(
+                    "/api/v1/tenant/users/exports", headers=_auth(token), json={"scope": "all_filtered", "query": {}}
+                )
+                assert resp.status_code == 202, resp.text
+                export_id = UUID(resp.json()["export_id"])
+                path = f"/api/v1/tenant/users/exports/{export_id}"
+
+                async def _exercise() -> None:
+                    engine = create_platform_engine(url)
+                    factory = create_platform_session_factory(engine)
+                    pool = TenantEnginePool()
+                    try:
+                        import_task_modules()
+                        await relay_tenant_outbox(tenant_id, factory, engine_pool=pool)
+                        dispatch_query = select(TaskDispatch).where(
+                            TaskDispatch.tenant_id == tenant_id, TaskDispatch.subject_id == str(export_id)
+                        )
+                        if fault in ("before_commit", "after_commit"):
+                            before = fault == "before_commit"
+                            function = "write_tenant_audit" if before else "mark_succeeded"
+                            with monkeypatch.context() as patch:
+                                disconnect = AsyncMock(side_effect=ConnectionError("模拟导出写回断连"))
+                                patch.setattr(exports_service, function, disconnect)
+                                await drain_queued_tasks_once(url, file_storage_root=tmp_path)
+                                disconnect.assert_awaited()
+                            assert len([f for f in tmp_path.rglob("*") if f.is_file()]) == (0 if before else 1)
+                        else:
+                            async with (
+                                factory() as ps,
+                                open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                            ):
+                                job = await ts.get(ExportJob, export_id)
+                                assert job is not None
+                                job.status = "running"
+                                await ts.commit()
+                                dispatch = (await ps.execute(dispatch_query)).scalar_one()
+                                dispatch.status = "running"
+                                worker_id = await ps.scalar(text("SELECT procrastinate_register_worker_v1()"))
+                                job_id = dispatch.procrastinate_job_id
+                                await ps.execute(
+                                    text("UPDATE procrastinate_jobs SET status='doing', worker_id=:w WHERE id=:j"),
+                                    {"w": worker_id, "j": job_id},
+                                )
+                                await ps.commit()
+                            await relay_all_ready_tenants_once(factory, engine_pool=pool)
+                            async with factory() as ps, ps.begin():
+                                assert (await ps.execute(dispatch_query)).scalar_one().status == "running"
+                                if fault == "heartbeat":
+                                    await ps.execute(
+                                        text(
+                                            "UPDATE procrastinate_workers SET last_heartbeat="
+                                            "now()-interval '10 minutes' WHERE id=:w"
+                                        ),
+                                        {"w": worker_id},
+                                    )
+                                else:
+                                    await ps.execute(
+                                        text("SELECT procrastinate_finish_job_v1(:j, 'failed', false)"), {"j": job_id}
+                                    )
+                        if fault == "heartbeat":
+                            async with (
+                                factory() as ps,
+                                open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                            ):
+                                await ts.get(ExportJob, export_id, with_for_update=True)
+                                await asyncio.wait_for(relay_all_ready_tenants_once(factory, engine_pool=pool), 5)
+                                assert (await ps.execute(dispatch_query)).scalar_one().status == "running"
+                        await relay_all_ready_tenants_once(factory, engine_pool=pool)
+                        async with factory() as ps:
+                            dispatch = (await ps.execute(dispatch_query)).scalar_one()
+                            if fault == "after_commit":
+                                assert dispatch.status == "succeeded"
+                                assert dispatch.progress_done == dispatch.progress_total == 4
+                                assert dispatch.stage_label == "导出已完成"
+                            else:
+                                assert dispatch.status == "failed"
+                                assert dispatch.retryable
+                                assert (
+                                    await ps.scalar(
+                                        text("SELECT status FROM procrastinate_jobs WHERE id=:j"),
+                                        {"j": dispatch.procrastinate_job_id},
+                                    )
+                                    == "failed"
+                                )
+                    finally:
+                        await pool.dispose_all()
+                        await engine.dispose()
+
+                asyncio.run(_exercise())
+                if fault != "after_commit":
+                    assert client.get(path, headers=_auth(token)).json()["status"] == "failed"
+                    retry = client.post(f"{path}/retry", headers=_auth(token))
+                    assert retry.status_code == 202, retry.text
+
+                    async def _retry() -> None:
+                        engine = create_platform_engine(url)
+                        pool = TenantEnginePool()
+                        try:
+                            await relay_tenant_outbox(
+                                tenant_id, create_platform_session_factory(engine), engine_pool=pool
+                            )
+                            await drain_queued_tasks_once(url, file_storage_root=tmp_path)
+                        finally:
+                            await pool.dispose_all()
+                            await engine.dispose()
+
+                    asyncio.run(_retry())
+                download = client.get(f"{path}/file", headers=_auth(token))
+                assert download.status_code == 200
+                assert len(_parse_xlsx(download.content)[-1]) == 4
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
