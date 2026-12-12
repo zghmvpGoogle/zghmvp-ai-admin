@@ -2,6 +2,7 @@
 
 import io
 import os
+import resource
 import signal
 import subprocess
 import sys
@@ -18,11 +19,19 @@ from app.auth import TenantContext
 from app.core.config_registry import ANALYSIS_MEMORY_MB_KEY, get_config_declaration
 from app.core.errors import AppError, ErrorCode
 from app.engine.analytics.isolated_plan import Release, run
-from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe
+from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe, _limit_stack
 from app.engine.analytics.plan import step
 from app.modules.analysis.service import _input
 from tests.unit.test_analysis_graph import ROOT, check, link
 from tests.unit.test_analysis_plan import AGG, LIMITS, PY, source
+
+
+@pytest.mark.parametrize(("hard", "expected"), [(resource.RLIM_INFINITY, 8), (16 * 1024**2, 8), (4 * 1024**2, 4)])
+def test_stack_reservation_matches_limit(hard: int, expected: int) -> None:
+    size = expected * 1024**2
+    with patch.object(resource, "getrlimit", return_value=(hard, hard)), patch.object(resource, "setrlimit") as limit:
+        assert _limit_stack() == size
+        limit.assert_called_once_with(resource.RLIMIT_STACK, (size, size))
 
 
 def test_checked_plan_and_python_have_no_inherited_connections_or_secrets(monkeypatch: pytest.MonkeyPatch) -> None:

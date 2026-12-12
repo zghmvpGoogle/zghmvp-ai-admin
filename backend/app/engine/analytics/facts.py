@@ -1,7 +1,7 @@
 """本次受检执行的证据。模型只能选择已签发的引用和固定模板，名称和值留在服务端。"""
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from math import isfinite
 from typing import Literal
 from uuid import UUID, uuid4
@@ -15,6 +15,15 @@ from app.engine.analytics.plan import State, digest
 from app.engine.analytics.registry import Strict
 
 type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unavailable"]
+
+
+def _format_value(value: int | float | Decimal) -> str:
+    # 与结果表的 Intl.NumberFormat 保持一致，最多六位小数，五入时远离零。
+    if isinstance(value, int):
+        return f"{value:,}"
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        return f"{Decimal(str(value)):,.6f}".rstrip("0").rstrip(".")
 
 
 class SentenceRequest(Strict):
@@ -206,5 +215,6 @@ class RunFacts:
             labels = [table.frame.item(int(fact.group_ref), dim) for dim in table.dimensions]
             group = " · ".join("（空）" if v is None else str(v) for v in labels)
             relation = {"maximum": "最高", "minimum": "最低", "value": ""}[fact.kind]
-            text = f"{group + '的' if group else ''}{metric}{relation + '，' if relation else ''}为 {fact.value:,}"
+            number = _format_value(fact.value)
+            text = f"{group + '的' if group else ''}{metric}{relation + '，' if relation else ''}为 {number}"
         return Sentence(text=text, node_ids=list(self._origins[fact.node_id, fact.port]))

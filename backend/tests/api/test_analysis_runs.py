@@ -20,7 +20,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
-from app.engine.analytics.isolation import ComputeError, IsolationError, Job
+from app.engine.analytics.isolation import IsolationError, Job, WorkerCrashed
 from app.engine.analytics.sandbox import Limits, View
 from app.main import create_app
 from app.modules.analysis.runs import RunTracker
@@ -177,7 +177,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                 for error, code in (
                     (IsolationError, "ANALYSIS_ISOLATION"),
                     (TimeoutError, "ANALYSIS_TIMEOUT"),
-                    (ComputeError, "INTERNAL_ERROR"),
+                    (WorkerCrashed, "INTERNAL_ERROR"),
                 ):
                     with patch("app.modules.analysis.service.run", side_effect=error("绝不回传异常内容")):
                         failed = client.post(execute, headers=owner, json={"version": 1})
@@ -208,7 +208,7 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
                 async with tracker:
                     await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                     await tracker.protect_snapshot()
-                    await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '2 hours'"))
+                    await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
                     await other.commit()
                     with pytest.raises(AppError) as busy:
                         await RunTracker(ctx, other, uuid4(), limits, None, candidate=True).__aenter__()
@@ -234,6 +234,23 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
             assert result.state == "cancelled"
             assert result.error_code == ErrorCode.ANALYSIS_CANCELLED
             assert not await other.scalar(text("SELECT active FROM analysis_runs"))
+
+            # 模拟进程崩溃。宽限期内不回收，也不取得运行编号锁。
+            await other.execute(text("UPDATE analysis_runs SET active=true, expires_at=now()-interval '2 minutes'"))
+            await other.commit()
+            with pytest.raises(AppError) as busy:
+                await RunTracker(ctx, db, uuid4(), limits, None, candidate=True).__aenter__()
+            assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
+            assert await other.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(id::text, 1)) FROM analysis_runs")
+            )
+            await db.rollback()
+            await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
+            await other.commit()
+            async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True):
+                assert not await other.scalar(
+                    text("SELECT count(*) FROM analysis_runs WHERE id=:id"), {"id": identifier}
+                )
         await engine.dispose()
 
     with temporary_tenant_database(platform_admin_url) as (_, url):

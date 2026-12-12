@@ -24,6 +24,7 @@ from app.engine.analytics.sandbox import Limits
 from app.modules.analysis.schemas import NodeStatus, RunStatus
 
 _TTL = timedelta(minutes=5)
+_CRASH_GRACE = timedelta(minutes=3)
 _WRITE_INTERVAL = 0.4
 
 
@@ -76,16 +77,16 @@ class RunTracker:
         account = self.ctx.require_human_account_id()
         # 租户独库，准入锁只覆盖清理、计数和登记，绝不持准入锁取数或计算。
         await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_runs', 0))"))
-        # 活跃行不参与常规清理。额外一小时未续期且取数事务已结束，才回收崩溃遗留的名额。
-        abandoned = sa.and_(
-            AnalysisRun.expires_at < sa.func.now() - timedelta(hours=1),
-            sa.func.pg_try_advisory_xact_lock(sa.func.hashtextextended(sa.cast(AnalysisRun.id, sa.Text), 1)),
+        # WHERE 不保证求值顺序。用 CASE 限定只有超过宽限期的活跃行才尝试获取取数锁。
+        reclaim = sa.case(
+            (~AnalysisRun.active, AnalysisRun.expires_at <= sa.func.now()),
+            (
+                AnalysisRun.expires_at < sa.func.now() - _CRASH_GRACE,
+                sa.func.pg_try_advisory_xact_lock(sa.func.hashtextextended(sa.cast(AnalysisRun.id, sa.Text), 1)),
+            ),
+            else_=False,
         )
-        await db.execute(
-            sa.delete(AnalysisRun).where(
-                AnalysisRun.expires_at <= sa.func.now(), sa.or_(~AnalysisRun.active, abandoned)
-            )
-        )
+        await db.execute(sa.delete(AnalysisRun).where(reclaim))
         total, personal = (
             await db.execute(
                 sa.select(sa.func.count(), sa.func.count().filter(AnalysisRun.account_id == account)).where(
