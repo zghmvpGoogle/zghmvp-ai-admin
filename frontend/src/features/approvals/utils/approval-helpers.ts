@@ -109,16 +109,6 @@ export function formatApprovalTargetSummary(
       const ds = str('data_source')
       return ds === 'users.employees' ? '全租户员工数据（users.employees）' : ds || '租户全量归档导出'
     }
-    case ApprovalAction.publish_assessment_formula: {
-      const schemeName = str('scheme_name') || str('scheme_code')
-      const effectiveMonth = str('effective_month')
-      const versionNo = typeof snap.version_no === 'number' ? `v${String(snap.version_no)}` : ''
-      const suffix = [effectiveMonth, versionNo].filter(Boolean).join(' ')
-      if (schemeName && suffix) {
-        return `${schemeName}（${suffix}）`
-      }
-      return schemeName || item.target_key
-    }
   }
 }
 
@@ -161,12 +151,6 @@ export function resolveApprovalError(error: unknown): ApprovalErrorResolution | 
         return {
           message:
             '职责分离（SoD）冲突拦截：该操作违反租户职责分离互斥规则，不可由同一非管理员员工同时持有冲突权限，请先核查职责分离配置。',
-          shouldRefresh: true,
-        }
-      case ErrorCode.ASSESSMENT_STATE_CONFLICT:
-        return {
-          message:
-            '考核公式状态冲突：目标公式版本可能已不在待审批状态、定义哈希已变更或未满足确认与试算门禁，请刷新核对最新状态。',
           shouldRefresh: true,
         }
       case ErrorCode.PERMISSION_DENIED:

@@ -219,22 +219,6 @@ AUTH_ACCESS_REVIEW_DECIDE: Final[str] = "auth:access_review:decide"
 DATA_SOURCE_READ: Final[str] = "data_source:read"
 DATA_SOURCE_MANAGE: Final[str] = "data_source:manage"
 
-# 租户考核方案与公式版本治理模块权限码（v2 Pack 5）
-ASSESSMENT_SCHEME_READ: Final[str] = "assessment:scheme:read"
-ASSESSMENT_SCHEME_MANAGE: Final[str] = "assessment:scheme:manage"
-ASSESSMENT_FORMULA_EDIT: Final[str] = "assessment:formula:edit"
-ASSESSMENT_FORMULA_PUBLISH_REQUEST: Final[str] = "assessment:formula:publish_request"
-
-# 租户月度考核正式计算权限码（v2 #213）
-ASSESSMENT_RUN_EXECUTE: Final[str] = "assessment:run:execute"
-
-# 租户月度考核结果查询与下钻权限码（v2 #214 / #216）
-ASSESSMENT_RESULT_READ: Final[str] = "assessment:result:read"
-ASSESSMENT_RESULT_EXPORT: Final[str] = "assessment:result:export"
-
-# 租户月度考核看板权限码（v2 #217）
-ASSESSMENT_DASHBOARD_READ: Final[str] = "assessment:dashboard:read"
-
 # 分析平台（ADR 0019）
 ANALYSIS_CANVAS_EXECUTE: Final[str] = "analysis:canvas:execute"
 ANALYSIS_CANVAS_MANAGE: Final[str] = "analysis:canvas:manage"
@@ -1029,70 +1013,6 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="新建、编辑、启停本租户只读业务数据源配置及执行只读连接测试",
     ),
     PermissionDescriptor(
-        code=ASSESSMENT_SCHEME_READ,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="查看考核方案与公式版本",
-        description="查看授权范围内的考核方案、公式版本、对比差异与试算记录",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_SCHEME_MANAGE,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="管理考核方案与对象级协作者授权",
-        description="新建、编辑、归档考核方案并配置方案对象级协作者访问权限",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_FORMULA_EDIT,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="编辑与确认考核公式及试算",
-        description="上传或绑定考核方案文档、触发 AI 提取、编辑公式草稿、逐条确认指标并执行标准答案试算",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_FORMULA_PUBLISH_REQUEST,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="发起考核公式发布高危审批申请",
-        description="对已完成逐条确认与样本试算的考核公式版本发起双人高危审批发布申请（支持与编辑权配置职责分离）",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_RUN_EXECUTE,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="发起月度考核计算与查看批次",
-        description="选择考核方案和月份发起正式计算或重算，查看计算批次状态、进度与输入校验问题清单",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_RESULT_READ,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="查看考核结果与下钻明细",
-        description="按部门数据范围查看当前生效及历史批次考核结果与逐指标得分下钻",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_RESULT_EXPORT,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="导出考核结果",
-        description="按部门数据范围与字段策略正式导出带水印的考核结果 Excel 文件",
-    ),
-    PermissionDescriptor(
-        code=ASSESSMENT_DASHBOARD_READ,
-        scope=PermissionScope.TENANT,
-        module="assessments",
-        module_title="考核方案与公式",
-        name="查看考核看板",
-        description="按部门数据范围查看考核看板指标汇总、得分分布、部门平均分对比与近 12 个月趋势",
-    ),
-    PermissionDescriptor(
         code=ANALYSIS_CANVAS_EXECUTE,
         scope=PermissionScope.TENANT,
         module="analysis",
@@ -1418,38 +1338,6 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=80,
     ),
     MenuDescriptor(
-        key="tenant.assessment.schemes",
-        title="考核方案",
-        path="/assessment/schemes",
-        session_type=SessionType.TENANT,
-        permission=ASSESSMENT_SCHEME_READ,
-        order=81,
-    ),
-    MenuDescriptor(
-        key="tenant.assessment.runs",
-        title="计算批次",
-        path="/assessment/runs",
-        session_type=SessionType.TENANT,
-        permission=ASSESSMENT_RUN_EXECUTE,
-        order=82,
-    ),
-    MenuDescriptor(
-        key="tenant.assessment.results",
-        title="考核结果",
-        path="/assessment/results",
-        session_type=SessionType.TENANT,
-        permission=ASSESSMENT_RESULT_READ,
-        order=83,
-    ),
-    MenuDescriptor(
-        key="tenant.assessment.dashboard",
-        title="考核看板",
-        path="/assessment/dashboard",
-        session_type=SessionType.TENANT,
-        permission=ASSESSMENT_DASHBOARD_READ,
-        order=84,
-    ),
-    MenuDescriptor(
         key="tenant.analysis.datasets",
         title="数据集",
         path="/analysis/datasets",
@@ -1655,14 +1543,6 @@ __all__ = [
     "ANNOUNCEMENT_ITEM_READ",
     "ANNOUNCEMENT_ITEM_REVOKE",
     "APPROVAL_REQUEST_READ",
-    "ASSESSMENT_DASHBOARD_READ",
-    "ASSESSMENT_FORMULA_EDIT",
-    "ASSESSMENT_FORMULA_PUBLISH_REQUEST",
-    "ASSESSMENT_RESULT_EXPORT",
-    "ASSESSMENT_RESULT_READ",
-    "ASSESSMENT_RUN_EXECUTE",
-    "ASSESSMENT_SCHEME_MANAGE",
-    "ASSESSMENT_SCHEME_READ",
     "AUTH_ACCESS_REVIEW_DECIDE",
     "AUTH_ACCESS_REVIEW_MANAGE",
     "AUTH_ACCESS_REVIEW_READ",

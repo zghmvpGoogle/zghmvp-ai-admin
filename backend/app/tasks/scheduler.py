@@ -6,7 +6,6 @@ from procrastinate import PsycopgConnector
 from procrastinate.jobs import Job
 from procrastinate.manager import JobManager
 
-from app.modules.assessments.schemas import ASSESSMENT_RUN_EXECUTE_TASK_NAME
 from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME
 
 WORKER_STALE_SECONDS = 120
@@ -61,7 +60,7 @@ class TenantJobManager(JobManager):
                 connection,
                 query=_CLAIM_JOB,
                 queues=list(queues) if queues is not None else None,
-                limited=[EXPORT_GENERATE_TASK_NAME, ASSESSMENT_RUN_EXECUTE_TASK_NAME],
+                limited=[EXPORT_GENERATE_TASK_NAME],
                 stale=WORKER_STALE_SECONDS,
                 worker_id=worker_id,
             )

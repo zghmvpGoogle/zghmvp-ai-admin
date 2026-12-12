@@ -229,12 +229,11 @@ function UsersFilterBar({
 
   const currentDraftFilter = useMemo<Record<string, unknown>>(
     () => ({
-      ...(draftKeyword.trim() ? { keyword: draftKeyword.trim() } : {}),
       ...(draftDeptId ? { department_id: draftDeptId, include_descendants: draftIncludeDescendants } : {}),
       ...(draftStatus ? { member_status: draftStatus } : {}),
       ...(draftRoleId ? { role_id: draftRoleId } : {}),
     }),
-    [draftDeptId, draftIncludeDescendants, draftKeyword, draftRoleId, draftStatus],
+    [draftDeptId, draftIncludeDescendants, draftRoleId, draftStatus],
   )
 
   const formatAiFilterEntry = useCallback(

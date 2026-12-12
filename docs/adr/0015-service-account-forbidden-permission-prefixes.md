@@ -9,12 +9,8 @@
 | `auth:access_review:` | 季度权限复核的查看、管理与决定 | 权限复核是对授权的人工确认，不能由被复核的一方自动完成 |
 | `analysis:` | 数据集、透视、查询和分析问答 | ADR 0018，禁止无人值守批量组合查询 |
 | `data_source:` | 业务数据源连接与凭据 | 涉及内网连接信息与数据库口令，按 ADR 0020 随权限码改名 |
-| `assessment:scheme:manage` | 考核方案管理 | 方案、协作者与取数配置决定考核口径 |
-| `assessment:formula:` | 公式编辑与发布申请 | 公式决定考核结果，发布需经人工审批 |
-| `assessment:run:` | 正式计算 | 正式计算会切换当前结果版本 |
-| `assessment:result:export` | 考核结果正式导出 | 批量导出员工考核结果属高敏感外发 |
 
-只读的考核查询（`assessment:scheme:read`、`assessment:result:read`、`assessment:dashboard:read`）不在禁区内，服务账号可按角色与数据范围读取。
+ADR 0020 撤销已移除业务的专用禁区。数据源凭据和分析权限仍在禁区内。
 
 ## Considered Options
 
@@ -25,6 +21,6 @@
 ## Consequences
 
 - 拦截在三处统一调用 `is_service_account_forbidden_permission`：给服务账号分配角色时、修改已被服务账号持有的角色时、以及每次请求的路由守卫与有效权限计算（套餐权限先剔除禁区再求交）。不得在其他地方另写判定。
-- 前缀匹配：以 `:` 结尾的条目封住整个命名空间；不以 `:` 结尾的条目（`assessment:scheme:manage`、`assessment:result:export`）只封该权限码及以它开头的码，因此相邻的只读权限码不受影响。
-- `backend/tests/unit/test_service_account_permission_ceiling.py` 固定前缀清单、当前权限目录中落入禁区的权限码集合与相邻只读权限的放行；新增权限码若落入禁区命名空间，须同步更新该测试的期望集合。
+- 当前禁区均以 `:` 结尾，覆盖整个命名空间，包括其中的只读权限。
+- `backend/tests/unit/test_service_account_permission_ceiling.py` 固定前缀清单、当前权限目录中落入禁区的权限码集合与禁区外普通权限的放行；新增权限码若落入禁区命名空间，须同步更新该测试的期望集合。
 - 增删前缀属于签定变更，须另写 ADR，不得为迁就实现直接改清单或测试。

@@ -10,5 +10,4 @@ export interface DatasetNode {
   id: string;
   type: 'dataset';
   dataset_id: string;
-  scheme_id?: string | null;
 }

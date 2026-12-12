@@ -9,9 +9,6 @@ from pathlib import Path
 import pytest
 
 from app.auth.permissions import (
-    ASSESSMENT_DASHBOARD_READ,
-    ASSESSMENT_RESULT_READ,
-    ASSESSMENT_SCHEME_READ,
     list_permission_codes,
 )
 from app.auth.service_keys import (
@@ -27,10 +24,6 @@ _SIGNED_FORBIDDEN_PREFIXES = frozenset(
         "auth:access_review:",
         "analysis:",
         "data_source:",
-        "assessment:scheme:manage",
-        "assessment:formula:",
-        "assessment:run:",
-        "assessment:result:export",
     }
 )
 
@@ -46,11 +39,6 @@ _EXPECTED_FORBIDDEN_CODES = frozenset(
         "analysis:dataset:manage",
         "data_source:manage",
         "data_source:read",
-        "assessment:formula:edit",
-        "assessment:formula:publish_request",
-        "assessment:result:export",
-        "assessment:run:execute",
-        "assessment:scheme:manage",
         "auth:access_review:decide",
         "auth:access_review:manage",
         "auth:access_review:read",
@@ -82,21 +70,16 @@ def test_every_prefix_covers_a_registered_permission(prefix: str) -> None:
     )
 
 
-@pytest.mark.parametrize("code", [ASSESSMENT_SCHEME_READ, ASSESSMENT_RESULT_READ, ASSESSMENT_DASHBOARD_READ])
-def test_adjacent_read_only_assessment_permissions_stay_grantable(code: str) -> None:
-    assert is_service_account_forbidden_permission(code) is False
-
-
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
         # 以 ":" 结尾的条目封住整个命名空间，后续新增的同命名空间权限码自动落入禁区
-        ("assessment:run:future_action", True),
+        ("analysis:future_action", True),
         ("system:service_account:future_action", True),
         # 前后空白不影响判定
-        ("  assessment:result:export  ", True),
+        ("  data_source:read  ", True),
         # 仅前缀相似、不在命名空间内的权限码不受影响
-        ("assessment:runner:read", False),
+        ("data_sources:read", False),
         ("approval:requests:read", False),
     ],
 )

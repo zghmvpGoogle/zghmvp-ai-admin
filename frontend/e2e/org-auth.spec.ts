@@ -273,7 +273,8 @@ test.describe.serial('组织与权限全栈端到端验收（真实 uvicorn + wo
         await expect(page).toHaveURL(/\/system\/users(?:\?.*)?$/)
 
         const grid = page.getByRole('grid', { name: '员工列表' })
-        await expect(grid).toBeVisible()
+        // 首次导航还需加载路由分片并完成员工列表查询。
+        await expect(grid).toBeVisible({ timeout: 15000 })
 
         const r1Row = grid.getByRole('row', { name: 'R1' })
         const r2Row = grid.getByRole('row', { name: 'R2' })

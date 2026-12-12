@@ -484,7 +484,7 @@ function DataSourceFormModalContent({
               id="ds-username-input"
               value={username}
               disabled={isSubmitting}
-              placeholder="例如：assessment_ro"
+              placeholder="例如：analytics_ro"
               onChange={(event) => {
                 setUsername(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, username: undefined }))
@@ -548,7 +548,7 @@ function DataSourceFormModalContent({
         <FormField
           htmlFor="ds-allowed-tables-input"
           label="允许访问的白名单表"
-          description="每行一个表名或用逗号分隔；后续考核公式绑定与表结构探测仅限访问此处登记的白名单表"
+          description="每行一个表名或用逗号分隔。数据集取数和表结构探测仅限白名单内的表。"
           error={fieldErrors.allowed_tables}
         >
           <TextArea
@@ -588,7 +588,7 @@ function DataSourceFormModalContent({
         <FormField
           htmlFor="ds-description-input"
           label="用途说明"
-          description="可选，最多 200 字，说明该只读库对应的业务系统与考核用途"
+          description="可选，最多 200 字，说明该只读库对应的业务系统与分析用途"
           error={fieldErrors.description}
         >
           <TextArea
@@ -596,7 +596,7 @@ function DataSourceFormModalContent({
             rows={2}
             value={description}
             disabled={isSubmitting}
-            placeholder="例如：供销售月度考核读取清洗后的订单、开票与回款宽表"
+            placeholder="例如：用于分析销售订单、开票与回款情况"
             onChange={(event) => {
               setDescription(event.target.value)
               setFieldErrors((prev) => ({ ...prev, description: undefined }))

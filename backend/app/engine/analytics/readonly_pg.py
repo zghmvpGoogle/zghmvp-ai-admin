@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 
-# 限制单张表读入内存的行数，预览、计算与分析共用。
+# 限制单张表读入内存的行数，供分析取数使用。
 MAX_SOURCE_TABLE_ROWS: Final[int] = 500_000
 
 IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
@@ -57,10 +57,6 @@ _PG_OID_TO_POLARS_DTYPE: Final[dict[int, pl.DataType]] = {
 
 class DuckDBSourceError(ValueError):
     """沙箱 DuckDB 聚合或只读业务库提取失败时抛出的业务异常（消息为简体中文）。"""
-
-
-class DuckDBQueryTimeoutError(DuckDBSourceError):
-    """沙箱 DuckDB 或外部只读业务库查询超过限定时长时抛出的业务异常。"""
 
 
 class PgTableExtractSpec(BaseModel):
@@ -144,10 +140,10 @@ def assert_readonly_external_pg_connection(pg_conn: psycopg.Connection[tuple[obj
                 raise DuckDBSourceError("外部业务库连接未启用只读事务模式，已拒绝提取")
 
             if _RESERVED_INTERNAL_DB_NAME_RE.fullmatch(actual_db) is not None:
-                raise DuckDBSourceError("禁止从系统内部租户库或恢复库提取考核业务数据")
+                raise DuckDBSourceError("禁止从系统内部租户库或恢复库提取业务数据")
 
             if "zghmvp-tenant:" in db_comment or "zghmvp-restore-" in db_comment:
-                raise DuckDBSourceError("禁止从带有系统内部标记的数据库提取考核业务数据")
+                raise DuckDBSourceError("禁止从带有系统内部标记的数据库提取业务数据")
 
             cur.execute(
                 """
@@ -169,7 +165,7 @@ def assert_readonly_external_pg_connection(pg_conn: psycopg.Connection[tuple[obj
                     or is_controlled_sentinel
                     or (tbl.startswith("procrastinate") and tbl.endswith("_jobs"))
                 ):
-                    raise DuckDBSourceError("检测到系统内部表，已拒绝从该数据库提取考核业务数据")
+                    raise DuckDBSourceError("检测到系统内部表，已拒绝从该数据库提取业务数据")
     except DuckDBSourceError:
         raise
     except psycopg.Error as exc:
@@ -217,8 +213,7 @@ def extract_tables_from_readonly_pg(
             raw_rows = cur.fetchmany(max_rows + 1)
         if len(raw_rows) > max_rows:
             raise DuckDBSourceError(
-                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，"
-                "请在业务库按月份归档历史数据或改用按月汇总表后再取数"
+                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，请缩小业务表范围后再取数"
             )
 
         series_list = [

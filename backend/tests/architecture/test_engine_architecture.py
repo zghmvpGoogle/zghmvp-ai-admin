@@ -67,14 +67,14 @@ def test_engine_row_loop_guard_catches_map_elements_map_rows_and_iter_rows(tmp_p
         {
             "__init__.py": "",
             "engine/__init__.py": "",
-            "engine/operators/bad_map.py": (
+            "engine/analytics/bad_map.py": (
                 "import polars as pl\n"
                 "def calc(df: pl.DataFrame):\n"
                 "    return df.select(pl.col('a').map_elements(lambda x: x * 2))\n"
             ),
-            "engine/formulas/bad_map_rows.py": ("def calc(df):\n    return df.map_rows(lambda r: r[0])\n"),
-            "engine/runner.py": ("def run(df):\n    return [row for row in df.iter_rows(named=True)]\n"),
-            "engine/operators/good_vec.py": (
+            "engine/analytics/bad_map_rows.py": ("def calc(df):\n    return df.map_rows(lambda r: r[0])\n"),
+            "engine/analytics/bad_iterator.py": "def run(df):\n    return [row for row in df.iter_rows(named=True)]\n",
+            "engine/analytics/good_vec.py": (
                 "import polars as pl\n"
                 "def calc(lf: pl.LazyFrame):\n"
                 "    return lf.with_columns((pl.col('a') * 2).alias('b')).collect()\n"
@@ -84,5 +84,5 @@ def test_engine_row_loop_guard_catches_map_elements_map_rows_and_iter_rows(tmp_p
     violations = collect_engine_row_loop_violations(app_root / "engine", "app.engine")
     assert any("[R10]" in v and "map_elements" in v and "bad_map" in v for v in violations)
     assert any("[R10]" in v and "map_rows" in v and "bad_map_rows" in v for v in violations)
-    assert any("[R10]" in v and "iter_rows" in v and "runner" in v for v in violations)
+    assert any("[R10]" in v and "iter_rows" in v and "bad_iterator" in v for v in violations)
     assert not any("good_vec" in v for v in violations)

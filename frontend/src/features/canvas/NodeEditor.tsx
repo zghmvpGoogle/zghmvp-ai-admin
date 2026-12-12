@@ -5,9 +5,7 @@ import type { DatasetItem, Measure, Parameter } from '@/api/generated/model'
 import { ProSelect } from '@/components/common/ProSelect'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
-import { ProMonthPicker, getCurrentShanghaiMonthString } from '@/components/common/ProDateTimePicker'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
-import { useAssessmentResultOptionsQuery } from '@/features/assessments/hooks'
 import { formatNumber } from '@/lib/format'
 import { PythonEditor, SqlEditor } from './CodeEditor'
 import { Choice, Dialog, Text } from './Dialogs'
@@ -31,7 +29,7 @@ import {
 export function createNode(kind: Kind, id: string, dataset: DatasetItem, s: Structure): Step {
   const column = s.columns[0] ?? '',
     measure = s.measures[0] ?? ''
-  const groups = dataset.kind === 'metrics' ? ['metric_code'] : []
+  const groups = s.personal ? ['department_name'] : []
   switch (kind) {
     case 'dataset':
       return { type: kind, id, dataset_id: dataset.id }
@@ -39,9 +37,9 @@ export function createNode(kind: Kind, id: string, dataset: DatasetItem, s: Stru
       return {
         type: kind,
         id,
-        column: s.personal ? 'assessment_month' : column,
+        column,
         op: 'eq',
-        parameter: s.personal ? 'month' : 'condition',
+        parameter: 'condition',
       }
     case 'aggregate':
       return { type: kind, id, groups, measures: [{ op: s.personal ? 'distinct_person' : 'count', alias: 'total' }] }
@@ -58,7 +56,7 @@ export function createNode(kind: Kind, id: string, dataset: DatasetItem, s: Stru
         type: kind,
         id,
         sql: groups.length
-          ? 'SELECT metric_code, count(*) FROM dataset GROUP BY metric_code'
+          ? 'SELECT department_name, count(*) FROM dataset GROUP BY department_name'
           : 'SELECT count(*) FROM dataset',
       }
     case 'python':
@@ -75,24 +73,8 @@ export function createNode(kind: Kind, id: string, dataset: DatasetItem, s: Stru
       }
   }
 }
-function Scheme({ value, change }: { value: string; change: (v: string) => void }) {
-  const query = useAssessmentResultOptionsQuery({})
-  return (
-    <ProSelect
-      searchable
-      label="考核方案"
-      value={value}
-      onChange={change}
-      emptyText={query.isError ? '考核方案加载失败' : '暂无可用方案'}
-      options={
-        query.data?.status === 200
-          ? (query.data.data.schemes ?? []).map((s) => ({ value: s.id, label: s.name, description: s.code }))
-          : []
-      }
-    />
-  )
-}
 function Groups({ s, groups, change }: { s: Structure; groups: string[]; change: (groups: string[]) => void }) {
+  if (s.personal) return <p>仅按部门汇总</p>
   return (
     <div className="grid gap-2">
       <span>分组维度（留空汇总全部）</span>
@@ -102,7 +84,6 @@ function Groups({ s, groups, change }: { s: Structure; groups: string[]; change:
             key={k}
             label={k}
             checked={groups.includes(k)}
-            disabled={s.assessment && k === 'metric_code'}
             onChange={(checked) => {
               change(checked ? [...groups, k] : groups.filter((v) => v !== k))
             }}
@@ -218,11 +199,7 @@ export function NodeEditor({ draft, initial, dataset, schema, results, apply, cl
   const [kind, setKind] = useState<Parameter['kind']>(
     () =>
       draft.parameters.find((p) => initial.type === 'filter' && initial.parameter === p.name)?.kind ??
-      (s.personal
-        ? 'month'
-        : initial.type === 'filter' && s.measures.includes(initial.column)
-          ? 'number'
-          : 'dimension'),
+      (initial.type === 'filter' && s.measures.includes(initial.column) ? 'number' : 'dimension'),
   )
   const [error, fail] = useState('')
   const column = (label: string, value: string, change: (v: string) => void, columns = s.columns) => (
@@ -235,10 +212,6 @@ export function NodeEditor({ draft, initial, dataset, schema, results, apply, cl
     />
   )
   const submit = () => {
-    if (n.type === 'dataset' && s.assessment && !n.scheme_id) {
-      fail('请选择考核方案')
-      return
-    }
     if (n.type === 'output' && n.display === 'pivot' && pivotWarning) {
       fail('请更改默认展示或调整上游分组。')
       return
@@ -284,19 +257,9 @@ export function NodeEditor({ draft, initial, dataset, schema, results, apply, cl
       )}
       <div className="grid min-w-0 grid-cols-1 gap-4" inert={readOnly && n.type !== 'sql' && n.type !== 'python'}>
         {n.type === 'dataset' ? (
-          <>
-            <p className="break-all">
-              {dataset.name} · {formatNumber(Object.keys(dataset.columns).length)} 列
-            </p>
-            {s.assessment && (
-              <Scheme
-                value={n.scheme_id ?? ''}
-                change={(scheme_id) => {
-                  set({ ...n, scheme_id })
-                }}
-              />
-            )}
-          </>
+          <p className="break-all">
+            {dataset.name} · {formatNumber(Object.keys(dataset.columns).length)} 列
+          </p>
         ) : (
           <p className="text-xs wrap-anywhere text-muted">
             上游字段 ·{' '}
@@ -306,33 +269,27 @@ export function NodeEditor({ draft, initial, dataset, schema, results, apply, cl
         )}
         {n.type === 'filter' && (
           <>
-            {s.personal ? (
-              <p>涉人数据仅支持考核月份等值筛选。</p>
-            ) : (
-              <>
-                {column('筛选列', n.column, (v) => {
-                  set({ ...n, column: v, parameter: 'condition', value: null })
-                  setKind(s.measures.includes(v) ? 'number' : 'dimension')
-                })}
-                <Choice
-                  label="比较方式"
-                  value={n.op ?? 'eq'}
-                  options={{ eq: '等于', ne: '不等于', gt: '大于', ge: '大于等于', lt: '小于', le: '小于等于' }}
-                  change={(op) => {
-                    set({ ...n, op })
-                  }}
-                />
-              </>
-            )}
-            {(s.personal || s.measures.includes(n.column)) && (
+            {column('筛选列', n.column, (v) => {
+              set({ ...n, column: v, parameter: 'condition', value: null })
+              setKind(s.measures.includes(v) ? 'number' : 'dimension')
+            })}
+            <Choice
+              label="比较方式"
+              value={n.op ?? 'eq'}
+              options={{ eq: '等于', ne: '不等于', gt: '大于', ge: '大于等于', lt: '小于', le: '小于等于' }}
+              change={(op) => {
+                set({ ...n, op })
+              }}
+            />
+            {s.measures.includes(n.column) && (
               <ProCheckbox
                 label="运行时填写参数"
                 checked={n.parameter != null}
                 onChange={(checked) => {
                   set({
                     ...n,
-                    parameter: checked ? (s.personal ? 'month' : 'condition') : null,
-                    value: checked ? null : s.personal ? getCurrentShanghaiMonthString() : 0,
+                    parameter: checked ? 'condition' : null,
+                    value: checked ? null : 0,
                   })
                 }}
               />
@@ -346,17 +303,9 @@ export function NodeEditor({ draft, initial, dataset, schema, results, apply, cl
                     set({ ...n, parameter })
                   }}
                 />
-                {!s.personal && <Choice label="参数类型" value={kind} options={parameterLabels} change={setKind} />}
+                <Choice label="参数类型" value={kind} options={parameterLabels} change={setKind} />
                 <p className="text-xs text-muted">含参数的画布会保存为配方。文本条件只在运行时填写。</p>
               </>
-            ) : s.personal ? (
-              <ProMonthPicker
-                aria-label="考核月份"
-                value={String(n.value ?? '')}
-                onChange={(value) => {
-                  set({ ...n, value })
-                }}
-              />
             ) : (
               <ProNumberInput
                 label="筛选值"

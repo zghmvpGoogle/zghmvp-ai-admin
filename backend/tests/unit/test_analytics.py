@@ -10,17 +10,21 @@ LIMITS = Limits(5, 128, 1, 5, 100)
 
 def view(n: int) -> View:
     return View(
-        "results",
+        "external",
         pl.DataFrame(
-            {"person": list(range(n + 5)) * 2, "dept": (["a"] * n + ["b"] * 5) * 2, "score": [20] * (n + 5) * 2}
+            {
+                "person": list(range(n + 5)) * 2,
+                "department_name": (["a"] * n + ["b"] * 5) * 2,
+                "score": [20] * (n + 5) * 2,
+            }
         ),
         frozenset({"score"}),
-        ("dept",),
+        ("department_name",),
         "person",
     )
 
 
-@pytest.mark.parametrize("sql", ["select dept,avg(score) from results group by dept", "select count(*) from results"])
+@pytest.mark.parametrize("sql", ["select department_name,avg(score) from external group by department_name"])
 def test_protection(sql: str) -> None:
     assert aggregate(sql, view(4), LIMITS).to_dict(as_series=False)["metric_0"] == [None]
     assert not aggregate(sql, view(5), LIMITS)["suppressed"].any()
@@ -29,19 +33,21 @@ def test_protection(sql: str) -> None:
 @pytest.mark.parametrize(
     "sql",
     [
-        "select person from results",
+        "select person from external",
+        "select count(*) from external",
+        "select department_name,count(*) from external where score > 0 group by department_name",
         "select count(*) from duckdb_settings()",
         "select count(*) from read_csv('x')",
         "select count(*) from glob('*')",
         "select count(*) from pragma_version()",
         "select count(*) from other",
-        "select count(*) from results where person>1",
-        "select count(*) from results having count(*)>1",
-        "select count(*) from (select * from results)",
-        "select count(*) from results;select 1",
-        "select avg(person) from results",
-        "select count(*) filter(person>1) from results",
-        "select count(*) from results union all select count(*) from results",
+        "select count(*) from external where person>1",
+        "select count(*) from external having count(*)>1",
+        "select count(*) from (select * from external)",
+        "select count(*) from external;select 1",
+        "select avg(person) from external",
+        "select count(*) filter(person>1) from external",
+        "select count(*) from external union all select count(*) from external",
     ],
 )
 def test_reject(sql: str) -> None:
@@ -52,14 +58,21 @@ def test_reject(sql: str) -> None:
 def test_distinct_count_limits_and_non_person_union() -> None:
     from dataclasses import replace
 
-    sql = "select count(*) from results"
-    assert aggregate(sql, view(5), LIMITS)["metric_0"].item() == 10
-    assert aggregate(sql, view(5), replace(LIMITS, threshold=6))["suppressed"].item()
+    sql = "select department_name,count(*) from employees group by department_name"
+    employees = replace(view(5), name="employees", frame=view(5).frame.drop("score"), measures=frozenset())
+    assert aggregate(sql, employees, LIMITS)["metric_0"].to_list() == [5, 5]
+    assert aggregate(sql, employees, replace(LIMITS, threshold=6))["suppressed"].item()
     with pytest.raises(ValueError, match="行数上限"):
-        aggregate("select dept,count(*) from results group by dept", view(5), replace(LIMITS, max_rows=1))
+        aggregate(
+            "select department_name,count(*) from external group by department_name",
+            view(5),
+            replace(LIMITS, max_rows=1),
+        )
     with pytest.raises(TimeoutError, match="超时"):
-        aggregate(sql, view(5), replace(LIMITS, timeout_seconds=1e-9))
-    public = View("departments", pl.DataFrame({"dept": ["甲", "乙"]}), frozenset(), ("dept",), None)
+        aggregate(sql, employees, replace(LIMITS, timeout_seconds=1e-9))
+    public = View(
+        "departments", pl.DataFrame({"department_name": ["甲", "乙"]}), frozenset(), ("department_name",), None
+    )
     branch = "select count(*) from departments"
     assert aggregate(f"{branch} union all {branch}", public, LIMITS)["metric_0"].to_list() == [2, 2]
 

@@ -11,7 +11,7 @@ from app.engine.analytics.plan import Parameter, Plan, Scalar, Strict
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
-Kind = Literal["results", "metrics", "employees", "departments", "external"]
+Kind = Literal["employees", "departments", "external"]
 Classification = Literal["dimension", "measure"]
 
 

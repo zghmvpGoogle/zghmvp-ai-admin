@@ -30,6 +30,7 @@ from sqlalchemy.pool import NullPool
 
 from app.auth.catalog_sync import sync_permission_catalog
 from app.auth.policy_version import PolicyChangePublisher
+from app.core.config_store import read_platform_attachment_retention_days
 from app.db.platform import accounts as _platform_accounts  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform import plans as _platform_plans  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform.audit import (
@@ -760,6 +761,10 @@ async def _migrate_tenant_impl(
                     tenant_code = tenant.code
                     database_name = tenant.database_name
                     previous_revision = tenant.schema_revision
+                    # 租户迁移不能连接平台库，释放业务附件时由迁移器传入平台留存配置。
+                    isolated_cfg.attributes["deleted_attachment_days"] = await read_platform_attachment_retention_days(
+                        p_sess
+                    )
 
                     tenant.migration_status = TenantMigrationStatus.MIGRATING
                     tenant.migration_status_changed_at = datetime.now(UTC)

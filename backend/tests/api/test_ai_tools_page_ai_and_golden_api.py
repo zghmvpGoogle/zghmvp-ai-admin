@@ -961,9 +961,15 @@ def test_c3_page_ai_four_endpoints_and_permissions(tmp_path: Path) -> None:
                 r_lf = client.post(
                     "/api/v1/tenant/ai/list-filter",
                     headers=_auth(zm_tok),
-                    json={"page_key": "users.employees", "query": "财务部不存在角色在职员工"},
+                    json={
+                        "page_key": "users.employees",
+                        "query": "财务部不存在角色在职员工 E345",
+                        "current_filter": {"keyword": "历史员工 E321"},
+                    },
                 )
                 assert r_lf.status_code == 200, r_lf.text
+                assert "E345" in captured_page_payloads[-1]
+                assert "E321" not in captured_page_payloads[-1]
                 lf_body = r_lf.json()
                 assert "department_id" not in lf_body["filter"]
                 assert "role_id" not in lf_body["filter"]

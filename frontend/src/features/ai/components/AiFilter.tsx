@@ -30,10 +30,6 @@ const DEFAULT_FILTER_LABELS: Readonly<Record<string, string>> = {
   member_status: '成员状态',
   role_id: '角色',
   sort: '排序',
-  scheme_id: '考核方案',
-  assessment_month: '考核月份',
-  min_score: '最低分',
-  max_score: '最高分',
   sort_by: '排序字段',
   sort_order: '排序方向',
 }

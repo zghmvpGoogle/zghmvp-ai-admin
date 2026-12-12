@@ -8,7 +8,6 @@ import secrets
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -37,13 +36,6 @@ from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.data_sources import TenantDataSource
 from app.engine.analytics.readonly_pg import PgTableExtractSpec
 from app.engine.analytics.sandbox import aggregate
-from app.engine.formulas import FormulaDefinition
-from app.engine.runner import run_assessment
-from app.engine.sources import (
-    extract_and_aggregate,
-    validate_assessment_input,
-    write_parquet_snapshot,
-)
 from app.main import create_app
 from app.modules.analysis.service import load_authorized_view
 from app.modules.data_sources.connector import BusinessPgTarget, open_verified_readonly_pg_connection
@@ -55,8 +47,6 @@ from tests.fixtures.permission_matrix_sample import (
     build_golden_sample,
     cleanup_golden_sample,
 )
-
-GOLDEN_OCT_DIR = Path(__file__).resolve().parents[1] / "golden" / "2026_10"
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -137,7 +127,6 @@ def _temporary_external_pg_db(
 
 def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars_pipeline(
     platform_admin_url: str,
-    tmp_path: Path,
 ) -> None:
     """全链路验收：CRUD/乐观锁/密钥脱敏/AAD跨租户绑定/反内部库与元数据拦截/服务账号403/真实PG->DuckDB->Polars。"""
     now_box = [datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)]
@@ -358,7 +347,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                     json={
                         "code": "sales_dw",
                         "name": "销售业务只读库",
-                        "description": "用于 2026 月度考核计算",
+                        "description": "用于销售分析",
                         "db_kind": "postgresql",
                         "host": biz_host,
                         "port": biz_port,
@@ -412,7 +401,9 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                 datasets = client.get(endpoint, headers=_auth(tok_a))
                 assert datasets.status_code == 200, datasets.text
                 item = datasets.json()["items"][0]
-                assert item["columns"] == {"sales_actual": "measure"}
+                assert item["columns"] == {"sales_actual": "measure", "department_name": "dimension"}
+                assert item["group_by"] == ["department_name"]
+                assert item["filterable"] == []
                 assert item["management"]["grants"][0]["access_level"] == "read"
                 assert item["management"]["grants"][0]["display_name"] not in ("不可见", None, "")
                 assert biz_pass not in datasets.text
@@ -446,7 +437,6 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                         identifier,
                                         app.state.secret_box,
                                         settings,
-                                        scheme_id=uuid4() if source in ("metrics", "results") else None,
                                     )
                                     assert not {"employee_name", "phone", "employee_no"}.intersection(
                                         view.frame.columns
@@ -454,9 +444,15 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                     if source == "external":
                                         assert view.frame.height == 6
                                         assert view.person_key == "mapped_no"
-                                        assert aggregate("select count(*) from dataset", view, limits).to_dict(
-                                            as_series=False
-                                        ) == {"metric_0": [None], "suppressed": [True]}
+                                        assert view.dimensions == ("department_name",)
+                                        assert view.frame["department_name"].unique().to_list() == ["销售一部"]
+                                        result = aggregate(
+                                            "select department_name,count(*) from dataset group by department_name",
+                                            view,
+                                            limits,
+                                        )
+                                        assert result["metric_0"].to_list() == [None]
+                                        assert result["suppressed"].to_list() == [True]
                                     if source == "employees":
                                         assert view.frame.height >= 5
                                         assert view.person_key == "person_key"
@@ -465,7 +461,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                         await engine.dispose()
 
                 ids = {"external": UUID(item["id"])}
-                for kind in ("results", "metrics", "employees", "departments"):
+                for kind in ("employees", "departments"):
                     created_view = client.post(
                         endpoint, headers=_auth(tok_a), json={"name": "内置视图", "definition": {"kind": kind}}
                     )
@@ -688,69 +684,6 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
 
             asyncio.run(_verify_db_and_audit())
 
-            # --- 端到端管道：外部 PG 只读连接 -> 沙箱 DuckDB 聚合 -> 4维校验 -> Parquet 快照 -> Polars 单计划 ---
-            formula = FormulaDefinition.model_validate_json(
-                (GOLDEN_OCT_DIR / "formula.json").read_text(encoding="utf-8")
-            )
-            expected = json.loads((GOLDEN_OCT_DIR / "expected.json").read_text(encoding="utf-8"))
-            pg_target = BusinessPgTarget(
-                host=biz_host,
-                port=biz_port,
-                database_name=biz_db_name,
-                schema_name="public",
-                username=biz_user,
-                password=biz_pass,
-                ssl_mode="disable",
-            )
-            with open_verified_readonly_pg_connection(pg_target, platform_database_name=platform_db_name) as (
-                pg_conn,
-                _ver,
-            ):
-                aggregated_df = extract_and_aggregate(
-                    aggregation_sql="""
-                        SELECT
-                            s.employee_no,
-                            s.department_code,
-                            s.sales_actual,
-                            s.sales_target,
-                            s.bonus_points,
-                            c.collected_amount,
-                            c.billed_amount
-                        FROM monthly_sales s
-                        JOIN monthly_collections c
-                          ON s.employee_no = c.employee_no AND s.effective_month = c.effective_month
-                        WHERE s.effective_month = $effective_month
-                        ORDER BY s.employee_no ASC
-                    """,
-                    effective_month="2026-10",
-                    pg_conn=pg_conn,
-                    schema_name="public",
-                    allowed_tables=["monthly_sales", "monthly_collections"],
-                    pg_table_specs=[
-                        PgTableExtractSpec(
-                            table_name="monthly_sales",
-                            columns=[
-                                "employee_no",
-                                "department_code",
-                                "effective_month",
-                                "sales_actual",
-                                "sales_target",
-                                "bonus_points",
-                            ],
-                        ),
-                        PgTableExtractSpec(
-                            table_name="monthly_collections",
-                            columns=["employee_no", "effective_month", "collected_amount", "billed_amount"],
-                        ),
-                    ],
-                )
-
-            val_report = validate_assessment_input(aggregated_df, formula)
-            assert val_report.ok, val_report.issues
-            snap_file = tmp_path / "e2e_2026_10.parquet"
-            archived = write_parquet_snapshot(aggregated_df, snap_file)
-            run_result = run_assessment(formula, snap_file, expected_sha256=archived.sha256)
-            assert run_result.model_dump(mode="json", exclude={"snapshot_sha256"}) == expected
         finally:
             asyncio.run(cleanup_golden_sample(sample))
 
@@ -1000,29 +933,6 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                 assert empty_df.schema["employee_no"] == pl.String
                 assert empty_df.schema["sales_actual"] == pl.Float64
                 assert empty_df.schema["cnt"] == pl.Int64
-
-                # 在沙箱 DuckDB 中对全 NULL 与 0 行数值列执行 SUM 均不得因 SQLNULL 崩溃
-                agg_sparse = extract_and_aggregate(
-                    aggregation_sql="""
-                        SELECT
-                            SUM(sales_actual) AS total_sales,
-                            SUM(all_null_bonus) AS total_bonus
-                        FROM sparse_sales
-                    """,
-                    effective_month="2026-10",
-                    tables={"sparse_sales": sparse_df},
-                )
-                assert agg_sparse.to_dicts() == [{"total_sales": 55.0, "total_bonus": None}]
-
-                agg_empty = extract_and_aggregate(
-                    aggregation_sql=(
-                        "SELECT employee_no, SUM(sales_actual) AS total_sales FROM empty_metrics GROUP BY employee_no"
-                    ),
-                    effective_month="2026-10",
-                    tables={"empty_metrics": empty_df},
-                )
-                assert agg_empty.height == 0
-                assert agg_empty.schema["total_sales"] == pl.Float64
 
                 # 单表读取上限：超过上限直接拒绝，不把整表读入内存（115 行 > 临时上限 100 行）
                 import app.engine.analytics.readonly_pg as readonly_pg

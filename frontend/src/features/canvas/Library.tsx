@@ -4,7 +4,6 @@ import type { CanvasItem, DatasetGrant, Parameter, RunParameters } from '@/api/g
 import { getListAnalysisCanvasesQueryKey, useListAnalysisCanvases } from '@/api/generated/react-query/analysis/analysis'
 import { ProTable } from '@/components/common/ProTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
-import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { Grants } from '@/features/analysis/DatasetsPage'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
@@ -179,13 +178,6 @@ export function RunDialog({
         const change = (v: string | number | null) => {
           set({ ...values, [name]: v })
         }
-        if (kind === 'month')
-          return (
-            <div className="grid gap-1" key={name}>
-              {label}
-              <ProMonthPicker aria-label={label} value={typeof value === 'string' ? value : ''} onChange={change} />
-            </div>
-          )
         if (kind === 'number')
           return (
             <ProNumberInput

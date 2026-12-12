@@ -65,7 +65,7 @@ function DataSourceTablesModalContent({
           <div className="rounded-lg border border-separator bg-surface-secondary p-6 text-center">
             <p className="text-sm font-medium text-foreground">尚未配置白名单表</p>
             <p className="mt-1 text-xs text-muted">
-              请先编辑该数据源并在「允许访问的白名单表」中登记业务表名，随后即可在此探测列结构供考核公式绑定。
+              请先编辑该数据源并在「允许访问的白名单表」中登记业务表名，随后即可在此查看列结构。
             </p>
           </div>
         ) : payload ? (

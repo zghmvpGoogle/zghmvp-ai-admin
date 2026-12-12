@@ -303,10 +303,11 @@ async def prepare_users_list_filter(
             "description": "按工号、姓名或创建时间升降序",
         },
     ]
+    # ADR 0017 仅允许本次主动输入的文字，历史搜索词可能包含姓名或工号。
     safe_current = {
         k: v
         for k, v in current_filter.items()
-        if k in {"keyword", "department_id", "include_descendants", "member_status", "role_id", "sort"}
+        if k in {"department_id", "include_descendants", "member_status", "role_id", "sort"}
     }
     egress_payload: dict[str, Any] = {
         "page_key": "users.employees",

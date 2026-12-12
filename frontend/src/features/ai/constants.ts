@@ -130,7 +130,6 @@ export const AI_SCENE_ORDER: readonly AiScene[] = [
   AiScene.record_summary,
   AiScene.form_fill,
   AiScene.announcement_draft,
-  AiScene.assessment_extract,
 ]
 
 export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; description: string }>> = {
@@ -140,11 +139,11 @@ export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; descriptio
   },
   [AiScene.list_filter]: {
     title: '列表自然语言筛选',
-    description: '将中文意图转换为受限员工或考核结果列表筛选条件，回填筛选栏供人工核对',
+    description: '将中文意图转换为受限员工列表筛选条件，回填筛选栏供人工核对',
   },
   [AiScene.record_summary]: {
     title: '受限记录摘要',
-    description: '按当前用户权限重取员工或考核结果记录，剔除敏感标识后生成摘要',
+    description: '按当前用户权限重取员工记录，剔除敏感标识后生成摘要',
   },
   [AiScene.form_fill]: {
     title: '表单智能预填',
@@ -153,10 +152,6 @@ export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; descriptio
   [AiScene.announcement_draft]: {
     title: '公告写作辅助',
     description: '起草、润色、改写或总结公告正文，输出白名单富文本',
-  },
-  [AiScene.assessment_extract]: {
-    title: '考核方案公式提取',
-    description: '从脱敏后的月度考核方案文档中提取结构化公式定义与逐条原文出处',
   },
 }
 
@@ -186,8 +181,6 @@ export const AI_TOOL_TITLES: Readonly<Record<string, string>> = {
   announcement_list_drafts: '列出可编辑公告草稿',
   announcement_get_draft: '读取公告草稿详情',
   announcement_update_draft: '修改公告草稿',
-  assessment_results_summary: '考核结果摘要',
-  assessment_indicator_explain: '指标解释',
 }
 
 export const AI_WRITING_MODE_META: Readonly<Record<AiWritingAssistMode, { label: string; placeholder: string }>> = {

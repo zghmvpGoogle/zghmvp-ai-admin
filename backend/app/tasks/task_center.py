@@ -173,29 +173,6 @@ for _builtin_kind in (
         default_visibility=TaskVisibility.SYSTEM,
         progress_total_known=False,
     ),
-    TaskKindDescriptor(
-        kind="assessments.extract_formula",
-        kind_label="考核方案 AI 提取",
-        workspace=TaskWorkspace.TENANT,
-        default_visibility=TaskVisibility.LISTED,
-        progress_total_known=True,
-    ),
-    TaskKindDescriptor(
-        kind="assessments.run_monthly_calculation",
-        kind_label="月度考核计算",
-        workspace=TaskWorkspace.TENANT,
-        default_visibility=TaskVisibility.LISTED,
-        progress_total_known=True,
-    ),
-    TaskKindDescriptor(
-        kind="assessments.export_results",
-        kind_label="考核结果导出",
-        workspace=TaskWorkspace.TENANT,
-        default_visibility=TaskVisibility.LISTED,
-        progress_total_known=True,
-        retry_operation="retryAssessmentResultExport",
-        result_action_type="download_export",
-    ),
 ):
     register_task_kind(_builtin_kind)
 

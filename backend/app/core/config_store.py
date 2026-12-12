@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config_registry import (
     CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY,
+    RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
     UNIT_LABELS_ZH,
     ConfigDeclaration,
     ConfigValue,
@@ -1566,6 +1567,21 @@ async def ensure_tenant_config_loaded(
         tenant_session=tenant_session,
         platform_session=platform_session,
     )
+
+
+async def read_platform_attachment_retention_days(platform_session: AsyncSession) -> int:
+    """维护窗口尚未加载缓存，直接读取并校验平台附件留存配置。"""
+    key = RETENTION_DELETED_ATTACHMENT_DAYS_KEY
+    declaration = get_config_declaration(key)
+    row = await platform_session.get(PlatformConfigValue, key)
+    days = (
+        declaration.default
+        if row is None
+        else _validate_stored_plain_row(declaration, row.value_json, scope_label="平台库")
+    )
+    if type(days) is not int:
+        raise ConfigLoadError("平台附件留存天数无效")
+    return days
 
 
 async def read_tenant_config_version(tenant_session: AsyncSession) -> int:

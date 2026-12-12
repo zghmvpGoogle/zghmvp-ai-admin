@@ -4,7 +4,7 @@
 
 原方案后端按文件类型平铺 `api/`、`schemas/`、`services/`，AI 工具另放 `app/ai/tools/<模块>.py`：同一个业务功能散在四个目录，与前端按功能组织的 `src/features/<模块>/` 对不上，AI 改一个功能要跨目录拼上下文，模块之间互相引用内部文件也没有任何东西拦截。同时项目尚未上线、没有生产数据，AI 主力开发时又习惯“保留旧写法以防万一”，兼容层、废弃别名和双轨 fallback 会持续堆积。我们决定：
 
-1. **方案 A 目录**：保留横向底座 `app/core/`、`app/db/{platform,tenant}/`、`app/tenancy/`、`app/auth/`、`app/notifications/`、`app/tasks/`、`app/ai/`（v2 起另有纯计算的 `app/engine/`，v1 不建目录）；业务代码按领域放进 `app/modules/<领域>/`，每个模块内聚 `router.py`、`schemas.py`、`service.py`、`tools.py`（按需），领域名与前端 `src/features/<领域>/` 一一对应。前端 `features/{ai,notifications,tasks}` 与后端底座 `app/{ai,notifications,tasks}` 同名时：HTTP 路由与接口契约一律放在 `app/modules/{ai,notifications,tasks}/`（`router.py`、`schemas.py`、`service.py`），底层底座 `app/ai`、`app/notifications`、`app/tasks` 只提供被业务模块 `service` 调用的能力与查询函数（例如 `app/tasks` 暴露任务状态查询函数供 `app/modules/tasks/service.py` 调用，而 `app/tasks` 仍只调用业务模块 `service`/`schemas` 且 `procrastinate` 不外泄，不形成循环依赖）。依赖只能单向：`router → service → db / engine`；模块之间只能调用对方的 `service`（及其 `schemas`），不得导入对方的 `router`、`tools` 或其他内部文件；`router` 只由 `app/main.py` 挂载，`tools` 只由 `app/ai/tools/` 的注册表收集；底座不得反向导入业务模块（`app/tasks/` 只可调用模块的 `service`）。平台库、租户库各一套 Alembic 迁移树：`migrations/platform/`、`migrations/tenant/`。
+1. **方案 A 目录**：保留横向底座 `app/core/`、`app/db/{platform,tenant}/`、`app/tenancy/`、`app/auth/`、`app/notifications/`、`app/tasks/`、`app/ai/`和 v3 纯计算的 `app/engine/`；业务代码按领域放进 `app/modules/<领域>/`，每个模块内聚 `router.py`、`schemas.py`、`service.py`、`tools.py`（按需），领域名与前端 `src/features/<领域>/` 一一对应。前端 `features/{ai,notifications,tasks}` 与后端底座 `app/{ai,notifications,tasks}` 同名时：HTTP 路由与接口契约一律放在 `app/modules/{ai,notifications,tasks}/`（`router.py`、`schemas.py`、`service.py`），底层底座 `app/ai`、`app/notifications`、`app/tasks` 只提供被业务模块 `service` 调用的能力与查询函数（例如 `app/tasks` 暴露任务状态查询函数供 `app/modules/tasks/service.py` 调用，而 `app/tasks` 仍只调用业务模块 `service`/`schemas` 且 `procrastinate` 不外泄，不形成循环依赖）。依赖只能单向：`router → service → db / engine`；模块之间只能调用对方的 `service`（及其 `schemas`），不得导入对方的 `router`、`tools` 或其他内部文件；`router` 只由 `app/main.py` 挂载，`tools` 只由 `app/ai/tools/` 的注册表收集；底座不得反向导入业务模块（`app/tasks/` 只可调用模块的 `service`）。平台库、租户库各一套 Alembic 迁移树：`migrations/platform/`、`migrations/tenant/`。
 2. **开发期工程铁律**：根 `AGENTS.md` 写明阶段标记“阶段：开发期”，开发期内改设计一步到位，同 PR 删除旧代码，不写兼容层、废弃别名和双轨 fallback；出错 Fail-Fast；鉴权、租户隔离各环境同一条代码路径；改契约同 PR 重新生成前端代码；安全网测试只随签定契约变更。方案本身规定的版本与迁移机制不属于“兼容层”，必须保留。
 3. **守卫自动化**：以上边界尽量交给机器检查而不是堆文字：后端 `tests/architecture/` 检查路由声明与模块导入方向，Ruff 启用 `TD`/`FIX`；前端 ESLint 拦截 `features/` 深导入、`routes/` 堆业务、TODO 注释；GitHub Actions 校验 OpenAPI → Orval → MSW 生成物无漂移、两套迁移树各单 head 且通过 `alembic check`。
 
@@ -13,7 +13,7 @@
 - 一个功能一个目录，前后端同名：AI 按“领域”取上下文即可覆盖接口、模型、业务和 AI 工具，删一个功能只删一个目录，与前端“删一个模块只需删一个目录”的约定对称。
 - 底座仍是横向的：会话、租户连接、权限判定、`notify()`、任务队列、AI 网关只有一份实现，业务模块只调用，不复制；这与方案“权限判定只调用 app/auth/ 的统一判定入口”“业务代码只使用框架注入的当前租户库会话”一致。
 - ORM 模型不进模块：平台库与租户库是两套元数据、两套迁移树，模型按库放在 `app/db/platform/`、`app/db/tenant/`，迁移才能按库自动生成和逐库执行（ADR 0006）。
-- 未上线时兼容层没有服务对象，只会让 AI 在新旧两条路径间摇摆；而任务参数版本、会话/策略/配置版本、公式版本、权限码授权迁移等是方案为运行期正确性设计的机制，不是兼容层，必须点名豁免，防止“一步到位”被误读成删除它们。
+- 未上线时兼容层没有服务对象，只会让 AI 在新旧两条路径间摇摆；而任务参数版本、会话/策略/配置版本、权限码授权迁移等是方案为运行期正确性设计的机制，不是兼容层，必须点名豁免，防止“一步到位”被误读成删除它们。
 - 规则写成测试和 lint 后，AI 违反时立刻得到报错，比 AGENTS.md 里的长文更可靠，也不稀释真正的硬规则。
 
 ## Considered Options
@@ -27,7 +27,7 @@
 
 - 两份架构方案的“目录结构与分层约定”、后端“AI 辅助开发 → AGENTS.md 核心规则”中涉及 `services/`、`app/schemas/`、`app/ai/tools/<模块>文件` 的条目同步改写，`backend/AGENTS.md` 的原样照录段随之重新照录；开发期补充规则另起“开发期补充（非方案原文）”小节，不混入照录段。
 - `app/api/`、`app/schemas/`、`app/services/` 删除（当时只有空 `__init__.py`）；模块目录随首个用到它的切片建立，不预建空模块。前端 `routes/` 按会话分为 `_public/`（公开与限用途页面：登录、首次改密、选租户）、`_platform/`（平台管理会话）、`_tenant/`（租户工作会话），分组目录同样随首个页面建立。
-- **零兼容层的豁免清单**（开发期也必须保留和正确实现）：任务参数结构版本；部门和用户表的钉钉预留字段；权限码改名或废弃时同步已有授权的迁移脚本；会话版本、策略版本、配置版本、公式版本；维护窗口停机升级与单租户续跑（ADR 0006）；现行协议适配（如 `VercelAIAdapter` 的 `sdk_version` 与前端 AI SDK 大版本对齐，ADR 0011）与主备模型切换。
+- **零兼容层的豁免清单**（开发期也必须保留和正确实现）：任务参数结构版本；部门和用户表的钉钉预留字段；权限码改名或废弃时同步已有授权的迁移脚本；会话版本、策略版本、配置版本；维护窗口停机升级与单租户续跑（ADR 0006）；现行协议适配（如 `VercelAIAdapter` 的 `sdk_version` 与前端 AI SDK 大版本对齐，ADR 0011）与主备模型切换。
 - **Fail-Fast 允许的降级只限方案明确规定的**：配置声明中的默认值、`page_size` 超出上限按上限截断、任务按声明重试、单租户维护中而其余租户照常服务、LISTEN/NOTIFY 断线后按持久版本号校准、AI 主备模型切换、AI 工具按约定返回的失败结果（如 `ModelRetry` 中文原因）。其他缺配置、非法状态、缺授权上下文、契约不符一律抛明确异常或返回稳定错误码。
 - **鉴权红线**仅允许方案规定的服务器命令作为特殊通道：“创建平台管理员”和“重置平台管理员密码”（均须只能在服务器上执行、无网页入口、设置后需改密标记为真、写平台审计；ADR 0013），以及仅当审批单创建时可用平台管理员为 1 人时用于对网页端已创建的平台一级高危审批单执行第二层复核的 `approve-high-risk`（实时核验审批单待批、未过期与单管理员模式，依赖独立服务器运维访问权隔离，记录发起人、操作系统用户、`--operator` 署名、主机名、时间与原因到平台审计；ADR 0014）；开发调试只用正规手段（测试走真实的登录与首次改密流程、本地模拟 AI 供应商、`.env.local` 录入开发密钥）。v1 只用账号密码登录，不做二次验证。
 - **迁移整理边界**：未合入 `main` 且未被其他切片依赖的迁移可以直接修改或合并；已合入 `main` 的只增不改（确需压缩时，在没有并行分支依赖的窗口由专人一次完成）。空库一键重建时租户库必须走开通任务创建，保留“第二个租户迁移失败、修复后续跑”的验收。

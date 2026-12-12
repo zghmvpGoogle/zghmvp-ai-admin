@@ -30,11 +30,10 @@ class PlatformApprovalActionInput(StrEnum):
 
 
 class TenantApprovalActionInput(StrEnum):
-    """租户侧可发起的高危动作封闭清单（授予租户管理员 / 租户全量归档导出 / 发布考核公式）。"""
+    """租户侧可发起的高危动作封闭清单（授予租户管理员 / 租户全量归档导出）。"""
 
     GRANT_TENANT_ADMIN = ApprovalAction.GRANT_TENANT_ADMIN.value
     TENANT_FULL_EXPORT = ApprovalAction.TENANT_FULL_EXPORT.value
-    PUBLISH_ASSESSMENT_FORMULA = ApprovalAction.PUBLISH_ASSESSMENT_FORMULA.value
 
 
 class ApprovalActorSummary(BaseModel):
@@ -153,7 +152,6 @@ class CreateTenantApprovalRequest(BaseModel):
     action: TenantApprovalActionInput
     employee_id: UUID | None = None
     data_source: str | None = Field(default=None, max_length=64)
-    formula_version_id: UUID | None = None
     reason: str = Field(min_length=1, max_length=200)
 
 

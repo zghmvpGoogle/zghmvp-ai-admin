@@ -26,8 +26,6 @@ import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 
 const labels = {
-  results: '考核结果',
-  metrics: '考核指标明细',
   employees: '员工',
   departments: '部门',
   external: '外部只读表',
@@ -72,7 +70,7 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
               { value: 'no', label: '不涉人，按部门编号映射' },
             ]}
             onChange={(v) => {
-              onChange({ ...value, person_related: v === 'yes', employee_no_column: null })
+              onChange({ ...value, person_related: v === 'yes', employee_no_column: null, columns: {} })
             }}
           />
           {value.person_related && (
@@ -96,7 +94,11 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
             }}
           />
           <h3 className="font-medium">可用字段</h3>
-          <p className="text-xs text-muted">映射键仅用于校验。请勿开放姓名、联系方式等个人信息。</p>
+          <p className="text-xs text-muted">
+            {value.person_related
+              ? '仅按系统主部门汇总。请选择数值度量，工号仅用于映射和去重。'
+              : '映射键仅用于校验。请勿开放姓名、联系方式等个人信息。'}
+          </p>
           {columns
             .filter((c) => ![value.employee_no_column, value.department_id_column].includes(c.column_name))
             .map(({ column_name: key, data_type }) => (
@@ -106,7 +108,7 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
                 value={typeof value.columns[key] === 'string' ? value.columns[key] : 'none'}
                 options={[
                   { value: 'none', label: '不公开' },
-                  { value: 'dimension', label: '维度' },
+                  ...(value.person_related ? [] : [{ value: 'dimension', label: '维度' }]),
                   { value: 'measure', label: '度量' },
                 ]}
                 onChange={(v) => {
@@ -233,7 +235,7 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
   const { mode, item } = dialog
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
   const [draft, setDraft] = useState<DatasetSave>(
-    item?.management ?? { name: item?.name ?? '', definition: { kind: 'results' } },
+    item?.management ?? { name: item?.name ?? '', definition: { kind: 'employees' } },
   )
   const edit = mode === '新建' || mode === '编辑'
   const mutation = useMutation({

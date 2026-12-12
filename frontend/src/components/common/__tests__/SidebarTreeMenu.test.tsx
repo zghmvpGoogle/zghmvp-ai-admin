@@ -6,10 +6,6 @@ import type { SessionMenuItem } from '@/api/generated/model'
 import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
 
 const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
-  { key: 'tenant.assessment.schemes', title: '考核方案', path: '/assessment/schemes' },
-  { key: 'tenant.assessment.runs', title: '计算批次', path: '/assessment/runs' },
-  { key: 'tenant.assessment.results', title: '考核结果', path: '/assessment/results' },
-  { key: 'tenant.assessment.dashboard', title: '考核看板', path: '/assessment/dashboard' },
   { key: 'tenant.analysis.datasets', title: '数据集', path: '/analysis/datasets' },
   { key: 'tenant.analysis.canvas', title: '分析画布', path: '/analysis/canvas' },
   { key: 'tenant.analysis.data_sources', title: '数据源', path: '/analysis/data-sources' },
@@ -73,7 +69,6 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     const groupButtons = within(nav).getAllByRole('button')
     expect(groupButtons.map((btn) => btn.textContent)).toEqual([
       '数据分析',
-      '考核',
       '组织与人员',
       '权限与访问治理',
       '安全与审计',
@@ -94,7 +89,6 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
         .slice(0, 3)
         .map((link) => link.textContent),
     ).toEqual(['数据集', '分析画布', '数据源'])
-    expect(within(nav).queryByRole('link', { name: '考核方案' })).not.toBeInTheDocument()
 
     // 展开“系统与 AI 配置”并点击子菜单
     await user.click(within(nav).getByRole('button', { name: '系统与 AI 配置' }))

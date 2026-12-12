@@ -12,14 +12,13 @@ class AiProviderCode(StrEnum):
 
 
 class AiScene(StrEnum):
-    """AI 业务场景代码（v1 五场景 + v2 考核方案提取）。"""
+    """AI 业务场景代码（五场景）。"""
 
     LIST_FILTER = "list_filter"
     RECORD_SUMMARY = "record_summary"
     ANNOUNCEMENT_DRAFT = "announcement_draft"
     FORM_FILL = "form_fill"
     ASSISTANT_CHAT = "assistant_chat"
-    ASSESSMENT_EXTRACT = "assessment_extract"
 
 
 class AiKeySource(StrEnum):
