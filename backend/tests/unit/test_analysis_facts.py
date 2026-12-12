@@ -2,10 +2,12 @@
 
 import asyncio
 from dataclasses import replace
+from uuid import uuid4
 
 import polars as pl
 import pytest
 
+from app.engine.analytics.execution import Execution
 from app.engine.analytics.facts import RunFacts, SentenceRequest
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.nodes import ChartConfig, ChartNode, Node, RatioConfig, RatioNode
@@ -116,7 +118,21 @@ def test_chart_requires_real_dimensions_and_unique_metrics(config: dict[str, obj
 def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None:
     request = Run(version=1, node_id="chart")
     graph = PlanGraph(PLAN, request.node_id)
-    result = asyncio.run(_evaluate(graph, [], request, source(7).view, replace(LIMITS, threshold=threshold), False, []))
+    view = source(7).view
+    limits = replace(LIMITS, threshold=threshold)
+    execution = Execution(
+        tenant=uuid4(),
+        account=uuid4(),
+        employee=uuid4(),
+        policy=1,
+        config=(1, 1),
+        dataset=(ROOT.config.dataset_id, 1),
+        view=view,
+        values=request.parameters,
+        threshold=threshold,
+        mode="preview",
+    )
+    result = asyncio.run(_evaluate(graph, [], request, view, limits, False, [], execution=execution))
     (chart,) = result.nodes
     assert chart.insight
     assert chart.insight.node_ids == ["agg"]
