@@ -248,15 +248,14 @@ async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: p
     can_read_parent = scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=parent.id, owner_column=sa.null())
     # 先在租户内计算候选名称，再按可见部门取标签，避免同名部门随查看范围收缩而合并。
     name = Department.name
-    candidate = sa.case(
-        (sa.func.count().over(partition_by=name) == 1, name),
-        (sa.and_(parent.id.is_not(None), can_read_parent), name + "（" + parent.name + "）"),
-        else_=name + " · " + sa.cast(sa.func.row_number().over(partition_by=name, order_by=Department.id), sa.String),
-    )
+    duplicate = sa.func.count().over(partition_by=name) > 1
+    by_parent = name + "（" + parent.name + "）"
+    fallback = name + " · " + sa.cast(sa.func.row_number().over(partition_by=name, order_by=Department.id), sa.String)
     labels = (
         sa.select(
             Department.id.label("id"),
-            candidate.label("label"),
+            sa.case((duplicate, sa.func.coalesce(by_parent, fallback)), else_=name).label("label"),
+            sa.case((sa.and_(duplicate, ~can_read_parent), fallback)).label("masked"),
             scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()).label(
                 "visible"
             ),
@@ -270,6 +269,7 @@ async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: p
         labels.c.id,
         labels.c.visible,
         sa.case(
+            (labels.c.masked.is_not(None), labels.c.masked),
             (
                 sa.func.count().over(partition_by=label) > 1,
                 label + " · " + sa.cast(sa.func.row_number().over(partition_by=label, order_by=labels.c.id), sa.String),

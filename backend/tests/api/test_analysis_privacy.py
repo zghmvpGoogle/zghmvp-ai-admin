@@ -222,6 +222,18 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 assert suffixed.startswith(labels[0] + " · ")
                 assert str(a) not in suffixed
                 verify(limited, labels=(suffixed,))
+                # 即使只看得到一个办事处，短编号仍须与同时看到两边的查看者一致。
+                for key, parent in ((a, "sales_1"), (b, "sales_2")):
+                    branch = department(parent, "办事处")
+                    moved = client.post(
+                        f"/api/v1/tenant/org/departments/{key}/move",
+                        headers=owner,
+                        json={"new_parent_id": branch, "version": 1},
+                    )
+                    assert moved.status_code == 200, moved.text
+                numbered = ("销售部（办事处） · 1", "销售部（办事处） · 2")
+                verify(viewer, labels=numbered)
+                verify(limited, labels=(numbered[int(a > b)],))
                 update = client.put(
                     "/api/v1/tenant/settings",
                     headers=owner,
