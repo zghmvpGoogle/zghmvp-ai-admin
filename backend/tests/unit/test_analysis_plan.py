@@ -160,7 +160,8 @@ def test_python_accepts_measure_named_like_join_suffix() -> None:
 
 
 def test_count_small_partitions_without_disclosing_values() -> None:
-    limits = Limits(6, 256, 1, 5, 100)
+    # 两个小组超过一行上限，仍须在截断前统一抑制。
+    limits = Limits(6, 256, 1, 5, 1)
     state = source(4)
     for node in (AGG, PY, SQL):
         protected = step(node, state, {}, limits)

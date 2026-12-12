@@ -45,6 +45,8 @@ class View:
                 or self.frame[name].str.strip_chars().fill_null("").eq("").any()
             ):
                 raise ValueError("部门编号和展示名称不能为空")
+        if self.frame.is_empty():
+            return
         # 标签也用于图表和透视分类，必须与主部门一一对应。
         pairs = self.frame.select(DEPARTMENT_KEY, DEPARTMENT_NAME).unique()
         if any(pairs[col].n_unique() != pairs.height for col in pairs.columns):
@@ -147,6 +149,18 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
     return aggregate_with_protection(sql, view, limits)[0]
 
 
+def _partition_counts(con: duckdb.DuckDBPyConnection, view: View, threshold: int) -> tuple[int, int]:
+    if not view.person_key or view.frame.is_empty():
+        raise ValueError("仅可对非空涉人输入计算分区")
+    partition = view.partition(list(view.dimensions))
+    cell = con.execute(
+        f"SELECT min(n), count(*) FILTER (WHERE n < {threshold}) "
+        f"FROM (SELECT count(distinct {_quote(view.person_key)}) n "
+        f"FROM approved_data GROUP BY {','.join(_quote(d) for d in partition)})"
+    ).fetchall()[0]
+    return cell[0], cell[1]
+
+
 def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.DataFrame, int]:
     """任一固定分区不足阈值时隐藏全部组，仅附带低于阈值的分区总数。"""
     _require(0 < len(sql) <= 8192 and 1 <= limits.max_rows <= 10000 and 1 <= limits.threads <= 8)
@@ -185,23 +199,18 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
             smallest = None
             small_groups = 0
             if view.person_key and not view.frame.is_empty():
-                partition = view.partition(list(view.dimensions))
-                cell = con.execute(
-                    f"SELECT min(n), count(*) FILTER (WHERE n < {limits.threshold}) "
-                    f"FROM (SELECT count(distinct {_quote(view.person_key)}) n "
-                    f"FROM approved_data GROUP BY {','.join(_quote(d) for d in partition)})"
-                ).fetchall()[0]
-                smallest, small_groups = cell
+                smallest, small_groups = _partition_counts(con, view, limits.threshold)
             if monotonic() >= deadline:
                 raise TimeoutError("分析查询超时")
-            # 空输入仍须通过语法、列和类型检查。LIMIT 0 同时去掉无分组总计合成的一行。
-            limit = 0 if view.frame.is_empty() else limits.max_rows + 1
+            # 完整分区已决定隐藏时只取类型，不能通过行数上限错误探测分区数。
+            hide = smallest is not None and suppressed(smallest, limits.threshold)
+            _require(hide == bool(small_groups))
+            limit = 0 if view.frame.is_empty() or hide else limits.max_rows + 1
             result = pl.DataFrame(con.sql(f"SELECT * FROM ({query}) LIMIT {limit}"))
             if monotonic() > deadline:
                 raise TimeoutError("分析查询超时")
             if result.height > limits.max_rows:
                 raise ValueError("分析结果超过行数上限")
-            hide = False
             if view.person_key:
                 if not result.is_empty():
                     persons = result.select(pl.col("persons").min()).item()

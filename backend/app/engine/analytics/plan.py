@@ -60,18 +60,10 @@ class Position(Strict):
     y: int = Field(ge=-100000, le=100000)
 
 
-class Plan(Strict):
+class GraphFields(Strict):
     positions: dict[Key, Position] = Field(default_factory=dict, max_length=64)
     schema_version: Literal[2]
-    nodes: list[Node] = Field(min_length=1, max_length=64)
     edges: list[Edge] = Field(max_length=128)
-
-    @property
-    def root(self) -> DatasetNode:
-        roots = [n for n in self.nodes if isinstance(n, DatasetNode)]
-        if len(roots) != 1:
-            raise ValueError("只允许一个数据集入口")
-        return roots[0]
 
     @model_validator(mode="before")
     @classmethod
@@ -98,6 +90,17 @@ class Plan(Strict):
         return value
 
 
+class Plan(GraphFields):
+    nodes: list[Node] = Field(min_length=1, max_length=64)
+
+    @property
+    def root(self) -> DatasetNode:
+        roots = [n for n in self.nodes if isinstance(n, DatasetNode)]
+        if len(roots) != 1:
+            raise ValueError("只允许一个数据集入口")
+        return roots[0]
+
+
 def digest(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
@@ -114,13 +117,13 @@ def bind(
         or (values is not None and not used <= values.keys() <= names)
     ):
         raise ValueError("配方参数缺失、重复或未使用")
+    if values is None:
+        return {}
     result = {}
     for p in parameters:
         if p.name not in used:
             continue
-        value = (
-            values[p.name] if values is not None else {"number": 0, "dimension": "样例", "department": "样例"}[p.kind]
-        )
+        value = values[p.name]
         if p.kind == "number":
             if type(value) not in (float, int):
                 raise ValueError("参数应为数值")
@@ -197,8 +200,9 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool) -> S
         if set(names).intersection([*groups, *partition]) or any(source[k].null_count() for k in measures):
             raise ValueError("涉人度量缺失或列名冲突")
         # 与 SQL 共用固定分区和互补保护。小组在进入子进程之前即被拦截。
-        sql = f"select {DEPARTMENT_NAME},count(*) from dataset group by {DEPARTMENT_NAME}"
-        _, small_groups = aggregate_with_protection(sql, v, limits)
+        if not schema_only:
+            sql = f"select {DEPARTMENT_NAME},count(*) from dataset group by {DEPARTMENT_NAME}"
+            _, small_groups = aggregate_with_protection(sql, v, limits)
     elif groups or set(names).intersection(v.dimensions):
         raise ValueError("非涉人 Python 节点只接受逐行变换，不能覆盖维度")
     if small_groups or schema_only or (v.person_key and source.is_empty()):
@@ -215,7 +219,10 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool) -> S
         partitions = labels.select(*partition, "_partition")
         inputs = source.join(partitions, on=partition, how="left").select("_partition", *sorted(measures))
         values = compute(node.code, inputs, ["_partition"], measures, True, limits)
-        frame = labels.join(values, on="_partition", validate="1:1").select(*groups, *names)
+        frame = labels.join(values, on="_partition", validate="1:1")
+        if frame.height != labels.height or frame.height != values.height:
+            raise ValueError("Python 输出分区与授权输入不一致")
+        frame = frame.select(*groups, *names)
     else:
         frame = compute(node.code, source, groups, measures, False, limits)
     return _derived(
@@ -231,8 +238,12 @@ def step(
     *,
     schema_only: bool = False,
     port: str = "output",
+    declarations: dict[str, str] | None = None,
 ) -> State:
     v = state.view
+    if schema_only and not v.frame.is_empty():
+        v = replace(v, frame=v.frame.clear())
+        state = replace(state, view=v)
     frame = v.frame
     if port not in {p.name for p in node.info.outputs}:
         raise ValueError("输出端口无效")
@@ -262,9 +273,17 @@ def step(
         condition = node.config
         if (condition.parameter is None) == (condition.value is None) or condition.column not in frame.columns:
             raise ValueError("筛选列或参数无效")
-        value = params[condition.parameter] if condition.parameter else condition.value
         if v.person_key or state.person_aggregate:
             raise ValueError("涉人数据不允许筛选")
+        if schema_only and condition.parameter:
+            kind = (declarations or {}).get(condition.parameter)
+            dtype = frame.schema[condition.column]
+            if not (
+                dtype.is_numeric() if kind == "number" else kind in {"department", "dimension"} and dtype == pl.String
+            ):
+                raise ValueError("参数声明与筛选列类型不匹配")
+            return state
+        value = params[condition.parameter] if condition.parameter else condition.value
         if not condition.parameter and isinstance(value, int | float) and abs(value) >= 1000000000:
             raise ValueError("长数字条件须使用运行时参数")
         if isinstance(value, str) and not condition.parameter:

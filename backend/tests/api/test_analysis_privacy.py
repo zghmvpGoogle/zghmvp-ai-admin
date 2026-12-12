@@ -3,6 +3,7 @@
 import asyncio
 import secrets
 from hashlib import sha256
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -41,6 +42,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     "analysis:dataset:read",
                     "analysis:canvas:read",
                     "analysis:canvas:execute",
+                    "analysis:canvas:manage",
                     "org:department:read",
                 ):
                     c.execute(
@@ -236,6 +238,79 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 shared = client.put(path + "/grants", headers=owner, json={"version": 1, "grants": grants})
                 assert shared.status_code == 200, shared.text
 
+                formal = client.get(path, headers=owner).json()["definition"]
+                draft = {"canvas_id": created.json()["id"], "version": 2, "dataset_version": 1, "definition": formal}
+                preview = {**draft, "node_id": "agg", "port": "output"}
+                with (
+                    patch("app.engine.analytics.plan.compute", side_effect=AssertionError("结构阶段执行了 Python")),
+                    patch(
+                        "app.modules.analysis.service._with_department_labels",
+                        side_effect=AssertionError("结构阶段读取了部门"),
+                    ),
+                    patch(
+                        "app.engine.analytics.sandbox._partition_counts",
+                        side_effect=AssertionError("结构阶段计算了分区"),
+                    ),
+                    patch(
+                        "app.modules.analysis.service._validate_keys",
+                        side_effect=AssertionError("结构阶段读取了外表行"),
+                    ),
+                ):
+                    validation = client.post(API + "/draft/validate", headers=owner, json=draft)
+                    assert validation.status_code == 200, validation.text
+                    assert validation.json()["issues"] == []
+                    assert all(n["schema_only"] and not n["rows"] for n in validation.json()["nodes"])
+                    assert client.post(path + "/schema", headers=viewer, json={"version": 2}).status_code == 200
+                if source == "employees":
+                    unfinished = {**draft, "definition": {**formal, "edges": [], "nodes": [root, invalid]}}
+                    saved_draft = client.put(API + "/draft", headers=owner, json=unfinished)
+                    assert saved_draft.status_code == 200, saved_draft.text
+                    params = {"canvas_id": draft["canvas_id"]}
+                    assert client.get(API + "/draft", headers=owner, params=params).json()["draft"]["definition"][
+                        "nodes"
+                    ] == [root, invalid]
+                    assert client.get(API + "/draft", headers=viewer, params=params).json()["draft"] is None
+                    assert client.put(API + "/draft", headers=viewer, json=unfinished).status_code == 403
+                    assert client.post(API + "/draft/preview", headers=viewer, json=preview).status_code == 403
+                    assert (
+                        client.put(API + "/draft", headers=owner, json=unfinished).json()["code"]
+                        == "OBJECT_VERSION_CONFLICT"
+                    )
+                    checked = client.post(API + "/draft/validate", headers=owner, json=unfinished).json()
+                    assert checked["issues"][0]["field"] == "column"
+                    assert len(checked["nodes"]) == 1
+                    assert (
+                        client.post(
+                            API + "/draft/preview", headers=owner, json={**preview, **unfinished, "node_id": "root"}
+                        ).status_code
+                        == 422
+                    )
+                    assert (
+                        client.post(API + "/draft/preview", headers=owner, json={**preview, "version": 1}).json()[
+                            "code"
+                        ]
+                        == "OBJECT_VERSION_CONFLICT"
+                    )
+                    assert (
+                        client.post(
+                            API + "/draft/preview", headers=owner, json={**preview, "dataset_version": 2}
+                        ).json()["code"]
+                        == "OBJECT_VERSION_CONFLICT"
+                    )
+                    assert (
+                        client.post(
+                            API + "/draft/preview", headers=owner, json={**preview, "port": "other"}
+                        ).status_code
+                        == 422
+                    )
+                    for branch, field in (("sql", "sql"), ("py", "code")):
+                        modified = [
+                            dict(n, config={**n["config"], field: n["config"][field] + " "}) if n["id"] == branch else n
+                            for n in formal["nodes"]
+                        ]
+                        bad = {**preview, "definition": {**formal, "nodes": modified}}
+                        assert client.post(API + "/draft/preview", headers=owner, json=bad).status_code == 403
+
                 def verify(
                     headers: dict[str, str], *, small: int = 0, labels: tuple[str, ...] = (), schema: bool = False
                 ) -> None:
@@ -277,7 +352,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 with biz.begin() as ext:
                     ext.execute(text("DELETE FROM amounts"))
                 populate(5, 5)
-                labels = tuple("销售部 · " + sha256(str(key).encode()).hexdigest()[:12] for key in (a, b))
+                labels = ("销售部（销售一部）", "销售部（销售二部）")
                 verify(viewer, labels=tuple(sorted(labels)))
                 verify(limited, labels=labels[:1])
                 # 某个原名与生成的标签相同，甚至短编号也已被占用。可见范围缩小时仍要区分。
@@ -288,7 +363,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 names = [r["department_name"] for r in collisions.json()["nodes"][0]["rows"]]
                 assert labels[1] in names
                 suffixed = next(n for n in names if n != labels[1])
-                assert suffixed == labels[0]
+                assert suffixed == labels[0] + " · " + sha256(a.encode()).hexdigest()[:6]
                 assert str(a) not in suffixed
                 verify(limited, labels=(suffixed,))
                 # 即使只看得到一个办事处，短编号仍须与同时看到两边的查看者一致。
@@ -300,6 +375,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         json={"new_parent_id": branch, "version": 1},
                     )
                     assert moved.status_code == 200, moved.text
+                labels = tuple("销售部（办事处） · " + sha256(key.encode()).hexdigest()[:6] for key in (a, b))
                 verify(viewer, labels=tuple(sorted(labels)))
                 verify(limited, labels=labels[:1])
                 update = client.put(
@@ -312,6 +388,58 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 )
                 assert update.status_code == 200, update.text
                 verify(viewer, small=2)
+                if source == "employees":
+                    for target in ("agg", "sql", "py"):
+                        candidate = client.post(
+                            API + "/draft/preview", headers=owner, json={**preview, "node_id": target}
+                        )
+                        assert candidate.status_code == 200, candidate.text
+                        fixed = client.post(path + "/execute", headers=owner, json={"version": 2, "node_id": target})
+                        assert candidate.json()["candidate"]
+                        assert candidate.json()["nodes"] == fixed.json()["nodes"]
+                        assert candidate.json()["nodes"][0]["min_group_size"] == 6
+                    agg = formal["nodes"][1]
+                    unsaved = {
+                        "dataset_version": 1,
+                        "node_id": "agg",
+                        "port": "output",
+                        "definition": {**formal, "nodes": [root, agg], "edges": formal["edges"][:1]},
+                    }
+                    counts = []
+                    for alias in ("people", "total"):
+                        agg["config"]["measures"][0]["alias"] = alias
+                        result = client.post(API + "/draft/preview", headers=viewer, json=unsaved)
+                        assert result.status_code == 200, result.text
+                        node = result.json()["nodes"][0]
+                        assert node["suppressed"]
+                        assert node["rows"] == [{alias: None, "department_name": None}]
+                        counts.append(node["small_groups"])
+                    assert counts == [2, 2]
+                    assert (
+                        client.put(path + "/grants", headers=owner, json={"version": 2, "grants": grants}).status_code
+                        == 200
+                    )
+                    assert client.get(API + "/draft", headers=owner, params=params).json()["conflict"]
+                    assert (
+                        client.put(
+                            API + "/draft", headers=owner, json={**draft, "revision": saved_draft.json()["revision"]}
+                        ).json()["code"]
+                        == "OBJECT_VERSION_CONFLICT"
+                    )
+                    revoked = client.post(
+                        API + "/datasets",
+                        headers=owner,
+                        json={
+                            "id": dataset.json()["id"],
+                            "version": 1,
+                            "name": "样本",
+                            "definition": definition,
+                            "grants": grants[1:],
+                        },
+                    )
+                    assert revoked.status_code == 200, revoked.text
+                    assert client.post(API + "/draft/preview", headers=viewer, json=unsaved).status_code == 403
+                    assert client.post(path + "/execute", headers=limited, json={"version": 3}).status_code == 200
                 with local.begin() as c, biz.begin() as ext:
                     dept = tenant.departments["finance"]
                     c.execute(
@@ -319,7 +447,28 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         {"dept": dept},
                     )
                     ext.execute(text("UPDATE amounts SET dept=:dept"), {"dept": str(dept)})
-                verify(viewer)
+                if source != "employees":
+                    verify(viewer)
+                else:
+                    empty = client.post(path + "/execute", headers=limited, json={"version": 3})
+                    assert all(not n["rows"] and not n["small_groups"] for n in empty.json()["nodes"])
+                    with local.begin() as c:
+                        c.execute(
+                            text(
+                                "DELETE FROM role_permissions WHERE role_id=:role "
+                                "AND permission_code='analysis:canvas:execute'"
+                            ),
+                            {"role": tenant.roles["dept_manager"]},
+                        )
+                        c.execute(text("UPDATE policy_version SET version=version+1"))
+                    assert client.post(path + "/schema", headers=limited, json={"version": 3}).status_code == 200
+                    assert client.post(path + "/execute", headers=limited, json={"version": 3}).status_code == 403
+                    assert (
+                        client.post(
+                            API + "/draft/preview", headers=limited, json={**unsaved, "dataset_version": 2}
+                        ).status_code
+                        == 403
+                    )
                 with local.begin() as c:
                     logs = (
                         c.execute(text("SELECT detail FROM tenant_audit_events WHERE action LIKE 'analysis%.execute'"))

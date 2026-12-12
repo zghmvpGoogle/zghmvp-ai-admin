@@ -30184,6 +30184,7 @@
                   "definition": {
                     "positions": {},
                     "schema_version": 2,
+                    "edges": [],
                     "nodes": [
                       {
                         "config_version": 1,
@@ -30193,8 +30194,7 @@
                           "dataset_id": "00000000-0000-0000-0000-000000000002"
                         }
                       }
-                    ],
-                    "edges": []
+                    ]
                   },
                   "is_recipe": false,
                   "parameters": [],
@@ -30424,6 +30424,293 @@
         "x-permission": "analysis:python:author"
       }
     },
+    "/api/v1/tenant/analysis/draft": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "读取本人的工作副本",
+        "operationId": "getAnalysisDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                },
+                "example": {
+                  "draft": null,
+                  "revision": null,
+                  "conflict": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      },
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "保存本人的工作副本",
+        "operationId": "saveAnalysisDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                },
+                "example": {
+                  "draft": null,
+                  "revision": null,
+                  "conflict": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "丢弃本人的指定工作副本",
+        "operationId": "discardAnalysisDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Revision"
+            }
+          },
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                },
+                "example": {
+                  "draft": null,
+                  "revision": null,
+                  "conflict": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/draft/validate": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "校验候选并推导可确定的端口结构",
+        "operationId": "validateAnalysisDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftValidation"
+                },
+                "example": {
+                  "nodes": [],
+                  "issues": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/draft/preview": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "按端口预览通过校验的结构化候选",
+        "operationId": "previewAnalysisDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
+                },
+                "example": {
+                  "nodes": [],
+                  "candidate": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/schema": {
       "post": {
         "tags": [
@@ -30484,7 +30771,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "analysis:canvas:execute"
+        "x-permission": "analysis:canvas:read"
       }
     },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/execute": {
@@ -38261,6 +38548,18 @@
             "maxItems": 32,
             "title": "Parameters"
           },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision"
+          },
           "id": {
             "anyOf": [
               {
@@ -42184,6 +42483,353 @@
         "title": "DismissNotificationBannerResponse",
         "description": "收起横幅通知响应（重复收起返回原收起时间）。"
       },
+      "DraftContent": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Dataset Version"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DraftPlan"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Parameters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_version",
+          "definition"
+        ],
+        "title": "DraftContent"
+      },
+      "DraftNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Type"
+          },
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "config_version",
+          "config"
+        ],
+        "title": "DraftNode"
+      },
+      "DraftPlan": {
+        "properties": {
+          "positions": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Position"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Positions"
+          },
+          "schema_version": {
+            "type": "integer",
+            "const": 2,
+            "title": "Schema Version"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "title": "Edges"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/DraftNode"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Nodes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schema_version",
+          "edges",
+          "nodes"
+        ],
+        "title": "DraftPlan"
+      },
+      "DraftPreview": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Dataset Version"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DraftPlan"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Parameters"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Port"
+          },
+          "values": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Scalar"
+              }
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_version",
+          "definition",
+          "node_id",
+          "port"
+        ],
+        "title": "DraftPreview"
+      },
+      "DraftResponse": {
+        "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "conflict": {
+            "type": "boolean",
+            "title": "Conflict"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "draft",
+          "revision",
+          "conflict"
+        ],
+        "title": "DraftResponse"
+      },
+      "DraftResult": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeResult"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "candidate": {
+            "type": "boolean",
+            "const": true,
+            "title": "Candidate",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "nodes"
+        ],
+        "title": "DraftResult"
+      },
+      "DraftValidation": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeResult"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nodes",
+          "issues"
+        ],
+        "title": "DraftValidation"
+      },
+      "DraftWrite": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Dataset Version"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DraftPlan"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Parameters"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_version",
+          "definition"
+        ],
+        "title": "DraftWrite"
+      },
       "Edge": {
         "properties": {
           "id": {
@@ -44439,6 +45085,75 @@
             "new": "#/components/schemas/NewInitialAdminInput"
           }
         }
+      },
+      "Issue": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Id"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "Issue"
       },
       "JsonValue": {},
       "LinkTarget": {
@@ -46961,6 +47676,14 @@
             "const": 2,
             "title": "Schema Version"
           },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "title": "Edges"
+          },
           "nodes": {
             "items": {
               "oneOf": [
@@ -47019,22 +47742,14 @@
             "maxItems": 64,
             "minItems": 1,
             "title": "Nodes"
-          },
-          "edges": {
-            "items": {
-              "$ref": "#/components/schemas/Edge"
-            },
-            "type": "array",
-            "maxItems": 128,
-            "title": "Edges"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "schema_version",
-          "nodes",
-          "edges"
+          "edges",
+          "nodes"
         ],
         "title": "Plan"
       },
@@ -50064,6 +50779,18 @@
               }
             ],
             "title": "Node Id"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
           },
           "parameters": {
             "patternProperties": {

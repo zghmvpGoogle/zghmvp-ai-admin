@@ -342,6 +342,14 @@ def _build_minimal_payload(
         "disableDataSource": {"expected_version": 1},
         "testDataSourceConnection": {},
     }
+    if op_id in {"saveAnalysisDraft", "validateAnalysisDraft", "previewAnalysisDraft"}:
+        return {
+            "canvas_id": tenant_b_ids["canvas_id"],
+            "version": 1,
+            "dataset_version": 1,
+            "definition": custom["saveAnalysisCanvas"]["definition"],
+            **({"node_id": "root", "port": "output"} if op_id == "previewAnalysisDraft" else {}),
+        }
     if op_id in custom:
         return custom[op_id]
     return {}
@@ -647,6 +655,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 required_query_params: dict[str, dict[str, str]] = {
                     "deleteAnalysisDataset": {"version": "1"},
                     "deleteAnalysisCanvas": {"version": "1"},
+                    "discardAnalysisDraft": {"revision": tenant_b_ids["canvas_id"]},
                     "listAnnouncementTargetOptions": {"type": "department"},
                     "listTenantAuditEvents": {
                         "occurred_from": "2026-12-01T00:00:00Z",
@@ -700,6 +709,9 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
 
                         if op_id in {
                             "saveAnalysisCanvas",
+                            "saveAnalysisDraft",
+                            "validateAnalysisDraft",
+                            "previewAnalysisDraft",
                             "getAnalysisCanvas",
                             "grantAnalysisCanvas",
                             "deleteAnalysisCanvas",
