@@ -1,11 +1,13 @@
 """数据集仅描述获批字段，不接受 SQL 或连接参数。"""
 
+from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
+from app.engine.analytics.plan import Parameter, Plan, Scalar, Strict
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
@@ -19,6 +21,7 @@ class DatasetGrant(BaseModel):
     grantee_id: UUID
     access_level: ObjectGrantAccessLevel
     include_descendants: bool = False
+    display_name: str | None = None
 
 
 class ExternalBinding(BaseModel):
@@ -32,6 +35,8 @@ class ExternalBinding(BaseModel):
 
     @model_validator(mode="after")
     def validate_binding(self) -> Self:
+        if "suppressed" in self.columns or "persons" in self.columns:
+            raise ValueError("字段与保护标记冲突")
         if self.person_related != bool(self.employee_no_column):
             raise ValueError("涉人表必须绑定稳定工号，非涉人表不得绑定工号")
         if not (self.department_id_column or self.employee_no_column):
@@ -77,6 +82,9 @@ class DatasetItem(BaseModel):
     name: str
     kind: Kind
     columns: dict[str, Classification]
+    group_by: list[str]
+    filterable: list[str]
+    person_related: bool
     can_edit: bool
     management: DatasetSave | None = None
 
@@ -88,3 +96,68 @@ class DatasetList(BaseModel):
 
 class DatasetChange(BaseModel):
     id: UUID
+
+
+class CanvasFields(Strict):
+    name: Name
+    definition: Plan
+    is_recipe: bool = False
+    parameters: list[Parameter] = Field(default_factory=list, max_length=32)
+
+
+class CanvasSave(CanvasFields):
+    id: UUID | None = None
+    version: int | None = Field(default=None, ge=1)
+
+
+class CanvasVersion(Strict):
+    version: int = Field(ge=1)
+
+
+class CanvasChange(CanvasVersion):
+    id: UUID
+
+
+class CanvasGrantSave(CanvasVersion):
+    grants: list[DatasetGrant] = Field(max_length=200)
+
+
+class Confirmation(CanvasVersion):
+    code_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class Stamp(CanvasVersion):
+    confirmed_code_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    confirmed_by: UUID
+    confirmed_at: datetime
+
+
+class CanvasItem(CanvasFields):
+    id: UUID
+    version: int
+    updated_at: datetime
+    confirmations: dict[str, Stamp]
+    grants: list[DatasetGrant]
+    can_edit: bool
+    is_owner: bool
+
+
+class CanvasList(BaseModel):
+    items: list[CanvasItem]
+
+
+class Run(CanvasVersion):
+    node_id: Identifier | None = None
+    parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
+
+
+class NodeResult(BaseModel):
+    node_id: str
+    columns: dict[str, str]
+    rows: list[dict[str, Scalar | None]]
+    suppressed: bool
+    protected_display: Literal["—"] | None
+
+
+class AnalysisResult(BaseModel):
+    nodes: list[NodeResult]

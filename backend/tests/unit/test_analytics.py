@@ -15,7 +15,7 @@ def view(n: int) -> View:
             {"person": list(range(n + 5)) * 2, "dept": (["a"] * n + ["b"] * 5) * 2, "score": [20] * (n + 5) * 2}
         ),
         frozenset({"score"}),
-        "dept",
+        ("dept",),
         "person",
     )
 
@@ -59,7 +59,7 @@ def test_distinct_count_limits_and_non_person_union() -> None:
         aggregate("select dept,count(*) from results group by dept", view(5), replace(LIMITS, max_rows=1))
     with pytest.raises(TimeoutError, match="超时"):
         aggregate(sql, view(5), replace(LIMITS, timeout_seconds=1e-9))
-    public = View("departments", pl.DataFrame({"dept": ["甲", "乙"]}), frozenset(), "dept", None)
+    public = View("departments", pl.DataFrame({"dept": ["甲", "乙"]}), frozenset(), ("dept",), None)
     branch = "select count(*) from departments"
     assert aggregate(f"{branch} union all {branch}", public, LIMITS)["metric_0"].to_list() == [2, 2]
 

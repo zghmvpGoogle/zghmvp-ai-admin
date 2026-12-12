@@ -26,8 +26,7 @@ class ObjectGrantObjectType(StrEnum):
     """业务对象级授权对象类型枚举（v1 公告 + v2 考核方案）。"""
 
     ANALYSIS_DATASET = "analysis_dataset"
-    ANALYSIS_PIVOT = "analysis_pivot"
-    ANALYSIS_SAVED_QUERY = "analysis_saved_query"
+    ANALYSIS_CANVAS = "analysis_canvas"
     ANNOUNCEMENT = "announcement"
     ASSESSMENT_SCHEME = "assessment_scheme"
 

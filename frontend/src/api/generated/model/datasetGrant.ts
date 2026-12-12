@@ -12,4 +12,5 @@ export interface DatasetGrant {
   grantee_id: string;
   access_level: ObjectGrantAccessLevel;
   include_descendants?: boolean;
+  display_name?: string | null;
 }

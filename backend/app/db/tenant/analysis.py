@@ -1,9 +1,8 @@
-"""分析数据集仅持久化定义。"""
-
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,4 +16,20 @@ class AnalysisDataset(TenantBase):
     owner_employee_id: Mapped[UUID] = mapped_column(ForeignKey("employees.id", ondelete="RESTRICT"))
     source_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenant_data_sources.id", ondelete="RESTRICT"))
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    version: Mapped[int] = mapped_column(default=1)
+
+
+class AnalysisCanvas(TenantBase):
+    __tablename__ = "analysis_canvases"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(80))
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("employees.id", ondelete="RESTRICT"))
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("analysis_datasets.id", ondelete="RESTRICT"))
+    definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    is_recipe: Mapped[bool]
+    parameters: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    confirmations: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
     version: Mapped[int] = mapped_column(default=1)

@@ -173,14 +173,22 @@ function Grants({ items, change }: { items: DatasetGrant[]; change: (g: DatasetG
         value=""
         options={options.filter((o) => !items.some((i) => i.grantee_type === type && i.grantee_id === o.value))}
         onChange={(id) => {
-          if (id) change([...items, { grantee_type: type, grantee_id: id, access_level: 'read' }])
+          if (id)
+            change([
+              ...items,
+              {
+                grantee_type: type,
+                grantee_id: id,
+                display_name: options.find((o) => o.value === id)?.label,
+                access_level: 'read',
+              },
+            ])
         }}
       />
       {items.map((g, i) => (
         <div key={g.grantee_type + g.grantee_id} className="flex flex-wrap items-center gap-2">
           <span className="flex-1 break-all">
-            {g.grantee_type === 'employee' ? '员工' : '部门'} ·{' '}
-            {(type === g.grantee_type && options.find((o) => o.value === g.grantee_id)?.label) || g.grantee_id}
+            {g.grantee_type === 'employee' ? '员工' : '部门'} · {g.display_name}
           </span>
           <ProSelect
             aria-label="协作权限"

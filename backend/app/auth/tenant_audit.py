@@ -188,6 +188,12 @@ class TenantAuditAction(StrEnum):
     ASSESSMENT_FORMULA_TRIAL_RUN = "assessment_formula.trial_run"
     ASSESSMENT_FORMULA_PUBLISHED = "assessment_formula.published"
     ASSESSMENT_FORMULA_REVISION_CREATED = "assessment_formula.revision_created"
+    ANALYSIS_CANVAS_WRITE = "analysis_canvas.write"
+    ANALYSIS_CANVAS_EXECUTE = "analysis_canvas.execute"
+    ANALYSIS_RECIPE_EXECUTE = "analysis_recipe.execute"
+    ANALYSIS_NODE_EXECUTE = "analysis_node.execute"
+    ANALYSIS_SQL_EXECUTE = "analysis_sql.execute"
+    ANALYSIS_PYTHON_EXECUTE = "analysis_python.execute"
     ANALYSIS_DATASET_READ = "analysis_dataset.read"
     ANALYSIS_DATASET_WRITE = "analysis_dataset.write"
     ASSESSMENT_RUN_BATCH_CREATED = "assessment_run.batch_created"
@@ -331,6 +337,22 @@ class _TenantAuditActionPolicy:
             elif spec not in _ALLOWED_SINGLE_FIELD_TYPES:
                 raise ValueError(f"租户审计明细字段 {field_name} 的标量类型声明非法：{spec!r}")
 
+
+_ANALYSIS_ACCESS: Final = _TenantAuditActionPolicy(
+    category=TenantAuditCategory.DATA_ACCESS,
+    allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+    detail_field_types=MappingProxyType(
+        {
+            "dataset_id": str,
+            "node_id": str,
+            "node_type": str,
+            "sha256": str,
+            "row_count": int,
+            "duration_ms": int,
+            "suppressed": bool,
+        }
+    ),
+)
 
 _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolicy]] = MappingProxyType(
     {
@@ -1806,6 +1828,12 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.ANALYSIS_CANVAS_WRITE: _ANALYSIS_ACCESS,
+        TenantAuditAction.ANALYSIS_CANVAS_EXECUTE: _ANALYSIS_ACCESS,
+        TenantAuditAction.ANALYSIS_RECIPE_EXECUTE: _ANALYSIS_ACCESS,
+        TenantAuditAction.ANALYSIS_NODE_EXECUTE: _ANALYSIS_ACCESS,
+        TenantAuditAction.ANALYSIS_SQL_EXECUTE: _ANALYSIS_ACCESS,
+        TenantAuditAction.ANALYSIS_PYTHON_EXECUTE: _ANALYSIS_ACCESS,
         TenantAuditAction.ANALYSIS_DATASET_READ: _TenantAuditActionPolicy(
             category=TenantAuditCategory.DATA_ACCESS,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),

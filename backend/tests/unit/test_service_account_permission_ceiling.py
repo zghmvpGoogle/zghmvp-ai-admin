@@ -39,6 +39,10 @@ _EXPECTED_FORBIDDEN_CODES = frozenset(
     {
         "approval:request:read",
         "analysis:dataset:read",
+        "analysis:python:author",
+        "analysis:canvas:execute",
+        "analysis:canvas:manage",
+        "analysis:canvas:read",
         "analysis:dataset:manage",
         "assessment:data_source:manage",
         "assessment:data_source:read",
