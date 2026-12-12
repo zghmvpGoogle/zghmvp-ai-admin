@@ -44,8 +44,10 @@ describe('图表与洞察', () => {
   it.each(['bar', 'line'] as const)('按选定维度和度量绘制 %s，原表保留全部获准列', async (type) => {
     const user = userEvent.setup()
     render(panel(type))
-    expect(Chart).toHaveBeenCalled()
+    const label = `汇总${type === 'line' ? '折线' : '柱状'}图 · sales`
+    expect(vi.mocked(Chart).mock.lastCall?.[0].ariaLabel).toBe(label)
     expect(vi.mocked(Chart).mock.lastCall?.[0].option).toMatchObject({
+      aria: { enabled: true, label: { description: label } },
       legend: { data: ['sales'] },
       xAxis: { data: ['五月 · 一部', '五月 · 二部'] },
       series: [{ type, name: 'sales', data: [11, 29] }],
@@ -59,6 +61,7 @@ describe('图表与洞察', () => {
   it('饼图使用可见分组图例，拒绝用负值生成占比', () => {
     const { rerender } = render(panel('pie'))
     expect(vi.mocked(Chart).mock.lastCall?.[0].option).toMatchObject({
+      aria: { enabled: true, label: { description: '汇总饼图 · sales' } },
       legend: { data: ['五月 · 一部', '五月 · 二部'] },
       series: [
         {

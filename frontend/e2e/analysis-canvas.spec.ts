@@ -280,6 +280,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(panel.locator('tbody')).toContainText(department)
     await button('返回图表').click()
     await expect(panel.locator('canvas').first()).toBeVisible()
+    await expect(panel.getByRole('img', { name: '汇总折线图 · total', exact: true })).toBeVisible()
     await expect(page.locator('.react-flow__edge')).toHaveCount(4)
     await shot('图表与洞察')
     await chart.getByRole('button', { name: /定位来源节点/ }).click()
