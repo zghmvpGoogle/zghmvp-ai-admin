@@ -4,7 +4,7 @@ import { startFullstackEnv } from './support/fullstack-harness'
 import { clickSidebarMenuLink, selectProOptionByText } from './support/ui-helpers'
 
 test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布局', async ({ browser }, testInfo) => {
-  // 包含临时租户开通、刷新恢复草稿、两次候选预览与亮暗多视口验收。
+  // 包含临时租户开通、刷新恢复草稿、单源和多源候选预览与亮暗多视口验收。
   test.setTimeout(420_000)
   const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_canvas', startWorker: true })
   const ctx = await browser.newContext({
@@ -246,7 +246,8 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('运行').click()
     await expect(split.getByText('等待中')).toBeVisible()
     cancelling = true
-    await button('取消运行').click()
+    // 短作业可能在按钮布局稳定前完成，出现等待状态时立即用键盘取消。
+    await button('取消运行').press('Enter')
     await expect(button('配置节点')).toBeEnabled()
     await button('配置节点').click()
     await expect(dialog).toBeVisible()
