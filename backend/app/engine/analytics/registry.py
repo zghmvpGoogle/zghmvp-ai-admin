@@ -1,5 +1,6 @@
 """仅注册仓内显式导入的分析节点。配置版本独立于画布版本和整图格式。"""
 
+from copy import deepcopy
 from functools import cache
 from typing import Any, ClassVar, Literal, get_args
 
@@ -80,8 +81,12 @@ class BaseNode(Strict):
         raise ValueError(f"缺少从第 {version} 版起的配置迁移")
 
 
-@cache
 def _schema(model: type[BaseNode]) -> dict[str, Any]:
+    return deepcopy(_cached_schema(model))
+
+
+@cache
+def _cached_schema(model: type[BaseNode]) -> dict[str, Any]:
     config = model.model_fields["config"].annotation
     if not isinstance(config, type) or not issubclass(config, Strict) or config.model_config.get("extra") != "forbid":
         raise ValueError("节点配置必须拒绝额外字段")

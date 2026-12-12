@@ -176,6 +176,8 @@ class TenantAuditAction(StrEnum):
     DATA_SOURCE_UPDATED = "data_source.updated"
     DATA_SOURCE_STATUS_CHANGED = "data_source.status_changed"
     DATA_SOURCE_CONNECTION_TESTED = "data_source.connection_tested"
+    ANALYSIS_DRAFT_WRITE = "analysis_draft.write"
+    ANALYSIS_DRAFT_DISCARD = "analysis_draft.discard"
     ANALYSIS_CANVAS_WRITE = "analysis_canvas.write"
     ANALYSIS_CANVAS_EXECUTE = "analysis_canvas.execute"
     ANALYSIS_RECIPE_EXECUTE = "analysis_recipe.execute"
@@ -1665,6 +1667,16 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "test_message": (str, type(None)),
                 }
             ),
+        ),
+        TenantAuditAction.ANALYSIS_DRAFT_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({}),
+        ),
+        TenantAuditAction.ANALYSIS_DRAFT_DISCARD: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({}),
         ),
         TenantAuditAction.ANALYSIS_CANVAS_WRITE: _TenantAuditActionPolicy(
             category=TenantAuditCategory.OPERATION,

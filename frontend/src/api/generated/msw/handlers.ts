@@ -2798,6 +2798,14 @@ export const responseExamples = {
       }
     }
   },
+  "discardAnalysisDraft": {
+    "200": {
+      "draft": null,
+      "revision": null,
+      "conflict": false,
+      "unavailable": false
+    }
+  },
   "dismissMyAnnouncementBanner": {
     "200": {
       "version_id": "00000000-0000-4000-8000-000000000802",
@@ -3441,27 +3449,35 @@ export const responseExamples = {
       "definition": {
         "positions": {},
         "schema_version": 2,
+        "edges": [],
         "nodes": [
           {
             "config_version": 1,
             "id": "root",
             "type": "dataset",
             "config": {
-              "dataset_id": "00000000-0000-0000-0000-000000000002"
+              "dataset_id": "00000000-0000-4000-8000-000000000002"
             }
           }
-        ],
-        "edges": []
+        ]
       },
       "is_recipe": false,
       "parameters": [],
-      "id": "00000000-0000-0000-0000-000000000001",
+      "id": "00000000-0000-4000-8000-000000000001",
       "version": 1,
       "updated_at": "2026-12-12T00:00:00Z",
       "confirmations": {},
       "grants": [],
       "can_edit": true,
       "is_owner": true
+    }
+  },
+  "getAnalysisDraft": {
+    "200": {
+      "draft": null,
+      "revision": null,
+      "conflict": false,
+      "unavailable": false
     }
   },
   "getAnnouncement": {
@@ -8714,6 +8730,12 @@ export const responseExamples = {
       }
     }
   },
+  "previewAnalysisDraft": {
+    "200": {
+      "nodes": [],
+      "candidate": true
+    }
+  },
   "previewDataSourceConnection": {
     "200": {
       "ok": true,
@@ -9954,6 +9976,14 @@ export const responseExamples = {
   "saveAnalysisDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
+  "saveAnalysisDraft": {
+    "200": {
+      "draft": null,
+      "revision": null,
+      "conflict": false,
+      "unavailable": false
     }
   },
   "streamAiChat": {
@@ -11842,6 +11872,12 @@ export const responseExamples = {
         ]
       }
     }
+  },
+  "validateAnalysisDraft": {
+    "200": {
+      "nodes": [],
+      "issues": []
+    }
   }
 } as const
 
@@ -13069,6 +13105,8 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
@@ -13162,6 +13200,9 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/canvases", () => HttpResponse.json(responseExamples["saveAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["listAnalysisDatasets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["saveAnalysisDataset"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["discardAnalysisDraft"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["getAnalysisDraft"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["saveAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),

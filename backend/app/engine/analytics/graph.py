@@ -283,7 +283,7 @@ class PlanGraph:
             self.params = bind(self.order, parameters, values, partial=self.target is not None)
         except ValueError:
             self.issues.append(Issue(code="parameters", field="parameters"))
-            return
+        declarations: dict[str, str] = {p.name: p.kind for p in parameters}
         deadline = monotonic() + limits.timeout_seconds
         blocked = {i.node_id for i in self.issues}
         for node in self.order:
@@ -329,6 +329,7 @@ class PlanGraph:
                         replace(limits, timeout_seconds=remaining),
                         schema_only=True,
                         port=port.name,
+                        declarations=declarations,
                     )
                     self.states[node.id, port.name] = upstream.advance(shape)
                 except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:

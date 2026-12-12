@@ -17,6 +17,7 @@ export interface CanvasSave {
   is_recipe?: boolean;
   /** @maxItems 32 */
   parameters?: Parameter[];
+  draft_revision?: string | null;
   id?: string | null;
   version?: number | null;
 }

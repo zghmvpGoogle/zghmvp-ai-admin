@@ -15,6 +15,7 @@ import {
   locate,
   missingInputs,
   needsConfirmation,
+  savedPythonPending,
   protection,
   removeBranch,
   structure,
@@ -210,6 +211,8 @@ describe('端口图画布', () => {
     expect(
       structure(fork.plan, 'split', dataset, { [address('split', 'unmatched')]: result }, specs, 'matched').measures,
     ).toEqual(['score'])
+    const afterGroup = add(aggregate, python)
+    expect(structure(afterGroup.plan, python.id, dataset, {}, specs).grouped).toBe(false)
     const transformed = add(add(root, python), out)
     expect(structure(transformed.plan, 'out', dataset, {}, specs).grouped).toBe(false)
     expect(structure(transformed.plan, 'out', person, {}, specs)).toMatchObject({
@@ -221,6 +224,9 @@ describe('端口图画布', () => {
   })
   it('未确认草稿和改过代码的草稿不可执行', () => {
     expect(needsConfirmation(python, item)).toBe(true)
+    const edited = removeBranch({ ...fork, selected: python.id })
+    expect(edited.plan.nodes.some((n) => needsConfirmation(n, item))).toBe(false)
+    expect(savedPythonPending(item)).toBe(true)
     const confirmed = {
       ...item,
       confirmations: {
@@ -233,6 +239,7 @@ describe('端口图画布', () => {
       },
     }
     expect(needsConfirmation(python, confirmed)).toBe(false)
+    expect(savedPythonPending(confirmed)).toBe(false)
     expect(
       needsConfirmation({ ...python, config: { ...python.config, code: python.config.code + ' ' } }, confirmed),
     ).toBe(true)

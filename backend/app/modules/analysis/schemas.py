@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -22,7 +22,7 @@ from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGrant
 from app.engine.analytics.facts import RunFacts, Sentence
 from app.engine.analytics.graph import Issue
 from app.engine.analytics.nodes import Scalar
-from app.engine.analytics.plan import Parameter, Plan
+from app.engine.analytics.plan import GraphFields, Parameter, Plan
 from app.engine.analytics.registry import NodeSpec, Strict
 
 
@@ -127,6 +127,7 @@ class CanvasFields(Strict):
 
 
 class CanvasSave(CanvasFields):
+    draft_revision: UUID | None = None
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
 
@@ -207,8 +208,51 @@ class CanvasList(BaseModel):
     items: list[CanvasItem]
 
 
+class DraftNode(Strict):
+    id: Identifier
+    type: Identifier
+    config_version: int = Field(ge=1, strict=True)
+    config: dict[str, Any]
+
+
+class DraftPlan(GraphFields):
+    nodes: list[DraftNode] = Field(max_length=64)
+
+
+class DraftContent(Strict):
+    canvas_id: UUID | None = None
+    version: int | None = Field(default=None, ge=1)
+    dataset_version: int = Field(ge=1)
+    definition: DraftPlan
+    parameters: list[Parameter] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def check_base(self) -> Self:
+        if (self.canvas_id is None) != (self.version is None):
+            raise ValueError("画布和版本必须同时指定")
+        return self
+
+
+class DraftWrite(DraftContent):
+    revision: UUID | None = None
+
+
+class DraftResponse(Strict):
+    draft: DraftContent | None
+    revision: UUID | None
+    conflict: bool
+    unavailable: bool = Field(description="副本依赖不可用或权限已变更，仅可按修订号丢弃")
+
+
+class DraftPreview(DraftContent):
+    node_id: Identifier
+    port: Identifier
+    values: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
+
+
 class Run(CanvasVersion):
     node_id: Identifier | None = None
+    port: Identifier | None = None
     parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
 
 
@@ -236,3 +280,11 @@ class AnalysisResult(BaseModel):
         if self._facts is None:
             raise ValueError("未运行或证据已失效")
         return self._facts
+
+
+class DraftValidation(AnalysisResult):
+    issues: list[Issue]
+
+
+class DraftResult(AnalysisResult):
+    candidate: Literal[True] = True

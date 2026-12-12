@@ -3642,8 +3642,7 @@ def test_setup_canvas_samples(platform_admin_url: str, tmp_path: Path) -> None:
                 assert result["small_groups"] == small
                 if not small:
                     groups = {r["department_name"]: r["people"] for r in result["rows"]}
-                    assert len(groups) == 2
-                    assert all(label.startswith("销售部 · ") and count == 5 for label, count in groups.items())
+                    assert groups == {"销售部（华东区）": 5, "销售部（华西区）": 5}
 
 
 def test_setup_seeds_dictionaries_and_non_secret_overrides_idempotently(

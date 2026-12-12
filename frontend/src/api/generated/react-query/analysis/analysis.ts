@@ -37,7 +37,15 @@ import type {
   DatasetSave,
   DeleteAnalysisCanvasParams,
   DeleteAnalysisDatasetParams,
+  DiscardAnalysisDraftParams,
+  DraftContent,
+  DraftPreview,
+  DraftResponse,
+  DraftResult,
+  DraftValidation,
+  DraftWrite,
   ErrorResponse,
+  GetAnalysisDraftParams,
   NodeTypes,
   Run
 } from '../../model';
@@ -1217,6 +1225,499 @@ export const useConfirmAnalysisPython = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getConfirmAnalysisPythonMutationOptions(options), queryClient);
+    }
+    export type getAnalysisDraftResponse200 = {
+  data: DraftResponse
+  status: 200
+}
+
+export type getAnalysisDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisDraftResponseSuccess = (getAnalysisDraftResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisDraftResponseError = (getAnalysisDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisDraftResponse = (getAnalysisDraftResponseSuccess | getAnalysisDraftResponseError)
+
+export const getGetAnalysisDraftUrl = (params?: GetAnalysisDraftParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/draft?${stringifiedParams}` : `/api/v1/tenant/analysis/draft`
+}
+
+/**
+ * @summary 读取本人的工作副本
+ */
+export const getAnalysisDraft = async (params?: GetAnalysisDraftParams, options?: RequestInit): Promise<getAnalysisDraftResponse> => {
+
+  return apiFetch<getAnalysisDraftResponse>(getGetAnalysisDraftUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisDraftQueryKey = (params?: GetAnalysisDraftParams,) => {
+    return [
+    `/api/v1/tenant/analysis/draft`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAnalysisDraftQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisDraft>>, TError = ErrorResponse>(params?: GetAnalysisDraftParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisDraft>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisDraftQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisDraft>>> = ({ signal }) => getAnalysisDraft(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisDraft>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisDraftQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisDraft>>>
+export type GetAnalysisDraftQueryError = ErrorResponse
+
+
+/** @summary 读取本人的工作副本 */
+export function useGetAnalysisDraft<TData = Awaited<ReturnType<typeof getAnalysisDraft>>, TError = ErrorResponse>(
+ params: undefined |  GetAnalysisDraftParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisDraft>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisDraft>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisDraft>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 读取本人的工作副本 */
+export function useGetAnalysisDraft<TData = Awaited<ReturnType<typeof getAnalysisDraft>>, TError = ErrorResponse>(
+ params?: GetAnalysisDraftParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisDraft>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisDraft>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisDraft>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 读取本人的工作副本 */
+export function useGetAnalysisDraft<TData = Awaited<ReturnType<typeof getAnalysisDraft>>, TError = ErrorResponse>(
+ params?: GetAnalysisDraftParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisDraft>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 读取本人的工作副本 */
+export function useGetAnalysisDraft<TData = Awaited<ReturnType<typeof getAnalysisDraft>>, TError = ErrorResponse>(
+ params?: GetAnalysisDraftParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisDraft>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisDraftQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type saveAnalysisDraftResponse200 = {
+  data: DraftResponse
+  status: 200
+}
+
+export type saveAnalysisDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type saveAnalysisDraftResponseSuccess = (saveAnalysisDraftResponse200) & {
+  headers: Headers;
+};
+export type saveAnalysisDraftResponseError = (saveAnalysisDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type saveAnalysisDraftResponse = (saveAnalysisDraftResponseSuccess | saveAnalysisDraftResponseError)
+
+export const getSaveAnalysisDraftUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/draft`
+}
+
+/**
+ * @summary 保存本人的工作副本
+ */
+export const saveAnalysisDraft = async (draftWrite: DraftWrite, options?: RequestInit): Promise<saveAnalysisDraftResponse> => {
+
+  return apiFetch<saveAnalysisDraftResponse>(getSaveAnalysisDraftUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(draftWrite)
+  }
+);}
+
+
+
+
+
+export const getSaveAnalysisDraftMutationKey = () => ['saveAnalysisDraft'] as const;
+
+export const getSaveAnalysisDraftMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAnalysisDraft>>, TError,SaveAnalysisDraftMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof saveAnalysisDraft>>, TError,SaveAnalysisDraftMutationVariables, TContext> => {
+
+const mutationKey = getSaveAnalysisDraftMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveAnalysisDraft>>, SaveAnalysisDraftMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  saveAnalysisDraft(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveAnalysisDraftMutationResult = NonNullable<Awaited<ReturnType<typeof saveAnalysisDraft>>>
+    export type SaveAnalysisDraftMutationBody = DraftWrite
+    export type SaveAnalysisDraftMutationError = ErrorResponse
+    export type SaveAnalysisDraftMutationVariables = {data: DraftWrite}
+
+    /** @summary 保存本人的工作副本 */
+export const useSaveAnalysisDraft = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAnalysisDraft>>, TError,SaveAnalysisDraftMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveAnalysisDraft>>,
+        TError,
+        SaveAnalysisDraftMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveAnalysisDraftMutationOptions(options), queryClient);
+    }
+    export type discardAnalysisDraftResponse200 = {
+  data: DraftResponse
+  status: 200
+}
+
+export type discardAnalysisDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type discardAnalysisDraftResponseSuccess = (discardAnalysisDraftResponse200) & {
+  headers: Headers;
+};
+export type discardAnalysisDraftResponseError = (discardAnalysisDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type discardAnalysisDraftResponse = (discardAnalysisDraftResponseSuccess | discardAnalysisDraftResponseError)
+
+export const getDiscardAnalysisDraftUrl = (params: DiscardAnalysisDraftParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/draft?${stringifiedParams}` : `/api/v1/tenant/analysis/draft`
+}
+
+/**
+ * @summary 丢弃本人的指定工作副本
+ */
+export const discardAnalysisDraft = async (params: DiscardAnalysisDraftParams, options?: RequestInit): Promise<discardAnalysisDraftResponse> => {
+
+  return apiFetch<discardAnalysisDraftResponse>(getDiscardAnalysisDraftUrl(params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDiscardAnalysisDraftMutationKey = () => ['discardAnalysisDraft'] as const;
+
+export const getDiscardAnalysisDraftMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof discardAnalysisDraft>>, TError,DiscardAnalysisDraftMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof discardAnalysisDraft>>, TError,DiscardAnalysisDraftMutationVariables, TContext> => {
+
+const mutationKey = getDiscardAnalysisDraftMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof discardAnalysisDraft>>, DiscardAnalysisDraftMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  discardAnalysisDraft(params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DiscardAnalysisDraftMutationResult = NonNullable<Awaited<ReturnType<typeof discardAnalysisDraft>>>
+
+    export type DiscardAnalysisDraftMutationError = ErrorResponse
+    export type DiscardAnalysisDraftMutationVariables = {params: DiscardAnalysisDraftParams}
+
+    /** @summary 丢弃本人的指定工作副本 */
+export const useDiscardAnalysisDraft = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof discardAnalysisDraft>>, TError,DiscardAnalysisDraftMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof discardAnalysisDraft>>,
+        TError,
+        DiscardAnalysisDraftMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDiscardAnalysisDraftMutationOptions(options), queryClient);
+    }
+    export type validateAnalysisDraftResponse200 = {
+  data: DraftValidation
+  status: 200
+}
+
+export type validateAnalysisDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type validateAnalysisDraftResponseSuccess = (validateAnalysisDraftResponse200) & {
+  headers: Headers;
+};
+export type validateAnalysisDraftResponseError = (validateAnalysisDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type validateAnalysisDraftResponse = (validateAnalysisDraftResponseSuccess | validateAnalysisDraftResponseError)
+
+export const getValidateAnalysisDraftUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/draft/validate`
+}
+
+/**
+ * @summary 校验候选并推导可确定的端口结构
+ */
+export const validateAnalysisDraft = async (draftContent: DraftContent, options?: RequestInit): Promise<validateAnalysisDraftResponse> => {
+
+  return apiFetch<validateAnalysisDraftResponse>(getValidateAnalysisDraftUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(draftContent)
+  }
+);}
+
+
+
+
+
+export const getValidateAnalysisDraftMutationKey = () => ['validateAnalysisDraft'] as const;
+
+export const getValidateAnalysisDraftMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateAnalysisDraft>>, TError,ValidateAnalysisDraftMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof validateAnalysisDraft>>, TError,ValidateAnalysisDraftMutationVariables, TContext> => {
+
+const mutationKey = getValidateAnalysisDraftMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof validateAnalysisDraft>>, ValidateAnalysisDraftMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  validateAnalysisDraft(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ValidateAnalysisDraftMutationResult = NonNullable<Awaited<ReturnType<typeof validateAnalysisDraft>>>
+    export type ValidateAnalysisDraftMutationBody = DraftContent
+    export type ValidateAnalysisDraftMutationError = ErrorResponse
+    export type ValidateAnalysisDraftMutationVariables = {data: DraftContent}
+
+    /** @summary 校验候选并推导可确定的端口结构 */
+export const useValidateAnalysisDraft = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateAnalysisDraft>>, TError,ValidateAnalysisDraftMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof validateAnalysisDraft>>,
+        TError,
+        ValidateAnalysisDraftMutationVariables,
+        TContext
+      > => {
+      return useMutation(getValidateAnalysisDraftMutationOptions(options), queryClient);
+    }
+    export type previewAnalysisDraftResponse200 = {
+  data: DraftResult
+  status: 200
+}
+
+export type previewAnalysisDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type previewAnalysisDraftResponseSuccess = (previewAnalysisDraftResponse200) & {
+  headers: Headers;
+};
+export type previewAnalysisDraftResponseError = (previewAnalysisDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type previewAnalysisDraftResponse = (previewAnalysisDraftResponseSuccess | previewAnalysisDraftResponseError)
+
+export const getPreviewAnalysisDraftUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/draft/preview`
+}
+
+/**
+ * @summary 按端口预览通过校验的结构化候选
+ */
+export const previewAnalysisDraft = async (draftPreview: DraftPreview, options?: RequestInit): Promise<previewAnalysisDraftResponse> => {
+
+  return apiFetch<previewAnalysisDraftResponse>(getPreviewAnalysisDraftUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(draftPreview)
+  }
+);}
+
+
+
+
+
+export const getPreviewAnalysisDraftMutationKey = () => ['previewAnalysisDraft'] as const;
+
+export const getPreviewAnalysisDraftMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewAnalysisDraft>>, TError,PreviewAnalysisDraftMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof previewAnalysisDraft>>, TError,PreviewAnalysisDraftMutationVariables, TContext> => {
+
+const mutationKey = getPreviewAnalysisDraftMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewAnalysisDraft>>, PreviewAnalysisDraftMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  previewAnalysisDraft(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewAnalysisDraftMutationResult = NonNullable<Awaited<ReturnType<typeof previewAnalysisDraft>>>
+    export type PreviewAnalysisDraftMutationBody = DraftPreview
+    export type PreviewAnalysisDraftMutationError = ErrorResponse
+    export type PreviewAnalysisDraftMutationVariables = {data: DraftPreview}
+
+    /** @summary 按端口预览通过校验的结构化候选 */
+export const usePreviewAnalysisDraft = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewAnalysisDraft>>, TError,PreviewAnalysisDraftMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewAnalysisDraft>>,
+        TError,
+        PreviewAnalysisDraftMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewAnalysisDraftMutationOptions(options), queryClient);
     }
     export type deriveAnalysisSchemaResponse200 = {
   data: AnalysisResult

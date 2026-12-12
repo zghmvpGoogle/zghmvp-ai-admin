@@ -8,6 +8,7 @@ import secrets
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -446,8 +447,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                         assert view.person_key == "mapped_no"
                                         assert view.dimensions == ("department_name",)
                                         (label,) = view.frame["department_name"].unique().to_list()
-                                        assert label.startswith("销售一部 · ")
-                                        assert len(label.split(" · ")[1]) == 12
+                                        assert label == "销售一部"
                                         result = aggregate(
                                             "select department_name,count(*) from dataset group by department_name",
                                             view,
@@ -1220,6 +1220,23 @@ def _verify_canvas(
     assert all(value >= 90000 for value in ports["matched"])
     assert ports["unmatched"]
     assert all(value < 90000 for value in ports["unmatched"])
+    draft = {
+        "dataset_version": 1,
+        "definition": split_recipe["definition"],
+        "parameters": recipe["parameters"],
+        "node_id": "filtered",
+        "port": "matched",
+        "values": {"minimum": 90000},
+    }
+    preview_url = "/api/v1/tenant/analysis/draft/preview"
+    preview = client.post(preview_url, headers=admin, json=draft)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["nodes"] == [response.json()["nodes"][0]]
+    assert client.post(
+        split_url + "/execute",
+        headers=admin,
+        json={"version": 1, "node_id": "filtered", "port": "unmatched", "parameters": draft["values"]},
+    ).json()["nodes"] == [response.json()["nodes"][1]]
     assert client.delete(split_url + "?version=1", headers=admin).status_code == 200
     created = client.post(canvases, headers=admin, json=recipe)
     assert created.status_code == 200, created.text
@@ -1249,6 +1266,24 @@ def _verify_canvas(
     assert saved.status_code == 200, saved.text
     assert client.post(canvases, headers=admin, json=body).json()["code"] == "OBJECT_VERSION_CONFLICT"
     assert client.post(url + "/execute", headers=admin, json={"version": 3}).status_code == 403
+    pending = {
+        "dataset_version": 1,
+        "canvas_id": body["id"],
+        "version": 3,
+        "definition": body["definition"],
+        "node_id": "root",
+        "port": "output",
+    }
+    assert client.post(preview_url, headers=admin, json=pending).status_code == 403
+    assert client.post(url + "/execute", headers=admin, json={"version": 3, "node_id": "root"}).status_code == 403
+    assert (
+        client.post(
+            preview_url,
+            headers=admin,
+            json={**pending, "definition": recipe["definition"], "parameters": recipe["parameters"]},
+        ).status_code
+        == 403
+    )
     confirm = url + "/python-nodes/py/confirm"
     stamp = {"version": 3, "code_sha256": digest(code)}
     renamed = {**python, "id": "another", "config": {"code": code, "code_source": "user"}}
@@ -1266,6 +1301,21 @@ def _verify_canvas(
     )
     accepted = client.post(confirm, headers=admin, json=stamp)
     assert accepted.status_code == 200, accepted.text
+    with patch("app.modules.analysis.service.lineage", side_effect=ValueError("无法核对代码输入")):
+        rejected = client.post(canvases, headers=admin, json={**body, "version": 4})
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["code"] == "VALIDATION_FAILED"
+        assert rejected.json()["detail"]["issues"][0]["node_id"] == "py"
+    changed_input = {
+        **pending,
+        "version": 4,
+        "definition": {
+            "schema_version": 2,
+            "nodes": [root, {**condition, "config": {"column": "sales_actual", "value": 1}}, python],
+            "edges": [{**link, "target": "filtered"}, {**link, "source": "filtered", "id": "second", "target": "py"}],
+        },
+    }
+    assert client.post(preview_url, headers=admin, json=changed_input).status_code == 403
     run = client.post(url + "/execute", headers=runners[1], json={"version": 4, "node_id": "py"})
     assert run.status_code == 200, run.text
     assert sorted(r["twice"] for r in run.json()["nodes"][0]["rows"]) == [20000, 120000, 250000]

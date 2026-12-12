@@ -16,7 +16,6 @@ import {
   type Issue,
   structure,
   updateNode,
-  validateDraft,
   type Draft,
   type Step,
   type Results,
@@ -119,11 +118,6 @@ export function NodeEditor({
     )
     if (!parent && original) next.plan = disconnect(next.plan, original.id)
     if (point) next.plan.positions = { ...next.plan.positions, [n.id]: point }
-    const issue = validateDraft(next)
-    if (issue) {
-      fail(issue)
-      return
-    }
     apply(next)
   }
   return (
@@ -165,7 +159,7 @@ export function NodeEditor({
       {parent && (
         <p className="text-xs wrap-anywhere text-muted">
           上游字段 ·{' '}
-          {s.columns.map((k) => (s.types?.[k] ? `${k} (${s.types[k]})` : k)).join('、') || '保存画布后可推导代码输出列'}
+          {s.columns.map((k) => (s.types?.[k] ? `${k} (${s.types[k]})` : k)).join('、') || '结构待确定，请检查上游配置'}
         </p>
       )}
       {pending && (

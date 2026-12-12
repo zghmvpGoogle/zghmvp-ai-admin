@@ -10,5 +10,6 @@ export interface Run {
   /** @minimum 1 */
   version: number;
   node_id?: string | null;
+  port?: string | null;
   parameters?: RunParameters;
 }

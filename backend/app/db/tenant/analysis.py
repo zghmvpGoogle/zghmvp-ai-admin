@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,6 +17,24 @@ class AnalysisDataset(TenantBase):
     source_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenant_data_sources.id", ondelete="RESTRICT"))
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
     version: Mapped[int] = mapped_column(default=1)
+
+
+class AnalysisDraft(TenantBase):
+    __tablename__ = "analysis_drafts"
+    __table_args__ = (
+        UniqueConstraint(
+            "account_id",
+            "employee_id",
+            "canvas_id",
+            name="uq_analysis_draft_owner_canvas",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+    revision: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    account_id: Mapped[UUID]
+    employee_id: Mapped[UUID] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"))
+    canvas_id: Mapped[UUID | None] = mapped_column(ForeignKey("analysis_canvases.id", ondelete="CASCADE"))
+    content: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class AnalysisCanvas(TenantBase):

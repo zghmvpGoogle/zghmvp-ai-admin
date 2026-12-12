@@ -37,6 +37,18 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
                 CASE WHEN r THEN '[{"name":"dept","kind":"dimension"}]'::jsonb ELSE '[]'::jsonb END,
                 CASE WHEN r THEN '{}'::jsonb ELSE '{"next":{"version":5}}'::jsonb END,5
             FROM analysis_datasets CROSS JOIN (VALUES ('画布',false),('配方',true)) t(n,r);
+        INSERT INTO analysis_datasets(id,name,owner_employee_id,definition,version)
+            SELECT gen_random_uuid(),'员工',id,'{"kind":"employees"}',1 FROM employees;
+        INSERT INTO analysis_canvases(id,name,created_by,dataset_id,definition,is_recipe,
+            parameters,confirmations,version)
+            SELECT gen_random_uuid(),'员工分叉',owner_employee_id,id,
+                jsonb_build_object('nodes',jsonb_build_array(jsonb_build_object('id','root','type','dataset','dataset_id',id),
+                    '{"id":"agg","type":"aggregate","groups":["department_name"],
+                      "measures":[{"op":"distinct_person","alias":"people"}]}'::jsonb,
+                    '{"id":"left","type":"output"}'::jsonb,'{"id":"right","type":"output"}'::jsonb),
+                    'edges','[{"source":"root","target":"agg"},{"source":"agg","target":"left"},
+                              {"source":"agg","target":"right"}]'::jsonb),false,'[]','{}',1
+            FROM analysis_datasets WHERE name='员工';
         INSERT INTO object_grants(id,object_type,object_id,grantee_type,grantee_id,access_level,granted_by_employee_id)
             SELECT gen_random_uuid(),'analysis_canvas',id,'employee',created_by,'read',created_by
             FROM analysis_canvases;
@@ -48,12 +60,18 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
         before = db.exec_driver_sql(preserved).all()
         command.upgrade(cfg, "head")
         assert db.exec_driver_sql(preserved).all() == before
-        assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 2
+        assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 3
         definitions = db.exec_driver_sql("SELECT definition FROM analysis_canvases").scalars().all()
-        assert len(definitions) == 2
+        assert len(definitions) == 3
+        assert sum(len(d["nodes"]) == 4 for d in definitions) == 1
         for definition in definitions:
             plan = Plan.model_validate(definition)
             assert not PlanGraph(plan).issues
+            if len(plan.nodes) == 4:
+                assert not plan.positions
+                assert [e.target for e in plan.edges if e.source == "agg"] == ["left", "right"]
+                assert plan.nodes[1].model_dump()["config"]["groups"] == ["department_name"]
+                continue
             assert plan.positions["root"].x == 31
             assert [n.id for n in plan.nodes] == ["root", "next"]
             assert plan.edges[0].model_dump() == {

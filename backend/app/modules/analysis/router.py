@@ -123,14 +123,19 @@ async def list_canvases(ctx: TenantContextDep, db: TenantWriteSession, platform:
     responses=contract_examples(
         dto.CanvasItem.model_validate(
             {
-                "id": UUID(int=1),
+                "id": UUID(int=1, version=4),
                 "version": 1,
                 "name": "部门分析",
                 "updated_at": "2026-12-12T00:00:00Z",
                 "definition": {
                     "schema_version": 2,
                     "nodes": [
-                        {"id": "root", "type": "dataset", "config_version": 1, "config": {"dataset_id": UUID(int=2)}}
+                        {
+                            "id": "root",
+                            "type": "dataset",
+                            "config_version": 1,
+                            "config": {"dataset_id": UUID(int=2, version=4)},
+                        }
                     ],
                     "edges": [],
                 },
@@ -222,11 +227,98 @@ async def confirm_python(
     return await service.modify_canvas(ctx, db, platform, canvas_id, payload, clock, node_id)
 
 
+_EMPTY = dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
+
+
+@router.get(
+    "/draft",
+    operation_id="getAnalysisDraft",
+    summary="读取本人的工作副本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_EMPTY),
+)
+async def get_draft(
+    ctx: TenantContextDep, db: TenantWriteSession, platform: PlatformSessionDep, canvas_id: UUID | None = None
+) -> dto.DraftResponse:
+    return await service.get_draft(ctx, db, platform, canvas_id)
+
+
+@router.put(
+    "/draft",
+    operation_id="saveAnalysisDraft",
+    summary="保存本人的工作副本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_EMPTY),
+)
+async def save_draft(
+    payload: dto.DraftWrite,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.DraftResponse:
+    return await service.save_draft(ctx, db, platform, clock, payload)
+
+
+@router.delete(
+    "/draft",
+    operation_id="discardAnalysisDraft",
+    summary="丢弃本人的指定工作副本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_EMPTY),
+)
+async def discard_draft(
+    revision: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    canvas_id: UUID | None = None,
+) -> dto.DraftResponse:
+    return await service.discard_draft(ctx, db, platform, clock, canvas_id, revision)
+
+
+@router.post(
+    "/draft/validate",
+    operation_id="validateAnalysisDraft",
+    summary="校验候选并推导可确定的端口结构",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(dto.DraftValidation(nodes=[], issues=[])),
+)
+async def validate_draft(
+    payload: dto.DraftContent,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.DraftValidation:
+    return await service.validate_draft(ctx, db, platform, payload, box, settings)
+
+
+@router.post(
+    "/draft/preview",
+    operation_id="previewAnalysisDraft",
+    summary="按端口预览通过校验的结构化候选",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(dto.DraftResult(nodes=[])),
+)
+async def preview_draft(
+    payload: dto.DraftPreview,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.DraftResult:
+    return await service.preview_draft(ctx, db, platform, payload, box, settings)
+
+
 @router.post(
     "/canvases/{canvas_id}/schema",
     operation_id="deriveAnalysisSchema",
     summary="推导节点列结构",
-    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
     responses=contract_examples(dto.AnalysisResult(nodes=[])),
 )
 async def schema_canvas(
