@@ -387,6 +387,14 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "cancelAnalysisRun": {
+    "200": {
+      "run_id": "00000000-0000-0000-0000-000000000001",
+      "state": "queued",
+      "nodes": [],
+      "error_code": null
+    }
+  },
   "cancelPlatformApproval": {
     "200": {
       "approval_id": "00000000-0000-4000-8000-000000000801",
@@ -2602,7 +2610,8 @@ export const responseExamples = {
   "deleteUserGroup": {},
   "deriveAnalysisSchema": {
     "200": {
-      "nodes": []
+      "nodes": [],
+      "status": null
     }
   },
   "disableDataSource": {
@@ -3283,7 +3292,8 @@ export const responseExamples = {
   },
   "executeAnalysisCanvas": {
     "200": {
-      "nodes": []
+      "nodes": [],
+      "status": null
     }
   },
   "exportAnnouncementVersionRecipients": {
@@ -3507,6 +3517,14 @@ export const responseExamples = {
       "revision": null,
       "conflict": false,
       "unavailable": false
+    }
+  },
+  "getAnalysisRun": {
+    "200": {
+      "run_id": "00000000-0000-0000-0000-000000000001",
+      "state": "queued",
+      "nodes": [],
+      "error_code": null
     }
   },
   "getAnnouncement": {
@@ -8770,6 +8788,7 @@ export const responseExamples = {
   "previewAnalysisDraft": {
     "200": {
       "nodes": [],
+      "status": null,
       "candidate": true
     }
   },
@@ -11965,6 +11984,7 @@ export const responseExamples = {
   "validateAnalysisDraft": {
     "200": {
       "nodes": [],
+      "status": null,
       "issues": []
     }
   }
@@ -13231,6 +13251,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/schema", () => HttpResponse.json(responseExamples["deriveAnalysisSchema"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/runs/:run_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisRun"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["200"], { status: 200 })),
@@ -13260,6 +13281,7 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["getAnalysisCanvas"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/runs/:run_id", () => HttpResponse.json(responseExamples["getAnalysisRun"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),

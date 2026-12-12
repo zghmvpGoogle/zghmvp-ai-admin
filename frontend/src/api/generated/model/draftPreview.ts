@@ -16,6 +16,7 @@ export interface DraftPreview {
   definition: DraftPlan;
   /** @maxItems 32 */
   parameters?: Parameter[];
+  run_id?: string;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   node_id: string;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */

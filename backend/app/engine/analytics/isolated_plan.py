@@ -1,0 +1,211 @@
+"""受检计划的一次性执行。协议顺序由父进程的拓扑图决定，子进程不能指定代码或改变保护口径。"""
+
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from uuid import UUID
+
+import polars as pl
+from pydantic import Field
+
+from app.engine.analytics.execution import PortCache
+from app.engine.analytics.graph import Address, PlanGraph, PortState
+from app.engine.analytics.isolation import Job, LimitExceeded, Pipe
+from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, Scalar
+from app.engine.analytics.plan import Plan, State, step
+from app.engine.analytics.python_sandbox import compute
+from app.engine.analytics.registry import Strict
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
+
+
+class Source(Strict):
+    name: str
+    measures: frozenset[str]
+    dimensions: tuple[str, ...]
+    person_key: str | None
+    department_domain: UUID | None
+    department_identity: str | None
+
+
+class Checked(Strict):
+    plan: Plan
+    target: str | None
+    port: str | None
+    params: dict[str, Scalar]
+    limits: Limits
+    scope: str = Field(pattern="^[a-f0-9]{64}$")
+    sources: dict[UUID, Source]
+
+
+def _ports(node: Node, target: str | None, selected: str | None) -> Iterator[str]:
+    for port in node.info.outputs:
+        if node.id != target or selected is None or port.name == selected:
+            yield port.name
+
+
+def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCache) -> None:
+    graph = PlanGraph(request.plan, request.target)
+    if graph.issues:
+        raise ValueError("受检计划无效")
+    limits = request.limits
+
+    def python_step(
+        _code: str, frame: pl.DataFrame, _groups: list[str], _measures: set[str], _person: bool, _limits: Limits
+    ) -> pl.DataFrame:
+        pipe.send(b"python")
+        pipe.write_frame(frame, limits.source_max_rows)
+        return pipe.read_frame(limits.max_rows)
+
+    for node in graph.order:
+        pipe.send(node.id.encode())
+        for port in _ports(node, request.target, request.port):
+            key = cache.key(graph, node, port)
+            if key not in cache.states:
+                if isinstance(node, DatasetNode):
+                    state = State(views[node.config.dataset_id])
+                else:
+                    (edge,) = graph.inputs[node.id]
+                    upstream = cache.states[cache.keys[edge.source, edge.source_port]]
+                    state = step(node, upstream, request.params, limits, port=port, python_step=python_step)
+                cache.states[key] = state
+            state = cache.states[key]
+            pipe.send(state.small_groups.to_bytes(4))
+            if not graph.target or node.id == graph.target:
+                pipe.write_frame(state.visible(False), limits.max_rows)
+
+
+def worker(pipe: Pipe) -> None:
+    request = Checked.model_validate_json(pipe.receive())
+    views = {
+        key: View(frame=pipe.read_frame(request.limits.source_max_rows), **source.model_dump())
+        for key, source in request.sources.items()
+    }
+    try:
+        execute(request, views, pipe, PortCache(request.scope))
+    except TimeoutError:
+        pipe.send(b"!timeout")
+    except LimitExceeded:
+        pipe.send(b"!limit")
+    except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
+        pipe.send(b"!invalid")
+
+
+def _event(pipe: Pipe) -> bytes:
+    value = pipe.receive()
+    if value == b"!timeout":
+        raise TimeoutError("分析查询超时")
+    if value == b"!limit":
+        raise LimitExceeded("分析结果超过限制")
+    if value == b"!invalid":
+        raise ValueError("分析节点计算失败")
+    return value
+
+
+class Release:
+    """只复核授权输入的固定分区，不在父进程执行用户算子。隐藏态只接收全空占位。"""
+
+    def __init__(self, view: View, threshold: int) -> None:
+        if not view.person_key or threshold < 5:
+            raise ValueError("涉人分区无效")
+        counts = view.frame.group_by(DEPARTMENT_KEY).agg(
+            pl.col(DEPARTMENT_NAME).first(), pl.col(view.person_key).drop_nulls().n_unique().alias("_people")
+        )
+        self.small = counts.filter(pl.col("_people") < threshold).height
+        self.labels = counts[DEPARTMENT_NAME].sort()
+
+    def verify(self, state: State, frame: pl.DataFrame) -> None:
+        if self.small:
+            if frame.height != 1 or any(col.null_count() != 1 for col in frame):
+                raise ValueError("隐藏结果携带了数据")
+        elif frame.height != self.labels.len() or any(
+            not frame[col].sort().equals(self.labels, check_names=False) for col in state.view.dimensions
+        ):
+            raise ValueError("输出与授权部门分区不一致")
+
+
+def _release(port: PortState, views: dict[UUID, View], checks: dict[UUID, Release], limits: Limits) -> Release | None:
+    if not port.protected:
+        return None
+    (identifier,) = (key for key in port.sources if views[key].person_key is not None)
+    if identifier not in checks:
+        checks[identifier] = Release(views[identifier], limits.threshold)
+    return checks[identifier]
+
+
+def _python(job: Job, pipe: Pipe, node: PythonNode, upstream: State, release: Release | None) -> None:
+    limits = job.limits
+    person = bool(upstream.view.person_key)
+    if person and (not release or release.small or not release.labels.len()):
+        raise ValueError("受保护分区不得进入 Python")
+    measures = set(upstream.view.measures)
+    groups = ["_partition"] if person else []
+    frame = pipe.read_frame(limits.source_max_rows)
+    expected = set(groups) | measures if person else set(upstream.visible(True).columns)
+    if set(frame.columns) != expected:
+        raise ValueError("Python 输入与授权结构不一致")
+    result = compute(node.config.code, frame, groups, measures, person, limits, job=job)
+    pipe.write_frame(result, limits.max_rows)
+
+
+type Progress = Callable[[str, bool, int, bool], None]
+
+
+def run(
+    job: Job, graph: PlanGraph, views: dict[UUID, View], scope: str, selected: str | None, progress: Progress
+) -> dict[Address, State]:
+    limits = job.limits
+    # 预览只发送已校验的祖先闭包，旁支代码、参数和无关数据集不离开父进程。
+    keys = {node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)}
+    sources = {key: Source.model_validate(views[key], from_attributes=True) for key in sorted(keys)}
+    plan = Plan(
+        schema_version=graph.plan.schema_version,
+        nodes=graph.order,
+        edges=[edge for n in graph.order for edge in graph.inputs[n.id]],
+    )
+    request = Checked(
+        plan=plan,
+        target=graph.target,
+        port=selected,
+        params=graph.params,
+        limits=limits,
+        scope=scope,
+        sources=sources,
+    )
+    checks: dict[UUID, Release] = {}
+    outputs: dict[Address, State] = {}
+    with job, job.process("plan") as pipe:
+        pipe.send(request.model_dump_json().encode())
+        for key in sources:
+            pipe.write_frame(views[key].frame, limits.source_max_rows)
+        for node in graph.order:
+            if _event(pipe) != node.id.encode():
+                raise ValueError("分析节点顺序无效")
+            progress(node.id, False, 0, False)
+            count, hidden = 0, False
+            for port in _ports(node, graph.target, selected):
+                address = node.id, port
+                checked = graph.states[address]
+                shape = checked.shape
+                release = _release(checked, views, checks, limits)
+                event = _event(pipe)
+                if isinstance(node, PythonNode) and event == b"python":
+                    (edge,) = graph.inputs[node.id]
+                    _python(job, pipe, node, graph.states[edge.source, edge.source_port].shape, release)
+                    event = _event(pipe)
+                small = release.small if release else 0
+                if event != small.to_bytes(4):
+                    raise ValueError("分析保护判定不一致")
+                hidden |= bool(small)
+                if graph.target and graph.target != node.id:
+                    continue
+                frame = pipe.read_frame(limits.max_rows)
+                if frame.schema != shape.visible(True).schema or (shape.view.person_key and frame.height):
+                    raise ValueError("分析输出与授权结构不一致")
+                if release:
+                    release.verify(shape, frame)
+                if not shape.view.person_key:
+                    shape = replace(shape, view=replace(shape.view, frame=frame), small_groups=small)
+                outputs[address] = shape
+                if shape.grouped and not small:
+                    count += frame.height
+            progress(node.id, True, count, hidden)
+    return outputs

@@ -19,6 +19,19 @@ class AnalysisDataset(TenantBase):
     version: Mapped[int] = mapped_column(default=1)
 
 
+class AnalysisRun(TenantBase):
+    """短期运行控制记录，仅保存状态与耗时。审计另存，结果不落库。"""
+
+    __tablename__ = "analysis_runs"
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    account_id: Mapped[UUID]
+    employee_id: Mapped[UUID]
+    active: Mapped[bool]
+    cancel_requested: Mapped[bool]
+    progress: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class AnalysisDraft(TenantBase):
     __tablename__ = "analysis_drafts"
     __table_args__ = (

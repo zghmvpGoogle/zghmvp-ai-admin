@@ -2,6 +2,7 @@
 
 import hashlib
 import operator
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -189,7 +190,10 @@ def _derived(
     return State(View("dataset", frame, measures, dimensions, None), grouped, small_groups, person_aggregate)
 
 
-def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool) -> State:
+type PythonStep = Callable[[str, pl.DataFrame, list[str], set[str], bool, Limits], pl.DataFrame]
+
+
+def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool, run: PythonStep) -> State:
     groups = node.groups
     measures = set(v.measures)
     names = expressions(node.code, measures, bool(v.person_key))
@@ -218,13 +222,13 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool) -> S
         labels = source.select(*partition, *groups).unique().with_row_index("_partition")
         partitions = labels.select(*partition, "_partition")
         inputs = source.join(partitions, on=partition, how="left").select("_partition", *sorted(measures))
-        values = compute(node.code, inputs, ["_partition"], measures, True, limits)
+        values = run(node.code, inputs, ["_partition"], measures, True, limits)
         frame = labels.join(values, on="_partition", validate="1:1")
         if frame.height != labels.height or frame.height != values.height:
             raise ValueError("Python 输出分区与授权输入不一致")
         frame = frame.select(*groups, *names)
     else:
-        frame = compute(node.code, source, groups, measures, False, limits)
+        frame = run(node.code, source, groups, measures, False, limits)
     return _derived(
         frame, bool(v.person_key), small_groups, tuple(groups) if v.person_key else v.dimensions, bool(v.person_key)
     )
@@ -239,6 +243,7 @@ def step(
     schema_only: bool = False,
     port: str = "output",
     declarations: dict[str, str] | None = None,
+    python_step: PythonStep | None = None,
 ) -> State:
     v = state.view
     if schema_only and not v.frame.is_empty():
@@ -295,7 +300,7 @@ def step(
         if state.person_aggregate:
             raise ValueError("不能再次汇总已保护的统计")
         if isinstance(node, PythonNode):
-            return _python(node.config, v, limits, schema_only)
+            return _python(node.config, v, limits, schema_only, python_step or compute)
         result, small_groups = aggregate_with_protection(
             node.config.sql if isinstance(node, SqlNode) else _query(node.config, v), v, limits
         )

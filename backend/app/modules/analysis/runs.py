@@ -1,0 +1,240 @@
+"""跨 Web 进程共享名额和状态。仅发起人能查询或取消，不缓存分析结果。"""
+
+import asyncio
+from collections.abc import Callable
+from datetime import timedelta
+from queue import SimpleQueue
+from time import monotonic
+from types import TracebackType
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
+from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
+from app.core.errors import AppError, ErrorCode
+from app.db.tenant.analysis import AnalysisRun
+from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.isolated_plan import Progress
+from app.engine.analytics.isolation import Cancelled, Job
+from app.engine.analytics.nodes import Node, PythonNode, SqlNode
+from app.engine.analytics.plan import digest
+from app.engine.analytics.sandbox import Limits
+from app.modules.analysis.schemas import NodeStatus, RunStatus
+
+
+def _owner(ctx: TenantContext, identifier: UUID) -> tuple[sa.ColumnElement[bool], ...]:
+    return (
+        AnalysisRun.id == identifier,
+        AnalysisRun.account_id == ctx.require_human_account_id(),
+        AnalysisRun.employee_id == ctx.employee_id,
+        AnalysisRun.expires_at > sa.func.now(),
+    )
+
+
+async def status(ctx: TenantContext, db: AsyncSession, identifier: UUID, *, cancel: bool) -> RunStatus:
+    query = sa.select(AnalysisRun).where(*_owner(ctx, identifier))
+    row = await db.scalar(query.with_for_update() if cancel else query)
+    if not row:
+        raise AppError(ErrorCode.NOT_FOUND, "运行不存在或已过期")
+    result = RunStatus.model_validate(row.progress)
+    if cancel and row.active:
+        # 发出取消请求，不提前归还仍被子进程占用的名额。终态由执行方回收后统一提交。
+        row.cancel_requested = True
+        await db.commit()
+    return result
+
+
+class RunTracker:
+    def __init__(
+        self,
+        ctx: TenantContext,
+        db: AsyncSession,
+        identifier: UUID,
+        limits: Limits,
+        canvas: UUID | None,
+        *,
+        candidate: bool,
+    ) -> None:
+        self.ctx, self.db, self.limits = ctx, db, limits
+        self.canvas, self.candidate = canvas, candidate
+        self.status = RunStatus(run_id=identifier, state="queued", nodes=[])
+        self.started = self.since = monotonic()
+        self.graph: PlanGraph | None = None
+        self.recipe = False
+        self.counts: dict[str, tuple[int, bool]] = {}
+        self.events: SimpleQueue[tuple[str, bool, int, bool, float]] = SimpleQueue()
+        self.current: NodeStatus | None = None
+
+    async def __aenter__(self) -> RunTracker:
+        db = self.db
+        account = self.ctx.require_human_account_id()
+        # 租户独库，事务锁只覆盖清理、计数和登记，绝不持锁取数或计算。
+        await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_runs', 0))"))
+        await db.execute(sa.delete(AnalysisRun).where(AnalysisRun.expires_at <= sa.func.now()))
+        total, personal = (
+            await db.execute(
+                sa.select(sa.func.count(), sa.func.count().filter(AnalysisRun.account_id == account)).where(
+                    AnalysisRun.active
+                )
+            )
+        ).one()
+        if personal >= self.limits.per_user:
+            raise AppError(ErrorCode.ANALYSIS_USER_BUSY, "你同时运行的分析已达上限，请稍后再试")
+        if total >= self.limits.per_tenant:
+            raise AppError(ErrorCode.ANALYSIS_TENANT_BUSY, "本租户同时运行的分析已达上限，请稍后再试")
+        if await db.get(AnalysisRun, self.status.run_id):
+            raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "运行编号已使用，请重新运行")
+        db.add(
+            AnalysisRun(
+                id=self.status.run_id,
+                account_id=account,
+                employee_id=self.ctx.employee_id,
+                active=True,
+                cancel_requested=False,
+                progress=self.status.model_dump(mode="json"),
+                expires_at=sa.func.now() + timedelta(minutes=5),
+            )
+        )
+        await db.commit()
+        return self
+
+    def prepare(self, graph: PlanGraph, recipe: bool) -> None:
+        self.graph, self.recipe = graph, recipe
+        self.status.nodes = [NodeStatus(node_id=n.id, state="queued", duration_ms=0) for n in graph.order]
+        self.current = self.status.nodes[0]
+        self.current.state = self.status.state = "running"
+        self.since = monotonic()
+
+    def _progress(self, identifier: str, done: bool, count: int, hidden: bool) -> None:
+        self.events.put((identifier, done, count, hidden, monotonic()))
+
+    def _drain(self) -> None:
+        while not self.events.empty():
+            identifier, done, count, hidden, at = self.events.get_nowait()
+            node = next(n for n in self.status.nodes if n.node_id == identifier)
+            if not done:
+                if self.current is not node:
+                    self.since = at
+                self.current = node
+                node.state = "running"
+            else:
+                self.counts[identifier] = (count, hidden)
+                node.state = "succeeded"
+                node.duration_ms = int((at - self.since) * 1000)
+        if self.current and self.current.state == "running":
+            self.current.duration_ms = int((monotonic() - self.since) * 1000)
+
+    async def checkpoint(self) -> None:
+        self._drain()
+        cancelled = await self.db.scalar(
+            sa.update(AnalysisRun)
+            .where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
+            .values(progress=self.status.model_dump(mode="json"))
+            .returning(AnalysisRun.cancel_requested)
+        )
+        await self.db.commit()
+        if cancelled is not False:
+            raise Cancelled
+
+    async def supervise[T](self, job: Job, work: Callable[[Progress], T]) -> T:
+        await self.checkpoint()
+        task = asyncio.create_task(asyncio.to_thread(work, self._progress))
+        try:
+            while not task.done():
+                await asyncio.wait([task], timeout=0.08)
+                if not task.done():
+                    await self.checkpoint()
+            return task.result()
+        finally:
+            if not task.done():
+                job.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            self._drain()
+
+    async def _audit(self, node: Node | None, status: NodeStatus | None) -> None:
+        action = TenantAuditAction.ANALYSIS_RECIPE_EXECUTE if self.recipe else TenantAuditAction.ANALYSIS_CANVAS_EXECUTE
+        if node:
+            action = TenantAuditAction.ANALYSIS_NODE_EXECUTE
+            if isinstance(node, PythonNode):
+                action = TenantAuditAction.ANALYSIS_PYTHON_EXECUTE
+            if isinstance(node, SqlNode):
+                action = TenantAuditAction.ANALYSIS_SQL_EXECUTE
+        state = status or self.status
+        ok = state.state == "succeeded"
+        count, hidden = (
+            self.counts.get(node.id, (0, False))
+            if node
+            else (sum(n for n, _ in self.counts.values()), any(h for _, h in self.counts.values()))
+        )
+        await write_tenant_audit(
+            self.db,
+            action=action,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=self.ctx.require_human_account_id(),
+            actor_employee_id=self.ctx.employee_id,
+            outcome=TenantAuditOutcome.ALLOWED if ok else TenantAuditOutcome.DENIED,
+            denied_reason=None if ok else "分析已取消" if state.state == "cancelled" else "分析执行失败",
+            target_type="analysis_draft" if self.candidate else "analysis_canvas",
+            target_id=self.canvas,
+            detail={
+                "run_id": str(self.status.run_id),
+                "status": state.state,
+                "error_code": state.error_code.value if state.error_code else "",
+                "node_id": node.id if node else "",
+                "node_type": node.type if node else "canvas",
+                "sha256": digest(node.config.code)
+                if isinstance(node, PythonNode)
+                else digest(node.config.sql)
+                if isinstance(node, SqlNode)
+                else "",
+                "duration_ms": status.duration_ms if status else int((monotonic() - self.started) * 1000),
+                "row_count": count if ok else 0,
+                "suppressed": hidden,
+            },
+        )
+
+    async def __aexit__(
+        self, _type: type[BaseException] | None, exc: BaseException | None, _trace: TracebackType | None
+    ) -> None:
+        await self.db.rollback()
+        row = await self.db.scalar(
+            sa.select(AnalysisRun).where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active).with_for_update()
+        )
+        if row is None:
+            raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "运行已过期")
+        cancelled = row.cancel_requested or isinstance(exc, (Cancelled, asyncio.CancelledError))
+        self.status.state = "cancelled" if cancelled else "failed" if exc else "succeeded"
+        self.status.error_code = (
+            ErrorCode.ANALYSIS_CANCELLED
+            if cancelled
+            else exc.code
+            if isinstance(exc, AppError)
+            else ErrorCode.INTERNAL_ERROR
+            if exc
+            else None
+        )
+        self._drain()
+        if self.graph:
+            for node, status in zip(self.graph.order, self.status.nodes, strict=True):
+                if status is self.current and exc and not cancelled:
+                    status.state = "failed"
+                    status.error_code = self.status.error_code
+                elif status.state == "running":
+                    status.state = self.status.state
+                    status.error_code = self.status.error_code
+                elif status.state == "queued":
+                    status.state = "skipped"
+                    continue
+                await self._audit(node, status)
+            await self._audit(None, None)
+        row.progress = self.status.model_dump(mode="json")
+        row.active = False
+        row.expires_at = sa.func.now() + timedelta(minutes=5)
+        await self.db.commit()
+        detail = {"status": self.status.model_dump(mode="json")}
+        if cancelled:
+            raise AppError(ErrorCode.ANALYSIS_CANCELLED, "已取消分析", detail=detail)
+        if isinstance(exc, AppError) and self.graph:
+            exc.detail = {**(exc.detail or {}), **detail}

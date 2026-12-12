@@ -5,7 +5,9 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { NodeResult } from './nodeResult';
+import type { RunStatus } from './runStatus';
 
 export interface AnalysisResult {
   nodes: NodeResult[];
+  status?: RunStatus | null;
 }

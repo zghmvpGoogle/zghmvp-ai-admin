@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import (
     BaseModel,
@@ -244,13 +244,32 @@ class DraftResponse(Strict):
     unavailable: bool = Field(description="副本依赖不可用或权限已变更，仅可按修订号丢弃")
 
 
+type RunState = Literal["queued", "running", "succeeded", "failed", "cancelled", "skipped"]
+
+
+class NodeStatus(Strict):
+    node_id: Identifier
+    state: RunState
+    duration_ms: int = Field(ge=0)
+    error_code: ErrorCode | None = None
+
+
+class RunStatus(Strict):
+    run_id: UUID
+    state: RunState
+    nodes: list[NodeStatus]
+    error_code: ErrorCode | None = None
+
+
 class DraftPreview(DraftContent):
+    run_id: UUID = Field(default_factory=uuid4)
     node_id: Identifier
     port: Identifier
     values: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
 
 
 class Run(CanvasVersion):
+    run_id: UUID = Field(default_factory=uuid4)
     node_id: Identifier | None = None
     port: Identifier | None = None
     parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
@@ -273,6 +292,7 @@ class NodeResult(BaseModel):
 
 class AnalysisResult(BaseModel):
     nodes: list[NodeResult]
+    status: RunStatus | None = None
     # 仅供本次服务端调用取证，不进入响应、历史或模型上下文。
     _facts: RunFacts | None = PrivateAttr(default=None)
 

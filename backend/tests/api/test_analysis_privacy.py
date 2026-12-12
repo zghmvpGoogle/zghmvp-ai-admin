@@ -321,6 +321,14 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     for secret in ("department_key", "person_key", str(a), str(b)):
                         assert secret not in response.text
                     root_result, *results = response.json()["nodes"]
+                    if not schema:
+                        status = response.json()["status"]
+                        polled = client.get(API + "/runs/" + status["run_id"], headers=headers)
+                        assert polled.json() == status
+                        assert status["state"] == "succeeded"
+                        assert len(status["nodes"]) == 4
+                        assert all(set(n) == {"node_id", "state", "duration_ms", "error_code"} for n in status["nodes"])
+                        assert "department" not in polled.text
                     assert root_result["schema_only"]
                     assert root_result["insight"] is None
                     assert root_result["rows"] == []
@@ -488,6 +496,14 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     )
                     assert logs
                     assert {log["suppressed"] for log in logs} == {True, False}
+                    for log in logs:
+                        if log["node_type"] == "schema":
+                            continue
+                        assert log["run_id"]
+                        assert log["status"] in {"succeeded", "failed", "cancelled"}
+                        if log["node_id"] == "root" or log["suppressed"]:
+                            assert log["row_count"] == 0
+                        assert all(secret not in str(log) for secret in ("销售部", "办事处", "score", "compute("))
                     assert all(secret not in str(logs) for secret in ("department_key", str(a), str(b)))
         finally:
             local.dispose()

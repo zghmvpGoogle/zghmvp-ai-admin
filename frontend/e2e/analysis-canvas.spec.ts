@@ -14,6 +14,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
   })
   const page = await ctx.newPage()
   const errors: string[] = []
+  let cancelling = false
   page.on('pageerror', (e) => errors.push(e.message))
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
@@ -43,7 +44,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await page.getByRole('button', { name: new RegExp(alphaCode) }).click()
     await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15000 })
     page.on('console', (m) => {
-      if (m.type() === 'error') errors.push(m.text())
+      if (m.type() === 'error') {
+        if (cancelling && m.location().url.endsWith('/execute') && m.text().includes('409')) return
+        errors.push(m.text())
+      }
     })
     const go = async (name: string) => {
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', name)
@@ -113,6 +117,8 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('运行').click()
     await expect(page.getByText('候选预览 · 尚未正式保存')).toBeVisible()
     await expect(page.getByRole('region', { name: '节点结果' }).locator('tbody td').first()).toBeVisible()
+    await expect(page.locator('.react-flow__node').getByText('已完成')).toHaveCount(2)
+    await expect(page.locator('.react-flow__node').getByText('待运行')).toHaveCount(0)
     await shot('个人草稿端口预览')
     await button('未匹配').click()
     await add('输出')
@@ -231,7 +237,22 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
     await button('运行画布').click()
     await dialog.getByRole('textbox').fill('测试部门')
+    const cancelled = page.waitForResponse((r) => r.url().endsWith('/execute'))
     await button('运行').click()
+    await expect(split.getByText('等待中')).toBeVisible()
+    cancelling = true
+    await button('取消运行').click()
+    await expect(button('配置节点')).toBeEnabled()
+    await button('配置节点').click()
+    await expect(dialog).toBeVisible()
+    expect(((await (await cancelled).json()) as { code: string }).code).toBe('ANALYSIS_CANCELLED')
+    cancelling = false
+    await button('应用').click()
+    await expect(dialog).toHaveCount(0)
+    await button('运行画布').click()
+    await dialog.getByRole('textbox').fill('测试部门')
+    await button('运行').click()
+    await expect(split.getByText('已完成')).toBeVisible()
     await expect(page.getByRole('region', { name: '节点结果' })).toContainText('metric_0')
     await split.getByText('条件分流').click()
     await expect(page.getByRole('region', { name: '节点结果' }).getByRole('status')).toHaveText('无数据')

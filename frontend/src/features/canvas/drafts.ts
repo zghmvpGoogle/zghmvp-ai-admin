@@ -144,7 +144,7 @@ export function createDraftSession(store: Store) {
 
 export function useDraftSession(
   store: Store,
-  manage: boolean,
+  canRead: boolean,
   editable: boolean,
   version: number | undefined,
   dirty: boolean,
@@ -159,12 +159,12 @@ export function useDraftSession(
     draftError,
   } = useStore(store)
   useEffect(() => {
-    if (manage && !draftReady && !draftError) {
+    if (canRead && !draftReady && !draftError) {
       void session.open().catch((error: unknown) => {
         store.setState({ draftError: message(error) })
       })
     }
-  }, [manage, draftReady, draftError, session, store])
+  }, [canRead, draftReady, draftError, session, store])
   // 离开画布页时立即处理最后一次编辑。切换租户或退出时，队列会在发送前检查会话代次。
   useEffect(() => session.sendPending, [session])
   useEffect(() => {

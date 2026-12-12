@@ -80,8 +80,9 @@ it('新建草稿的数据集已删除，确认丢弃后可重新选择数据集'
   expect(write).not.toHaveBeenCalled()
 })
 
-it('已有画布草稿的新数据集被撤权，仍能打开正式版本，丢弃后恢复编辑', async () => {
+it.each([true, false])('草稿无法恢复时可按修订号丢弃，正式画布编辑权保持为 %s', async (canEdit) => {
   server.use(
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () => HttpResponse.json({ ...canvas, can_edit: canEdit })),
     http.get('*/api/v1/tenant/analysis/canvases', () => HttpResponse.json({ items: [canvas] })),
     http.get(draftUrl, ({ request }) =>
       HttpResponse.json(
@@ -104,8 +105,11 @@ it('已有画布草稿的新数据集被撤权，仍能打开正式版本，丢�
   await user.click(screen.getByRole('button', { name: '丢弃个人草稿' }))
   await user.click(await screen.findByRole('button', { name: '丢弃草稿' }))
   await waitFor(() => {
-    expect(screen.getByRole('button', { name: '保存画布' })).toBeEnabled()
+    expect(screen.queryByText(/当前显示正式版本/)).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
+  if (canEdit) expect(screen.getByRole('button', { name: '保存画布' })).toBeEnabled()
+  else expect(screen.queryByRole('button', { name: '保存画布' })).toBeNull()
   expect(discard).toHaveBeenCalledWith({ revision, canvas_id: canvas.id })
   expect(write).not.toHaveBeenCalled()
 })

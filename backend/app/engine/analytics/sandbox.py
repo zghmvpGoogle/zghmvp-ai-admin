@@ -67,6 +67,17 @@ class Limits:
     threads: int
     timeout_seconds: float
     max_rows: int
+    source_max_rows: int = 100000
+    per_user: int = 2
+    per_tenant: int = 6
+
+    @property
+    def input_bytes(self) -> int:
+        return self.memory_mb * 1024**2 // 3
+
+    @property
+    def output_bytes(self) -> int:
+        return self.memory_mb * 1024**2 // 4
 
 
 def _require(valid: object) -> None:
