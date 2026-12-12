@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -90,11 +91,17 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                 for secret in ["机密甲部", dataset, cid, "department_name", "secret_", "按部门统计人数"]:
                     assert secret not in repr(requests)
                 inspect = {"action": "inspect", "base": base}
+                # 统计必须启动隔离进程。启动失败既不能在主进程降级，也不应把提案永久标为冲突。
+                with patch("app.engine.analytics.isolation.subprocess.Popen", side_effect=OSError):
+                    unavailable = client.post(path, headers=headers, json=inspect)
+                assert unavailable.status_code == 503, unavailable.text
+                assert unavailable.json()["code"] == "ANALYSIS_ISOLATION"
                 review = client.post(path, headers=headers, json=inspect)
                 assert review.status_code == 200, review.text
                 item = review.json()
                 assert item["state"] == "ready"
                 assert item["output_count"] == 2
+                assert item["column_count"] == 3
                 accept = {
                     "action": "accept",
                     "base": base,

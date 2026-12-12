@@ -250,6 +250,14 @@ async def review_proposal(
             if row.candidate_digest != proposal.candidate_digest(plan, base.draft.parameters):
                 raise _conflict()
         except (AppError, ValueError, KeyError) as exc:
+            # 隔离进程或资源暂不可用不代表基线已变更，原样返回错误，允许重新复核。
+            if isinstance(exc, AppError) and exc.code in {
+                ErrorCode.ANALYSIS_ISOLATION,
+                ErrorCode.ANALYSIS_TIMEOUT,
+                ErrorCode.ANALYSIS_LIMIT,
+                ErrorCode.INTERNAL_ERROR,
+            }:
+                raise
             row.state, failure = "conflict", exc.code.value if isinstance(exc, AppError) else "invalid_operation"
             plan = stats = None
         else:

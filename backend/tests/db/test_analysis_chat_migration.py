@@ -39,6 +39,12 @@ def test_scene_upgrade_and_resume(platform_admin_url: str, section: str, previou
             assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == previous
             conn.exec_driver_sql("ALTER TABLE ai_conversations DROP COLUMN canvas_id")
             conn.commit()
+            # 第五部分的运行表已存在，第九部分只在此基础上新增提案表。
+            command.upgrade(config, "c789abcd1234")
+            conn.commit()
+            assert conn.exec_driver_sql("SELECT to_regclass('analysis_runs')").scalar_one() == "analysis_runs"
+            assert conn.exec_driver_sql("SELECT to_regclass('analysis_proposals')").scalar_one() is None
+            conn.commit()
         command.upgrade(config, "head")
         conn.commit()
         command.check(config)

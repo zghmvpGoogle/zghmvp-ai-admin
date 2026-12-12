@@ -55,6 +55,38 @@ def test_checked_plan_and_python_have_no_inherited_connections_or_secrets(monkey
         }
 
 
+def test_proposal_structure_uses_only_empty_frames_and_no_python_process() -> None:
+    view = source(6).view
+    empty = replace(view, frame=view.frame.clear())
+    graph = check([ROOT, AGG, PY], [link("root", n.id) for n in (AGG, PY)], empty)
+    with patch("app.engine.analytics.isolation.subprocess.Popen", wraps=subprocess.Popen) as spawn:
+        with pytest.raises(ValueError, match="零行输入"):
+            run(
+                Job(LIMITS),
+                graph,
+                {ROOT.config.dataset_id: view},
+                "0" * 64,
+                None,
+                lambda *_: None,
+                structure_parameters=[],
+            )
+        spawn.assert_not_called()
+        outputs = run(
+            Job(LIMITS),
+            graph,
+            {ROOT.config.dataset_id: empty},
+            "0" * 64,
+            None,
+            lambda *_: None,
+            structure_parameters=[],
+        )
+    assert [call.args[0][-1] for call in spawn.call_args_list] == ["plan"]
+    assert outputs.keys() == graph.states.keys()
+    for address, output in outputs.items():
+        assert output.view.frame.is_empty()
+        assert output.visible(True).schema == graph.states[address].shape.visible(True).schema
+
+
 @pytest.mark.parametrize("memory", [64, 96, 256, 384, 512])
 def test_working_memory_after_imports(memory: int) -> None:
     assert get_config_declaration(ANALYSIS_MEMORY_MB_KEY).default == 512
