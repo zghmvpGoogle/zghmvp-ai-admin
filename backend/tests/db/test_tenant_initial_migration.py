@@ -98,6 +98,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "assessment_run_batches",
         "assessment_results",
         "analysis_datasets",
+        "analysis_canvases",
         "employees",
         "employee_departments",
         "departments",

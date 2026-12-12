@@ -258,7 +258,13 @@ def test_inv1_provisioning_catalog_sync_tenant_admin_and_idempotent_rerun(platfo
                 )
 
                 declared_14 = list_permission_codes(scope=PermissionScope.TENANT)
-                assert len(declared_14) == 74
+                assert len(declared_14) == 78
+                assert {
+                    "analysis:canvas:read",
+                    "analysis:canvas:manage",
+                    "analysis:canvas:execute",
+                    "analysis:python:author",
+                } <= set(declared_14)
 
                 async with (
                     factory() as p_sess,
