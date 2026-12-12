@@ -191,9 +191,9 @@ class PlatformAiSceneRouteItem(BaseModel):
 
 
 class PlatformAiSceneRoutesResponse(BaseModel):
-    """平台 5 场景默认路由列表响应。"""
+    """平台各场景默认路由列表响应。"""
 
-    items: list[PlatformAiSceneRouteItem] = Field(description="全部 5 个 AI 场景的默认路由配置")
+    items: list[PlatformAiSceneRouteItem] = Field(description="全部 AI 场景的默认路由配置")
 
 
 class UpdatePlatformAiSceneRouteRequest(BaseModel):
@@ -352,7 +352,7 @@ class TenantAiSettingsResponse(BaseModel):
 
     available_models: list[TenantAvailableAiModelItem] = Field(description="当前环境可用的平台启用模型清单")
     keys: list[TenantAiKeyItem] = Field(description="本租户各核准供应商自有密钥配置状态")
-    scene_routes: list[TenantAiSceneRouteItem] = Field(description="全部 5 个 AI 场景的当前生效路由")
+    scene_routes: list[TenantAiSceneRouteItem] = Field(description="全部 AI 场景的当前生效路由")
     prompt_versions: list[AiPromptVersionItem] = Field(description="各场景提示词版本只读清单（含全文）")
 
 
@@ -459,6 +459,17 @@ class AiChatContext(BaseModel):
     route_name: str = Field(min_length=1, max_length=64, description="当前页面路由名（须在已签定集合内）")
     selected: AiChatContextSelected | None = Field(default=None, description="当前选中对象摘要")
     filter: dict[str, Any] = Field(default_factory=dict, description="当前页面筛选键值（外发前经脱敏）")
+
+
+class AnalysisConversationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    canvas_id: UUID | None = None
+
+
+class AnalysisChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=500)
+    evidence: str | None = Field(default=None, min_length=1, max_length=8192)
 
 
 class AiChatStreamRequest(BaseModel):

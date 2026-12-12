@@ -257,6 +257,7 @@ class Run(CanvasVersion):
 
 
 class NodeResult(BaseModel):
+    evidence: str | None = Field(default=None, description="本次受保护汇总的短时分析凭据")
     node_id: str
     port: str
     columns: dict[str, str]

@@ -79,6 +79,11 @@ const loadTenantsZod = (): Promise<Record<string, unknown>> => import('./zod/ten
 const loadUsersZod = (): Promise<Record<string, unknown>> => import('./zod/users/users.zod')
 
 export const operationContracts: readonly OperationContract[] = [
+  { operationId: "streamAnalysisChat", method: "POST", pathTemplate: "/api/v1/tenant/ai/analysis/conversations/{conversation_id}/chat", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations\/[^/]+\/chat$/, statuses: { 200: 'event-stream' } },
+  { operationId: "deleteAnalysisConversation", method: "DELETE", pathTemplate: "/api/v1/tenant/ai/analysis/conversations/{conversation_id}", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations\/[^/]+$/, statuses: { 204: 'no-content' } },
+  { operationId: "getAnalysisConversation", method: "GET", pathTemplate: "/api/v1/tenant/ai/analysis/conversations/{conversation_id}", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations\/[^/]+$/, statuses: { 200: s("ai", "GetAnalysisConversation200Response", loadAiZod) } },
+  { operationId: "listAnalysisConversations", method: "GET", pathTemplate: "/api/v1/tenant/ai/analysis/conversations", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations$/, statuses: { 200: s("ai", "ListAnalysisConversations200Response", loadAiZod) } },
+  { operationId: "createAnalysisConversation", method: "POST", pathTemplate: "/api/v1/tenant/ai/analysis/conversations", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations$/, statuses: { 201: s("ai", "CreateAnalysisConversation201Response", loadAiZod) } },
   { operationId: "previewAnalysisDraft", method: "POST", pathTemplate: "/api/v1/tenant/analysis/draft/preview", pattern: /^\/api\/v1\/tenant\/analysis\/draft\/preview$/, statuses: { 200: s("analysis", "PreviewAnalysisDraft200Response", loadAnalysisZod) } },
   { operationId: "validateAnalysisDraft", method: "POST", pathTemplate: "/api/v1/tenant/analysis/draft/validate", pattern: /^\/api\/v1\/tenant\/analysis\/draft\/validate$/, statuses: { 200: s("analysis", "ValidateAnalysisDraft200Response", loadAnalysisZod) } },
   { operationId: "listDelegatablePermissions", method: "GET", pathTemplate: "/api/v1/tenant/me/delegations/delegatable", pattern: /^\/api\/v1\/tenant\/me\/delegations\/delegatable$/, statuses: { 200: s("grants", "ListDelegatablePermissions200Response", loadGrantsZod) } },

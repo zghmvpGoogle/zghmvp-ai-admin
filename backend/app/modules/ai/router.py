@@ -57,6 +57,8 @@ from app.modules.ai.schemas import (
     AiUsageSummaryBucket,
     AiWritingAssistRequest,
     AiWritingAssistResponse,
+    AnalysisChatRequest,
+    AnalysisConversationRequest,
     CreateAiConversationResponse,
     CreatePlatformAiModelRequest,
     PlatformAiModelItem,
@@ -441,7 +443,7 @@ async def update_platform_ai_model(
 @router.get(
     "/platform/ai/scene-routes",
     operation_id="listPlatformAiSceneRoutes",
-    summary="获取全部 5 个 AI 场景的平台默认主备路由",
+    summary="获取全部 AI 场景的平台默认主备路由",
     openapi_extra=route_policy(RouteCategory.PLATFORM, PLATFORM_AI_READ),
     responses=contract_examples(PlatformAiSceneRoutesResponse(items=[_SAMPLE_PLATFORM_ROUTE])),
 )
@@ -554,7 +556,7 @@ async def get_platform_ai_usage(
 @router.get(
     "/tenant/ai/settings",
     operation_id="getTenantAiSettings",
-    summary="获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本）",
+    summary="获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本）",
     openapi_extra=route_policy(RouteCategory.TENANT, AI_SETTING_READ),
     responses=contract_examples(_SAMPLE_TENANT_SETTINGS),
 )
@@ -761,8 +763,164 @@ async def get_tenant_ai_usage(
 
 
 # ---------------------------------------------------------------------------
-# 对话、确认与会话（6 个接口，均需 ai:assistant:use，均不在强制公告白名单）
+# 对话、确认与会话（均需 ai:assistant:use，均不在强制公告白名单）
 # ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/tenant/ai/analysis/conversations",
+    operation_id="createAnalysisConversation",
+    summary="创建本人分析会话",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(
+        CreateAiConversationResponse(conversation_id=_SAMPLE_CONV_ID, created_at=_SAMPLE_TS), status_code=201
+    ),
+)
+async def create_analysis_conversation(
+    payload: AnalysisConversationRequest,
+    tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    clock: ClockDep,
+) -> CreateAiConversationResponse:
+    result = await service.create_ai_conversation(
+        platform_session,
+        tenant_session,
+        ctx=tenant_ctx,
+        scene=AiScene.ANALYSIS_CHAT,
+        canvas_id=payload.canvas_id,
+        now=clock(),
+    )
+    await tenant_session.commit()
+    await platform_session.rollback()
+    return result
+
+
+@router.get(
+    "/tenant/ai/analysis/conversations",
+    operation_id="listAnalysisConversations",
+    summary="分页查询本人当前画布的分析会话",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(AiConversationListResponse(items=[], total=0, page=1, page_size=20)),
+)
+async def list_analysis_conversations(
+    tenant_ctx: TenantContextDep,
+    tenant_session: TenantReadSession,
+    clock: ClockDep,
+    canvas_id: UUID | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> AiConversationListResponse:
+    return await service.list_ai_conversations(
+        tenant_session,
+        ctx=tenant_ctx,
+        scene=AiScene.ANALYSIS_CHAT,
+        canvas_id=canvas_id,
+        page=page,
+        page_size=page_size,
+        now=clock(),
+    )
+
+
+@router.get(
+    "/tenant/ai/analysis/conversations/{conversation_id}",
+    operation_id="getAnalysisConversation",
+    summary="查看本人分析会话",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(
+        AiConversationDetailResponse(
+            conversation_id=_SAMPLE_CONV_ID,
+            title="解释当前画布结构",
+            created_at=_SAMPLE_TS,
+            last_message_at=_SAMPLE_TS,
+            has_pending_confirmation=False,
+            messages=[],
+            pending_confirmations=[],
+        ),
+        errors={404: _ERR_NOT_FOUND},
+    ),
+)
+async def get_analysis_conversation(
+    conversation_id: UUID, tenant_ctx: TenantContextDep, tenant_session: TenantReadSession, clock: ClockDep
+) -> AiConversationDetailResponse:
+    return await service.get_ai_conversation(
+        tenant_session, ctx=tenant_ctx, conversation_id=conversation_id, scene=AiScene.ANALYSIS_CHAT, now=clock()
+    )
+
+
+@router.delete(
+    "/tenant/ai/analysis/conversations/{conversation_id}",
+    operation_id="deleteAnalysisConversation",
+    summary="删除本人分析会话正文",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "content": {"application/json": {"example": _ERR_NOT_FOUND.model_dump(mode="json")}},
+        }
+    },
+)
+async def delete_analysis_conversation(
+    conversation_id: UUID,
+    tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    clock: ClockDep,
+) -> Response:
+    await service.delete_ai_conversation(
+        platform_session,
+        tenant_session,
+        ctx=tenant_ctx,
+        conversation_id=conversation_id,
+        scene=AiScene.ANALYSIS_CHAT,
+        now=clock(),
+    )
+    await tenant_session.commit()
+    await platform_session.rollback()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/tenant/ai/analysis/conversations/{conversation_id}/chat",
+    operation_id="streamAnalysisChat",
+    summary="分析画布只读问答流",
+    response_class=StreamingResponse,
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses={
+        200: {
+            "description": "AI SDK v7 进度和已核验答案",
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "example": 'data: {"type":"data-analysis-progress","data":{"stage":"reading"}}\n\ndata: [DONE]\n\n',
+                }
+            },
+        }
+    },
+)
+async def stream_analysis_chat(
+    request: Request,
+    conversation_id: UUID,
+    payload: AnalysisChatRequest,
+    auth_session: CurrentSessionDep,
+    tenant_ctx: TenantContextDep,
+    clock: ClockDep,
+) -> StreamingResponse:
+    return await service.stream_ai_chat(
+        platform_session_factory=_get_platform_session_factory(request),
+        ctx=tenant_ctx,
+        session_id=auth_session.session_id,
+        session_version=auth_session.session_version,
+        conversation_id=conversation_id,
+        payload=payload,
+        app_env=get_settings(request).app_env,
+        secret_box=_get_secret_box(request),
+        clock=clock,
+        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        platform_listener=getattr(request.app.state, "platform_listener", None),
+    )
 
 
 @router.post(

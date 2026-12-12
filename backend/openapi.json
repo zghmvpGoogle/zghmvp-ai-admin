@@ -32253,7 +32253,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "获取全部 5 个 AI 场景的平台默认主备路由",
+        "summary": "获取全部 AI 场景的平台默认主备路由",
         "operationId": "listPlatformAiSceneRoutes",
         "responses": {
           "200": {
@@ -32733,7 +32733,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本）",
+        "summary": "获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本）",
         "operationId": "getTenantAiSettings",
         "responses": {
           "200": {
@@ -33431,6 +33431,333 @@
         },
         "x-route-category": "tenant",
         "x-permission": "ai:usage:read"
+      }
+    },
+    "/api/v1/tenant/ai/analysis/conversations": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "创建本人分析会话",
+        "operationId": "createAnalysisConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisConversationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAiConversationResponse"
+                },
+                "example": {
+                  "conversation_id": "00000000-0000-4000-8000-000000000603",
+                  "created_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      },
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "分页查询本人当前画布的分析会话",
+        "operationId": "listAnalysisConversations",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiConversationListResponse"
+                },
+                "example": {
+                  "items": [],
+                  "total": 0,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/analysis/conversations/{conversation_id}": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "查看本人分析会话",
+        "operationId": "getAnalysisConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiConversationDetailResponse"
+                },
+                "example": {
+                  "conversation_id": "00000000-0000-4000-8000-000000000603",
+                  "title": "解释当前画布结构",
+                  "created_at": "2026-12-06T08:00:00Z",
+                  "last_message_at": "2026-12-06T08:00:00Z",
+                  "has_pending_confirmation": false,
+                  "messages": [],
+                  "pending_confirmations": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "删除本人分析会话正文",
+        "operationId": "deleteAnalysisConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/analysis/conversations/{conversation_id}/chat": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "分析画布只读问答流",
+        "operationId": "streamAnalysisChat",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AI SDK v7 进度和已核验答案",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "data: {\"type\":\"data-analysis-progress\",\"data\":{\"stage\":\"reading\"}}\n\ndata: [DONE]\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
       }
     },
     "/api/v1/tenant/ai/conversations": {
@@ -36237,10 +36564,11 @@
           "record_summary",
           "announcement_draft",
           "form_fill",
-          "assistant_chat"
+          "assistant_chat",
+          "analysis_chat"
         ],
         "title": "AiScene",
-        "description": "AI 业务场景代码（五场景）。"
+        "description": "AI 业务场景代码（六场景）。"
       },
       "AiSceneUsageItem": {
         "properties": {
@@ -36520,6 +36848,54 @@
           "maximum"
         ],
         "title": "AllowedIntRange"
+      },
+      "AnalysisChatRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8192,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AnalysisChatRequest"
+      },
+      "AnalysisConversationRequest": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AnalysisConversationRequest"
       },
       "AnalysisResult": {
         "properties": {
@@ -46528,6 +46904,18 @@
       },
       "NodeResult": {
         "properties": {
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence",
+            "description": "本次受保护汇总的短时分析凭据"
+          },
           "node_id": {
             "type": "string",
             "title": "Node Id"
@@ -48604,7 +48992,7 @@
             },
             "type": "array",
             "title": "Items",
-            "description": "全部 5 个 AI 场景的默认路由配置"
+            "description": "全部 AI 场景的默认路由配置"
           }
         },
         "type": "object",
@@ -48612,7 +49000,7 @@
           "items"
         ],
         "title": "PlatformAiSceneRoutesResponse",
-        "description": "平台 5 场景默认路由列表响应。"
+        "description": "平台各场景默认路由列表响应。"
       },
       "PlatformAiTenantUsageItem": {
         "properties": {
@@ -53209,7 +53597,7 @@
             },
             "type": "array",
             "title": "Scene Routes",
-            "description": "全部 5 个 AI 场景的当前生效路由"
+            "description": "全部 AI 场景的当前生效路由"
           },
           "prompt_versions": {
             "items": {
@@ -57385,12 +57773,142 @@
         "title": "AiErrorPayload",
         "type": "object"
       },
+      "AnalysisAnswer": {
+        "properties": {
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "node_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Code"
+          },
+          "suppressed": {
+            "default": false,
+            "title": "Suppressed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "text"
+        ],
+        "title": "AnalysisAnswer",
+        "type": "object"
+      },
+      "AnalysisAnswerPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-answer",
+            "default": "data-analysis-answer",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisAnswer"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisAnswerPart",
+        "type": "object"
+      },
+      "AnalysisProgress": {
+        "properties": {
+          "stage": {
+            "enum": [
+              "checking",
+              "reading"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "AnalysisProgress",
+        "type": "object"
+      },
+      "AnalysisProgressPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-progress",
+            "default": "data-analysis-progress",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisProgress"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisProgressPart",
+        "type": "object"
+      },
+      "AnalysisProposal": {
+        "properties": {
+          "proposal_id": {
+            "format": "uuid",
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "base_version": {
+            "minimum": 1,
+            "title": "Base Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "base_version"
+        ],
+        "title": "AnalysisProposal",
+        "type": "object"
+      },
+      "AnalysisProposalPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-proposal",
+            "default": "data-analysis-proposal",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisProposal"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisProposalPart",
+        "type": "object"
+      },
       "AiDataPart": {
         "discriminator": {
           "mapping": {
             "data-ai-confirmation": "#/components/schemas/AiConfirmationDataPart",
             "data-ai-context": "#/components/schemas/AiContextDataPart",
-            "data-ai-error": "#/components/schemas/AiErrorDataPart"
+            "data-ai-error": "#/components/schemas/AiErrorDataPart",
+            "data-analysis-answer": "#/components/schemas/AnalysisAnswerPart",
+            "data-analysis-progress": "#/components/schemas/AnalysisProgressPart",
+            "data-analysis-proposal": "#/components/schemas/AnalysisProposalPart"
           },
           "propertyName": "type"
         },
@@ -57403,6 +57921,15 @@
           },
           {
             "$ref": "#/components/schemas/AiErrorDataPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisProgressPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisProposalPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisAnswerPart"
           }
         ]
       }

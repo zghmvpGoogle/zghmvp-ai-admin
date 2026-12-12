@@ -22,6 +22,8 @@ import {
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
+import AnalysisChatPanel from '@/features/ai/components/AnalysisChatPanel'
+import { analysisBinding } from '@/features/ai/analysis-context'
 import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantToggleButton'
 import {
   confirmationCardsReducer,
@@ -142,6 +144,102 @@ afterEach(() => {
 
 afterAll(() => {
   server.close()
+})
+
+it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空对话', async () => {
+  const tenant = '00000000-0000-4000-8000-000000000101'
+  const canvasId = '00000000-0000-4000-8000-000000000503'
+  const queryClient = createAppQueryClient()
+  const store = createSessionStore()
+  const manager = createSessionManager({
+    store,
+    queryClient,
+    lockProvider: createInMemoryLockProvider(),
+    broadcastChannel: createNoopChannel(),
+  })
+  store.getState().setAccessToken('test-token', 3600)
+  store
+    .getState()
+    .setSession(
+      makeTenantSession([
+        AI_PERMISSIONS.assistantUse,
+        'analysis:canvas:read',
+        'analysis:dataset:read',
+        'analysis:canvas:execute',
+      ]),
+    )
+  store.getState().setInitialized(true)
+  setDefaultApiRuntime(manager.apiRuntime)
+  analysisBinding.setState({ tenant, canvasId, evidence: 'evidence-token' }, true)
+  const requests: unknown[] = []
+  const path = '/api/v1/tenant/ai/analysis/conversations'
+  server.use(
+    http.post(path, async ({ request }) => {
+      requests.push(await request.json())
+      return HttpResponse.json(
+        { conversation_id: '00000000-0000-4000-8000-000000000504', created_at: '2026-12-12T10:00:00Z' },
+        { status: 201 },
+      )
+    }),
+    http.post(`${path}/:id/chat`, async ({ request }) => {
+      requests.push(await request.json())
+      return new HttpResponse(
+        encodeUiStream([
+          { type: 'start', messageId: 'answer' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: '节点汇总受保护' },
+          { type: 'text-end', id: 't' },
+          { type: 'finish' },
+        ]),
+        { headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } },
+      )
+    }),
+  )
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AnalysisChatPanel sessionManager={manager} tenant={tenant} />
+    </QueryClientProvider>,
+  )
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '解读本次汇总结果' }))
+    fireEvent.keyDown(screen.getByTestId('ai-sender-input'), { key: 'Enter' })
+    expect(await screen.findByText('节点汇总受保护')).toBeInTheDocument()
+    expect(requests).toEqual([{ canvas_id: canvasId }, { question: '解读本次汇总结果', evidence: 'evidence-token' }])
+    let started = false
+    let cancelled = false
+    server.use(
+      http.post(`${path}/:id/chat`, async ({ request }) => {
+        started = true
+        await new Promise<void>((resolve) => {
+          request.signal.addEventListener('abort', () => {
+            cancelled = true
+            resolve()
+          })
+        })
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const input = screen.getByTestId('ai-sender-input')
+    fireEvent.change(input, { target: { value: '画布结构' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => {
+      expect(started).toBe(true)
+    })
+    fireEvent.click(screen.getByTestId('ai-sender-stop-btn'))
+    await waitFor(() => {
+      expect(cancelled).toBe(true)
+      expect(screen.queryByTestId('ai-sender-stop-btn')).not.toBeInTheDocument()
+    })
+    act(() => {
+      analysisBinding.setState({ tenant }, true)
+    })
+    expect(screen.queryByText('节点汇总受保护')).not.toBeInTheDocument()
+    expect(screen.queryByText('解读本次汇总结果')).not.toBeInTheDocument()
+  } finally {
+    view.unmount()
+    analysisBinding.setState({ tenant: null }, true)
+    manager.dispose()
+  }
 })
 
 describe('AI_CONTEXT_ROUTES 1:1 OpenAPI 契约一致性', () => {

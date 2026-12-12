@@ -19,6 +19,7 @@ import {
 } from '@/api/generated/react-query/analysis/analysis'
 import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
+import { useAnalysisBinding } from '@/features/ai/analysis-context'
 import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
@@ -126,6 +127,7 @@ export function CanvasPage() {
   const outputs = node ? specs[node.type]?.outputs : undefined
   const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
   const key = port ? address(selected, port) : ''
+  useAnalysisBinding(tenant, saved?.id, !dirty && key ? results[key]?.evidence : null)
   const ready = plan.nodes.every((n) => specs[n.type])
   const info = dataset && ready ? structure(plan, selected, dataset, known, specs, port) : undefined
   const problems = useMemo(

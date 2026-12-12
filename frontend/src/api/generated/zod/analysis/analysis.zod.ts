@@ -1426,6 +1426,7 @@ export const ValidateAnalysisDraftBody = zod.object({
 
 export const ValidateAnalysisDraft200Response = zod.object({
   "nodes": zod.array(zod.object({
+  "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
@@ -1526,6 +1527,7 @@ export const previewAnalysisDraft200ResponseCandidateDefault = true;
 
 export const PreviewAnalysisDraft200Response = zod.object({
   "nodes": zod.array(zod.object({
+  "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
@@ -1574,6 +1576,7 @@ export const DeriveAnalysisSchemaBody = zod.object({
 
 export const DeriveAnalysisSchema200Response = zod.object({
   "nodes": zod.array(zod.object({
+  "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
@@ -1621,6 +1624,7 @@ export const ExecuteAnalysisCanvasBody = zod.object({
 
 export const ExecuteAnalysisCanvas200Response = zod.object({
   "nodes": zod.array(zod.object({
+  "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),

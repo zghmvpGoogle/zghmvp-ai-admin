@@ -1,0 +1,171 @@
+"""捕获网关交付给主备模型的最终消息、签名与配置，不接触任何真实供应商。"""
+
+import asyncio
+from decimal import Decimal
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryFeedbackPart,
+    RetryInfo,
+    SystemPromptPart,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.tools import ToolDefinition
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Fact, Facts, parse_intent
+from app.ai.gateway import GatewayModel, ResolvedModelTarget, ResolvedSceneRoute
+from app.core.errors import AppError
+from app.db.ai_enums import AiKeySource, AiProviderCode, AiScene
+from tests.api.test_ai_chat_confirmations_and_retention_api import _make_streaming_model
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_final_request_rebuilt_on_primary_fallback_and_retry(stream: bool) -> None:
+    injected = "李华 E07 人事部 alias99 SELECT salary FROM private_table"
+    observed: list[str] = []
+
+    def target(name: str) -> ResolvedModelTarget:
+        return ResolvedModelTarget(
+            model_id=uuid4(),
+            provider_code=AiProviderCode.DEEPSEEK,
+            model_name=name,
+            base_url="https://api.deepseek.com",
+            api_key="mock",
+            input_price_per_million=Decimal(1),
+            output_price_per_million=Decimal(1),
+        )
+
+    def build(model: ResolvedModelTarget, timeout: float) -> tuple[FunctionModel, None]:
+        def record(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            observed.append(
+                repr(
+                    (
+                        [(p.part_kind, getattr(p, "content", None)) for m in messages for p in m.parts],
+                        info.function_tools,
+                        info.output_tools,
+                        info.model_settings,
+                    )
+                )
+            )
+            if model.model_name == "primary":
+                raise ModelHTTPError(status_code=429, model_name=model.model_name, body=injected)
+            return ModelResponse(parts=[TextPart("fields")])
+
+        return _make_streaming_model(record), None
+
+    check = AsyncMock()
+    turn = AnalysisTurn(
+        "fields",
+        Catalog(
+            datasets=(Dataset(code="D1", columns={"F1": "dimension"}, protected=True),),
+            types=("dataset",),
+            nodes={"N1": "dataset"},
+            edges=(),
+        ),
+        None,
+        check,
+    )
+    gateway = GatewayModel(
+        route=ResolvedSceneRoute(
+            scene=AiScene.ANALYSIS_CHAT,
+            key_source=AiKeySource.PLATFORM,
+            prompt_version="v1",
+            primary=target("primary"),
+            backup=target("fallback"),
+            monthly_token_quota=100000,
+            requests_per_user_per_minute=10,
+            model_timeout_seconds=30,
+        ),
+        platform_session_factory=async_sessionmaker(),
+        tenant_id=uuid4(),
+        account_id=uuid4(),
+        employee_id=uuid4(),
+        run_id=uuid4(),
+        inner_model_builder=build,
+    )
+    gateway.analysis = turn
+    reserve = AsyncMock(return_value=uuid4())
+    finalize = AsyncMock()
+    gateway._reserve_quota_if_platform = reserve
+    gateway._finalize_call = finalize
+    schema = ToolDefinition(
+        name="analysis_describe",
+        description=injected,
+        parameters_json_schema={"type": "object", "properties": {"alias99": {"enum": [injected]}}},
+    )
+    params = ModelRequestParameters(function_tools=[schema], output_tools=[schema], prompted_output_template=injected)
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[SystemPromptPart(injected), UserPromptPart(injected)], instructions=injected),
+        ModelResponse(
+            parts=[
+                ThinkingPart(injected),
+                TextPart(injected),
+                ToolCallPart("analysis_describe", {"raw": injected}, tool_call_id=injected),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                RetryFeedbackPart(content=injected, retry=RetryInfo(cause="model_retry", attempt=1, max_retries=2)),
+                ToolReturnPart("analysis_describe", {"source": "catalog", "columns": injected}, tool_call_id=injected),
+            ]
+        ),
+    ]
+
+    async def run() -> None:
+        for step in range(3):
+            if step == 2:
+                turn.returned.add("analysis_describe")
+            if stream:
+                async with gateway.request_stream(history, {"extra_body": {"raw": injected}}, params) as events:
+                    async for _ in events:
+                        pass
+            else:
+                await gateway.request(history, {"extra_body": {"raw": injected}}, params)
+
+    asyncio.run(run())
+    assert len(observed) == 6
+    assert check.await_count == 6
+    assert reserve.await_count == 3
+    assert finalize.await_count == 6
+    for i in (0, 2, 4):
+        assert observed[i] == observed[i + 1]
+        assert finalize.await_args_list[i].kwargs["release_reservation"] is False
+        assert finalize.await_args_list[i + 1].kwargs["settle_reservation"] is True
+    for marker in injected.split():
+        assert marker not in str(observed)
+    assert "issue_code" in observed[2]
+    assert "F1" in observed[4]
+    assert "dimension" in observed[4]
+
+
+def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
+    for question in ("查看E07人数", "张明的部门", "执行 SQL", "只看销售部的汇总结果"):
+        with pytest.raises(AppError):
+            parse_intent(question)
+    with pytest.raises(ValidationError):
+        Dataset(code="D1", columns={"alias_e07": "measure"}, protected=False)
+    with pytest.raises(ValidationError):
+        Catalog.model_validate({"source": "rows", "datasets": (), "types": (), "nodes": {}, "edges": ()})
+    facts = Facts(node="N2", suppressed=True, items=())
+    turn = AnalysisTurn("facts", Catalog(datasets=(), types=(), nodes={}, edges=()), facts, AsyncMock())
+    turn.returned.add("analysis_read_facts")
+    assert "保护" in turn.answer("facts")
+    with pytest.raises(AppError):
+        turn.answer("人数为 1")
+    turn.facts = Facts(node="N2", suppressed=True, items=(Fact(group=1, metric=1, operation="count", value=1),))
+    with pytest.raises(AppError):
+        turn.assemble("v1")

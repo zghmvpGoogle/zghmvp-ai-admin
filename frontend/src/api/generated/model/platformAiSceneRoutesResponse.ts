@@ -7,9 +7,9 @@
 import type { PlatformAiSceneRouteItem } from './platformAiSceneRouteItem';
 
 /**
- * 平台 5 场景默认路由列表响应。
+ * 平台各场景默认路由列表响应。
  */
 export interface PlatformAiSceneRoutesResponse {
-  /** 全部 5 个 AI 场景的默认路由配置 */
+  /** 全部 AI 场景的默认路由配置 */
   items: PlatformAiSceneRouteItem[];
 }

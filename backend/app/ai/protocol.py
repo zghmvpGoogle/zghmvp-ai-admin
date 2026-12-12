@@ -186,8 +186,44 @@ class AiErrorDataPart(BaseModel):
     data: AiErrorPayload = Field(description="错误载荷")
 
 
+class AnalysisProgress(BaseModel):
+    stage: Literal["checking", "reading"]
+
+
+class AnalysisProgressPart(BaseModel):
+    type: Literal["data-analysis-progress"] = "data-analysis-progress"
+    data: AnalysisProgress
+
+
+class AnalysisProposal(BaseModel):
+    proposal_id: UUID
+    base_version: int = Field(ge=1)
+
+
+class AnalysisProposalPart(BaseModel):
+    type: Literal["data-analysis-proposal"] = "data-analysis-proposal"
+    data: AnalysisProposal
+
+
+class AnalysisAnswer(BaseModel):
+    run_id: UUID
+    text: str
+    node_code: str | None = None
+    suppressed: bool = False
+
+
+class AnalysisAnswerPart(BaseModel):
+    type: Literal["data-analysis-answer"] = "data-analysis-answer"
+    data: AnalysisAnswer
+
+
 AiDataPart = Annotated[
-    AiConfirmationDataPart | AiContextDataPart | AiErrorDataPart,
+    AiConfirmationDataPart
+    | AiContextDataPart
+    | AiErrorDataPart
+    | AnalysisProgressPart
+    | AnalysisProposalPart
+    | AnalysisAnswerPart,
     Field(discriminator="type"),
 ]
 

@@ -12,13 +12,14 @@ class AiProviderCode(StrEnum):
 
 
 class AiScene(StrEnum):
-    """AI 业务场景代码（五场景）。"""
+    """AI 业务场景代码（六场景）。"""
 
     LIST_FILTER = "list_filter"
     RECORD_SUMMARY = "record_summary"
     ANNOUNCEMENT_DRAFT = "announcement_draft"
     FORM_FILL = "form_fill"
     ASSISTANT_CHAT = "assistant_chat"
+    ANALYSIS_CHAT = "analysis_chat"
 
 
 class AiKeySource(StrEnum):

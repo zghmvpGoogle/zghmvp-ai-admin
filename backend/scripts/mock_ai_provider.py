@@ -165,6 +165,13 @@ def _decide_response(
     tool_results = _extract_tool_messages(msg_list)
     output_tool = _find_structured_output_tool(tool_list)
 
+    if user_text.startswith('[{"source":"intent","intent":'):
+        intent = json.loads(user_text)[0]["intent"]
+        name = "analysis_read_facts" if intent == "facts" else "analysis_describe"
+        if _has_tool_named(tool_list, name):
+            return 200, None, [_make_tool_call(name, {})]
+        return 200, intent, None
+
     # 1) 场景标记：主用429（同用户消息首次请求返回 429，第二次成功）
     if "【模拟:主用429】" in user_text:
         marker_key = f"429:{user_text}"

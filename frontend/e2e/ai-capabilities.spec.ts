@@ -294,7 +294,7 @@ test.describe
   let adminAlphaToken = ''
   let scenario2ConversationId = ''
 
-  test('00. 初始化黄金样表并在平台端配置 dev_local 本地模拟供应商与 5 场景默认路由', async ({ browser, fullstack }) => {
+  test('00a. 配置 6 场景默认路由，验证分析问答主备切换与历史', async ({ browser, fullstack }) => {
     test.setTimeout(120_000)
     expect(isProcessGroupAlive(fullstack.backendPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
@@ -369,7 +369,7 @@ test.describe
       await expect(testRes).toContainText('连接成功')
       await expect(testRes).toContainText(/\d+\s*ms/)
 
-      // 配置 5 个 AI 场景默认路由（primary=mock-chat, backup=mock-backup）并检查只读提示词抽屉
+      // 配置 6 个 AI 场景默认路由（primary=mock-chat, backup=mock-backup）并检查只读提示词抽屉
       await page.getByRole('tab', { name: '场景默认路由' }).click()
       const providersResp = await page.request.get(`${fullstack.backendURL}/api/v1/platform/ai/providers`, {
         headers: { Authorization: `Bearer ${adminPlatformToken}` },
@@ -388,7 +388,14 @@ test.describe
         'backupModelId',
       )
 
-      for (const scene of ['assistant_chat', 'list_filter', 'record_summary', 'form_fill', 'announcement_draft']) {
+      for (const scene of [
+        'assistant_chat',
+        'analysis_chat',
+        'list_filter',
+        'record_summary',
+        'form_fill',
+        'announcement_draft',
+      ]) {
         await selectProOptionByValue(page, page.getByTestId(`platform-route-primary-${scene}`), primaryModelId)
         await selectProOptionByValue(page, page.getByTestId(`platform-route-backup-${scene}`), backupModelId)
         await page.getByTestId(`platform-route-save-${scene}`).click()
@@ -440,14 +447,37 @@ test.describe
       await expect(page.getByTestId('tenant-header-name')).toContainText(seed.alphaName)
       adminAlphaToken = tokenTracker.getToken()
       expect(adminAlphaToken).toBeTruthy()
+      await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
+      const panel = page.getByRole('complementary', { name: '分析对话' })
+      await panel.getByRole('button', { name: '支持哪些节点类型' }).click()
+      const capture = requireValue(fullstack.mockAiCapturePath, 'mockAiCapturePath')
+      const before = readCaptureLines(capture).length
+      const failPrimary = await page.request.post(`${mockProviderUrl}/__mock/fail-next`, { data: { mode: '429' } })
+      expect(failPrimary.ok()).toBe(true)
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(panel.getByRole('log')).toContainText('分组汇总')
+      const attempts = readCaptureLines(capture).slice(before)
+      expect(attempts).toHaveLength(3)
+      expect(attempts[0]).toContain('mock-chat')
+      expect(attempts[1]).toContain('mock-backup')
+      expect(attempts[0].replace('mock-chat', 'mock-backup')).toEqual(attempts[1])
+      expect(attempts.join('')).not.toMatch(/支持哪些节点类型|employee_search|announcement_update_draft/)
+      await panel.getByRole('button', { name: '新对话', exact: true }).click()
+      await expect(panel.getByRole('log')).not.toContainText('分组汇总')
+      await panel.getByRole('button', { name: /分析会话历史/ }).click()
+      await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
+      await expect(panel.getByRole('log')).toContainText('分组汇总')
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])
     } finally {
       await adminCtx.close()
     }
+  })
 
-    // 2. 完成 5 名黄金样表主体的首次改密（每个主体只做一次，后续直接密码登录）
+  test('00b. 初始化黄金样表的五名测试用户', async ({ browser, fullstack }) => {
+    test.setTimeout(120_000)
+    // 每个主体只做一次，后续直接密码登录。
     const subjects: Array<{ username: string; newPassword: string }> = [
       { username: 'zhang_ming', newPassword: PASSWORDS.zhangMing },
       { username: 'li_hua', newPassword: PASSWORDS.liHua },

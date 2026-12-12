@@ -707,7 +707,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
           <div>
             <h1 className="text-base font-semibold text-foreground">AI 管理</h1>
             <p className="text-xs text-muted">
-              管理本单位核准供应商自有密钥、5 类 AI 场景模型路由、提示词版本查阅及月度额度与用量统计。
+              管理本单位核准供应商自有密钥、各场景模型路由、提示词版本查阅及月度额度与用量统计。
             </p>
           </div>
         </div>

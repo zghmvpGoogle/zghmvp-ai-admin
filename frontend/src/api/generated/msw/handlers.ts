@@ -797,6 +797,12 @@ export const responseExamples = {
       "created_at": "2026-12-06T08:00:00Z"
     }
   },
+  "createAnalysisConversation": {
+    "201": {
+      "conversation_id": "00000000-0000-4000-8000-000000000603",
+      "created_at": "2026-12-06T08:00:00Z"
+    }
+  },
   "createAnnouncementDraft": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -2242,6 +2248,13 @@ export const responseExamples = {
       "id": "00000000-0000-0000-0000-000000000001"
     }
   },
+  "deleteAnalysisConversation": {
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    }
+  },
   "deleteAnalysisDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001"
@@ -3470,6 +3483,22 @@ export const responseExamples = {
       "grants": [],
       "can_edit": true,
       "is_owner": true
+    }
+  },
+  "getAnalysisConversation": {
+    "200": {
+      "conversation_id": "00000000-0000-4000-8000-000000000603",
+      "title": "解释当前画布结构",
+      "created_at": "2026-12-06T08:00:00Z",
+      "last_message_at": "2026-12-06T08:00:00Z",
+      "has_pending_confirmation": false,
+      "messages": [],
+      "pending_confirmations": []
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
     }
   },
   "getAnalysisDraft": {
@@ -5292,6 +5321,14 @@ export const responseExamples = {
   "listAnalysisCanvases": {
     "200": {
       "items": []
+    }
+  },
+  "listAnalysisConversations": {
+    "200": {
+      "items": [],
+      "total": 0,
+      "page": 1,
+      "page_size": 20
     }
   },
   "listAnalysisDatasets": {
@@ -10040,6 +10077,9 @@ export const responseExamples = {
       }
     }
   },
+  "streamAnalysisChat": {
+    "200": "data: {\"type\":\"data-analysis-progress\",\"data\":{\"stage\":\"reading\"}}\n\ndata: [DONE]\n\n"
+  },
   "testDataSourceConnection": {
     "200": {
       "ok": true,
@@ -12157,6 +12197,9 @@ export const errorHandlers = {
     "404": http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["deleteAiConversation"]["404"], { status: 404 })),
     "409": http.delete("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["deleteAiConversation"]["409"], { status: 409 })),
   },
+  "deleteAnalysisConversation": {
+    "404": http.delete("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["deleteAnalysisConversation"]["404"], { status: 404 })),
+  },
   "deleteAnnouncementDraft": {
     "401": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["401"], { status: 401 })),
     "403": http.delete("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deleteAnnouncementDraft"]["403"], { status: 403 })),
@@ -12374,6 +12417,9 @@ export const errorHandlers = {
   },
   "getAiConversation": {
     "404": http.get("*/api/v1/tenant/ai/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAiConversation"]["404"], { status: 404 })),
+  },
+  "getAnalysisConversation": {
+    "404": http.get("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAnalysisConversation"]["404"], { status: 404 })),
   },
   "getAnnouncement": {
     "401": http.get("*/api/v1/tenant/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getAnnouncement"]["401"], { status: 401 })),
@@ -13105,6 +13151,11 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAnalysisChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
+  http.delete("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAnalysisConversation"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["listAnalysisConversations"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["createAnalysisConversation"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
