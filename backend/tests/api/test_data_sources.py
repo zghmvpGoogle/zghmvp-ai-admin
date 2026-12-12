@@ -23,8 +23,8 @@ from sqlalchemy.pool import NullPool
 
 from app.auth.guard import build_cli_tenant_context, get_clock
 from app.auth.permissions import (
-    ASSESSMENT_DATA_SOURCE_MANAGE,
-    ASSESSMENT_DATA_SOURCE_READ,
+    DATA_SOURCE_MANAGE,
+    DATA_SOURCE_READ,
     ORG_DEPARTMENT_READ,
 )
 from app.auth.tenant_audit import TenantAuditAction
@@ -35,11 +35,11 @@ from app.core.settings import AppEnv, Settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.data_sources import TenantDataSource
+from app.engine.analytics.readonly_pg import PgTableExtractSpec
 from app.engine.analytics.sandbox import aggregate
 from app.engine.formulas import FormulaDefinition
 from app.engine.runner import run_assessment
 from app.engine.sources import (
-    PgTableExtractSpec,
     extract_and_aggregate,
     validate_assessment_input,
     write_parquet_snapshot,
@@ -561,7 +561,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                 assert r_enable.json()["status"] == "enabled"
                 assert r_enable.json()["version"] == 4
 
-                # --- 服务账号硬禁区：禁止创建带 assessment:data_source:* 的服务账号，且已有服务账号访问返回 403 ---
+                # --- 服务账号硬禁区：禁止创建带 data_source:* 的服务账号，且已有服务账号访问返回 403 ---
                 r_ds_role = client.post(
                     "/api/v1/tenant/roles",
                     headers=_auth(tok_a),
@@ -569,7 +569,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                         "code": "ds_manager_role",
                         "name": "数据源管理员",
                         "data_scope": {"type": "all"},
-                        "permission_codes": [ASSESSMENT_DATA_SOURCE_READ, ASSESSMENT_DATA_SOURCE_MANAGE],
+                        "permission_codes": [DATA_SOURCE_READ, DATA_SOURCE_MANAGE],
                         "field_policies": [],
                     },
                 )
@@ -763,7 +763,7 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
     import socket
 
     import app.modules.data_sources.connector as ds_connector
-    from app.engine.sources import DuckDBSourceError, extract_tables_from_readonly_pg
+    from app.engine.analytics.readonly_pg import DuckDBSourceError, extract_tables_from_readonly_pg
 
     # === Blocker 1：单主机语法与 DNS 固定（hostaddr）回归 ===
     bad_hosts = (
@@ -983,6 +983,18 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                 assert sparse_df.schema["biz_date"] == pl.Date
                 assert isinstance(sparse_df.schema["created_at"], pl.Datetime)
 
+                # 保存分析画布时只读结构，即使行数上限小于实际行数，也应得到完全相同的列类型。
+                schema_frame = extract_tables_from_readonly_pg(
+                    ro_conn,
+                    schema_name="public",
+                    allowed_tables=["sparse_sales"],
+                    table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=sparse_df.columns)],
+                    schema_only=True,
+                    max_rows=1,
+                )["sparse_sales"]
+                assert schema_frame.height == 0
+                assert schema_frame.schema == sparse_df.schema
+
                 empty_df = extracted["empty_metrics"]
                 assert empty_df.height == 0
                 assert empty_df.schema["employee_no"] == pl.String
@@ -1013,10 +1025,10 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                 assert agg_empty.schema["total_sales"] == pl.Float64
 
                 # 单表读取上限：超过上限直接拒绝，不把整表读入内存（115 行 > 临时上限 100 行）
-                import app.engine.sources.duckdb_source as duckdb_source_mod
+                import app.engine.analytics.readonly_pg as readonly_pg
 
-                original_cap = duckdb_source_mod.MAX_SOURCE_TABLE_ROWS
-                monkeypatch.setattr(duckdb_source_mod, "MAX_SOURCE_TABLE_ROWS", 100)
+                original_cap = readonly_pg.MAX_SOURCE_TABLE_ROWS
+                monkeypatch.setattr(readonly_pg, "MAX_SOURCE_TABLE_ROWS", 100)
                 with pytest.raises(DuckDBSourceError, match="超过单表读取上限 100 行"):
                     extract_tables_from_readonly_pg(
                         ro_conn,
@@ -1024,7 +1036,7 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                         allowed_tables=["sparse_sales"],
                         table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=["employee_no"])],
                     )
-                monkeypatch.setattr(duckdb_source_mod, "MAX_SOURCE_TABLE_ROWS", original_cap)
+                monkeypatch.setattr(readonly_pg, "MAX_SOURCE_TABLE_ROWS", original_cap)
                 with pytest.raises(DuckDBSourceError, match="超过单表读取上限 3 行"):
                     extract_tables_from_readonly_pg(
                         ro_conn,

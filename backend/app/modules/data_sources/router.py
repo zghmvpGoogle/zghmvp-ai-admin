@@ -8,8 +8,8 @@ from fastapi import APIRouter, Path, Query, status
 
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
-    ASSESSMENT_DATA_SOURCE_MANAGE,
-    ASSESSMENT_DATA_SOURCE_READ,
+    DATA_SOURCE_MANAGE,
+    DATA_SOURCE_READ,
 )
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import (
@@ -121,7 +121,7 @@ _FORBIDDEN_EXAMPLE = ErrorResponse(
     "",
     operation_id="listDataSources",
     summary="分页查询本租户业务数据源列表",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_READ),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_READ),
     responses=contract_examples(_LIST_EXAMPLE),
 )
 async def list_data_sources(
@@ -152,7 +152,7 @@ async def list_data_sources(
     operation_id="createDataSource",
     summary="新建本租户只读业务数据源",
     status_code=status.HTTP_201_CREATED,
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_MANAGE),
     responses=contract_examples(
         _SAMPLE_ITEM,
         status_code=status.HTTP_201_CREATED,
@@ -183,7 +183,7 @@ async def create_data_source(
     "/preview-connection",
     operation_id="previewDataSourceConnection",
     summary="预检未保存业务数据源的只读连通性（不落库）",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_MANAGE),
     responses=contract_examples(_TEST_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE}),
 )
 async def preview_data_source_connection(
@@ -208,7 +208,7 @@ async def preview_data_source_connection(
     "/{data_source_id}",
     operation_id="getDataSource",
     summary="查看单个业务数据源配置详情",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_READ),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_READ),
     responses=contract_examples(_SAMPLE_ITEM, errors={404: _NOT_FOUND_EXAMPLE}),
 )
 async def get_data_source(
@@ -223,7 +223,7 @@ async def get_data_source(
     "/{data_source_id}",
     operation_id="updateDataSource",
     summary="编辑业务数据源配置（支持乐观锁与按需轮换密码）",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_MANAGE),
     responses=contract_examples(
         _SAMPLE_ITEM,
         errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE, 409: _CONFLICT_EXAMPLE},
@@ -255,7 +255,7 @@ async def update_data_source(
     "/{data_source_id}/enable",
     operation_id="enableDataSource",
     summary="启用业务数据源",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_MANAGE),
     responses=contract_examples(_SAMPLE_ITEM, errors={404: _NOT_FOUND_EXAMPLE, 409: _CONFLICT_EXAMPLE}),
 )
 async def enable_data_source(
@@ -280,7 +280,7 @@ async def enable_data_source(
     "/{data_source_id}/disable",
     operation_id="disableDataSource",
     summary="停用业务数据源",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_MANAGE),
     responses=contract_examples(_SAMPLE_ITEM, errors={404: _NOT_FOUND_EXAMPLE, 409: _CONFLICT_EXAMPLE}),
 )
 async def disable_data_source(
@@ -305,7 +305,7 @@ async def disable_data_source(
     "/{data_source_id}/test-connection",
     operation_id="testDataSourceConnection",
     summary="测试已保存业务数据源的只读连通性",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_MANAGE),
     responses=contract_examples(_TEST_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE}),
 )
 async def test_data_source_connection(
@@ -332,7 +332,7 @@ async def test_data_source_connection(
     "/{data_source_id}/tables",
     operation_id="inspectDataSourceTables",
     summary="探测业务数据源白名单内的表与列结构",
-    openapi_extra=route_policy(RouteCategory.TENANT, ASSESSMENT_DATA_SOURCE_READ),
+    openapi_extra=route_policy(RouteCategory.TENANT, DATA_SOURCE_READ),
     responses=contract_examples(_TABLES_EXAMPLE, errors={403: _FORBIDDEN_EXAMPLE, 404: _NOT_FOUND_EXAMPLE}),
 )
 async def inspect_data_source_tables(

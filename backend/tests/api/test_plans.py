@@ -600,8 +600,8 @@ def test_list_get_and_permission_options_with_real_tenant_count_and_pagination(
             "module": "data_sources",
             "module_title": "数据源管理",
             "permissions": [
-                {"code": "assessment:data_source:manage", "title": "管理业务数据源与测试连接"},
-                {"code": "assessment:data_source:read", "title": "查看业务数据源与白名单表结构"},
+                {"code": "data_source:manage", "title": "管理业务数据源与测试连接"},
+                {"code": "data_source:read", "title": "查看业务数据源与白名单表结构"},
             ],
         },
         {

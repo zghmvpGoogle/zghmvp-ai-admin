@@ -49,17 +49,20 @@ export interface ResolvedSidebarGroup {
 
 export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
   {
-    key: 'tenant.assessment_analytics',
-    title: '考核与分析',
+    key: 'tenant.analysis',
+    title: '数据分析',
     icon: BarChart3,
+    menuKeys: ['tenant.analysis.datasets', 'tenant.analysis.canvas', 'tenant.analysis.data_sources'],
+  },
+  {
+    key: 'tenant.assessment',
+    title: '考核',
+    icon: Award,
     menuKeys: [
       'tenant.assessment.schemes',
       'tenant.assessment.runs',
       'tenant.assessment.results',
       'tenant.assessment.dashboard',
-      'tenant.analysis.datasets',
-      'tenant.analysis.canvas',
-      'tenant.assessment.data_sources',
     ],
   },
   {

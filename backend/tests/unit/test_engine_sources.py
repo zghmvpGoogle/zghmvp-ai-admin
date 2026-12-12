@@ -6,11 +6,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from app.engine.analytics.readonly_pg import DuckDBQueryTimeoutError, DuckDBSourceError
 from app.engine.formulas import FormulaDefinition
 from app.engine.runner import run_assessment
 from app.engine.sources import (
-    DuckDBQueryTimeoutError,
-    DuckDBSourceError,
     MonthlyBaselineSummary,
     SnapshotIntegrityError,
     ValidationDimension,

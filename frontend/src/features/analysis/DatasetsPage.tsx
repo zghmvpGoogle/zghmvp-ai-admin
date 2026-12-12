@@ -15,10 +15,11 @@ import {
 import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
-import { useAssessmentEmployeeSearchQuery } from '@/features/assessments/hooks'
+import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
 import { useDataSourcesListQuery, useDataSourceTablesQuery } from '@/features/data-sources/hooks'
 import { useDepartmentTreeQuery } from '@/features/org/hooks'
 import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
+import { useEmployeesListQuery } from '@/features/users/hooks'
 import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
@@ -133,10 +134,10 @@ export function Grants({
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
   const [type, setType] = useState<DatasetGrant['grantee_type']>('employee')
   const [keyword, setKeyword] = useState('')
-  const people = useAssessmentEmployeeSearchQuery(
+  const people = useEmployeesListQuery(
     { page: 1, page_size: 20, ...(keyword.trim() ? { keyword: keyword.trim() } : {}) },
     sessionManager,
-    { enabled: type === 'employee' && hasPermission(permissions, 'user:employee:read') },
+    { enabled: type === 'employee' && hasPermission(permissions, 'user:employee:read'), retry: false },
   )
   const tree = useDepartmentTreeQuery(sessionManager, { enabled: hasPermission(permissions, 'org:department:read') })
   const options =
@@ -284,9 +285,7 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
                   label="来源"
                   value={draft.definition.kind}
                   options={Object.entries(labels)
-                    .filter(
-                      ([key]) => key !== 'external' || hasPermission(permissions, 'assessment:data_source:manage'),
-                    )
+                    .filter(([key]) => key !== 'external' || hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage))
                     .map(([value, label]) => ({ value, label }))}
                   onChange={(v) => {
                     setDraft({

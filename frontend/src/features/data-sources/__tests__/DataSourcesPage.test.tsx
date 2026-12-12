@@ -57,7 +57,7 @@ function makeSession(permissions: string[]): CurrentSessionResponse {
       display_name: '张明',
       primary_department: { department_id: DEPT_ROOT_ID, name: '阿尔法集团' },
     },
-    menus: [{ key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' }],
+    menus: [{ key: 'tenant.analysis.data_sources', title: '数据源', path: '/analysis/data-sources' }],
     permissions,
   }
 }
@@ -142,7 +142,7 @@ function renderDataSourcesPage(permissions: string[]) {
 
   const router = createAppRouter({
     queryClient,
-    history: createMemoryHistory({ initialEntries: ['/assessment/data-sources'] }),
+    history: createMemoryHistory({ initialEntries: ['/analysis/data-sources'] }),
     sessionManager: manager,
   })
 
@@ -218,7 +218,7 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
       }),
     )
 
-    const { queryClient } = renderDataSourcesPage(['assessment:data_source:read', 'assessment:data_source:manage'])
+    const { queryClient } = renderDataSourcesPage(['data_source:read', 'data_source:manage'])
 
     expect(await screen.findByText('销售业务数仓（只读）')).toBeInTheDocument()
     expect(screen.getByText('••••••••9012')).toBeInTheDocument()
@@ -282,7 +282,7 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
       ),
     )
 
-    renderDataSourcesPage(['assessment:data_source:read', 'assessment:data_source:manage'])
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
     await user.click(await screen.findByRole('button', { name: '新建数据源' }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText(/数据源编码/), 'bad_ds')
@@ -298,7 +298,7 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     })
   })
 
-  test('无 assessment:data_source:read 权限直达 /assessment/data-sources 显示无权限访问', async () => {
+  test('无 data_source:read 权限直达 /analysis/data-sources 显示无权限访问', async () => {
     renderDataSourcesPage(['org:department:read'])
     expect(await screen.findByRole('region', { name: '无权限访问' })).toBeInTheDocument()
   })
@@ -327,7 +327,7 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
       }),
     )
 
-    renderDataSourcesPage(['assessment:data_source:read', 'assessment:data_source:manage'])
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
     const row = (await screen.findByText('销售业务数仓（只读）')).closest('tr')
     await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
 
