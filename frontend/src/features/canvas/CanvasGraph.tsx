@@ -35,6 +35,8 @@ import {
 import { InsightButton } from './InsightButton'
 import { specFor, type Catalogue, type Spec } from './schema'
 
+const cardSize = { width: 220, height: 128 }
+
 export const icons = {
   database: Database,
   split: Split,
@@ -57,7 +59,7 @@ export async function layout(plan: Plan) {
       'elk.layered.spacing.nodeNodeBetweenLayers': '56',
       'elk.spacing.nodeNode': '36',
     },
-    children: plan.nodes.map((n) => ({ id: n.id, width: 220, height: 128 })),
+    children: plan.nodes.map((n) => ({ id: n.id, ...cardSize })),
     edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
   return {
@@ -286,8 +288,9 @@ const Flow = lazy(async () => {
         ariaLabel: `${spec.label}，${result?.insight?.text ?? `${title}，${status}`}`,
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
-        width: 220,
-        height: 128,
+        ...cardSize,
+        // 卡片尺寸固定，更新洞察或选中项时保留 React Flow 已测量的端口位置。
+        measured: cardSize,
         data: {
           node,
           spec,

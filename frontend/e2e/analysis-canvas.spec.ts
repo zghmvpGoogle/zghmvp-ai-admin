@@ -223,6 +223,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(panel.locator('tbody')).toContainText(department)
     await button('返回图表').click()
     await expect(panel.locator('canvas').first()).toBeVisible()
+    await expect(page.locator('.react-flow__edge')).toHaveCount(4)
     await shot('图表与洞察')
     await chart.getByRole('button', { name: /定位来源节点/ }).click()
     await expect(panel.getByRole('heading', { name: /分组汇总/ })).toBeVisible()
@@ -258,6 +259,12 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       }
       await page.setViewportSize({ width: 1440, height: 900 })
     }
+    await chart.getByText('图表展示').click()
+    await page.setViewportSize({ width: 390, height: 900 })
+    await expect(panel.locator('canvas').first()).toBeVisible()
+    await expect.poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await shot('窄屏暗色图表')
+    await page.setViewportSize({ width: 1440, height: 900 })
     await button('画布与配方').click()
     await expect(dialog.getByText('部门统计配方')).toBeVisible()
     await expect(dialog.locator('tbody td').last()).toHaveCSS('position', 'sticky')

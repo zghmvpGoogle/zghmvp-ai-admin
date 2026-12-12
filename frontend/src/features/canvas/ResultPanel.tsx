@@ -90,7 +90,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     return <ResultTable result={{ ...result, columns: selected }} />
   }
   const labels = result.rows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
-  const legend = { type: 'scroll', selectedMode: false } as const
+  const legend = { type: 'scroll', top: 0, selectedMode: false } as const
   if (type === 'pie') {
     const [name] = values
     if (!name || values.length !== 1) throw new Error('饼图只能展示一个度量')
@@ -124,7 +124,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
       option={{
         tooltip: { trigger: 'axis', renderMode: 'richText' },
         legend: { ...legend, data: values },
-        grid: { left: 48, right: 24, bottom: 32 },
+        grid: { top: 44, left: 48, right: 24, bottom: 36 },
         xAxis: { type: 'category', data: labels, axisLabel: { hideOverlap: true } },
         yAxis: { type: 'value' },
         series: values.map((name) => ({
