@@ -57,6 +57,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "data_source_id",
         "dataset_id",
         "canvas_id",
+        "run_id",
         "node_id",
         "delegation_id",
         "department_id",
@@ -576,8 +577,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert canvas.status_code == 200, canvas.text
                 tb_canvas_id = canvas.json()["id"]
+                execution = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{tb_canvas_id}/execute", headers=tb_headers, json={"version": 1}
+                )
+                assert execution.status_code == 200, execution.text
+                tb_run_id = execution.json()["status"]["run_id"]
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
+                    "run_id": tb_run_id,
                     "node_id": "root",
                     "dataset_id": tb_dataset_id,
                     "announcement_id": tb_ann_id,
@@ -625,6 +632,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_review,
                     canary_ds,
                     tb_canvas_id,
+                    tb_run_id,
                     "乙方专属画布",
                     tb_dataset_id,
                     canary_dataset,
@@ -717,6 +725,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "deleteAnalysisCanvas",
                             "deriveAnalysisSchema",
                             "executeAnalysisCanvas",
+                            "getAnalysisRun",
+                            "cancelAnalysisRun",
                             "confirmAnalysisPython",
                             "saveAnalysisDataset",
                             "renameAnalysisDataset",

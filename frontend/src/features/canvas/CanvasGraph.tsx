@@ -1,4 +1,5 @@
-import { Button } from '@heroui/react'
+import { Button, Chip } from '@heroui/react'
+import { stateLabels } from './run'
 import {
   Eye,
   Database,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, useRef, useMemo } from 'react'
 import { formatNumber } from '@/lib/format'
-import type { CanvasItem, DatasetItem, Plan, Position, Sentence } from '@/api/generated/model'
+import type { CanvasItem, DatasetItem, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
 import {
   canConnect,
   locate,
@@ -79,6 +80,7 @@ interface Props {
   draft: Draft
   saved?: CanvasItem
   results: Results
+  progress: NodeStatus[]
   disabled: boolean
   select: (id: string, port?: string) => void
   preview?: (id: string, port: string) => void
@@ -124,6 +126,7 @@ const Flow = lazy(async () => {
       spec: Spec
       title: string
       status: string
+      progress?: NodeStatus
       warning: boolean
       active: boolean
       select: (id?: string) => void
@@ -193,17 +196,37 @@ const Flow = lazy(async () => {
         className={`relative flex w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
         {ports('target')}
-        <Button
-          size="sm"
-          variant="ghost"
-          onPress={() => {
-            data.select()
-          }}
-          className="justify-start gap-2 px-0 font-semibold"
-        >
-          <Icon size={16} className="text-link" />
-          {data.spec.label}
-        </Button>
+        <div className="flex items-center justify-between gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              data.select()
+            }}
+            className="justify-start gap-2 px-0 font-semibold"
+          >
+            <Icon size={16} className="text-link" />
+            {data.spec.label}
+          </Button>
+          {data.progress && (
+            <Chip
+              size="sm"
+              variant="soft"
+              color={
+                data.progress.state === 'failed'
+                  ? 'danger'
+                  : data.progress.state === 'running'
+                    ? 'accent'
+                    : data.progress.state === 'succeeded'
+                      ? 'success'
+                      : 'default'
+              }
+              title={`耗时 ${formatNumber(data.progress.duration_ms)} 毫秒`}
+            >
+              {data.progress.error_code === 'ANALYSIS_TIMEOUT' ? '超时' : stateLabels[data.progress.state]}
+            </Chip>
+          )}
+        </div>
         {data.insight ? (
           <InsightButton
             insight={data.insight}
@@ -269,6 +292,7 @@ const Flow = lazy(async () => {
     fitRequest,
     saved,
     results,
+    progress,
     select,
     preview,
     edit,
@@ -297,6 +321,7 @@ const Flow = lazy(async () => {
       )
       const result = spec.outputs.map((p) => results[address(node.id, p.name)]).find(Boolean),
         pending = needsConfirmation(node, saved)
+      const run = progress.find((n) => n.node_id === node.id)
       const status = problems.some((i) => i.code === 'required_input')
         ? '请连接输入端口'
         : problems.length
@@ -307,14 +332,20 @@ const Flow = lazy(async () => {
               ? protection(result)
               : result?.schema_only
                 ? '仅列结构'
-                : result
-                  ? '已运行'
-                  : '待运行'
+                : run
+                  ? run.state === 'queued' || run.state === 'skipped'
+                    ? ''
+                    : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
+                  : result
+                    ? '已运行'
+                    : '待运行'
       const title = summary(node, dataset?.name ?? '数据集不可用', spec)
       const size = spec.outputs.length > 1 ? splitCardSize : cardSize
       return {
         id: node.id,
-        ariaLabel: `${spec.label}，${result?.insight?.text ?? `${title}，${status}`}`,
+        ariaLabel: [spec.label, title, status, run && stateLabels[run.state], result?.insight?.text]
+          .filter(Boolean)
+          .join('，'),
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
         ...size,
@@ -338,6 +369,7 @@ const Flow = lazy(async () => {
           spec,
           title,
           status,
+          progress: run,
           issues: problems,
           warning: !!(pending || result?.suppressed || problems.length),
           active: selected === node.id,

@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from dataclasses import replace
+from contextlib import nullcontext
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -41,6 +41,8 @@ from app.core.config_registry import (
     ANALYSIS_MAX_ROWS_KEY,
     ANALYSIS_MEMORY_MB_KEY,
     ANALYSIS_MIN_GROUP_SIZE_KEY,
+    ANALYSIS_PER_TENANT_KEY,
+    ANALYSIS_PER_USER_KEY,
     ANALYSIS_SOURCE_MAX_ROWS_KEY,
     ANALYSIS_THREADS_KEY,
     ANALYSIS_TIMEOUT_SECONDS_KEY,
@@ -56,10 +58,12 @@ from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Issue, PlanGraph
+from app.engine.analytics.isolated_plan import Progress, run
+from app.engine.analytics.isolation import ComputeError, IsolationError, Job, LimitExceeded
 from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
-from app.engine.analytics.plan import Parameter, Plan, State, digest, step
+from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
-from app.modules.analysis import evidence
+from app.modules.analysis import evidence, runs
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
     Classification,
@@ -245,6 +249,9 @@ def _limits(ctx: TenantContext) -> Limits:
         threads=integer(ANALYSIS_THREADS_KEY),
         timeout_seconds=integer(ANALYSIS_TIMEOUT_SECONDS_KEY),
         max_rows=integer(ANALYSIS_MAX_ROWS_KEY),
+        source_max_rows=integer(ANALYSIS_SOURCE_MAX_ROWS_KEY),
+        per_user=integer(ANALYSIS_PER_USER_KEY),
+        per_tenant=integer(ANALYSIS_PER_TENANT_KEY),
     )
 
 
@@ -282,7 +289,10 @@ async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: p
     )
     rows = await db.execute(sa.select(key, label).where(counted.c.id.in_(sa.select(visible.c.id))))
     lookup = pl.DataFrame(rows.all(), schema={DEPARTMENT_KEY: pl.String, DEPARTMENT_NAME: pl.String}, orient="row")
-    return frame.join(lookup, on=DEPARTMENT_KEY, how="left", validate="m:1")
+    try:
+        return frame.join(lookup, on=DEPARTMENT_KEY, how="left", validate="m:1")
+    except pl.exceptions.PolarsError as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "部门编号与展示名称映射无效") from exc
 
 
 async def _external(
@@ -606,8 +616,11 @@ async def _load(
                 scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
             )
         )
-    result = await db.execute(stmt)
+    cap = _limits(ctx).source_max_rows
+    result = await db.execute(stmt.limit(cap + 1))
     frame = pl.DataFrame(result.all(), schema=list(result.keys()), orient="row")
+    if frame.height > cap:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析输入超过行数上限")
     if not frame.height:
         frame = frame.cast({k: (pl.Float64 if _FIELDS[kind].get(k) == "measure" else pl.String) for k in frame.columns})
     if kind == "employees":
@@ -939,7 +952,7 @@ async def save_canvas(
             ):
                 confirmations[node.id] = row.confirmations[node.id]
     view, limits = await _load(ctx, db, plan.root.config.dataset_id, box, settings, (), structure_only=True)
-    await _evaluate(graph, payload.parameters, None, view, limits, True, [])
+    await _evaluate(graph, payload.parameters, None, {plan.root.config.dataset_id: view}, limits, True, [])
     if payload.draft_revision:
         await _remove_draft(ctx, db, payload.id, payload.draft_revision)
     row.name = payload.name
@@ -994,7 +1007,6 @@ async def modify_canvas(
 # 个人副本可以包含未完成的表达式，不注册 AI 工具，也不进入共享画布响应。
 def _owner(ctx: TenantContext, canvas_id: UUID | None) -> tuple[sa.ColumnElement[bool], ...]:
     _require(ctx, ANALYSIS_CANVAS_READ)
-    _require(ctx, ANALYSIS_CANVAS_MANAGE)
     return (
         AnalysisDraft.account_id == ctx.require_human_account_id(),
         AnalysisDraft.employee_id == ctx.employee_id,
@@ -1011,11 +1023,17 @@ async def _base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftContent)
     row = await _canvas(ctx, db, payload.canvas_id, payload.version)
     if not (await _access(ctx, db, row)).can_edit or not await _dependency(ctx, db, row.dataset_id):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑这份画布")
+    if not _check(ctx, ANALYSIS_PYTHON_AUTHOR) and any(isinstance(n, PythonNode) for n in _stored(row).nodes):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "编辑包含 Python 的画布需要分析开发权限")
     return row
 
 
-async def _snapshot(ctx: TenantContext, db: AsyncSession, platform: AsyncSession) -> TenantContext:
+async def _snapshot(
+    ctx: TenantContext, db: AsyncSession, platform: AsyncSession, tracker: runs.RunTracker | None = None
+) -> TenantContext:
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    if tracker:
+        await tracker.protect_snapshot()
     return await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
 
 
@@ -1027,11 +1045,15 @@ async def get_draft(
     if draft is None:
         return dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
     unavailable = dto.DraftResponse(draft=None, revision=draft.revision, conflict=False, unavailable=True)
+    if not _check(ctx, ANALYSIS_CANVAS_MANAGE):
+        return unavailable
     payload = dto.DraftContent.model_validate(draft.content)
     conflict = False
     if canvas_id:
         row = await db.get(AnalysisCanvas, canvas_id)
         if row is None or not (await _access(ctx, db, row)).can_edit or not await _dependency(ctx, db, row.dataset_id):
+            return unavailable
+        if not _check(ctx, ANALYSIS_PYTHON_AUTHOR) and any(isinstance(n, PythonNode) for n in _stored(row).nodes):
             return unavailable
         conflict = row.version != payload.version
     for node in payload.definition.nodes:
@@ -1107,7 +1129,9 @@ async def save_draft(
         )
     if not written:
         raise _draft_conflict()
-    await _audit_draft(ctx, db, TenantAuditAction.ANALYSIS_DRAFT_WRITE, payload.canvas_id)
+    # 一份工作副本从创建至丢弃或提交为一次编辑，自动保存只更新修订号。
+    if payload.revision is None:
+        await _audit_draft(ctx, db, TenantAuditAction.ANALYSIS_DRAFT_WRITE, payload.canvas_id)
     await db.commit()
     return dto.DraftResponse(
         draft=dto.DraftContent.model_validate(content), revision=revision, conflict=False, unavailable=False
@@ -1132,9 +1156,7 @@ async def discard_draft(
     canvas_id: UUID | None,
     revision: UUID,
 ) -> dto.DraftResponse:
-    ctx = (
-        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
-    ).ctx
+    ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
     await _remove_draft(ctx, db, canvas_id, revision)
     await _audit_draft(ctx, db, TenantAuditAction.ANALYSIS_DRAFT_DISCARD, canvas_id)
     await db.commit()
@@ -1148,12 +1170,13 @@ async def _evaluate(
     graph: PlanGraph,
     parameters: list[Parameter],
     request: dto.Run | None,
-    view: View,
+    views: dict[UUID, View],
     limits: Limits,
     schema_only: bool,
     logs: list[_Log],
     *,
     execution: Execution | None = None,
+    tracker: runs.RunTracker | None = None,
     issues: list[Issue] | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
@@ -1161,7 +1184,7 @@ async def _evaluate(
         deadline = monotonic() + limits.timeout_seconds
         await asyncio.to_thread(
             graph.validate,
-            {graph.plan.root.config.dataset_id: view},
+            views,
             parameters,
             request.parameters if request and not schema_only else None,
             limits,
@@ -1171,7 +1194,18 @@ async def _evaluate(
         elif graph.issues:
             raise _invalid(graph.issues)
         facts = None if schema_only else RunFacts(graph.plan, limits.threshold)
+        outputs: dict[tuple[str, str], State] = {}
+        if not schema_only:
+            if execution is None or request is None:
+                raise RuntimeError("运行缺少授权输入")
+            job = Job(limits, deadline=deadline)
+
+            def work(progress: Progress) -> dict[tuple[str, str], State]:
+                return run(job, graph, views, execution.scope, request.port, progress)
+
+            outputs = await tracker.supervise(job, work) if tracker else await asyncio.to_thread(work, lambda *_: None)
         results = []
+        remaining_bytes = limits.output_bytes
         for node in graph.order:
             start = monotonic()
             logs.append((node, 0, 0, False, False))
@@ -1185,37 +1219,18 @@ async def _evaluate(
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError("画布超时")
-                if schema_only:
-                    state = graph.states[address].shape
-                else:
-                    if execution is None:
-                        raise RuntimeError("运行缺少授权输入")
-                    key = execution.key(graph, node, port.name)
-                    if key in execution.states:
-                        state = execution.states[key]
-                    elif isinstance(node, DatasetNode):
-                        state = State(view)
-                    else:
-                        (edge,) = graph.inputs[node.id]
-                        upstream = execution.states[execution.keys[edge.source, edge.source_port]]
-                        state = await asyncio.to_thread(
-                            step,
-                            node,
-                            upstream,
-                            graph.params,
-                            replace(limits, timeout_seconds=remaining),
-                            port=port.name,
-                        )
-                    execution.states[key] = state
+                if target and target != node.id:
+                    continue
+                state = graph.states[address].shape if schema_only else outputs[address]
                 if monotonic() > deadline:
                     raise TimeoutError("画布超时")
                 visible = state.visible(schema_only)
                 count += visible.height
                 logs[-1] = (node, int((monotonic() - start) * 1000), count, state.hidden, True)
-                if target and target != node.id:
-                    continue
+                if tracker:
+                    tracker.current = next(n for n in tracker.status.nodes if n.node_id == node.id)
                 if visible.height > limits.max_rows:
-                    raise ValueError("预览超过行数上限，请指定筛选后的节点")
+                    raise LimitExceeded("预览超过行数上限，请指定筛选后的节点")
                 insight = await asyncio.to_thread(facts.capture, node, port.name, state) if facts else None
                 if isinstance(node, ChartNode) and facts:
                     visible = facts.chart_data(node.id, port.name, visible.clear())
@@ -1236,9 +1251,19 @@ async def _evaluate(
                         protected_display="—" if state.hidden and not schema_only else None,
                     )
                 )
+                # Arrow 中的列名只占一次，转成逐行 JSON 后还需核对实际响应体积。
+                remaining_bytes -= len(results[-1].model_dump_json().encode())
+                if remaining_bytes < 0:
+                    raise LimitExceeded("分析响应超过字节上限")
         result = dto.AnalysisResult(nodes=results)
         result._facts = facts
         return result
+    except ComputeError as exc:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
+    except IsolationError as exc:
+        raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
+    except LimitExceeded as exc:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析超过资源上限，请缩小范围") from exc
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
     except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
@@ -1290,7 +1315,9 @@ async def _candidate(
     )
     _check_constants(plan, payload.parameters)
     view, limits = await _load(ctx, db, dataset_id, box, settings, (), structure_only=True)
-    result = await _evaluate(PlanGraph(plan), payload.parameters, None, view, limits, True, [], issues=issues)
+    result = await _evaluate(
+        PlanGraph(plan), payload.parameters, None, {dataset_id: view}, limits, True, [], issues=issues
+    )
     return row, plan, dto.DraftValidation(nodes=result.nodes, issues=issues)
 
 
@@ -1348,30 +1375,37 @@ async def preview_draft(
     settings: Settings,
     clock: UtcClock,
 ) -> dto.DraftResult:
-    ctx = await _snapshot(ctx, db, platform)
     _require(ctx, ANALYSIS_CANVAS_EXECUTE)
-    row, plan, validation = await _candidate(ctx, db, payload, box, settings)
-    if validation.issues or plan is None:
-        raise _invalid(validation.issues)
-    restored = _restore_code(row, plan, payload.parameters)
-    request = dto.Run(
-        version=row.version if row else 1, node_id=payload.node_id, port=payload.port, parameters=payload.values
-    )
-    result = await _run(
-        ctx,
-        db,
-        restored,
-        payload.parameters,
-        request,
-        box,
-        settings,
-        payload.canvas_id,
-        recipe=bool(payload.parameters),
-        schema_only=False,
-        candidate=True,
-        clock=clock,
-    )
-    return dto.DraftResult(nodes=result.nodes)
+    async with runs.RunTracker(ctx, db, payload.run_id, _limits(ctx), payload.canvas_id, candidate=True) as tracker:
+        ctx = await _snapshot(ctx, db, platform, tracker)
+        _require(ctx, ANALYSIS_CANVAS_EXECUTE)
+        row, plan, validation = await _candidate(ctx, db, payload, box, settings)
+        if validation.issues or plan is None:
+            raise _invalid(validation.issues)
+        restored = _restore_code(row, plan, payload.parameters)
+        request = dto.Run(
+            run_id=payload.run_id,
+            version=row.version if row else 1,
+            node_id=payload.node_id,
+            port=payload.port,
+            parameters=payload.values,
+        )
+        result = await _run(
+            ctx,
+            db,
+            restored,
+            payload.parameters,
+            request,
+            box,
+            settings,
+            payload.canvas_id,
+            recipe=bool(payload.parameters),
+            schema_only=False,
+            candidate=True,
+            tracker=tracker,
+            clock=clock,
+        )
+    return dto.DraftResult(nodes=result.nodes, status=tracker.status)
 
 
 async def run_canvas(
@@ -1386,27 +1420,44 @@ async def run_canvas(
     *,
     schema_only: bool,
 ) -> dto.AnalysisResult:
-    ctx = await _snapshot(ctx, db, platform)
-    row = await _canvas(ctx, db, identifier, request.version)
-    plan = _stored(row)
     if not schema_only:
         _require(ctx, ANALYSIS_CANVAS_EXECUTE)
-        _check_python(row, plan)
-    parameters = [Parameter.model_validate(p) for p in row.parameters]
-    return await _run(
-        ctx,
-        db,
-        plan,
-        parameters,
-        request,
-        box,
-        settings,
-        identifier,
-        recipe=row.is_recipe,
-        schema_only=schema_only,
-        candidate=False,
-        clock=clock,
-    )
+    async with (
+        nullcontext()
+        if schema_only
+        else runs.RunTracker(ctx, db, request.run_id, _limits(ctx), identifier, candidate=False)
+    ) as tracker:
+        ctx = await _snapshot(ctx, db, platform, tracker)
+        row = await _canvas(ctx, db, identifier, request.version)
+        plan = _stored(row)
+        if not schema_only:
+            _require(ctx, ANALYSIS_CANVAS_EXECUTE)
+            _check_python(row, plan)
+        parameters = [Parameter.model_validate(p) for p in row.parameters]
+        result = await _run(
+            ctx,
+            db,
+            plan,
+            parameters,
+            request,
+            box,
+            settings,
+            identifier,
+            recipe=row.is_recipe,
+            schema_only=schema_only,
+            candidate=False,
+            tracker=tracker,
+            clock=clock,
+        )
+    if tracker:
+        result.status = tracker.status
+    return result
+
+
+# 运行状态及取消只面向发起人，禁止注册为 AI 工具。
+async def run_status(ctx: TenantContext, db: AsyncSession, identifier: UUID, *, cancel: bool) -> dto.RunStatus:
+    _require(ctx, ANALYSIS_CANVAS_EXECUTE)
+    return await runs.status(ctx, db, identifier, cancel=cancel)
 
 
 async def _run(
@@ -1423,6 +1474,7 @@ async def _run(
     schema_only: bool,
     candidate: bool,
     clock: UtcClock,
+    tracker: runs.RunTracker | None,
 ) -> dto.AnalysisResult:
     graph = PlanGraph(plan, request.node_id)
     if graph.issues:
@@ -1442,11 +1494,15 @@ async def _run(
         structure_only=schema_only,
     )
     binding = None
+    views = {dataset_id: view}
     execution = None
     if not schema_only:
-        dataset = await db.get(AnalysisDataset, dataset_id)
-        if not dataset:
-            raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
+        datasets = {}
+        for key, source in views.items():
+            dataset = await db.get(AnalysisDataset, key)
+            if not dataset:
+                raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
+            datasets[key] = (dataset.version, source)
         config = get_active_config_store()
         execution = Execution(
             tenant=ctx.tenant_id,
@@ -1454,23 +1510,32 @@ async def _run(
             employee=ctx.employee_id,
             policy=ctx.grants.policy_version,
             config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-            dataset=(dataset_id, dataset.version),
-            view=view,
+            datasets=datasets,
             values=request.parameters,
             threshold=limits.threshold,
             mode="candidate" if candidate else "preview" if request.node_id else "run",
         )
         # 草稿可能沿用正式画布的编号和版本，不为其预览签发正式画布凭据。
         if not candidate and identifier is not None and _check(ctx, AI_ASSISTANT_USE) and not ctx.is_service_account:
-            binding = evidence.binding(ctx, identifier, request.version, dataset.id, dataset.version, limits.threshold)
+            binding = evidence.binding(
+                ctx, identifier, request.version, dataset_id, datasets[dataset_id][0], limits.threshold
+            )
     await db.rollback()
+    if tracker:
+        tracker.prepare(graph, recipe)
+        result = await _evaluate(
+            graph, parameters, request, views, limits, False, [], execution=execution, tracker=tracker
+        )
+        if binding is not None:
+            evidence.attach_evidence(result, plan, box, binding, clock)
+            if len(result.model_dump_json().encode()) > limits.output_bytes:
+                raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析响应超过字节上限，请缩小范围")
+        return result
     logs: list[_Log] = []
     start = monotonic()
     success = False
     try:
-        result = await _evaluate(graph, parameters, request, view, limits, schema_only, logs, execution=execution)
-        if binding is not None:
-            evidence.attach_evidence(result, plan, box, binding, clock)
+        result = await _evaluate(graph, parameters, request, views, limits, True, logs)
         success = True
         return result
     finally:
@@ -1491,7 +1556,7 @@ async def _run(
                 detail={
                     "dataset_id": str(dataset_id),
                     "node_id": n.id if n else "",
-                    "node_type": "schema" if schema_only else n.type if n else "canvas",
+                    "node_type": "schema",
                     "sha256": digest(n.config.code)
                     if isinstance(n, PythonNode)
                     else digest(n.config.sql)
@@ -1504,12 +1569,7 @@ async def _run(
             )
 
         for n, elapsed, count, hidden, ok in logs:
-            action = TenantAuditAction.ANALYSIS_NODE_EXECUTE
-            if not schema_only and isinstance(n, PythonNode):
-                action = TenantAuditAction.ANALYSIS_PYTHON_EXECUTE
-            if not schema_only and isinstance(n, SqlNode):
-                action = TenantAuditAction.ANALYSIS_SQL_EXECUTE
-            await audit(action, ok, elapsed, count, hidden, n)
+            await audit(TenantAuditAction.ANALYSIS_NODE_EXECUTE, ok, elapsed, count, hidden, n)
         await audit(
             TenantAuditAction.ANALYSIS_RECIPE_EXECUTE if recipe else TenantAuditAction.ANALYSIS_CANVAS_EXECUTE,
             success,

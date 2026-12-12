@@ -6,8 +6,10 @@
  */
 import type { Issue } from './issue';
 import type { NodeResult } from './nodeResult';
+import type { RunStatus } from './runStatus';
 
 export interface DraftValidation {
   nodes: NodeResult[];
+  status?: RunStatus | null;
   issues: Issue[];
 }

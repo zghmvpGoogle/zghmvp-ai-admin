@@ -42,8 +42,7 @@ class Execution:
         employee: UUID,
         policy: int,
         config: tuple[int, int | None],
-        dataset: tuple[UUID, int],
-        view: View,
+        datasets: dict[UUID, tuple[int, View]],
         values: dict[str, Scalar],
         threshold: int,
         mode: str,
@@ -56,17 +55,29 @@ class Execution:
                 str(employee),
                 policy,
                 config,
-                str(dataset[0]),
-                dataset[1],
-                [(k, str(v)) for k, v in view.frame.schema.items()],
-                sorted(view.measures),
-                view.dimensions,
+                [
+                    (
+                        str(identifier),
+                        version,
+                        [(k, str(v)) for k, v in view.frame.schema.items()],
+                        sorted(view.measures),
+                        view.dimensions,
+                    )
+                    for identifier, (version, view) in sorted(datasets.items())
+                ],
                 str(uuid4()),
                 _hash(sorted(values.items())),
                 threshold,
                 mode,
             ]
         )
+
+
+class PortCache:
+    """只在作业进程中保存实际数据。父进程仅传本次执行的摘要。"""
+
+    def __init__(self, scope: str) -> None:
+        self.scope = scope
         self.keys: dict[Address, str] = {}
         self.states: dict[str, State] = {}
 

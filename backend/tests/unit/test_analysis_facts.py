@@ -126,13 +126,14 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         employee=uuid4(),
         policy=1,
         config=(1, 1),
-        dataset=(ROOT.config.dataset_id, 1),
-        view=view,
+        datasets={ROOT.config.dataset_id: (1, view)},
         values=request.parameters,
         threshold=threshold,
         mode="preview",
     )
-    result = asyncio.run(_evaluate(graph, [], request, view, limits, False, [], execution=execution))
+    result = asyncio.run(
+        _evaluate(graph, [], request, {ROOT.config.dataset_id: view}, limits, False, [], execution=execution)
+    )
     (chart,) = result.nodes
     assert chart.insight
     assert chart.insight.node_ids == ["agg"]
@@ -151,7 +152,7 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         assert chart.insight.text == "甲的people最高，为 7"
         assert {r["people"] for r in chart.rows} == {5, 7}
         assert chart.rows[0]["department_name"] in ("甲", "乙")
-    schema = asyncio.run(_evaluate(graph, [], request, source(7).view, LIMITS, True, []))
+    schema = asyncio.run(_evaluate(graph, [], request, {ROOT.config.dataset_id: source(7).view}, LIMITS, True, []))
     assert schema.nodes[0].insight is None
     with pytest.raises(ValueError, match="未运行"):
         _ = schema.facts

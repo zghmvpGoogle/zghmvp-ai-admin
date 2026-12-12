@@ -30429,7 +30429,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "读取本人的工作副本",
+        "summary": "查看本人的工作副本，失去编辑权时仅返回丢弃所需的修订号",
         "operationId": "getAnalysisDraft",
         "security": [
           {
@@ -30484,7 +30484,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "analysis:canvas:manage"
+        "x-permission": "analysis:canvas:read"
       },
       "put": {
         "tags": [
@@ -30607,7 +30607,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "analysis:canvas:manage"
+        "x-permission": "analysis:canvas:read"
       }
     },
     "/api/v1/tenant/analysis/draft/validate": {
@@ -30637,6 +30637,7 @@
                 },
                 "example": {
                   "nodes": [],
+                  "status": null,
                   "issues": []
                 }
               }
@@ -30660,6 +30661,118 @@
         ],
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看本人分析节点运行状态",
+        "operationId": "getAnalysisRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                },
+                "example": {
+                  "run_id": "00000000-0000-0000-0000-000000000001",
+                  "state": "queued",
+                  "nodes": [],
+                  "error_code": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/runs/{run_id}/cancel": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "取消本人发起的分析",
+        "operationId": "cancelAnalysisRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                },
+                "example": {
+                  "run_id": "00000000-0000-0000-0000-000000000001",
+                  "state": "queued",
+                  "nodes": [],
+                  "error_code": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
       }
     },
     "/api/v1/tenant/analysis/draft/preview": {
@@ -30689,6 +30802,7 @@
                 },
                 "example": {
                   "nodes": [],
+                  "status": null,
                   "candidate": true
                 }
               }
@@ -30757,7 +30871,8 @@
                   "$ref": "#/components/schemas/AnalysisResult"
                 },
                 "example": {
-                  "nodes": []
+                  "nodes": [],
+                  "status": null
                 }
               }
             }
@@ -30820,7 +30935,8 @@
                   "$ref": "#/components/schemas/AnalysisResult"
                 },
                 "example": {
-                  "nodes": []
+                  "nodes": [],
+                  "status": null
                 }
               }
             }
@@ -37026,6 +37142,16 @@
             },
             "type": "array",
             "title": "Nodes"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -43152,6 +43278,11 @@
             "maxItems": 32,
             "title": "Parameters"
           },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
           "node_id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -43236,6 +43367,16 @@
             "type": "array",
             "title": "Nodes"
           },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "candidate": {
             "type": "boolean",
             "const": true,
@@ -43257,6 +43398,16 @@
             },
             "type": "array",
             "title": "Nodes"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "issues": {
             "items": {
@@ -44380,6 +44531,11 @@
           "MULTIPART_UPLOAD_STATE_CONFLICT",
           "VALIDATION_FAILED",
           "ANALYSIS_TIMEOUT",
+          "ANALYSIS_CANCELLED",
+          "ANALYSIS_ISOLATION",
+          "ANALYSIS_LIMIT",
+          "ANALYSIS_USER_BUSY",
+          "ANALYSIS_TENANT_BUSY",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
           "INTERNAL_ERROR"
@@ -47287,6 +47443,41 @@
           "can_add"
         ],
         "title": "NodeSpec"
+      },
+      "NodeStatus": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "state",
+          "duration_ms"
+        ],
+        "title": "NodeStatus"
       },
       "NodeTypes": {
         "properties": {
@@ -51286,6 +51477,11 @@
             "minimum": 1.0,
             "title": "Version"
           },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
           "node_id": {
             "anyOf": [
               {
@@ -51327,6 +51523,54 @@
           "version"
         ],
         "title": "Run"
+      },
+      "RunState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "skipped"
+        ]
+      },
+      "RunStatus": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeStatus"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "nodes"
+        ],
+        "title": "RunStatus"
       },
       "SaveAiConfirmationDecisionRequest": {
         "properties": {

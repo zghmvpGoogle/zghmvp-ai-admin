@@ -19,7 +19,7 @@ API = "/api/v1/tenant/analysis"
 DRAFT = API + "/draft"
 
 
-@pytest.mark.parametrize("reason", ["deleted", "revoked", "author_revoked"])
+@pytest.mark.parametrize("reason", ["deleted", "revoked", "author_revoked", "manage_revoked"])
 def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None:
     with temporary_platform_database(platform_admin_url) as (_, url):
         sample = asyncio.run(build_golden_sample(url))
@@ -69,17 +69,42 @@ def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None
                 changed = root("临时数据集")
                 definition = {"schema_version": 2, "edges": [], "nodes": [stable]}
                 formal = {"name": "原画布", "definition": definition}
-                canvas = client.post(API + "/canvases", headers=author, json=formal)
+                initial = formal
+                if reason == "author_revoked":
+                    # 个人副本已删掉代码，但正式版本仍需要作者权限。
+                    python = {
+                        "id": "calc",
+                        "type": "python",
+                        "config_version": 1,
+                        "config": {"code": "def compute(df): return 1", "code_source": "user"},
+                    }
+                    edge = {
+                        "id": "edge",
+                        "source": "root",
+                        "target": "calc",
+                        "source_port": "output",
+                        "target_port": "main",
+                        "ordinal": 0,
+                    }
+                    initial = {**formal, "definition": {**definition, "nodes": [stable, python], "edges": [edge]}}
+                canvas = client.post(API + "/canvases", headers=author, json=initial)
                 assert canvas.status_code == 200, canvas.text
                 canvas_id = canvas.json()["id"]
                 code = {"id": "py", "type": "python", "config_version": 1, "config": {"code": "个人未完成代码"}}
                 draft = {"definition": {**definition, "nodes": [changed, code]}, "dataset_version": 1}
                 saved = []
                 for base in ({}, {"canvas_id": canvas_id, "version": 1}):
+                    if base and reason == "author_revoked":
+                        draft = {"definition": {**definition, "nodes": [changed]}, "dataset_version": 1}
                     result = client.put(DRAFT, headers=author, json={**draft, **base})
                     assert result.status_code == 200, result.text
                     params = {"canvas_id": canvas_id} if base else {}
                     assert client.get(DRAFT, headers=author, params=params).json()["draft"] == result.json()["draft"]
+                    for _ in range(3):
+                        result = client.put(
+                            DRAFT, headers=author, json={**draft, **base, "revision": result.json()["revision"]}
+                        )
+                        assert result.status_code == 200
                     saved.append((params, result.json()["revision"]))
 
                 identifier = result.json()["draft"]["definition"]["nodes"][0]["config"]["dataset_id"]
@@ -94,11 +119,13 @@ def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None
                 else:
                     with local.begin() as c:
                         c.execute(
-                            text(
-                                "DELETE FROM role_permissions WHERE role_id=:role "
-                                "AND permission_code='analysis:python:author'"
-                            ),
-                            {"role": role},
+                            text("DELETE FROM role_permissions WHERE role_id=:role AND permission_code=:code"),
+                            {
+                                "role": role,
+                                "code": "analysis:canvas:manage"
+                                if reason == "manage_revoked"
+                                else "analysis:python:author",
+                            },
                         )
                         c.execute(text("UPDATE policy_version SET version=version+1"))
 
@@ -138,6 +165,9 @@ def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None
                     }
                     assert all(not detail for _, detail, _ in events)
                 fresh = client.put(DRAFT, headers=author, json={"definition": definition, "dataset_version": 1})
+                if reason == "manage_revoked":
+                    assert fresh.status_code == 403
+                    return
                 assert fresh.status_code == 200, fresh.text
                 submit = {**formal, "name": "新画布", "draft_revision": fresh.json()["revision"]}
                 assert client.post(API + "/canvases", headers=author, json=submit).status_code == 200

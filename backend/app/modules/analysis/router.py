@@ -233,8 +233,8 @@ _EMPTY = dto.DraftResponse(draft=None, revision=None, conflict=False, unavailabl
 @router.get(
     "/draft",
     operation_id="getAnalysisDraft",
-    summary="读取本人的工作副本",
-    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    summary="查看本人的工作副本，失去编辑权时仅返回丢弃所需的修订号",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
     responses=contract_examples(_EMPTY),
 )
 async def get_draft(
@@ -264,7 +264,7 @@ async def save_draft(
     "/draft",
     operation_id="discardAnalysisDraft",
     summary="丢弃本人的指定工作副本",
-    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
     responses=contract_examples(_EMPTY),
 )
 async def discard_draft(
@@ -294,6 +294,31 @@ async def validate_draft(
     platform: PlatformSessionDep,
 ) -> dto.DraftValidation:
     return await service.validate_draft(ctx, db, platform, payload, box, settings)
+
+
+_STATUS = dto.RunStatus(run_id=UUID(int=1), state="queued", nodes=[])
+
+
+@router.get(
+    "/runs/{run_id}",
+    operation_id="getAnalysisRun",
+    summary="查看本人分析节点运行状态",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_STATUS),
+)
+async def get_run(run_id: UUID, ctx: TenantContextDep, db: TenantWriteSession) -> dto.RunStatus:
+    return await service.run_status(ctx, db, run_id, cancel=False)
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    operation_id="cancelAnalysisRun",
+    summary="取消本人发起的分析",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_STATUS),
+)
+async def cancel_run(run_id: UUID, ctx: TenantContextDep, db: TenantWriteSession) -> dto.RunStatus:
+    return await service.run_status(ctx, db, run_id, cancel=True)
 
 
 @router.post(

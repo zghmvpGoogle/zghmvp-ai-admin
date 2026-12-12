@@ -25,6 +25,7 @@ import { formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 import { CanvasGraph, layout } from './CanvasGraph'
+import { useCanvasRun } from './run'
 import { Dialog } from './Dialogs'
 import { contentOf, indexResults, useDraftSession } from './drafts'
 import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
@@ -98,6 +99,8 @@ export function CanvasPage() {
     validationError,
   } = useStore(store)
   const { plan, selected, parameters } = current
+  const execution = useCanvasRun(plan)
+  const failed = execution.nodes.find((n) => n.state === 'failed')
   const node = plan.nodes.find((n) => n.id === selected)
   const root = plan.nodes.find((n) => n.type === 'dataset')
   const dataset = datasets.find((d) => d.id === root?.config.dataset_id)
@@ -114,7 +117,7 @@ export function CanvasPage() {
     (author || !saved?.definition.nodes.some((n) => n.type === 'python'))
   const originalRoot = saved?.definition.nodes.find((n) => n.type === 'dataset')
   const baseVersion = root ? dataset?.version : datasets.find((d) => d.id === originalRoot?.config.dataset_id)?.version
-  const drafts = useDraftSession(store, manage, editable, baseVersion, dirty, execute)
+  const drafts = useDraftSession(store, can('analysis:canvas:read'), editable, baseVersion, dirty, execute)
   const pending = plan.nodes.filter((n) => needsConfirmation(n, saved))
   const changedCode =
     dirty &&
@@ -166,35 +169,36 @@ export function CanvasPage() {
       throw new Error('请先确认所有 Python 草稿')
     const candidate = dirty && target && output && dataset
     if (!candidate && !item) throw new Error('请先选择要预览的端口')
-    const response =
-      candidate && target && output
-        ? await previewAnalysisDraft({
-            ...contentOf(snapshot.current, candidate.version, item),
-            node_id: target,
-            port: output,
-            values,
-          })
-        : item &&
-          (await executeAnalysisCanvas(item.id, {
-            version: item.version,
-            node_id: target,
-            port: output,
-            parameters: values,
-          }))
-    if (response?.status !== 200) throw new Error('运行失败')
-    if (snapshot.current.plan === store.getState().current.plan && snapshot.saved === store.getState().saved)
-      store.setState({ results: indexResults(response.data) })
     show(null)
+    const result = await execution.start(snapshot.current.plan, target, async (run_id) => {
+      const response =
+        candidate && target && output
+          ? await previewAnalysisDraft({
+              ...contentOf(snapshot.current, candidate.version, item),
+              run_id,
+              node_id: target,
+              port: output,
+              values,
+            })
+          : item &&
+            (await executeAnalysisCanvas(item.id, {
+              run_id,
+              version: item.version,
+              node_id: target,
+              port: output,
+              parameters: values,
+            }))
+      if (response?.status !== 200) throw new Error('运行失败')
+      return response.data
+    })
+    if (result && snapshot.current.plan === store.getState().current.plan && snapshot.saved === store.getState().saved)
+      store.setState({ results: indexResults(result) })
   }
   const load = async (id: string, keep = false, start = false) => {
     const response = await getAnalysisCanvas(id)
     if (response.status !== 200) throw new Error('画布不可用')
     const item = response.data
-    await drafts.open(
-      item,
-      keep,
-      !start && !keep && item.can_edit && manage && (author || !item.definition.nodes.some((n) => n.type === 'python')),
-    )
+    await drafts.open(item, keep, !start && !keep)
     if (!keep) requestFit((n) => n + 1)
     show(null)
     if (execute && start) {
@@ -337,20 +341,34 @@ export function CanvasPage() {
               </Button>
             </>
           )}
-          {execute && (
+          {execution.running ? (
             <Button
               size="sm"
-              isDisabled={blocked || dirty || !saved}
+              variant="outline"
               onPress={() => {
-                preview()
+                action.reset()
+                void execution.cancel()
               }}
             >
-              运行画布
+              取消运行
             </Button>
+          ) : (
+            execute && (
+              <Button
+                size="sm"
+                isDisabled={blocked || dirty || !saved}
+                onPress={() => {
+                  preview()
+                }}
+              >
+                运行画布
+              </Button>
+            )
           )}
         </div>
       </header>
-      {busy && !modal && <p role="status">正在处理…</p>}
+      {busy && !modal && <p role="status">{execution.running ? '正在运行分析…' : '正在处理…'}</p>}
+      {execution.warning && <p role="alert">{execution.warning}</p>}
       {(conflict || draftError || validationError) && (
         <div
           role="alert"
@@ -387,7 +405,7 @@ export function CanvasPage() {
           {draftUnavailable ? (
             <span role="alert" className="text-sm text-foreground">
               个人草稿依赖的数据集或权限已不可用。
-              {saved ? '当前显示正式版本。丢弃草稿后可继续编辑。' : '丢弃草稿后可重新创建画布。'}
+              {saved ? '当前显示正式版本。丢弃草稿不会修改正式版本。' : '丢弃草稿后可重新创建画布。'}
             </span>
           ) : (
             <span role="status">仅本人可见。正式保存后协作者才能查看更新。</span>
@@ -407,6 +425,17 @@ export function CanvasPage() {
       {error && !modal && (
         <p role="alert" className="rounded-md bg-danger-soft p-2 text-danger-soft-foreground">
           {error}
+          {failed && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                select(failed.node_id)
+              }}
+            >
+              查看失败节点 · {failed.node_id}
+            </Button>
+          )}
         </p>
       )}
       {pending.length > 0 && (
@@ -533,6 +562,7 @@ export function CanvasPage() {
                     fitRequest={fitRequest}
                     saved={saved}
                     results={execute && dataset ? results : {}}
+                    progress={execution.nodes}
                     disabled={busy || !editable}
                     edit={edit}
                     select={select}
