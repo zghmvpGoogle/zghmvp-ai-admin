@@ -88,6 +88,34 @@ describe('画布结果展示边界', () => {
     await user.click(screen.getByText('下一页'))
     expect(screen.getByText('150')).toBeVisible()
   })
+  it('空结果只提示无数据', () => {
+    render(
+      <ResultPanel
+        node={node}
+        result={{ ...result, rows: [] }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('无数据')
+    expect(screen.queryByText(/已隐藏/)).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+  it('同名部门的标签在表格和透视中可区分', () => {
+    const rows = ['销售部（华东区）', '销售部（华西区）'].map((department_name) => ({ department_name, people: 5 }))
+    const data = {
+      ...result,
+      columns: { department_name: 'String', people: 'Int64' },
+      dimensions: ['department_name'],
+      rows,
+    }
+    render(<ResultPanel node={node} result={data} personal={false} grouped disabled={false} run={vi.fn()} />)
+    for (const row of rows) expect(screen.getByText(row.department_name)).toBeVisible()
+    expect(screen.getAllByText('5')).toHaveLength(2)
+    expect(pivotIssue(data, true)).toBeUndefined()
+  })
   it('三种展示均先处理小样本保护，不把任何数值传入图表', async () => {
     const user = userEvent.setup()
     const { container } = render(

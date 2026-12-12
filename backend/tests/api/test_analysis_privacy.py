@@ -1,0 +1,267 @@
+"""真实租户库和外部 PostgreSQL 上的固定分区与空授权回归。"""
+
+import asyncio
+import secrets
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
+
+from app.core.secret_box import generate_encryption_key
+from app.main import create_app
+from tests.api.test_data_sources import _auth, _login_tenant, _make_settings, _temporary_external_pg_db
+from tests.conftest import temporary_platform_database
+from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup_golden_sample
+
+API = "/api/v1/tenant/analysis"
+
+
+@pytest.mark.parametrize("source", ["employees", "employee_no", "both"])
+def test_same_name_departments(platform_admin_url: str, source: str) -> None:
+    with (
+        temporary_platform_database(platform_admin_url) as (_, url),
+        _temporary_external_pg_db(
+            platform_admin_url,
+            db_name=f"biz_privacy_{uuid4().hex[:8]}",
+            init_sql=["CREATE TABLE amounts (eno text, dept text, score float8)"],
+        ) as (host, port, db, user, password),
+    ):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+        biz = create_engine(make_url(url).set(database=db), poolclass=NullPool)
+        try:
+            # 王芳覆盖华东大区，李华仅覆盖销售一部。两个同名部门分别挂在销售一部、二部下。
+            with local.begin() as c:
+                for perm in (
+                    "analysis:dataset:read",
+                    "analysis:canvas:read",
+                    "analysis:canvas:execute",
+                    "org:department:read",
+                ):
+                    c.execute(
+                        text("INSERT INTO role_permissions(role_id,permission_code) VALUES (:role,:perm)"),
+                        {"role": tenant.roles["dept_manager"], "perm": perm},
+                    )
+                c.execute(
+                    text("UPDATE employees SET primary_department_id=:dept WHERE employee_type='member'"),
+                    {"dept": tenant.departments["finance"]},
+                )
+
+            def populate(left: int, right: int) -> None:
+                with local.begin() as c, biz.begin() as ext:
+                    for i, (part, n) in enumerate(((a, left), (b, right))):
+                        for j in range(n):
+                            args = {"id": uuid4(), "account": uuid4(), "no": f"P{i}_{j}", "dept": part}
+                            c.execute(
+                                text(
+                                    "INSERT INTO employees(id,account_id,employee_type,employee_no,"
+                                    "primary_department_id,display_name) "
+                                    "VALUES (:id,:account,'member',:no,:dept,'样本') "
+                                    "ON CONFLICT(employee_no) DO NOTHING"
+                                ),
+                                args,
+                            )
+                            if source != "employees":
+                                ext.execute(
+                                    text("INSERT INTO amounts VALUES (:no,:dept,0.5),(:no,:dept,0.5)"),
+                                    {"no": args["no"], "dept": str(part)},
+                                )
+
+            app = create_app(settings=_make_settings(url, secrets.token_hex(32), generate_encryption_key()))
+            with TestClient(app, base_url="https://testserver") as client:
+
+                def login(username: str) -> dict[str, str]:
+                    return _auth(_login_tenant(client, username=username, tenant_id=tenant.tenant_id))
+
+                owner = login(tenant.initial_admin_username)
+
+                def department(parent: str, name: str) -> str:
+                    response = client.post(
+                        "/api/v1/tenant/org/departments",
+                        headers=owner,
+                        json={"parent_id": str(tenant.departments[parent]), "name": name},
+                    )
+                    assert response.status_code == 201, response.text
+                    return response.json()["department_id"]
+
+                a, b = department("sales_1", "销售部"), department("sales_2", "销售部")
+                viewers = ["王芳", "李华"]
+                viewer, limited = [login(sample.accounts[name].username) for name in viewers]
+                grants = [
+                    {
+                        "grantee_type": "employee",
+                        "grantee_id": str(sample.accounts[name].employee_ids_by_tenant["A"]),
+                        "access_level": "read",
+                    }
+                    for name in viewers
+                ]
+                definition: dict[str, object] = {"kind": "employees"}
+                if source != "employees":
+                    saved = client.post(
+                        "/api/v1/tenant/data-sources",
+                        headers=owner,
+                        json={
+                            "code": "privacy",
+                            "name": "分区样本",
+                            "db_kind": "postgresql",
+                            "host": host,
+                            "port": port,
+                            "database_name": db,
+                            "schema_name": "public",
+                            "username": user,
+                            "password": password,
+                            "ssl_mode": "disable",
+                            "allowed_tables": ["amounts"],
+                        },
+                    )
+                    assert saved.status_code == 201
+                    definition = {
+                        "kind": "external",
+                        "external": {
+                            "table": "amounts",
+                            "source_id": saved.json()["id"],
+                            "employee_no_column": "eno",
+                            "department_id_column": "dept" if source == "both" else None,
+                            "columns": {"score": "measure"},
+                        },
+                    }
+                dataset = client.post(
+                    API + "/datasets", headers=owner, json={"name": "样本", "definition": definition, "grants": grants}
+                )
+                assert dataset.status_code == 200, dataset.text
+                groups = ["department_name"]
+                branches = [
+                    {
+                        "type": "aggregate",
+                        "id": "agg",
+                        "groups": groups,
+                        "measures": [{"op": "distinct_person", "alias": "people"}],
+                    },
+                    {
+                        "type": "sql",
+                        "id": "sql",
+                        "sql": "select department_name,count(*) from dataset group by department_name",
+                    },
+                    {
+                        "type": "python",
+                        "id": "py",
+                        "groups": groups,
+                        "code_source": "user",
+                        "code": 'def compute(df): return df["score"].sum()'
+                        if source != "employees"
+                        else "def compute(df): return 1",
+                    },
+                ]
+                root = {"type": "dataset", "id": "root", "dataset_id": dataset.json()["id"]}
+                created = client.post(
+                    API + "/canvases",
+                    headers=owner,
+                    json={
+                        "name": "同名分区",
+                        "definition": {
+                            "nodes": [root, *branches],
+                            "edges": [{"source": "root", "target": n["id"]} for n in branches],
+                        },
+                    },
+                )
+                assert created.status_code == 200, created.text
+                path = API + "/canvases/" + created.json()["id"]
+                shared = client.put(path + "/grants", headers=owner, json={"version": 1, "grants": grants})
+                assert shared.status_code == 200, shared.text
+
+                def verify(
+                    headers: dict[str, str], *, small: int = 0, labels: tuple[str, ...] = (), schema: bool = False
+                ) -> None:
+                    response = client.post(
+                        path + ("/schema" if schema else "/execute"), headers=headers, json={"version": 2}
+                    )
+                    assert response.status_code == 200, response.text
+                    for secret in ("department_key", "person_key", str(a), str(b)):
+                        assert secret not in response.text
+                    root_result, *results = response.json()["nodes"]
+                    assert root_result["schema_only"]
+                    assert root_result["rows"] == []
+                    assert set(root_result["columns"]) == (
+                        {"department_name"} if source == "employees" else {"department_name", "score"}
+                    )
+                    assert len(results) == 3
+                    for node, metric in zip(results, ("people", "metric_0", "value"), strict=True):
+                        assert node["suppressed"] == bool(small), node
+                        assert node["small_groups"] == small, node
+                        assert node["schema_only"] == schema
+                        assert node["columns"]["department_name"] == "String"
+                        if small:
+                            assert node["rows"] == [{"department_name": None, metric: None}]
+                        else:
+                            value = 1 if metric == "value" and source == "employees" else 5
+                            assert sorted((r["department_name"], r[metric]) for r in node["rows"]) == [
+                                (n, value) for n in labels
+                            ]
+
+                populate(3, 2)
+                verify(viewer, small=2)
+                verify(viewer, schema=True)
+                with biz.begin() as ext:
+                    ext.execute(text("DELETE FROM amounts"))
+                populate(5, 5)
+                labels = ("销售部（销售一部）", "销售部（销售二部）")
+                verify(viewer, labels=labels)
+                verify(limited, labels=labels[:1])
+                # 某个原名与生成的标签相同，甚至短编号也已被占用。可见范围缩小时仍要区分。
+                for name in (labels[0], labels[0] + " · 1", labels[0] + " · 2"):
+                    department("sales_1", name)
+                collisions = client.post(path + "/execute", headers=viewer, json={"version": 2, "node_id": "agg"})
+                assert collisions.status_code == 200, collisions.text
+                names = [r["department_name"] for r in collisions.json()["nodes"][0]["rows"]]
+                assert labels[1] in names
+                suffixed = next(n for n in names if n != labels[1])
+                assert suffixed.startswith(labels[0] + " · ")
+                assert str(a) not in suffixed
+                verify(limited, labels=(suffixed,))
+                # 即使只看得到一个办事处，短编号仍须与同时看到两边的查看者一致。
+                for key, parent in ((a, "sales_1"), (b, "sales_2")):
+                    branch = department(parent, "办事处")
+                    moved = client.post(
+                        f"/api/v1/tenant/org/departments/{key}/move",
+                        headers=owner,
+                        json={"new_parent_id": branch, "version": 1},
+                    )
+                    assert moved.status_code == 200, moved.text
+                numbered = ("销售部（办事处） · 1", "销售部（办事处） · 2")
+                verify(viewer, labels=numbered)
+                verify(limited, labels=(numbered[int(a > b)],))
+                update = client.put(
+                    "/api/v1/tenant/settings",
+                    headers=owner,
+                    json={
+                        "expected_version": 1,
+                        "changes": [{"key": "analysis.min_group_size", "action": "set", "value": 6}],
+                    },
+                )
+                assert update.status_code == 200, update.text
+                verify(viewer, small=2)
+                with local.begin() as c, biz.begin() as ext:
+                    dept = tenant.departments["finance"]
+                    c.execute(
+                        text("UPDATE employees SET primary_department_id=:dept WHERE employee_type='member'"),
+                        {"dept": dept},
+                    )
+                    ext.execute(text("UPDATE amounts SET dept=:dept"), {"dept": str(dept)})
+                verify(viewer)
+                with local.begin() as c:
+                    logs = (
+                        c.execute(text("SELECT detail FROM tenant_audit_events WHERE action LIKE 'analysis%.execute'"))
+                        .scalars()
+                        .all()
+                    )
+                    assert logs
+                    assert {log["suppressed"] for log in logs} == {True, False}
+                    assert all(secret not in str(logs) for secret in ("department_key", str(a), str(b)))
+        finally:
+            local.dispose()
+            biz.dispose()
+            asyncio.run(cleanup_golden_sample(sample))

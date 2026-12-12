@@ -51,12 +51,18 @@ from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.guard import build_cli_tenant_context
 from app.auth.permissions import (
     AI_ASSISTANT_USE,
+    ANALYSIS_CANVAS_EXECUTE,
+    ANALYSIS_CANVAS_MANAGE,
+    ANALYSIS_CANVAS_READ,
+    ANALYSIS_DATASET_MANAGE,
+    ANALYSIS_DATASET_READ,
     ANNOUNCEMENT_DRAFT_EDIT,
     ANNOUNCEMENT_ITEM_PUBLISH,
     ANNOUNCEMENT_ITEM_PUBLISH_URGENT,
     ANNOUNCEMENT_ITEM_READ,
     AUDIT_LOG_EXPORT,
     AUDIT_LOG_READ,
+    ORG_DEPARTMENT_READ,
     ROLE_ROLE_UPDATE,
     USER_EMPLOYEE_EDIT,
     USER_EMPLOYEE_EXPORT,
@@ -474,13 +480,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="命令")
 
-    subparsers.add_parser(
+    setup = subparsers.add_parser(
         "setup",
         help="一键初始化本 worktree 开发环境（建库、打归属标记、迁移至 head、创建管理员/基础套餐/双开发租户）",
         description=(
             "初始化或增量更新本 worktree 开发平台库与默认开发租户（alpha、beta）；重复执行跳过已存在项并保留已改密码。"
         ),
     )
+    setup.add_argument("--canvas-samples", action="store_true", help="在 alpha 增加同名部门 3+2 和 5+5 人画布样本")
     subparsers.add_parser(
         "reset",
         help="两阶段安全重置本 worktree 开发环境（先全量核验平台库与已登记租户库标记，通过后统一删库重建）",
@@ -2009,6 +2016,47 @@ class _GoldenEmployeeSpec:
     phone: str | None = None
 
 
+# 两个独立查看范围，避免 3+2 人的小组连带隐藏 5+5 人的结果。每个查看者本身算在首组内。
+_CANVAS_REGIONS = (("north", "华北区", 3), ("south", "华南区", 2), ("east", "华东区", 5), ("west", "华西区", 5))
+_CANVAS_DEPARTMENTS = tuple(
+    item
+    for i, (key, name, _) in enumerate(_CANVAS_REGIONS)
+    for item in ((f"demo_{key}", "root", name, 100 + i), (f"team_{key}", f"demo_{key}", "销售部", 10))
+)
+_CANVAS_ROLE = _GoldenRoleSpec(
+    code="canvas_demo",
+    name="画布样本分析员",
+    scope_type=TenantDataScopeType.DEPARTMENT_AND_BELOW,
+    permission_codes=(
+        USER_EMPLOYEE_READ,
+        ORG_DEPARTMENT_READ,
+        ANALYSIS_DATASET_READ,
+        ANALYSIS_DATASET_MANAGE,
+        ANALYSIS_CANVAS_READ,
+        ANALYSIS_CANVAS_EXECUTE,
+        ANALYSIS_CANVAS_MANAGE,
+    ),
+    phone_level=FieldPolicyLevel.HIDE,
+)
+_CANVAS_EMPLOYEES = tuple(
+    _GoldenEmployeeSpec(
+        employee_no=f"DEMO_{key}_{i}",
+        username=f"canvas_{key}_{i}",
+        display_name=f"{name}样本{i}",
+        email=f"canvas_{key}_{i}@example.com",
+        primary_dept_key=f"team_{key}",
+    )
+    for key, name, size in _CANVAS_REGIONS
+    for i in range(1, size + 1)
+)
+_CANVAS_ASSIGNMENTS = (
+    ("DEMO_north_1", "canvas_demo", "demo_north"),
+    ("DEMO_north_1", "canvas_demo", "demo_south"),
+    ("DEMO_east_1", "canvas_demo", "demo_east"),
+    ("DEMO_east_1", "canvas_demo", "demo_west"),
+)
+
+
 _ALPHA_ROLE_SPECS: Final[tuple[_GoldenRoleSpec, ...]] = (
     _GoldenRoleSpec(
         code="dept_manager",
@@ -2150,6 +2198,7 @@ async def seed_golden_sample_data(
     marker: WorktreeOwnerMarker,
     actor_account_id: UUID,
     tenant_results: Sequence[SeedTenantResult],
+    canvas_samples: bool = False,
 ) -> SeedGoldenSampleResult:
     """按 ADR 0014 §2.1 经服务层幂等扩充 alpha / beta 跨部门权限黄金样表开发种子。"""
     tenant_by_code = {item.code: item for item in tenant_results}
@@ -2208,6 +2257,7 @@ async def seed_golden_sample_data(
                         ("finance", "root", "财务部", 20),
                         ("sales_1", "east", "销售一部", 10),
                         ("sales_2", "east", "销售二部", 20),
+                        *(_CANVAS_DEPARTMENTS if canvas_samples else ()),
                     ):
                         parent_id = depts_a[parent_key]
                         existing_dept_id = dept_by_parent_name.get((parent_id, dept_name))
@@ -2233,7 +2283,7 @@ async def seed_golden_sample_data(
                     await _reset_sessions(p_sess, t_sess)
                     roles_a: dict[str, UUID] = {row.code: row.id for row in role_rows}
 
-                    for r_spec in _ALPHA_ROLE_SPECS:
+                    for r_spec in _ALPHA_ROLE_SPECS + ((_CANVAS_ROLE,) if canvas_samples else ()):
                         if r_spec.code not in roles_a:
                             created_role = await create_role(
                                 ctx,
@@ -2267,7 +2317,7 @@ async def seed_golden_sample_data(
                     await _reset_sessions(p_sess, t_sess)
                     emps_a: dict[str, UUID] = {str(row.employee_no): row.id for row in emp_rows if row.employee_no}
 
-                    for e_spec in _ALPHA_EMPLOYEE_SPECS:
+                    for e_spec in _ALPHA_EMPLOYEE_SPECS + (_CANVAS_EMPLOYEES if canvas_samples else ()):
                         if e_spec.employee_no in emps_a:
                             continue
                         acc_exists = (
@@ -2331,7 +2381,8 @@ async def seed_golden_sample_data(
                     }
                     await _reset_sessions(p_sess, t_sess)
 
-                    for emp_no, role_code, dept_key in _ALPHA_ASSIGNMENT_SPECS:
+                    assignments = _ALPHA_ASSIGNMENT_SPECS + (_CANVAS_ASSIGNMENTS if canvas_samples else ())
+                    for emp_no, role_code, dept_key in assignments:
                         emp_id = emps_a[emp_no]
                         role_id = roles_a[role_code]
                         dept_id = depts_a[dept_key]
@@ -3526,6 +3577,7 @@ def _run_setup_pipeline(
     stdout: TextIO,
     env: Mapping[str, str] | None = None,
     app_env_files: Sequence[Path] | object | None = None,
+    canvas_samples: bool = False,
 ) -> None:
     created_db = ensure_platform_database(
         admin_conn,
@@ -3647,8 +3699,13 @@ def _run_setup_pipeline(
             marker=marker,
             actor_account_id=seed_result.account_id,
             tenant_results=tenant_results,
+            canvas_samples=canvas_samples,
         )
     )
+    if canvas_samples:
+        stdout.write(
+            "画布样本位于 alpha。用 canvas_north_1（3+2）或 canvas_east_1（5+5）创建员工数据集并按部门汇总。\n"
+        )
     if golden_result.any_created:
         stdout.write(
             "已初始化跨部门权限黄金样表开发数据："
@@ -3976,6 +4033,7 @@ def main(
                     stdout=out,
                     env=env,
                     app_env_files=app_env_files,
+                    canvas_samples=args.canvas_samples,
                 )
                 return 0
 

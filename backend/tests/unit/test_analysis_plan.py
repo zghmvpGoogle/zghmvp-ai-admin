@@ -1,6 +1,7 @@
 """画布编译、保护传播和受限 Python 边界。"""
 
 from dataclasses import replace
+from unittest.mock import patch
 from uuid import uuid4
 
 import polars as pl
@@ -56,10 +57,82 @@ def source(n: int) -> State:
         {
             "person": list(range(size)) * 2,
             "department_name": (["甲"] * n + ["乙"] * 5) * 2,
+            "department_key": (["private_a"] * n + ["private_b"] * 5) * 2,
             "score": [10] * size * 2,
         }
     )
     return State(View("dataset", frame, frozenset({"score"}), tuple(GROUPS), "person"))
+
+
+@pytest.mark.parametrize("node", [AGG, SQL, PY], ids=["aggregate", "sql", "python"])
+@pytest.mark.parametrize(("a", "b", "threshold", "small"), [(3, 2, 5, 2), (5, 5, 5, 0), (5, 5, 6, 2), (0, 0, 5, 0)])
+def test_department_partitions(
+    node: AggregateNode | SqlNode | PythonNode, a: int, b: int, threshold: int, small: int
+) -> None:
+    # 每人两条明细，两组的度量不同，能检测 Python 是否真正拆分计算。
+    labels = ["销售部（华东区）", "销售部（华南区）"]
+    frame = pl.DataFrame(
+        {
+            "person": list(range(a + b)) * 2,
+            "department_key": (["private_a"] * a + ["private_b"] * b) * 2,
+            "department_name": ([labels[0]] * a + [labels[1]] * b) * 2,
+            "score": ([1] * a + [2] * b) * 2,
+        },
+        schema={"person": pl.Int64, "department_key": pl.String, "department_name": pl.String, "score": pl.Int64},
+    )
+    state = State(replace(source(5).view, frame=frame))
+    result = step(node, state, {}, replace(LIMITS, threshold=threshold))
+    assert result.small_groups == small
+    assert result.hidden == bool(small)
+    visible = result.visible(False).sort("department_name")
+    if small:
+        assert visible.rows() == [(None,) * visible.width]
+    elif not a:
+        assert visible.is_empty()
+        assert visible.schema["department_name"] == pl.String
+    elif node == AGG:
+        assert visible.rows() == [(labels[0], 10, 5), (labels[1], 20, 5)]
+    else:
+        assert visible.rows() == [(labels[0], 1), (labels[1], 2)]
+    for stage in (state, result):
+        for schema in (True, False):
+            assert "department_key" not in stage.visible(schema).columns
+            assert "private_" not in str(stage.visible(schema).to_dicts())
+
+
+@pytest.mark.parametrize("node", [AGG, SQL, PY], ids=["aggregate", "sql", "python"])
+def test_ambiguous_department_label_rejected(node: AggregateNode | SqlNode | PythonNode) -> None:
+    state = source(3)
+    frame = state.view.frame.with_columns(pl.lit("销售部").alias("department_name"))
+    with pytest.raises(ValueError, match="部门"):
+        step(node, State(replace(state.view, frame=frame)), {}, LIMITS)
+
+
+def test_python_partition_is_opaque_and_skips_empty_inputs() -> None:
+    state = source(5)
+    empty = State(replace(state.view, frame=state.view.frame.clear()))
+    with patch("app.engine.analytics.plan.compute", wraps=compute) as worker:
+        step(PY, empty, {}, LIMITS)
+        step(PY, source(4), {}, LIMITS)
+        with pytest.raises(ValueError, match="Python"):
+            step(
+                PY.model_copy(update={"code": 'def compute(df): return df["department_key"].sum()'}), empty, {}, LIMITS
+            )
+        worker.assert_not_called()
+        step(PY, state, {}, LIMITS)
+        worker.assert_called_once()
+        _, inputs, groups, measures, *_ = worker.call_args.args
+        assert inputs.columns == [*groups, "score"]
+        assert measures == {"score"}
+        assert sorted(inputs[groups[0]].unique()) == [0, 1]
+
+
+def test_python_accepts_measure_named_like_join_suffix() -> None:
+    v = source(5).view
+    name = "department_name_right"
+    state = State(replace(v, frame=v.frame.rename({"score": name}), measures=frozenset({name})))
+    node = PY.model_copy(update={"code": PY.code.replace("score", name)})
+    assert step(node, state, {}, LIMITS).visible(False)["average"].to_list() == [10, 10]
 
 
 def test_count_small_partitions_without_disclosing_values() -> None:
@@ -150,6 +223,7 @@ def test_protected_branch(n: int) -> None:
         "[1,2]",
         '{"name":"张三"}',
         'df["person"].sum()',
+        'df["department_key"].sum()',
     ],
 )
 def test_reject_python_capabilities(expr: str) -> None:
@@ -176,7 +250,7 @@ def test_resource_limits() -> None:
 
 def test_assistant_keys() -> None:
     assert not EGRESS_WHITELIST[AiScene.ASSISTANT_CHAT].intersection(
-        {"employee_label", "rank", "department_rank", "total_score"}
+        {"employee_label", "rank", "department_rank", "total_score", "department_key", "person_key"}
     )
 
 

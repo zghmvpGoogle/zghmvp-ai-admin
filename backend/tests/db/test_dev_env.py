@@ -3535,6 +3535,100 @@ def test_setup_seeds_golden_sample_via_services_allows_subject_logins_and_repeat
             assert r_relogin.json()["next_step"] == "tenant_selection"
 
 
+@pytest.mark.usefixtures("isolated_seed_account")
+def test_setup_canvas_samples(platform_admin_url: str, tmp_path: Path) -> None:
+    wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-canvas")
+    with _managed_temp_db_name(platform_admin_url) as (_, db_url):
+
+        def setup() -> str:
+            out, err = io.StringIO(), io.StringIO()
+            code = dev_env.main(
+                ["setup", "--canvas-samples"],
+                env=_base_dev_env(_explicit_pg_url(platform_admin_url), db_url),
+                app_env_files=None,
+                local_env_files=None,
+                worktree_path=wt_dir,
+                worktree_git_dir=git_dir,
+                stdout=out,
+                stderr=err,
+            )
+            assert code == 0, err.getvalue()
+            return out.getvalue()
+
+        accounts = dict(
+            re.findall(r"黄金样表账号 (canvas_\w+)（[^）]+）初始密码（仅显示一次，首次登录必须修改）：(\S+)", setup())
+        )
+        assert len(accounts) == 15
+        assert not _INITIAL_PWD_RE.search(setup())
+        with psycopg.connect(_to_psycopg_dsn(db_url)) as conn:
+            tenant = conn.execute("SELECT id FROM tenants WHERE code='alpha'").fetchone()
+            assert tenant is not None
+        settings = Settings(
+            platform_database_url=SecretStr(db_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
+            app_env=AppEnv.DEVELOPMENT,
+            file_storage_root=TEST_STORAGE_ROOT,
+        )
+        with TestClient(create_app(settings=settings)) as client:
+            for login, small in (("canvas_north_1", 2), ("canvas_east_1", 0)):
+                client.cookies.clear()
+                initial = accounts[login]
+                token = client.post("/api/v1/session/login", json={"login": login, "password": initial}).json()[
+                    "access_token"
+                ]
+                password = f"Canvas#{secrets.token_urlsafe(10)}9!"
+                changed = client.post(
+                    "/api/v1/session/password",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"current_password": initial, "new_password": password, "new_password_confirm": password},
+                )
+                entered = client.post(
+                    "/api/v1/session/tenant",
+                    headers={"Authorization": f"Bearer {changed.json()['access_token']}"},
+                    json={"tenant_id": str(tenant[0])},
+                )
+                headers = {"Authorization": f"Bearer {entered.json()['access_token']}"}
+                api = "/api/v1/tenant/analysis"
+                dataset = client.post(
+                    api + "/datasets", headers=headers, json={"name": "员工", "definition": {"kind": "employees"}}
+                )
+                assert dataset.status_code == 200, dataset.text
+                saved = client.post(
+                    api + "/canvases",
+                    headers=headers,
+                    json={
+                        "name": "部门人数",
+                        "definition": {
+                            "nodes": [
+                                {"type": "dataset", "id": "root", "dataset_id": dataset.json()["id"]},
+                                {
+                                    "type": "aggregate",
+                                    "id": "agg",
+                                    "groups": ["department_name"],
+                                    "measures": [{"op": "distinct_person", "alias": "people"}],
+                                },
+                            ],
+                            "edges": [{"source": "root", "target": "agg"}],
+                        },
+                    },
+                )
+                assert saved.status_code == 200, saved.text
+                response = client.post(
+                    api + "/canvases/" + saved.json()["id"] + "/execute",
+                    headers=headers,
+                    json={"version": 1, "node_id": "agg"},
+                )
+                assert response.status_code == 200, response.text
+                result = response.json()["nodes"][0]
+                assert result["small_groups"] == small
+                if not small:
+                    assert {r["department_name"]: r["people"] for r in result["rows"]} == {
+                        "销售部（华东区）": 5,
+                        "销售部（华西区）": 5,
+                    }
+
+
 def test_setup_seeds_dictionaries_and_non_secret_overrides_idempotently(
     platform_admin_url: str,
     tmp_path: Path,

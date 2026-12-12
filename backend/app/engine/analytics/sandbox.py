@@ -13,6 +13,9 @@ import polars as pl
 from app.engine.analytics.arrow import ArrowStreamAdapter
 from app.engine.analytics.privacy import suppressed
 
+DEPARTMENT_KEY = "department_key"
+DEPARTMENT_NAME = "department_name"
+
 
 @dataclass(frozen=True)
 class View:
@@ -23,10 +26,32 @@ class View:
     dimensions: tuple[str, ...]
     person_key: str | None
 
-    def check_groups(self, groups: list[str]) -> None:
+    def __post_init__(self) -> None:
+        if self.person_key is None:
+            return
+        if (
+            self.dimensions != (DEPARTMENT_NAME,)
+            or self.person_key in (DEPARTMENT_KEY, DEPARTMENT_NAME)
+            or self.measures.intersection({self.person_key, DEPARTMENT_KEY, DEPARTMENT_NAME})
+        ):
+            raise ValueError("涉人视图的部门分区与公开列冲突")
+        for name in (DEPARTMENT_KEY, DEPARTMENT_NAME):
+            if (
+                self.frame.schema.get(name) != pl.String
+                or self.frame[name].str.strip_chars().fill_null("").eq("").any()
+            ):
+                raise ValueError("部门编号和展示名称不能为空")
+        # 标签也用于图表和透视分类，必须与主部门一一对应。
+        pairs = self.frame.select(DEPARTMENT_KEY, DEPARTMENT_NAME).unique()
+        if any(pairs[col].n_unique() != pairs.height for col in pairs.columns):
+            raise ValueError("部门编号与展示名称不一致")
+
+    def partition(self, groups: list[str]) -> list[str]:
         _require(len(groups) == len(set(groups)) and set(groups) <= set(self.dimensions))
         if self.person_key:
-            _require(groups == ["department_name"])
+            _require(groups == [DEPARTMENT_NAME])
+            return [DEPARTMENT_KEY]
+        return groups
 
 
 @dataclass(frozen=True)
@@ -73,10 +98,11 @@ def _compile(node: dict[str, Any], view: View) -> str:
         node["aggregate_handling"] == "STANDARD_HANDLING"
         and node["group_sets"] == ([list(range(len(groups)))] if groups else [])
     )
-    view.check_groups(groups)
+    partition = view.partition(groups)
     items = node["select_list"]
     _require([_column(x) for x in items[: len(groups)]] == groups and len(items) > len(groups))
-    parts = [_quote(g) for g in groups]
+    # 先按编号分区，只投影已验证唯一的标签。
+    parts = [f'first("{DEPARTMENT_NAME}") AS "{DEPARTMENT_NAME}"'] if view.person_key else [_quote(g) for g in groups]
     for index, item in enumerate(items[len(groups) :]):
         _require(
             item["class"] == "FUNCTION"
@@ -109,7 +135,7 @@ def _compile(node: dict[str, Any], view: View) -> str:
         "SELECT "
         + ",".join(parts)
         + " FROM approved_data"
-        + (" GROUP BY " + ",".join(_quote(g) for g in groups) if groups else "")
+        + (" GROUP BY " + ",".join(_quote(g) for g in partition) if partition else "")
     )
 
 
@@ -154,29 +180,33 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
             con.register("approved_data", ArrowStreamAdapter(view.frame))
             smallest = None
             small_groups = 0
-            if view.person_key and view.dimensions:
+            if view.person_key and not view.frame.is_empty():
+                partition = view.partition(list(view.dimensions))
                 cell = con.execute(
                     f"SELECT min(n), count(*) FILTER (WHERE n < {limits.threshold}) "
                     f"FROM (SELECT count(distinct {_quote(view.person_key)}) n "
-                    f"FROM approved_data GROUP BY {','.join(_quote(d) for d in view.dimensions)})"
+                    f"FROM approved_data GROUP BY {','.join(_quote(d) for d in partition)})"
                 ).fetchall()[0]
                 smallest, small_groups = cell
             if monotonic() >= deadline:
                 raise TimeoutError("分析查询超时")
-            result = pl.DataFrame(con.sql(f"SELECT * FROM ({query}) LIMIT {limits.max_rows + 1}"))
+            # 空输入仍须通过语法、列和类型检查。LIMIT 0 同时去掉无分组总计合成的一行。
+            limit = 0 if view.frame.is_empty() else limits.max_rows + 1
+            result = pl.DataFrame(con.sql(f"SELECT * FROM ({query}) LIMIT {limit}"))
             if monotonic() > deadline:
                 raise TimeoutError("分析查询超时")
             if result.height > limits.max_rows:
                 raise ValueError("分析结果超过行数上限")
             hide = False
             if view.person_key:
-                hide = suppressed(
-                    int(result.select(pl.col("persons").min()).item() or 0), limits.threshold, smallest_cell=smallest
-                )
+                if not result.is_empty():
+                    persons = result.select(pl.col("persons").min()).item()
+                    hide = suppressed(persons, limits.threshold, smallest_cell=smallest)
+                    _require(hide == bool(small_groups))
                 result = result.drop("persons")
             if hide:
                 result = result.clear(1)
-            return result.with_columns(pl.lit(hide).alias("suppressed")), max(small_groups, int(hide))
+            return result.with_columns(pl.lit(hide).alias("suppressed")), small_groups
         except duckdb.InterruptException:
             raise TimeoutError("分析查询超时") from None
         except duckdb.Error, KeyError, RecursionError, TypeError:
