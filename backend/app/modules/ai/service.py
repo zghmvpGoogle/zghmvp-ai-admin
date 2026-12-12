@@ -10,7 +10,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -18,22 +18,35 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.run import AgentRunResult
 from pydantic_ai.tools import DeferredToolRequests
-from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DataChunk
+from pydantic_ai.ui.vercel_ai.response_types import (
+    AbortChunk,
+    BaseChunk,
+    DataChunk,
+    DoneChunk,
+    ErrorChunk,
+    FinishChunk,
+    StartChunk,
+    TextDeltaChunk,
+    TextEndChunk,
+    TextStartChunk,
+)
 from pydantic_ai.usage import RunUsage, UsageLimits
-from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy import delete, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import StreamingResponse
 
 from app.ai.agent import (
     AiRunDeps,
+    create_analysis_agent,
     create_chat_agent,
     create_page_ai_agent,
     deserialize_run_usage,
     load_agent_runtime_params,
 )
+from app.ai.analysis import QUESTIONS, AnalysisTurn, parse_intent
 from app.ai.egress import project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
 from app.ai.prompts import get_prompt_version
@@ -43,6 +56,7 @@ from app.ai.protocol import (
     AiConfirmationCardPayload,
     AiContextSummaryPayload,
     AiErrorPayload,
+    AnalysisAnswer,
     build_adapter_request_data,
     build_chat_stream_example,
     deserialize_model_messages,
@@ -61,9 +75,14 @@ from app.ai.tools.registry import (
     get_writing_assist_spec,
     verify_live_ai_session_state,
 )
-from app.auth.authorization import TenantContext, has_permission_anywhere, refresh_tenant_grants
+from app.auth.authorization import (
+    TenantContext,
+    align_read_grants_to_snapshot,
+    has_permission_anywhere,
+    refresh_tenant_grants,
+)
 from app.auth.guard import enter_tenant_write_guard
-from app.auth.permissions import AI_ASSISTANT_USE
+from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE
 from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
@@ -127,10 +146,12 @@ from app.modules.ai.schemas import (
     AiRecordSummaryResponse,
     AiWritingAssistRequest,
     AiWritingAssistResponse,
+    AnalysisChatRequest,
     CreateAiConversationResponse,
     SaveAiConfirmationDecisionRequest,
     SaveAiConfirmationDecisionResponse,
 )
+from app.modules.analysis import service as analysis_service
 from app.tenancy import TenantEnginePool, open_tenant_session
 
 logger = logging.getLogger(__name__)
@@ -141,7 +162,7 @@ _MAX_PAGE_SIZE: Final[int] = 100
 
 
 def _require_employee_id(ctx: TenantContext) -> UUID:
-    if ctx.is_support_session or ctx.employee_id is None:
+    if ctx.is_support_session or ctx.is_service_account or ctx.employee_id is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅本租户正式员工可使用 AI 助手功能")
     return ctx.employee_id
 
@@ -167,6 +188,8 @@ async def create_ai_conversation(
     *,
     ctx: TenantContext,
     now: datetime | None = None,
+    scene: AiScene = AiScene.ASSISTANT_CHAT,
+    canvas_id: UUID | None = None,
 ) -> CreateAiConversationResponse:
     """新建属于当前员工的 AI 会话（编号由服务端生成）。"""
     ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
@@ -182,7 +205,11 @@ async def create_ai_conversation(
     fresh_ctx = guard.ctx
     account_id = fresh_ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     employee_id = _require_employee_id(fresh_ctx)
+    if scene is AiScene.ANALYSIS_CHAT:
+        await analysis_service.analysis_snapshot(fresh_ctx, tenant_session, canvas_id)
     row = AiConversation(
+        scene=scene,
+        canvas_id=canvas_id,
         account_id=account_id,
         employee_id=employee_id,
         title=None,
@@ -201,6 +228,9 @@ async def list_ai_conversations(
     page: int = 1,
     page_size: int = 20,
     now: datetime | None = None,
+    scene: AiScene = AiScene.ASSISTANT_CHAT,
+    canvas_id: UUID | None = None,
+    cleanup: bool = False,
 ) -> AiConversationListResponse:
     """分页列出当前账号本人未删除的 AI 会话。"""
     account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
@@ -209,11 +239,23 @@ async def list_ai_conversations(
     clamped_page = max(1, page)
     clamped_size = max(1, min(page_size, _MAX_PAGE_SIZE))
 
-    base_filter = (
+    if scene is AiScene.ANALYSIS_CHAT:
+        ctx = await align_read_grants_to_snapshot(ctx, tenant_session, now=effective_now)
+        if not has_permission_anywhere(ctx, AI_ASSISTANT_USE):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "缺少助手使用权限")
+    base_filter = [
+        AiConversation.scene == scene,
         AiConversation.account_id == account_id,
         AiConversation.employee_id == employee_id,
         AiConversation.deleted_at.is_(None),
-    )
+    ]
+    if cleanup:
+        if scene is not AiScene.ANALYSIS_CHAT or canvas_id is not None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "清理列表不能指定画布或其他场景")
+    else:
+        if scene is AiScene.ANALYSIS_CHAT:
+            await analysis_service.analysis_snapshot(ctx, tenant_session, canvas_id)
+        base_filter.append(AiConversation.canvas_id == canvas_id)
     total = int((await tenant_session.scalar(select(func.count(AiConversation.id)).where(*base_filter))) or 0)
 
     has_pending_expr = exists(
@@ -230,7 +272,14 @@ async def list_ai_conversations(
     sort_ts = func.coalesce(AiConversation.last_message_at, AiConversation.created_at)
     rows = (
         await tenant_session.execute(
-            select(AiConversation, has_pending_expr.label("has_pending"))
+            # 清理入口不加载标题、画布标识、正文或确认状态，即使对象授权已撤销也可使用。
+            select(
+                AiConversation.id,
+                AiConversation.created_at,
+                AiConversation.last_message_at,
+                literal(None) if cleanup else AiConversation.title,
+                has_pending_expr if scene is AiScene.ASSISTANT_CHAT else literal(False),
+            )
             .where(*base_filter)
             .order_by(sort_ts.desc(), AiConversation.id.desc())
             .offset((clamped_page - 1) * clamped_size)
@@ -240,13 +289,13 @@ async def list_ai_conversations(
 
     items = [
         AiConversationListItem(
-            conversation_id=conv.id,
-            title=conv.title,
-            created_at=conv.created_at,
-            last_message_at=conv.last_message_at,
+            conversation_id=identifier,
+            title=title,
+            created_at=created,
+            last_message_at=last_message,
             has_pending_confirmation=bool(has_pending),
         )
-        for conv, has_pending in rows
+        for identifier, created, last_message, title, has_pending in rows
     ]
     return AiConversationListResponse(items=items, total=total, page=clamped_page, page_size=clamped_size)
 
@@ -261,14 +310,24 @@ async def get_ai_conversation(
     platform_session_factory: async_sessionmaker[AsyncSession] | None = None,
     engine_pool: TenantEnginePool | None = None,
     now: datetime | None = None,
+    scene: AiScene = AiScene.ASSISTANT_CHAT,
 ) -> AiConversationDetailResponse:
     """获取本人单条 AI 会话详情（自动收敛跨会话/已过期/丢失续跑租约的悬挂批次，返回最新 UI 消息与待确认卡片）。"""
     account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
     employee_id = _require_employee_id(ctx)
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
     conv = await tenant_session.get(AiConversation, conversation_id)
-    if conv is None or conv.account_id != account_id or conv.employee_id != employee_id or conv.deleted_at is not None:
+    if (
+        conv is None
+        or conv.scene != scene
+        or conv.account_id != account_id
+        or conv.employee_id != employee_id
+        or conv.deleted_at is not None
+    ):
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+    if scene is AiScene.ANALYSIS_CHAT:
+        ctx = await align_read_grants_to_snapshot(ctx, tenant_session, now=effective_now)
+        await analysis_service.analysis_snapshot(ctx, tenant_session, conv.canvas_id)
 
     msg_rows = list(
         (
@@ -286,6 +345,16 @@ async def get_ai_conversation(
         elif isinstance(m.ui_message, dict):
             ui_messages.append(m.ui_message)
 
+    if scene is AiScene.ANALYSIS_CHAT:
+        return AiConversationDetailResponse(
+            conversation_id=conv.id,
+            title=conv.title,
+            created_at=conv.created_at,
+            last_message_at=conv.last_message_at,
+            has_pending_confirmation=False,
+            messages=ui_messages,
+            pending_confirmations=[],
+        )
     paused_run = (
         await tenant_session.execute(
             select(AiRun).where(
@@ -440,6 +509,7 @@ async def delete_ai_conversation(
     ctx: TenantContext,
     conversation_id: UUID,
     now: datetime | None = None,
+    scene: AiScene = AiScene.ASSISTANT_CHAT,
 ) -> None:
     """删除本人 AI 会话：运行中拒绝（AI_CONVERSATION_BUSY），否则物理删正文并保留审计与计量元数据。"""
     ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
@@ -462,6 +532,7 @@ async def delete_ai_conversation(
     ).scalar_one_or_none()
     if (
         conv is None
+        or conv.scene != scene
         or conv.account_id != fresh_ctx.account_id
         or conv.employee_id != employee_id
         or conv.deleted_at is not None
@@ -876,7 +947,7 @@ async def stream_ai_chat(
     session_id: UUID,
     session_version: int,
     conversation_id: UUID,
-    payload: AiChatStreamRequest,
+    payload: AiChatStreamRequest | AnalysisChatRequest,
     app_env: AppEnv,
     secret_box: SecretBox,
     engine_pool: TenantEnginePool | None = None,
@@ -891,6 +962,13 @@ async def stream_ai_chat(
     effective_clock = clock if clock is not None else (lambda: datetime.now(UTC))
     now = effective_clock().astimezone(UTC)
 
+    analysis_request = payload if isinstance(payload, AnalysisChatRequest) else None
+    scene = AiScene.ANALYSIS_CHAT if analysis_request is not None else AiScene.ASSISTANT_CHAT
+    # 固定场景只接受服务端构造的单条消息，不进入审批续跑分支。
+    if isinstance(payload, AnalysisChatRequest):
+        payload = AiChatStreamRequest(
+            messages=[{"id": str(uuid4()), "role": "user", "parts": [{"type": "text", "text": "分析问答"}]}]
+        )
     # 1) 校验页面语境路由名（不合法立即返回 422 ai_context_route_unknown）
     context_summary, context_suffix = _build_context_instruction_suffix(payload.context)
 
@@ -907,7 +985,8 @@ async def stream_ai_chat(
 
     # 3) 流前校验会话归属、暂停态、路由、限流并原子占用会话租约
     run_id = uuid4()
-    runtime_params = load_agent_runtime_params(ctx.tenant_id, AiScene.ASSISTANT_CHAT)
+    runtime_params = load_agent_runtime_params(ctx.tenant_id, scene)
+    turn: AnalysisTurn | None = None
     lease_until = now + timedelta(seconds=runtime_params.run_timeout_seconds + _CONVERSATION_LEASE_BUFFER_SECONDS)
 
     async with (
@@ -915,12 +994,51 @@ async def stream_ai_chat(
         open_tenant_session(ctx.tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
     ):
         conv = await t_sess.get(AiConversation, conversation_id)
-        if conv is None or conv.account_id != ctx.account_id or conv.deleted_at is not None:
+        if (
+            conv is None
+            or conv.scene != scene
+            or conv.employee_id != employee_id
+            or conv.account_id != ctx.account_id
+            or conv.deleted_at is not None
+        ):
             raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+        canvas_id = conv.canvas_id
+        if analysis_request is not None:
+            fresh = await refresh_tenant_grants(ctx, t_sess, platform_session=p_sess, now=now)
+            intent = parse_intent(analysis_request.question)
+            token = analysis_request.evidence if intent == "facts" else None
+            catalog, facts = await analysis_service.analysis_snapshot(
+                fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
+            )
+            if intent == "facts":
+                if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
+                if facts is None:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中汇总节点")
+            user_title_candidate = QUESTIONS[intent]
+            assert clean_user_message is not None
+            clean_user_message["parts"] = [{"type": "text", "text": user_title_candidate}]
+
+            async def recheck() -> None:
+                await verify_live_ai_session_state(deps)
+                async with (
+                    platform_session_factory() as ps,
+                    open_tenant_session(
+                        ctx.tenant_id, platform_session=ps, engine_pool=engine_pool, now=effective_clock()
+                    ) as ts,
+                ):
+                    current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=effective_clock())
+                    snapshot = await analysis_service.analysis_snapshot(
+                        current, ts, canvas_id, token=token, box=secret_box, clock=effective_clock
+                    )
+                    if snapshot != (catalog, facts):
+                        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
+
+            turn = AnalysisTurn(intent, catalog, facts, recheck)
         await t_sess.rollback()
 
         # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
-        if not is_resume:
+        if not is_resume and turn is None:
             async with t_sess.begin():
                 await converge_stale_paused_runs_in_tx(
                     t_sess,
@@ -945,7 +1063,7 @@ async def stream_ai_chat(
                     "请先处理当前会话中的待确认操作后再发送新消息",
                     detail={"reason": "batch_pending"},
                 )
-        else:
+        elif is_resume:
             # 审批续跑前同样先恢复租约已丢失但尚未消费凭证的中断 RESUMING 运行（或终结已消费过的中断运行）
             async with t_sess.begin():
                 await converge_stale_paused_runs_in_tx(
@@ -961,7 +1079,7 @@ async def stream_ai_chat(
             p_sess,
             t_sess,
             tenant_id=ctx.tenant_id,
-            scene=AiScene.ASSISTANT_CHAT,
+            scene=scene,
             app_env=app_env,
             secret_box=secret_box,
         )
@@ -991,6 +1109,9 @@ async def stream_ai_chat(
                 update(AiConversation)
                 .where(
                     AiConversation.id == conversation_id,
+                    AiConversation.scene == scene,
+                    AiConversation.employee_id == employee_id,
+                    AiConversation.account_id == actor_account_id,
                     AiConversation.deleted_at.is_(None),
                     or_(
                         AiConversation.active_run_id.is_(None),
@@ -1020,7 +1141,13 @@ async def stream_ai_chat(
             ):
                 await t_s.execute(
                     update(AiConversation)
-                    .where(AiConversation.id == conversation_id, AiConversation.active_run_id == run_id)
+                    .where(
+                        AiConversation.id == conversation_id,
+                        AiConversation.scene == scene,
+                        AiConversation.employee_id == employee_id,
+                        AiConversation.account_id == actor_account_id,
+                        AiConversation.active_run_id == run_id,
+                    )
                     .values(active_run_id=None, active_run_lease_until=None)
                 )
         except Exception as exc:
@@ -1042,7 +1169,9 @@ async def stream_ai_chat(
             platform_session_factory() as p_sess,
             open_tenant_session(ctx.tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
         ):
-            stored_history, _ = await _load_stored_model_history(t_sess, conversation_id)
+            stored_history: list[ModelMessage] = []
+            if turn is None:
+                stored_history, _ = await _load_stored_model_history(t_sess, conversation_id)
             await t_sess.rollback()
 
             if is_resume:
@@ -1164,7 +1293,7 @@ async def stream_ai_chat(
                         AiRun(
                             id=run_id,
                             conversation_id=conversation_id,
-                            scene=AiScene.ASSISTANT_CHAT,
+                            scene=scene,
                             run_type=AiRunType.CHAT,
                             parent_run_id=None,
                             status=AiRunStatus.RUNNING,
@@ -1186,7 +1315,7 @@ async def stream_ai_chat(
         raise
 
     # 4) 组装 GatewayModel、权限过滤 FunctionToolset、智能体与 AI SDK v7 协议适配器
-    prompt_ver = get_prompt_version(AiScene.ASSISTANT_CHAT, route.prompt_version)
+    prompt_ver = get_prompt_version(scene, route.prompt_version)
     full_instructions = prompt_ver.instructions + context_suffix
 
     deps = AiRunDeps(
@@ -1198,7 +1327,8 @@ async def stream_ai_chat(
         tenant_context=effective_ctx,
         platform_session_factory=platform_session_factory,
         run_id=run_id,
-        scene=AiScene.ASSISTANT_CHAT,
+        scene=scene,
+        analysis=turn,
         conversation_id=conversation_id,
         engine_pool=engine_pool,
         storage_root=storage_root,
@@ -1218,14 +1348,15 @@ async def stream_ai_chat(
         clock=effective_clock,
         inner_model_builder=inner_model_builder,
     )
+    gateway_model.analysis = turn
     toolset = build_toolset_for_run(
         tenant_context=effective_ctx,
-        scene=AiScene.ASSISTANT_CHAT,
+        scene=scene,
         read_tool_retries=runtime_params.read_tool_retries,
         tool_timeout_seconds=float(runtime_params.tool_timeout_seconds),
         extra_tools=extra_tools,
     )
-    agent = create_chat_agent(
+    agent = (create_analysis_agent if turn else create_chat_agent)(
         model=gateway_model,
         instructions=full_instructions,
         tool_timeout=float(runtime_params.tool_timeout_seconds) + 1.0,
@@ -1273,6 +1404,15 @@ async def stream_ai_chat(
         end_now = effective_clock().astimezone(UTC)
         total_elapsed = elapsed_pre_pause_base_ms + int((time.monotonic() - run_started_mono) * 1000)
         emitted_cards: list[AiConfirmationCardPayload] = []
+        answer = None
+        if turn is not None:
+            await turn.check()
+            answer = AnalysisAnswer(
+                run_id=run_id,
+                text=turn.answer(result.output),
+                node_code=turn.facts.node if turn.facts else None,
+                suppressed=bool(turn.facts and turn.facts.suppressed),
+            )
         async with (
             platform_session_factory() as p_s,
             open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
@@ -1286,10 +1426,18 @@ async def stream_ai_chat(
                 clock=lambda: end_now,
             )
             # 1) 持久化本轮新增模型消息（含经适配器入参的本轮用户消息与助手回复）与 UI 消息
-            all_msgs = result.all_messages()
-            turn_new_messages = (
-                all_msgs[len(stored_history) :] if len(all_msgs) >= len(stored_history) else result.new_messages()
-            )
+            if turn is not None and answer is not None:
+                # 不存储原问题、工具载荷、模型文本或旧数值。历史只回放受控意图和结构答复。
+                safe_reply = "历史汇总不保留数值，请重新运行节点查看。" if turn.facts else answer.text
+                turn_new_messages: list[ModelMessage] = [
+                    ModelRequest(parts=[UserPromptPart(QUESTIONS[turn.intent])]),
+                    ModelResponse(parts=[TextPart(safe_reply)]),
+                ]
+            else:
+                all_msgs = result.all_messages()
+                turn_new_messages = (
+                    all_msgs[len(stored_history) :] if len(all_msgs) >= len(stored_history) else result.new_messages()
+                )
             await _append_messages_in_tx(
                 t_s,
                 conversation_id=conversation_id,
@@ -1338,6 +1486,8 @@ async def stream_ai_chat(
             await t_s.commit()
             await p_s.rollback()
 
+        if answer is not None:
+            yield DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json"))
         for card in emitted_cards:
             yield DataChunk(
                 type="data-ai-confirmation",
@@ -1370,7 +1520,7 @@ async def stream_ai_chat(
         on_cancel=_on_cancel,
     )
 
-    async def _guarded_event_stream() -> AsyncIterator[BaseChunk]:
+    async def _guarded_event_stream() -> AsyncGenerator[BaseChunk]:
         session_invalidated = asyncio.Event()
         invalidation_errors: list[AppError] = []
         stream_done = asyncio.Event()
@@ -1493,7 +1643,37 @@ async def stream_ai_chat(
             await asyncio.gather(invalid_wait_task, watchdog_task, producer_task, return_exceptions=True)
             await _release_lease()
 
-    return adapter.streaming_response(_guarded_event_stream())
+    async def safe_stream() -> AsyncIterator[BaseChunk]:
+        # 只放行提交后由服务端生成的答案。工具参数、思考、原始文本和错误绝不进入浏览器。
+        async with contextlib.aclosing(_guarded_event_stream()) as chunks:
+            async for event in chunks:
+                if isinstance(event, StartChunk):
+                    yield StartChunk(message_id=str(run_id))
+                    yield DataChunk(type="data-analysis-progress", data={"stage": "reading"})
+                elif isinstance(event, DataChunk) and event.type == "data-analysis-answer":
+                    checked = AnalysisAnswer.model_validate(event.data)
+                    yield TextStartChunk(id=str(run_id))
+                    for line in checked.text.splitlines(keepends=True):
+                        yield TextDeltaChunk(id=str(run_id), delta=line)
+                    yield TextEndChunk(id=str(run_id))
+                    yield event
+                elif (isinstance(event, DataChunk) and event.type == "data-ai-error") or isinstance(
+                    event, ErrorChunk | AbortChunk
+                ):
+                    message = "分析问答未完成，请检查权限或重新运行汇总节点"
+                    yield DataChunk(
+                        type="data-ai-error",
+                        data=AiErrorPayload(code=ErrorCode.AI_UNAVAILABLE, message=message).model_dump(mode="json"),
+                    )
+                    yield ErrorChunk(error_text=message)
+                    yield DoneChunk()
+                    return
+                elif isinstance(event, FinishChunk):
+                    yield FinishChunk()
+                elif isinstance(event, DoneChunk):
+                    yield DoneChunk()
+
+    return adapter.streaming_response(safe_stream() if turn else _guarded_event_stream())
 
 
 # ---------------------------------------------------------------------------

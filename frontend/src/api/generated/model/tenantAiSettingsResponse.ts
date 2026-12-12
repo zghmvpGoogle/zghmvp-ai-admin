@@ -17,7 +17,7 @@ export interface TenantAiSettingsResponse {
   available_models: TenantAvailableAiModelItem[];
   /** 本租户各核准供应商自有密钥配置状态 */
   keys: TenantAiKeyItem[];
-  /** 全部 5 个 AI 场景的当前生效路由 */
+  /** 全部 AI 场景的当前生效路由 */
   scene_routes: TenantAiSceneRouteItem[];
   /** 各场景提示词版本只读清单（含全文） */
   prompt_versions: AiPromptVersionItem[];

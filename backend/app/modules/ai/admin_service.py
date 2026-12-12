@@ -597,7 +597,7 @@ async def update_platform_ai_model(
 async def list_platform_ai_scene_routes(
     platform_session: AsyncSession,
 ) -> PlatformAiSceneRoutesResponse:
-    """列出全部 5 个 AI 场景的平台默认路由。"""
+    """列出全部 AI 场景的平台默认路由。"""
     routes = {r.scene: r for r in (await platform_session.execute(select(AiPlatformSceneRoute))).scalars().all()}
     model_ids: set[UUID] = set()
     for r in routes.values():
@@ -775,7 +775,7 @@ async def update_platform_ai_scene_route(
 
 
 def list_platform_ai_prompt_versions() -> AiPromptVersionsResponse:
-    """列出全部 5 个场景的已发布提示词版本（只读）。"""
+    """列出全部场景的已发布提示词版本（只读）。"""
     return AiPromptVersionsResponse(items=_build_prompt_version_items())
 
 
@@ -1031,7 +1031,7 @@ async def get_tenant_ai_settings(
     *,
     app_env: AppEnv,
 ) -> TenantAiSettingsResponse:
-    """获取本租户 AI 管理全量视图：可选模型、自有密钥状态、5 场景生效路由与提示词版本只读清单。"""
+    """获取本租户 AI 管理全量视图：可选模型、自有密钥状态、各场景生效路由与提示词版本只读清单。"""
     visible_codes = [
         code for code, spec in APPROVED_PROVIDERS.items() if not spec.dev_only or app_env is AppEnv.DEVELOPMENT
     ]
@@ -1733,7 +1733,7 @@ async def get_tenant_ai_usage(
 
 
 # ---------------------------------------------------------------------------
-# 开发种子 seed-ai（仅 APP_ENV=development 幂等写入 dev_local 与 5 场景默认路由）
+# 开发种子 seed-ai（仅 APP_ENV=development 幂等写入 dev_local 与各场景默认路由）
 # ---------------------------------------------------------------------------
 
 
@@ -1756,7 +1756,7 @@ async def seed_dev_local_ai(
     secret_box: SecretBox,
     now: datetime | None = None,
 ) -> SeedDevAiResult:
-    """仅限开发环境：幂等录入 dev_local 供应商与模型，并把 5 场景平台默认主用路由指向 dev_local。"""
+    """仅限开发环境：幂等录入 dev_local 供应商与模型，并把各场景平台默认主用路由指向 dev_local。"""
     if app_env is not AppEnv.DEVELOPMENT:
         raise _field_error(["env"], "ai_dev_provider_forbidden", "非开发环境禁止执行开发测试用模型种子录入")
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)

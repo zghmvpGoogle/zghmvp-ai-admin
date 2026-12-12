@@ -827,6 +827,9 @@ def test_service_accounts_full_lifecycle_scope_field_policy_cidr_and_isolation(p
                 probe_raw_key = r_probe_key.json()["raw_key"]
 
                 # Blocker 1: AI 会话创建/列表/详情及依赖 CurrentSessionDep 的页面级 AI 筛选
+                analysis_path = "/api/v1/tenant/ai/analysis/conversations"
+                assert client.post(analysis_path, headers=_auth(probe_raw_key), json={}).status_code == 403
+                assert client.get(analysis_path, headers=_auth(probe_raw_key)).status_code == 403
                 r_ai_create = client.post("/api/v1/tenant/ai/conversations", headers=_auth(probe_raw_key))
                 assert r_ai_create.status_code == 403, r_ai_create.text
                 assert r_ai_create.json()["code"] == ErrorCode.PERMISSION_DENIED

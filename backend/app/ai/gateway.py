@@ -29,6 +29,7 @@ from pydantic_ai.usage import RequestUsage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.analysis import AnalysisTurn
 from app.ai.egress import filter_for_egress
 from app.ai.metering import calculate_cost_cny, record_model_call_and_daily_usage
 from app.ai.providers import (
@@ -45,6 +46,7 @@ from app.ai.quota import (
     reserve_platform_quota,
     settle_platform_quota,
 )
+from app.auth.tenant_audit import TenantAuditAction, TenantAuditActorType, TenantAuditOutcome, write_tenant_audit
 from app.core.config_registry import (
     AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY,
     AI_AGENT_MODEL_TIMEOUT_FILTER_SECONDS_KEY,
@@ -125,7 +127,7 @@ class ConnectionTestResult:
 
 def get_scene_model_timeout_seconds(scene: AiScene, *, tenant_id: UUID) -> int:
     """按场景从租户生效配置读取单次模型请求读超时（秒）。"""
-    if scene is AiScene.ASSISTANT_CHAT:
+    if scene in (AiScene.ASSISTANT_CHAT, AiScene.ANALYSIS_CHAT):
         raw = get_tenant_config_value(AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY, tenant_id)
         default = DEFAULT_AI_MODEL_TIMEOUT_CHAT_SECONDS
     elif scene in {AiScene.LIST_FILTER, AiScene.FORM_FILL}:
@@ -453,6 +455,7 @@ class GatewayModel(Model):
     ) -> None:
         super().__init__()
         self._route = route
+        self.analysis: AnalysisTurn | None = None
         self._platform_session_factory = platform_session_factory
         self._tenant_id = tenant_id
         self._account_id = account_id
@@ -475,6 +478,25 @@ class GatewayModel(Model):
     @property
     def system(self) -> str:
         return f"gateway:{self._route.primary.provider_code.value}"
+
+    def _prepare_egress(
+        self, messages: list[ModelMessage], settings: ModelSettings | None, params: ModelRequestParameters
+    ) -> tuple[list[ModelMessage], ModelSettings, ModelRequestParameters, int]:
+        scene = self._route.scene
+        schema_chars = 0
+        if scene is AiScene.ANALYSIS_CHAT:
+            if self.analysis is None:
+                raise AppError(ErrorCode.AI_UNAVAILABLE, "分析缺少授权上下文")
+            messages, params, schema_chars = self.analysis.assemble(self._route.prompt_version)
+            settings = None
+        else:
+            messages = filter_for_egress(scene, messages)
+        return (
+            messages,
+            self._effective_settings(settings),
+            params,
+            estimate_request_tokens(scene, messages) + (schema_chars + 1) // 2,
+        )
 
     def _effective_settings(self, model_settings: ModelSettings | None) -> ModelSettings:
         merged: dict[str, Any] = dict(model_settings) if model_settings is not None else {}
@@ -559,6 +581,28 @@ class GatewayModel(Model):
                         outcome=outcome,
                         now=now,
                     )
+                    if self.analysis is not None:
+                        ok = outcome is AiModelCallOutcome.OK
+                        await write_tenant_audit(
+                            t_sess,
+                            action=TenantAuditAction.AI_ANALYSIS_EGRESS,
+                            actor_type=TenantAuditActorType.ACCOUNT,
+                            actor_account_id=self._account_id,
+                            actor_employee_id=self._employee_id,
+                            target_type="ai_run",
+                            target_id=self._run_id,
+                            outcome=TenantAuditOutcome.ALLOWED if ok else TenantAuditOutcome.DENIED,
+                            denied_reason=None if ok else outcome.value,
+                            detail={
+                                **self.analysis.audit,
+                                "run_id": str(self._run_id),
+                                "attempt": attempt.value,
+                                "provider": target.provider_code.value,
+                                "model_id": str(target.model_id),
+                                "reservation_id": str(reservation_id) if reservation_id else "",
+                                "status": outcome.value,
+                            },
+                        )
                     if reservation_id is not None:
                         if settle_reservation:
                             await settle_platform_quota(
@@ -615,9 +659,9 @@ class GatewayModel(Model):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        filtered_messages = filter_for_egress(self._route.scene, messages)
-        effective_settings = self._effective_settings(model_settings)
-        est_tokens = estimate_request_tokens(self._route.scene, filtered_messages)
+        filtered_messages, effective_settings, model_request_parameters, est_tokens = self._prepare_egress(
+            messages, model_settings, model_request_parameters
+        )
         reservation_id = await self._reserve_quota_if_platform(est_tokens)
 
         attempts: list[tuple[AiModelCallAttempt, ResolvedModelTarget]] = [
@@ -634,6 +678,8 @@ class GatewayModel(Model):
                 async with AsyncExitStack() as stack:
                     if http_client is not None:
                         stack.push_async_callback(http_client.aclose)
+                    if self.analysis is not None:
+                        await self.analysis.check()
                     response = await inner_model.request(
                         filtered_messages,
                         effective_settings,
@@ -716,9 +762,9 @@ class GatewayModel(Model):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[StreamedResponse]:
-        filtered_messages = filter_for_egress(self._route.scene, messages)
-        effective_settings = self._effective_settings(model_settings)
-        est_tokens = estimate_request_tokens(self._route.scene, filtered_messages)
+        filtered_messages, effective_settings, model_request_parameters, est_tokens = self._prepare_egress(
+            messages, model_settings, model_request_parameters
+        )
         reservation_id = await self._reserve_quota_if_platform(est_tokens)
 
         attempts: list[tuple[AiModelCallAttempt, ResolvedModelTarget]] = [
@@ -745,12 +791,14 @@ class GatewayModel(Model):
             if http_client is not None:
                 stack.push_async_callback(http_client.aclose)
             try:
+                if self.analysis is not None:
+                    await self.analysis.check()
                 inner_resp = await stack.enter_async_context(
                     inner_model.request_stream(
                         filtered_messages,
                         effective_settings,
                         model_request_parameters,
-                        run_context,
+                        None if self.analysis is not None else run_context,
                     )
                 )
                 inner_iter = inner_resp.__aiter__()

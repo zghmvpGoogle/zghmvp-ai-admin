@@ -395,9 +395,20 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         )
                         assert candidate.status_code == 200, candidate.text
                         fixed = client.post(path + "/execute", headers=owner, json={"version": 2, "node_id": target})
+                        assert fixed.status_code == 200, fixed.text
                         assert candidate.json()["candidate"]
-                        assert candidate.json()["nodes"] == fixed.json()["nodes"]
-                        assert candidate.json()["nodes"][0]["min_group_size"] == 6
+                        (draft_node,) = candidate.json()["nodes"]
+                        (saved_node,) = fixed.json()["nodes"]
+                        # 仅正式分组汇总签发凭据。所有可见字段、洞察和保护信息仍须完全一致。
+                        assert draft_node.pop("evidence") is None
+                        token = saved_node.pop("evidence")
+                        if target == "agg":
+                            assert isinstance(token, str)
+                            assert token
+                        else:
+                            assert token is None
+                        assert draft_node == saved_node
+                        assert draft_node["min_group_size"] == 6
                     agg = formal["nodes"][1]
                     unsaved = {
                         "dataset_version": 1,

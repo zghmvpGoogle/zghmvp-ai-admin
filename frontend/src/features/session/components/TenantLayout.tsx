@@ -1,7 +1,7 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { Building2, Lock, LogOut, Moon, Sun, Sparkles, X } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
@@ -20,6 +20,7 @@ import { TaskIndicator } from '@/features/tasks/components/TaskIndicator'
 import { isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
+const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
 const BRAND_LIGHT = 'brand-light'
 const BRAND_DARK = 'brand-dark'
 type BrandTheme = typeof BRAND_LIGHT | typeof BRAND_DARK
@@ -364,10 +365,23 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         {analysis ? (
           analysisOpen && (
             <AnalysisConversationSlot
+              key={`analysis:${workspaceInstanceKey}`}
               close={() => {
                 setAnalysisOpen(false)
               }}
-            />
+            >
+              {!isSupportSession &&
+              session?.tenant &&
+              permissions.includes('ai:assistant:use') &&
+              permissions.includes('analysis:canvas:read') &&
+              permissions.includes('analysis:dataset:read') ? (
+                <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
+                  <AnalysisChatPanel sessionManager={sessionManager} tenant={session.tenant.tenant_id} />
+                </Suspense>
+              ) : (
+                <p className="text-sm text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
+              )}
+            </AnalysisConversationSlot>
           )
         ) : (
           <AiAssistantSidebar sessionManager={sessionManager} />
@@ -378,7 +392,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
 }
 
 // 分析场景占用全局助手槽位，不向通用助手传递画布、代码或运行结果。
-function AnalysisConversationSlot({ close }: { close: () => void }) {
+function AnalysisConversationSlot({ close, children }: { close: () => void; children: ReactNode }) {
   return (
     <aside
       aria-label="分析对话"
@@ -393,8 +407,7 @@ function AnalysisConversationSlot({ close }: { close: () => void }) {
           <X size={16} />
         </Button>
       </div>
-      <p className="text-sm text-muted">选中画布上的节点，即可从这一步继续分析。当前可在节点库中手动添加步骤。</p>
-      <p className="mt-auto text-sm text-muted">分析对话暂未开放</p>
+      {children}
     </aside>
   )
 }

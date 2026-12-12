@@ -6,7 +6,7 @@
  */
 
 /**
- * AI 业务场景代码（五场景）。
+ * AI 业务场景代码（六场景）。
  */
 export type AiScene = typeof AiScene[keyof typeof AiScene];
 
@@ -17,4 +17,5 @@ export const AiScene = {
   announcement_draft: 'announcement_draft',
   form_fill: 'form_fill',
   assistant_chat: 'assistant_chat',
+  analysis_chat: 'analysis_chat',
 } as const;

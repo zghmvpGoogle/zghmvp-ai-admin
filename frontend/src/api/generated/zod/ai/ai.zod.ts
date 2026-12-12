@@ -246,7 +246,7 @@ export const UpdatePlatformAiModelDefaultResponse = zod.object({
 })
 
 /**
- * @summary 获取全部 5 个 AI 场景的平台默认主备路由
+ * @summary 获取全部 AI 场景的平台默认主备路由
  */
 export const listPlatformAiSceneRoutes200ResponseItemsItemVersionMin = 0;
 
@@ -254,7 +254,7 @@ export const listPlatformAiSceneRoutes200ResponseItemsItemVersionMin = 0;
 
 export const ListPlatformAiSceneRoutes200Response = zod.object({
   "items": zod.array(zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('AI 场景标识'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('AI 场景标识'),
   "configured": zod.boolean().describe('是否已配置默认路由'),
   "primary_model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('主用模型编号'),
   "primary_model_name": zod.union([zod.string(),zod.null()]).optional().describe('主用模型展示名称'),
@@ -265,8 +265,8 @@ export const ListPlatformAiSceneRoutes200Response = zod.object({
   "prompt_version": zod.string().describe('当前提示词版本号'),
   "version": zod.int().min(listPlatformAiSceneRoutes200ResponseItemsItemVersionMin).describe('乐观锁版本号（未配置时为 0）'),
   "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近修改时间')
-}).describe('平台场景默认路由展示项。')).describe('全部 5 个 AI 场景的默认路由配置')
-}).describe('平台 5 场景默认路由列表响应。')
+}).describe('平台场景默认路由展示项。')).describe('全部 AI 场景的默认路由配置')
+}).describe('平台各场景默认路由列表响应。')
 
 export const ListPlatformAiSceneRoutesDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
@@ -278,7 +278,7 @@ export const ListPlatformAiSceneRoutesDefaultResponse = zod.object({
  * @summary 配置指定 AI 场景的平台默认主备模型与提示词版本
  */
 export const UpdatePlatformAiSceneRouteParams = zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat'])
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat'])
 })
 
 export const updatePlatformAiSceneRouteBodyPromptVersionMin = 1;
@@ -300,7 +300,7 @@ export const updatePlatformAiSceneRoute200ResponseVersionMin = 0;
 
 
 export const UpdatePlatformAiSceneRoute200Response = zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('AI 场景标识'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('AI 场景标识'),
   "configured": zod.boolean().describe('是否已配置默认路由'),
   "primary_model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('主用模型编号'),
   "primary_model_name": zod.union([zod.string(),zod.null()]).optional().describe('主用模型展示名称'),
@@ -336,7 +336,7 @@ export const UpdatePlatformAiSceneRouteDefaultResponse = zod.object({
  */
 export const ListPlatformAiPromptVersions200Response = zod.object({
   "items": zod.array(zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('所属 AI 场景'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('所属 AI 场景'),
   "version": zod.string().describe('提示词版本号，如 v1'),
   "title": zod.string().describe('提示词中文标题'),
   "released_at": zod.string().describe('版本发布日期（YYYY-MM-DD）'),
@@ -486,7 +486,7 @@ export const GetPlatformAiUsage200Response = zod.object({
   "failed_count": zod.int().min(getPlatformAiUsage200ResponseByModelItemFailedCountMin).describe('失败次数')
 }).describe('按模型聚合的用量分布项。')).describe('按模型分布'),
   "by_scene": zod.array(zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('AI 场景'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('AI 场景'),
   "total_tokens": zod.int().min(getPlatformAiUsage200ResponseBySceneItemTotalTokensMin).describe('总 Token 数'),
   "cost_cny": zod.string().describe('费用（元）'),
   "call_count": zod.int().min(getPlatformAiUsage200ResponseBySceneItemCallCountMin).describe('调用次数'),
@@ -508,7 +508,7 @@ export const GetPlatformAiUsageDefaultResponse = zod.object({
 })
 
 /**
- * @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本）
+ * @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本）
  */
 export const getTenantAiSettings200ResponseKeysItemVersionMin = 0;
 
@@ -536,7 +536,7 @@ export const GetTenantAiSettings200Response = zod.object({
   "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近修改时间')
 }).describe('租户自有密钥配置状态项（仅核准正式供应商，不含 dev_local）。')).describe('本租户各核准供应商自有密钥配置状态'),
   "scene_routes": zod.array(zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('AI 场景'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('AI 场景'),
   "source": zod.enum(['platform', 'tenant']).describe('当前生效来源：platform（跟随平台）或 tenant（租户覆盖）'),
   "configured": zod.boolean().describe('当前场景是否存在可用路由'),
   "key_source": zod.enum(['platform', 'tenant']).describe('生效密钥来源：platform 或 tenant'),
@@ -549,9 +549,9 @@ export const GetTenantAiSettings200Response = zod.object({
   "prompt_version": zod.string().describe('当前生效提示词版本号'),
   "version": zod.int().min(getTenantAiSettings200ResponseSceneRoutesItemVersionMin).describe('租户覆盖乐观锁版本号（跟随平台时为 0）'),
   "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近覆盖修改时间')
-}).describe('租户场景生效路由展示项（支持区分平台默认与租户覆盖）。')).describe('全部 5 个 AI 场景的当前生效路由'),
+}).describe('租户场景生效路由展示项（支持区分平台默认与租户覆盖）。')).describe('全部 AI 场景的当前生效路由'),
   "prompt_versions": zod.array(zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('所属 AI 场景'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('所属 AI 场景'),
   "version": zod.string().describe('提示词版本号，如 v1'),
   "title": zod.string().describe('提示词中文标题'),
   "released_at": zod.string().describe('版本发布日期（YYYY-MM-DD）'),
@@ -644,7 +644,7 @@ export const DeleteTenantAiKeyDefaultResponse = zod.object({
  * @summary 保存本租户指定 AI 场景的覆盖路由（密钥来源、主备模型与提示词版本）
  */
 export const UpdateTenantAiSceneRouteParams = zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat'])
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat'])
 })
 
 export const updateTenantAiSceneRouteBodyPromptVersionMin = 1;
@@ -667,7 +667,7 @@ export const updateTenantAiSceneRoute200ResponseVersionMin = 0;
 
 
 export const UpdateTenantAiSceneRoute200Response = zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('AI 场景'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('AI 场景'),
   "source": zod.enum(['platform', 'tenant']).describe('当前生效来源：platform（跟随平台）或 tenant（租户覆盖）'),
   "configured": zod.boolean().describe('当前场景是否存在可用路由'),
   "key_source": zod.enum(['platform', 'tenant']).describe('生效密钥来源：platform 或 tenant'),
@@ -704,7 +704,7 @@ export const UpdateTenantAiSceneRouteDefaultResponse = zod.object({
  * @summary 重置本租户指定 AI 场景路由覆盖，恢复跟随平台默认
  */
 export const ResetTenantAiSceneRouteParams = zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat'])
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat'])
 })
 
 export const ResetTenantAiSceneRoute204Response = zod.void()
@@ -851,7 +851,7 @@ export const GetTenantAiUsage200Response = zod.object({
   "failed_count": zod.int().min(getTenantAiUsage200ResponseTenantKeyFailedCountMin).describe('失败调用总次数')
 }).describe('使用租户自有密钥口径的本月汇总'),
   "by_scene": zod.array(zod.object({
-  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat']).describe('AI 场景'),
+  "scene": zod.enum(['list_filter', 'record_summary', 'announcement_draft', 'form_fill', 'assistant_chat', 'analysis_chat']).describe('AI 场景'),
   "total_tokens": zod.int().min(getTenantAiUsage200ResponseBySceneItemTotalTokensMin).describe('总 Token 数'),
   "cost_cny": zod.string().describe('费用（元）'),
   "call_count": zod.int().min(getTenantAiUsage200ResponseBySceneItemCallCountMin).describe('调用次数'),
@@ -885,6 +885,201 @@ export const GetTenantAiUsage422Response = zod.object({
 })
 
 export const GetTenantAiUsageDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 创建本人分析会话
+ */
+export const CreateAnalysisConversationBody = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional()
+})
+
+export const CreateAnalysisConversation201Response = zod.object({
+  "conversation_id": zod.uuid().describe('服务端生成的 AI 会话编号'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('会话创建时间')
+}).describe('创建 AI 会话响应。')
+
+export const CreateAnalysisConversationDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查询本人当前画布的分析会话或全部分析会话的清理列表
+ */
+export const listAnalysisConversationsQueryCleanupDefault = false;
+export const listAnalysisConversationsQueryPageDefault = 1;
+export const listAnalysisConversationsQueryPageMin = 1;
+
+export const listAnalysisConversationsQueryPageSizeDefault = 20;
+export const listAnalysisConversationsQueryPageSizeMin = 1;
+export const listAnalysisConversationsQueryPageSizeMax = 100;
+
+
+
+export const ListAnalysisConversationsQueryParams = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "cleanup": zod.boolean().default(listAnalysisConversationsQueryCleanupDefault).describe('仅列出本人的全部分析会话编号和时间，不读取画布或正文'),
+  "page": zod.int().min(listAnalysisConversationsQueryPageMin).default(listAnalysisConversationsQueryPageDefault),
+  "page_size": zod.int().min(listAnalysisConversationsQueryPageSizeMin).max(listAnalysisConversationsQueryPageSizeMax).default(listAnalysisConversationsQueryPageSizeDefault)
+})
+
+export const listAnalysisConversations200ResponseTotalMin = 0;
+
+export const listAnalysisConversations200ResponsePageMin = 1;
+
+export const listAnalysisConversations200ResponsePageSizeMin = 1;
+
+
+
+export const ListAnalysisConversations200Response = zod.object({
+  "items": zod.array(zod.object({
+  "conversation_id": zod.uuid().describe('会话编号'),
+  "title": zod.union([zod.string(),zod.null()]).optional().describe('会话标题（取首条消息前 30 字）'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('创建时间'),
+  "last_message_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最后消息时间'),
+  "has_pending_confirmation": zod.boolean().describe('是否存在待处理的写入确认凭证')
+}).describe('本人 AI 会话列表摘要项。')).describe('当前页会话列表'),
+  "total": zod.int().min(listAnalysisConversations200ResponseTotalMin).describe('未删除会话总条数'),
+  "page": zod.int().min(listAnalysisConversations200ResponsePageMin).describe('当前页码'),
+  "page_size": zod.int().min(listAnalysisConversations200ResponsePageSizeMin).describe('每页条数')
+}).describe('本人 AI 会话分页列表响应。')
+
+export const ListAnalysisConversationsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看本人分析会话
+ */
+export const GetAnalysisConversationParams = zod.object({
+  "conversation_id": zod.uuid()
+})
+
+export const GetAnalysisConversation200Response = zod.object({
+  "conversation_id": zod.uuid().describe('会话编号'),
+  "title": zod.union([zod.string(),zod.null()]).optional().describe('会话标题'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('创建时间'),
+  "last_message_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最后消息时间'),
+  "has_pending_confirmation": zod.boolean().describe('是否存在待处理的写入确认凭证'),
+  "messages": zod.array(zod.record(zod.string(), zod.unknown())).optional().describe('AI SDK v7 UIMessage 展示消息列表'),
+  "pending_confirmations": zod.array(zod.object({
+  "confirmation_id": zod.uuid().describe('一次性确认凭证编号'),
+  "tool_call_id": zod.string().describe('对应模型工具调用编号（与审批请求编号一致）'),
+  "tool_name": zod.string().describe('写入工具标识名'),
+  "tool_title": zod.string().describe('写入工具中文名称'),
+  "description": zod.string().describe('操作中文说明'),
+  "fields": zod.array(zod.object({
+  "label": zod.string().describe('字段中文名'),
+  "value": zod.string().describe('脱敏后的字段摘要值')
+}).describe('确认凭证卡的双列键值展示项。')).optional().describe('双列键值参数摘要列表'),
+  "target_display_name": zod.string().describe('目标对象展示名称'),
+  "expires_at": zod.iso.datetime({"offset":true}).describe('凭证到期时间（UTC）'),
+  "state": zod.enum(['open', 'consumed', 'void']).describe('凭证状态：open / consumed / void'),
+  "decision": zod.enum(['pending', 'approved', 'rejected']).describe('用户决定：pending / approved / rejected'),
+  "void_reason": zod.union([zod.string(),zod.null()]).optional().describe('作废原因（未作废为 null）'),
+  "outcome": zod.union([zod.enum(['executed', 'rejected', 'invalid', 'version_conflict', 'failed']).describe('AI 写操作确认凭证的最终执行结果。'),zod.null()]).optional().describe('执行结果（未执行为 null）')
+}).describe('确认凭证卡片载荷（随 data-ai-confirmation 块及会话详情返回）。')).optional().describe('当前暂停批次的全部确认凭证卡片（含状态与到期时间）')
+}).describe('本人 AI 会话详情（含 UI 消息与待确认卡片）。')
+
+export const GetAnalysisConversation404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const GetAnalysisConversationDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 删除本人分析会话正文
+ */
+export const DeleteAnalysisConversationParams = zod.object({
+  "conversation_id": zod.uuid()
+})
+
+export const DeleteAnalysisConversation204Response = zod.void()
+
+export const DeleteAnalysisConversation404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DeleteAnalysisConversationDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 分析画布只读问答流
+ */
+export const StreamAnalysisChatParams = zod.object({
+  "conversation_id": zod.uuid()
+})
+
+export const streamAnalysisChatBodyQuestionMin = 1;
+export const streamAnalysisChatBodyQuestionMax = 500;
+
+export const streamAnalysisChatBodyEvidenceOneMin = 1;
+export const streamAnalysisChatBodyEvidenceOneMax = 8192;
+
+
+
+export const StreamAnalysisChatBody = zod.object({
+  "question": zod.string().min(streamAnalysisChatBodyQuestionMin).max(streamAnalysisChatBodyQuestionMax),
+  "evidence": zod.union([zod.string().min(streamAnalysisChatBodyEvidenceOneMin).max(streamAnalysisChatBodyEvidenceOneMax),zod.null()]).optional()
+})
+
+export const StreamAnalysisChat200Response = zod.unknown()
+
+export const StreamAnalysisChat403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const StreamAnalysisChat404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const StreamAnalysisChat409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const StreamAnalysisChat422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const StreamAnalysisChat429Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const StreamAnalysisChat503Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const StreamAnalysisChatDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')

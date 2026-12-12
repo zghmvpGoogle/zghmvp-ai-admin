@@ -29,6 +29,7 @@ SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
 SCENE_MAX_OUTPUT_TOKENS: Final[MappingProxyType[AiScene, int]] = MappingProxyType(
     {
         AiScene.ASSISTANT_CHAT: 2048,
+        AiScene.ANALYSIS_CHAT: 2048,
         AiScene.LIST_FILTER: 1024,
         AiScene.FORM_FILL: 1024,
         AiScene.RECORD_SUMMARY: 2048,

@@ -22,6 +22,8 @@ import {
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
+import AnalysisChatPanel from '@/features/ai/components/AnalysisChatPanel'
+import { analysisBinding } from '@/features/ai/analysis-context'
 import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantToggleButton'
 import {
   confirmationCardsReducer,
@@ -142,6 +144,102 @@ afterEach(() => {
 
 afterAll(() => {
   server.close()
+})
+
+it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空对话', async () => {
+  const tenant = '00000000-0000-4000-8000-000000000101'
+  const canvasId = '00000000-0000-4000-8000-000000000503'
+  const queryClient = createAppQueryClient()
+  const store = createSessionStore()
+  const manager = createSessionManager({
+    store,
+    queryClient,
+    lockProvider: createInMemoryLockProvider(),
+    broadcastChannel: createNoopChannel(),
+  })
+  store.getState().setAccessToken('test-token', 3600)
+  store
+    .getState()
+    .setSession(
+      makeTenantSession([
+        AI_PERMISSIONS.assistantUse,
+        'analysis:canvas:read',
+        'analysis:dataset:read',
+        'analysis:canvas:execute',
+      ]),
+    )
+  store.getState().setInitialized(true)
+  setDefaultApiRuntime(manager.apiRuntime)
+  analysisBinding.setState({ tenant, canvasId, evidence: 'evidence-token' }, true)
+  const requests: unknown[] = []
+  const path = '/api/v1/tenant/ai/analysis/conversations'
+  server.use(
+    http.post(path, async ({ request }) => {
+      requests.push(await request.json())
+      return HttpResponse.json(
+        { conversation_id: '00000000-0000-4000-8000-000000000504', created_at: '2026-12-12T10:00:00Z' },
+        { status: 201 },
+      )
+    }),
+    http.post(`${path}/:id/chat`, async ({ request }) => {
+      requests.push(await request.json())
+      return new HttpResponse(
+        encodeUiStream([
+          { type: 'start', messageId: 'answer' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: '节点汇总受保护' },
+          { type: 'text-end', id: 't' },
+          { type: 'finish' },
+        ]),
+        { headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } },
+      )
+    }),
+  )
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AnalysisChatPanel sessionManager={manager} tenant={tenant} />
+    </QueryClientProvider>,
+  )
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '解读本次汇总结果' }))
+    fireEvent.keyDown(screen.getByTestId('ai-sender-input'), { key: 'Enter' })
+    expect(await screen.findByText('节点汇总受保护')).toBeInTheDocument()
+    expect(requests).toEqual([{ canvas_id: canvasId }, { question: '解读本次汇总结果', evidence: 'evidence-token' }])
+    let started = false
+    let cancelled = false
+    server.use(
+      http.post(`${path}/:id/chat`, async ({ request }) => {
+        started = true
+        await new Promise<void>((resolve) => {
+          request.signal.addEventListener('abort', () => {
+            cancelled = true
+            resolve()
+          })
+        })
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const input = screen.getByTestId('ai-sender-input')
+    fireEvent.change(input, { target: { value: '画布结构' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => {
+      expect(started).toBe(true)
+    })
+    fireEvent.click(screen.getByTestId('ai-sender-stop-btn'))
+    await waitFor(() => {
+      expect(cancelled).toBe(true)
+      expect(screen.queryByTestId('ai-sender-stop-btn')).not.toBeInTheDocument()
+    })
+    act(() => {
+      analysisBinding.setState({ tenant }, true)
+    })
+    expect(screen.queryByText('节点汇总受保护')).not.toBeInTheDocument()
+    expect(screen.queryByText('解读本次汇总结果')).not.toBeInTheDocument()
+  } finally {
+    view.unmount()
+    analysisBinding.setState({ tenant: null }, true)
+    manager.dispose()
+  }
 })
 
 describe('AI_CONTEXT_ROUTES 1:1 OpenAPI 契约一致性', () => {
@@ -555,8 +653,43 @@ describe('AiAssistantSidebar 完整流式对话、双卡并发恢复、IME 守�
     })
     expect(await screen.findByText(/草稿一已保存更新/)).toBeInTheDocument()
 
-    // 会话删除二次确认文案检查
+    // 即使没有画布权限，也可通过助手管理仅含时间和编号的本人分析会话。
+    const analysisPath = '/api/v1/tenant/ai/analysis/conversations'
+    const analysisId = '00000000-0000-4000-8000-00000000a321'
+    let deleted = false
+    server.use(
+      http.get(analysisPath, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('cleanup')).toBe('true')
+        return HttpResponse.json({
+          items: deleted
+            ? []
+            : [
+                {
+                  conversation_id: analysisId,
+                  created_at: '2026-12-12T12:00:00Z',
+                  last_message_at: null,
+                  has_pending_confirmation: false,
+                  title: null,
+                },
+              ],
+          total: deleted ? 0 : 1,
+          page: 1,
+          page_size: 10,
+        })
+      }),
+      http.delete(`${analysisPath}/${analysisId}`, () => {
+        deleted = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
     await user.click(screen.getByTestId('ai-history-toggle-btn'))
+    await user.click(screen.getByRole('button', { name: '管理我的分析会话' }))
+    await user.click(await screen.findByRole('button', { name: /删除分析会话 .*0000a321/ }))
+    expect(deleted).toBe(false)
+    await user.click(await screen.findByRole('button', { name: '确认删除' }))
+    expect(await screen.findByText('暂无分析会话')).toBeInTheDocument()
+    expect(deleted).toBe(true)
+    // 通用会话删除仍使用原来的独立接口。
     await user.click(await screen.findByTestId(`ai-delete-conv-${convId}`))
     expect(await screen.findByText(/正文立即清除、保留计量与工具审计/)).toBeInTheDocument()
     await user.click(screen.getByTestId('ai-delete-conv-confirm-btn'))

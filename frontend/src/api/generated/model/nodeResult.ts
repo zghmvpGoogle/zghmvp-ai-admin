@@ -9,6 +9,8 @@ import type { NodeResultRowsItem } from './nodeResultRowsItem';
 import type { Sentence } from './sentence';
 
 export interface NodeResult {
+  /** 本次受保护汇总的短时分析凭据 */
+  evidence?: string | null;
   node_id: string;
   port: string;
   columns: NodeResultColumns;

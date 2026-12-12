@@ -138,7 +138,7 @@ class AiModel(PlatformBase):
 
 
 class AiPlatformSceneRoute(PlatformBase):
-    """平台 5 场景默认主备路由与默认提示词版本（无行即该场景未配置）。"""
+    """平台各场景默认主备路由与默认提示词版本（无行即该场景未配置）。"""
 
     __tablename__ = "ai_platform_scene_routes"
     __table_args__ = (

@@ -310,8 +310,9 @@ async def preview_draft(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    clock: ClockDep,
 ) -> dto.DraftResult:
-    return await service.preview_draft(ctx, db, platform, payload, box, settings)
+    return await service.preview_draft(ctx, db, platform, payload, box, settings, clock)
 
 
 @router.post(
@@ -329,8 +330,9 @@ async def schema_canvas(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    clock: ClockDep,
 ) -> dto.AnalysisResult:
-    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, schema_only=True)
+    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=True)
 
 
 @router.post(
@@ -348,5 +350,6 @@ async def execute_canvas(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    clock: ClockDep,
 ) -> dto.AnalysisResult:
-    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, schema_only=False)
+    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=False)

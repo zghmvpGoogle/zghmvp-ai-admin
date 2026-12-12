@@ -12,9 +12,10 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Facts
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
-from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
     ObjectGrantSpec,
@@ -24,6 +25,7 @@ from app.auth.object_access import (
     replace_object_grants,
 )
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
     ANALYSIS_CANVAS_EXECUTE,
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
@@ -57,6 +59,7 @@ from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest, step
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
+from app.modules.analysis import evidence
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
     Classification,
@@ -647,11 +650,95 @@ async def _dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) ->
     )
 
 
+async def analysis_snapshot(
+    ctx: TenantContext,
+    db: AsyncSession,
+    canvas_id: UUID | None,
+    *,
+    token: str | None = None,
+    box: SecretBox | None = None,
+    clock: UtcClock = utc_now,
+) -> tuple[Catalog, Facts | None]:
+    # 仅供分析会话门禁调用。工具不可指定对象、版本、凭据或运行参数。
+    ctx.require_human_account_id()
+    if ctx.is_service_account or ctx.is_support_session or ctx.employee_id is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "仅限本租户员工使用分析对话")
+    for permission in (AI_ASSISTANT_USE, ANALYSIS_CANVAS_READ, ANALYSIS_DATASET_READ):
+        _require(ctx, permission)
+    canvas = None
+    plan = None
+    if canvas_id is not None:
+        canvas = await db.get(AnalysisCanvas, canvas_id)
+        if (
+            not canvas
+            or not (await _access(ctx, db, canvas)).can_read
+            or not await _dependency(ctx, db, canvas.dataset_id)
+        ):
+            raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+        plan = _stored(canvas)
+    facts = None
+    if token is not None:
+        _require(ctx, ANALYSIS_CANVAS_EXECUTE)
+        if canvas is None or box is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行当前画布的汇总节点")
+        dataset = await db.get(AnalysisDataset, canvas.dataset_id)
+        if dataset is None:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
+        facts = evidence.open_evidence(
+            token,
+            box,
+            evidence.binding(ctx, canvas.id, canvas.version, dataset.id, dataset.version, _limits(ctx).threshold),
+            clock,
+        )
+    query = sa.select(AnalysisDataset).order_by(AnalysisDataset.id)
+    if canvas is not None:
+        query = query.where(AnalysisDataset.id == canvas.dataset_id)
+    datasets = []
+    for row in await db.scalars(query):
+        if canvas is None and not await _dependency(ctx, db, row.id):
+            continue
+        definition = DatasetDefinition.model_validate(row.definition)
+        binding = definition.external
+        fields = _external_fields(binding) if binding else _FIELDS[definition.kind]
+        datasets.append(
+            Dataset(
+                code=f"D{len(datasets) + 1}",
+                columns={f"F{i}": kind for i, kind in enumerate(fields.values(), 1)},
+                protected=binding.person_related if binding else definition.kind == "employees",
+            )
+        )
+        if len(datasets) == 99:
+            break
+    refs = {node.id: f"N{i}" for i, node in enumerate(plan.nodes, 1)} if plan else {}
+    return Catalog.model_validate(
+        {
+            "datasets": tuple(datasets),
+            "types": tuple(s.type for s in node_types(ctx).items),
+            "nodes": {refs[n.id]: n.type for n in plan.nodes} if plan else {},
+            "edges": tuple((refs[e.source], refs[e.target]) for e in plan.edges) if plan else (),
+        }
+    ), facts
+
+
+async def describe_analysis(turn: AnalysisTurn | None) -> Catalog:
+    if turn is None or turn.intent == "facts":
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取结构")
+    await turn.check()
+    return turn.catalog
+
+
+async def read_analysis_facts(turn: AnalysisTurn | None) -> Facts:
+    if turn is None or turn.intent != "facts" or turn.facts is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取汇总")
+    await turn.check()
+    return turn.facts
+
+
 NODE_TYPES_EXAMPLE = dto.NodeTypes(items=registry.specs(manage=True, author=True))
 
 
 def node_types(ctx: TenantContext) -> dto.NodeTypes:
-    # 目录含表单模板和代码样例，仅供画布使用。分析 AI 将单独投影允许外发的元数据。
+    # 目录含表单模板和代码样例，仅供画布使用。分析 AI 单独投影允许外发的元数据。
     _require(ctx, ANALYSIS_CANVAS_READ)
     return dto.NodeTypes(
         items=registry.specs(manage=_check(ctx, ANALYSIS_CANVAS_MANAGE), author=_check(ctx, ANALYSIS_PYTHON_AUTHOR))
@@ -1259,6 +1346,7 @@ async def preview_draft(
     payload: dto.DraftPreview,
     box: SecretBox,
     settings: Settings,
+    clock: UtcClock,
 ) -> dto.DraftResult:
     ctx = await _snapshot(ctx, db, platform)
     _require(ctx, ANALYSIS_CANVAS_EXECUTE)
@@ -1281,6 +1369,7 @@ async def preview_draft(
         recipe=bool(payload.parameters),
         schema_only=False,
         candidate=True,
+        clock=clock,
     )
     return dto.DraftResult(nodes=result.nodes)
 
@@ -1293,6 +1382,7 @@ async def run_canvas(
     request: dto.Run,
     box: SecretBox,
     settings: Settings,
+    clock: UtcClock,
     *,
     schema_only: bool,
 ) -> dto.AnalysisResult:
@@ -1315,6 +1405,7 @@ async def run_canvas(
         recipe=row.is_recipe,
         schema_only=schema_only,
         candidate=False,
+        clock=clock,
     )
 
 
@@ -1331,6 +1422,7 @@ async def _run(
     recipe: bool,
     schema_only: bool,
     candidate: bool,
+    clock: UtcClock,
 ) -> dto.AnalysisResult:
     graph = PlanGraph(plan, request.node_id)
     if graph.issues:
@@ -1349,6 +1441,7 @@ async def _run(
         (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
         structure_only=schema_only,
     )
+    binding = None
     execution = None
     if not schema_only:
         dataset = await db.get(AnalysisDataset, dataset_id)
@@ -1367,12 +1460,17 @@ async def _run(
             threshold=limits.threshold,
             mode="candidate" if candidate else "preview" if request.node_id else "run",
         )
+        # 草稿可能沿用正式画布的编号和版本，不为其预览签发正式画布凭据。
+        if not candidate and identifier is not None and _check(ctx, AI_ASSISTANT_USE) and not ctx.is_service_account:
+            binding = evidence.binding(ctx, identifier, request.version, dataset.id, dataset.version, limits.threshold)
     await db.rollback()
     logs: list[_Log] = []
     start = monotonic()
     success = False
     try:
         result = await _evaluate(graph, parameters, request, view, limits, schema_only, logs, execution=execution)
+        if binding is not None:
+            evidence.attach_evidence(result, plan, box, binding, clock)
         success = True
         return result
     finally:

@@ -20,6 +20,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.analysis import AnalysisTurn
 from app.ai.gateway import get_scene_model_timeout_seconds
 from app.auth.authorization import TenantContext
 from app.core.config_registry import (
@@ -80,6 +81,7 @@ class AiRunDeps:
     run_id: UUID
     scene: AiScene
     conversation_id: UUID | None = None
+    analysis: AnalysisTurn | None = None
     engine_pool: TenantEnginePool | None = None
     storage_root: Path | None = None
     clock: Callable[[], datetime] = _utc_now
@@ -140,6 +142,19 @@ def load_agent_runtime_params(tenant_id: UUID, scene: AiScene) -> AgentRuntimePa
         confirmation_ttl_seconds=_read_int_tenant_config(
             AI_CONFIRMATION_TTL_SECONDS_KEY, tenant_id, DEFAULT_AI_CONFIRMATION_TTL_SECONDS, minimum=1
         ),
+    )
+
+
+def create_analysis_agent(
+    *, model: Model, instructions: str, tool_timeout: float, toolset: FunctionToolset[AiRunDeps]
+) -> Agent[AiRunDeps, str]:
+    return Agent(
+        model=model,
+        deps_type=AiRunDeps,
+        instructions=instructions,
+        output_type=str,
+        tool_timeout=tool_timeout,
+        toolsets=[toolset],
     )
 
 

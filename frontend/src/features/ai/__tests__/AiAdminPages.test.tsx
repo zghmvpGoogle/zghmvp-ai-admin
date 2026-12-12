@@ -172,6 +172,7 @@ const SAMPLE_PROVIDERS: PlatformAiProvidersResponse = {
 const SAMPLE_PLATFORM_ROUTES: PlatformAiSceneRoutesResponse = {
   items: [
     AiScene.assistant_chat,
+    AiScene.analysis_chat,
     AiScene.list_filter,
     AiScene.record_summary,
     AiScene.form_fill,
@@ -194,6 +195,7 @@ const SAMPLE_PLATFORM_ROUTES: PlatformAiSceneRoutesResponse = {
 const SAMPLE_PROMPTS: AiPromptVersionsResponse = {
   items: [
     AiScene.assistant_chat,
+    AiScene.analysis_chat,
     AiScene.list_filter,
     AiScene.record_summary,
     AiScene.form_fill,
@@ -319,7 +321,13 @@ const SAMPLE_TENANT_SETTINGS: TenantAiSettingsResponse = {
       version: 1,
       updated_at: '2026-12-05T10:00:00Z',
     },
-    ...[AiScene.list_filter, AiScene.record_summary, AiScene.form_fill, AiScene.announcement_draft].map((scene) => ({
+    ...[
+      AiScene.analysis_chat,
+      AiScene.list_filter,
+      AiScene.record_summary,
+      AiScene.form_fill,
+      AiScene.announcement_draft,
+    ].map((scene) => ({
       scene,
       source: TenantAiSceneRouteItemSource.platform,
       configured: true,
@@ -505,6 +513,9 @@ describe('PlatformAiProvidersPage (F1 平台 AI 供应商与模型管理)', () =
     // 场景默认路由 + 只读提示词版本抽屉（无任何编辑/发布按钮）
     await user.click(screen.getByRole('tab', { name: '场景默认路由' }))
     expect(await screen.findByTestId('platform-scene-route-assistant_chat')).toBeInTheDocument()
+    expect(screen.getByTestId('platform-scene-route-analysis_chat')).toHaveTextContent('分析画布问答')
+    expect(screen.getByTestId('platform-route-primary-analysis_chat')).toBeInTheDocument()
+    expect(screen.getByTestId('platform-route-backup-analysis_chat')).toBeInTheDocument()
     await user.click(screen.getByTestId('platform-view-prompt-assistant_chat'))
     expect(await screen.findByTestId('prompt-readonly-content')).toHaveTextContent('【只读提示词全文】')
     expect(screen.queryByRole('button', { name: /发布提示词|编辑提示词/ })).not.toBeInTheDocument()
@@ -618,6 +629,7 @@ describe('TenantAiSettingsPage (F1 租户 AI 管理页)', () => {
     // 场景模型路由页签：展示「租户覆盖」与「恢复跟随平台默认」
     await user.click(screen.getByRole('tab', { name: '场景模型路由' }))
     const chatRoute = await screen.findByTestId('tenant-scene-route-assistant_chat')
+    expect(screen.getByTestId('tenant-scene-route-analysis_chat')).toHaveTextContent('分析画布问答')
     expect(within(chatRoute).getByText('租户覆盖')).toBeInTheDocument()
     await user.click(screen.getByTestId('tenant-route-reset-assistant_chat'))
     await waitFor(() => {

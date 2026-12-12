@@ -126,6 +126,7 @@ export function resolveAiContextRouteFromPathname(pathname: string): AiContextRo
 
 export const AI_SCENE_ORDER: readonly AiScene[] = [
   AiScene.assistant_chat,
+  AiScene.analysis_chat,
   AiScene.list_filter,
   AiScene.record_summary,
   AiScene.form_fill,
@@ -136,6 +137,10 @@ export const AI_SCENE_META: Readonly<Record<AiScene, { title: string; descriptio
   [AiScene.assistant_chat]: {
     title: '全局 AI 助手对话',
     description: '租户工作区右侧助手侧栏的多轮对话、只读查询工具与受控写入确认',
+  },
+  [AiScene.analysis_chat]: {
+    title: '分析画布问答',
+    description: '独立会话，只读获授权的画布结构和本次运行的受保护汇总',
   },
   [AiScene.list_filter]: {
     title: '列表自然语言筛选',
@@ -176,6 +181,8 @@ export const CONNECTION_TEST_RESULT_META: Readonly<
 }
 
 export const AI_TOOL_TITLES: Readonly<Record<string, string>> = {
+  analysis_describe: '查看画布结构',
+  analysis_read_facts: '读取受保护汇总',
   employee_search: '查询员工列表',
   employee_get: '查看员工详情',
   announcement_list_drafts: '列出可编辑公告草稿',

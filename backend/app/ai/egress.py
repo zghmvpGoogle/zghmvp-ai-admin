@@ -177,6 +177,8 @@ EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
                 "subtitle",
             }
         ),
+        # 分析只接受 AnalysisTurn 的强类型片段，通用自由格式通道不放行任何字段。
+        AiScene.ANALYSIS_CHAT: frozenset(),
         AiScene.ASSISTANT_CHAT: frozenset(
             {
                 "query",
@@ -457,6 +459,8 @@ def _scrub_response_part(part: ModelResponsePart) -> ModelResponsePart:
 
 def filter_for_egress(scene: AiScene, messages: Sequence[ModelMessage]) -> list[ModelMessage]:
     """在交给外部供应商模型对象前对完整消息列表执行可外发白名单投影与 PII 正则脱敏。"""
+    if scene is AiScene.ANALYSIS_CHAT:
+        raise ValueError("分析请求必须从受控片段组装")
     filtered: list[ModelMessage] = []
     for msg in messages:
         if isinstance(msg, ModelRequest):

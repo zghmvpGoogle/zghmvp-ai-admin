@@ -118,7 +118,11 @@ class AiConversation(TenantBase):
     __table_args__ = (
         CheckConstraint("(active_run_id IS NULL) = (active_run_lease_until IS NULL)", name="active_lease_pair"),
         CheckConstraint("(body_purged_at IS NULL) = (purge_reason IS NULL)", name="purge_pair"),
-        Index("ix_ai_conversations_account_deleted_last", "account_id", "deleted_at", "last_message_at"),
+        CheckConstraint(
+            "(scene::text = 'assistant_chat' AND canvas_id IS NULL) OR scene::text = 'analysis_chat'",
+            name="chat_scene",
+        ),
+        Index("ix_ai_conversations_owner_scene", "account_id", "employee_id", "scene", "canvas_id", "last_message_at"),
         Index("ix_ai_conversations_purge_last", "body_purged_at", "last_message_at"),
     )
 
@@ -134,6 +138,8 @@ class AiConversation(TenantBase):
         ForeignKey("employees.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    scene: Mapped[AiScene] = mapped_column(Enum(AiScene, name="ai_scene", values_callable=_enum_values))
+    canvas_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     title: Mapped[str | None] = mapped_column(String(60), nullable=True)
     active_run_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     active_run_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

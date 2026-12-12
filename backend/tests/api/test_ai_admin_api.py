@@ -274,7 +274,7 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                 # 4) 提示词版本只读清单 + 场景默认路由校验与保存
                 r_prompts = client.get("/api/v1/platform/ai/prompt-versions", headers=_auth(p_token))
                 assert r_prompts.status_code == 200, r_prompts.text
-                assert len(r_prompts.json()["items"]) == 5
+                assert len(r_prompts.json()["items"]) == 6
                 assert all(item["version"] == "v1" and item["is_default"] for item in r_prompts.json()["items"])
 
                 # 主备相同 -> 422 ai_route_same_model
@@ -335,7 +335,7 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
 
                 r_routes_list = client.get("/api/v1/platform/ai/scene-routes", headers=_auth(p_token))
                 assert r_routes_list.status_code == 200
-                assert len(r_routes_list.json()["items"]) == 5
+                assert len(r_routes_list.json()["items"]) == 6
 
                 # 停用被平台路由引用的模型 m1 -> 422 ai_model_in_use
                 r_in_use_plat = client.patch(
@@ -407,7 +407,7 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                 assert r_ts.status_code == 200, r_ts.text
                 ts_data = r_ts.json()
                 assert {k["provider_code"] for k in ts_data["keys"]} == {"deepseek", "dashscope_cn"}
-                assert len(ts_data["scene_routes"]) == 5
+                assert len(ts_data["scene_routes"]) == 6
                 chat_route = next(x for x in ts_data["scene_routes"] if x["scene"] == "assistant_chat")
                 assert chat_route["source"] == "platform"
                 assert chat_route["primary_model_id"] == m1_id
