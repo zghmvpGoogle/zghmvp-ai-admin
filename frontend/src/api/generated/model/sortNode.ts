@@ -4,12 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { SortConfig } from './sortConfig';
 
 export interface SortNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'sort';
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
-  column: string;
-  descending?: boolean;
+  config: SortConfig;
 }

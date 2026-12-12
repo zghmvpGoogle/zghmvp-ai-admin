@@ -7,7 +7,18 @@
 
 export interface Edge {
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
+  id: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   source: string;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
+  source_port: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   target: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
+  target_port: string;
+  /**
+     * @minimum 0
+     * @exclusiveMaximum 128
+     */
+  ordinal: number;
 }

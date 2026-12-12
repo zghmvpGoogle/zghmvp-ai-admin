@@ -4,15 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { RatioConfig } from './ratioConfig';
 
 export interface RatioNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'post_calc';
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
-  numerator: string;
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
-  denominator: string;
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
-  alias: string;
+  config: RatioConfig;
 }

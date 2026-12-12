@@ -3440,12 +3440,15 @@ export const responseExamples = {
       "name": "部门分析",
       "definition": {
         "positions": {},
-        "schema_version": 1,
+        "schema_version": 2,
         "nodes": [
           {
+            "config_version": 1,
             "id": "root",
             "type": "dataset",
-            "dataset_id": "00000000-0000-0000-0000-000000000002"
+            "config": {
+              "dataset_id": "00000000-0000-0000-0000-000000000002"
+            }
           }
         ],
         "edges": []
@@ -5290,6 +5293,7 @@ export const responseExamples = {
           "description": "选择已获授权的数据集",
           "icon": "database",
           "privacy": "source",
+          "transform": "identity",
           "inputs": [],
           "outputs": [
             {
@@ -5321,7 +5325,7 @@ export const responseExamples = {
             "required": [
               "dataset_id"
             ],
-            "title": "DatasetNode",
+            "title": "DatasetConfig",
             "type": "object"
           },
           "can_add": true
@@ -5332,6 +5336,7 @@ export const responseExamples = {
           "description": "按条件或配方参数保留行",
           "icon": "funnel",
           "privacy": "row_filter",
+          "transform": "identity",
           "inputs": [
             {
               "name": "main",
@@ -5438,7 +5443,9 @@ export const responseExamples = {
                 "default": null,
                 "title": "筛选值",
                 "x-visible-if": {
-                  "parameter": null
+                  "parameter": {
+                    "empty": true
+                  }
                 },
                 "x-widget": "number"
               }
@@ -5446,7 +5453,142 @@ export const responseExamples = {
             "required": [
               "column"
             ],
-            "title": "FilterNode",
+            "title": "ConditionConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "条件分流",
+          "category": "整理数据",
+          "description": "将行分到匹配与未匹配两个端口，空值归入未匹配",
+          "icon": "split",
+          "privacy": "row_filter",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "matched",
+              "label": "匹配",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            },
+            {
+              "name": "unmatched",
+              "label": "未匹配",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "split",
+          "config_schema": {
+            "$defs": {
+              "Scalar": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "筛选列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "columns",
+                "x-widget": "column"
+              },
+              "op": {
+                "default": "eq",
+                "enum": [
+                  "eq",
+                  "ne",
+                  "gt",
+                  "ge",
+                  "lt",
+                  "le"
+                ],
+                "title": "比较方式",
+                "type": "string",
+                "x-labels": {
+                  "eq": "等于",
+                  "ge": "大于等于",
+                  "gt": "大于",
+                  "le": "小于等于",
+                  "lt": "小于",
+                  "ne": "不等于"
+                }
+              },
+              "parameter": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "参数名",
+                "x-column": "column",
+                "x-initial": "condition",
+                "x-literal": "value",
+                "x-port": "main",
+                "x-widget": "param"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Scalar"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "筛选值",
+                "x-visible-if": {
+                  "parameter": {
+                    "empty": true
+                  }
+                },
+                "x-widget": "number"
+              }
+            },
+            "required": [
+              "column"
+            ],
+            "title": "ConditionConfig",
             "type": "object"
           },
           "can_add": true
@@ -5457,6 +5599,7 @@ export const responseExamples = {
           "description": "分组计数、求和或求平均",
           "icon": "sigma",
           "privacy": "protect",
+          "transform": "aggregate",
           "inputs": [
             {
               "name": "main",
@@ -5504,8 +5647,8 @@ export const responseExamples = {
                       "distinct_person": "去重人数",
                       "sum": "求和"
                     },
-                    "x-personal": "distinct_person",
-                    "x-personal-only": [
+                    "x-person-initial": "distinct_person",
+                    "x-person-options": [
                       "distinct_person"
                     ]
                   },
@@ -5560,7 +5703,7 @@ export const responseExamples = {
                 "maxItems": 8,
                 "title": "分组维度（留空汇总全部）",
                 "type": "array",
-                "x-personal": [
+                "x-person-initial": [
                   "department_name"
                 ],
                 "x-port": "main",
@@ -5597,7 +5740,7 @@ export const responseExamples = {
             "required": [
               "measures"
             ],
-            "title": "AggregateNode",
+            "title": "AggregateConfig",
             "type": "object"
           },
           "can_add": true
@@ -5608,6 +5751,7 @@ export const responseExamples = {
           "description": "计算两个汇总值的比值",
           "icon": "divide",
           "privacy": "post",
+          "transform": "ratio",
           "inputs": [
             {
               "name": "main",
@@ -5666,7 +5810,7 @@ export const responseExamples = {
               "denominator",
               "alias"
             ],
-            "title": "RatioNode",
+            "title": "RatioConfig",
             "type": "object"
           },
           "can_add": true
@@ -5677,6 +5821,7 @@ export const responseExamples = {
           "description": "选择保留的列并命名",
           "icon": "columns",
           "privacy": "post",
+          "transform": "rename",
           "inputs": [
             {
               "name": "main",
@@ -5724,7 +5869,7 @@ export const responseExamples = {
             "required": [
               "columns"
             ],
-            "title": "SelectNode",
+            "title": "SelectConfig",
             "type": "object"
           },
           "can_add": true
@@ -5735,6 +5880,7 @@ export const responseExamples = {
           "description": "按一列升序或降序排列",
           "icon": "order",
           "privacy": "post",
+          "transform": "identity",
           "inputs": [
             {
               "name": "main",
@@ -5781,7 +5927,7 @@ export const responseExamples = {
             "required": [
               "column"
             ],
-            "title": "SortNode",
+            "title": "SortConfig",
             "type": "object"
           },
           "can_add": true
@@ -5792,6 +5938,7 @@ export const responseExamples = {
           "description": "编写受限聚合查询",
           "icon": "query",
           "privacy": "protect",
+          "transform": "sql",
           "inputs": [
             {
               "name": "main",
@@ -5830,7 +5977,7 @@ export const responseExamples = {
                 "type": "string",
                 "x-initial": "SELECT count(*) FROM dataset",
                 "x-language": "sql",
-                "x-personal": "SELECT department_name, count(*) FROM dataset GROUP BY department_name",
+                "x-person-initial": "SELECT department_name, count(*) FROM dataset GROUP BY department_name",
                 "x-port": "main",
                 "x-widget": "code"
               }
@@ -5838,7 +5985,7 @@ export const responseExamples = {
             "required": [
               "sql"
             ],
-            "title": "SqlNode",
+            "title": "SqlConfig",
             "type": "object"
           },
           "can_add": true
@@ -5849,6 +5996,7 @@ export const responseExamples = {
           "description": "用受限表达式进行计算",
           "icon": "braces",
           "privacy": "protect",
+          "transform": "python",
           "inputs": [
             {
               "name": "main",
@@ -5886,8 +6034,8 @@ export const responseExamples = {
                 "type": "string",
                 "x-initial": "def compute(df):\n    return df.with_columns((pl.col(\"{measure}\") * 2).alias(\"twice\"))",
                 "x-language": "python",
-                "x-personal": "def compute(df):\n    return {\"average\": df[\"{measure}\"].mean()}",
-                "x-personal-description": "每组只返回一个数值字典，不能输出人员明细。",
+                "x-person-description": "每组只返回一个数值字典，不能输出人员明细。",
+                "x-person-initial": "def compute(df):\n    return {\"average\": df[\"{measure}\"].mean()}",
                 "x-port": "main",
                 "x-widget": "code"
               },
@@ -5896,9 +6044,9 @@ export const responseExamples = {
                   "user",
                   "ai_draft"
                 ],
-                "readOnly": true,
                 "title": "代码来源",
                 "type": "string",
+                "x-hidden": true,
                 "x-initial": "user"
               },
               "groups": {
@@ -5909,11 +6057,11 @@ export const responseExamples = {
                 "maxItems": 8,
                 "title": "分组维度（留空汇总全部）",
                 "type": "array",
-                "x-only-personal": true,
-                "x-personal": [
+                "x-person-initial": [
                   "department_name"
                 ],
                 "x-port": "main",
+                "x-requires-person": true,
                 "x-role": "dimensions",
                 "x-widget": "columns"
               }
@@ -5922,7 +6070,7 @@ export const responseExamples = {
               "code",
               "code_source"
             ],
-            "title": "PythonNode",
+            "title": "PythonConfig",
             "type": "object"
           },
           "can_add": true
@@ -5933,6 +6081,7 @@ export const responseExamples = {
           "description": "选择表格、图表或透视表",
           "icon": "chart",
           "privacy": "display",
+          "transform": "identity",
           "inputs": [
             {
               "name": "main",
@@ -5979,8 +6128,7 @@ export const responseExamples = {
                 "x-widget": "display"
               }
             },
-            "required": [],
-            "title": "OutputNode",
+            "title": "OutputConfig",
             "type": "object"
           },
           "can_add": true

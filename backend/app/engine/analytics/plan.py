@@ -1,30 +1,34 @@
-"""单根分析计划。节点仅沿父链继承已裁剪视图，受保护状态独立于可改名的列。"""
+"""端口图的协议与受检原语。受保护状态独立于可改名的列。"""
 
 import hashlib
 import operator
 from dataclasses import dataclass, replace
-from typing import Literal, Self
+from typing import Literal
 
 import polars as pl
 from pydantic import Field, model_validator
+from pydantic_core import to_json
 
 from app.engine.analytics.nodes import (
+    AggregateConfig,
     AggregateNode,
     DatasetNode,
     FilterNode,
     Key,
     Node,
     OutputNode,
+    PythonConfig,
     PythonNode,
     RatioNode,
     Scalar,
     SelectNode,
     SortNode,
+    SplitNode,
     SqlNode,
 )
 from app.engine.analytics.python_sandbox import compute, expressions
 from app.engine.analytics.registry import Strict
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, Limits, View, aggregate_with_protection
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View, aggregate_with_protection
 
 _OPS = {
     "eq": operator.eq,
@@ -37,8 +41,12 @@ _OPS = {
 
 
 class Edge(Strict):
+    id: Key
     source: Key
+    source_port: Key
     target: Key
+    target_port: Key
+    ordinal: int = Field(ge=0, lt=128, strict=True)
 
 
 class Parameter(Strict):
@@ -53,9 +61,9 @@ class Position(Strict):
 
 class Plan(Strict):
     positions: dict[Key, Position] = Field(default_factory=dict, max_length=64)
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2]
     nodes: list[Node] = Field(min_length=1, max_length=64)
-    edges: list[Edge] = Field(max_length=63)
+    edges: list[Edge] = Field(max_length=128)
 
     @property
     def root(self) -> DatasetNode:
@@ -64,57 +72,51 @@ class Plan(Strict):
             raise ValueError("只允许一个数据集入口")
         return roots[0]
 
-    @model_validator(mode="after")
-    def validate_tree(self) -> Self:
-        ids = {n.id for n in self.nodes}
-        parents = {e.target: e.source for e in self.edges}
-        if (
-            not self.positions.keys() <= ids
-            or len(ids) != len(self.nodes)
-            or len(parents) != len(self.edges)
-            or parents.keys() != ids - {self.root.id}
-            or not set(parents.values()) <= ids
-        ):
-            raise ValueError("节点重复、孤立或存在多个上游")
-        for current in ids:
-            seen = set()
-            while current in parents:
-                if current in seen:
-                    raise ValueError("画布存在环")
-                seen.add(current)
-                current = parents[current]
-        return self
-
-    def ordered(self, target: str | None) -> list[Node]:
-        nodes = {n.id: n for n in self.nodes}
-        if target is not None and target not in nodes:
-            raise ValueError("目标节点不存在")
-        parents = {e.target: e.source for e in self.edges}
-        ordered: dict[str, Node] = {}
-
-        def visit(key: str) -> None:
-            if key in ordered:
-                return
-            if key in parents:
-                visit(parents[key])
-            ordered[key] = nodes[key]
-
-        for key in [target] if target else nodes:
-            visit(key)
-        return list(ordered.values())
+    @model_validator(mode="before")
+    @classmethod
+    def limits(cls, value: object) -> object:
+        if isinstance(value, dict) and isinstance(nodes := value.get("nodes"), list):
+            if len(nodes) > 64:
+                raise ValueError("节点数量超过限制")
+            for item in nodes:
+                if not isinstance(item, dict):
+                    continue
+                config = item.get("config")
+                level = [config]
+                for _ in range(8):
+                    level = [
+                        child
+                        for parent in level
+                        if isinstance(parent, (list, dict))
+                        for child in (parent.values() if isinstance(parent, dict) else parent)
+                    ]
+                    if not level:
+                        break
+                if level or len(to_json(config)) > 16384:
+                    raise ValueError("节点配置过大或嵌套过深")
+        return value
 
 
 def digest(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-def bind(plan: Plan, parameters: list[Parameter], values: dict[str, Scalar] | None) -> dict[str, Scalar]:
+def bind(
+    nodes: list[Node], parameters: list[Parameter], values: dict[str, Scalar] | None, *, partial: bool
+) -> dict[str, Scalar]:
     names = {p.name for p in parameters}
-    used = {n.parameter for n in plan.nodes if isinstance(n, FilterNode) and n.parameter}
-    if len(names) != len(parameters) or names != used or (values is not None and names != values.keys()):
+    used = {n.config.parameter for n in nodes if isinstance(n, FilterNode | SplitNode) and n.config.parameter}
+    if (
+        len(names) != len(parameters)
+        or not used <= names
+        or (not partial and used != names)
+        or (values is not None and not used <= values.keys() <= names)
+    ):
         raise ValueError("配方参数缺失、重复或未使用")
     result = {}
     for p in parameters:
+        if p.name not in used:
+            continue
         value = (
             values[p.name] if values is not None else {"number": 0, "dimension": "样例", "department": "样例"}[p.kind]
         )
@@ -143,10 +145,12 @@ class State:
         if self.view.person_key:
             public = set(self.view.dimensions) | self.view.measures
             return frame.clear().select([name for name in frame.columns if name in public])
+        if self.hidden:
+            return frame.clear() if schema_only else frame.clear(1)
         return frame.clear() if schema_only else frame
 
 
-def _query(node: AggregateNode, view: View) -> str:
+def _query(node: AggregateConfig, view: View) -> str:
     cols = [f'"{g}"' for g in node.groups]
     names = set(node.groups)
     for m in node.measures:
@@ -181,7 +185,7 @@ def _derived(
     return State(View("dataset", frame, measures, dimensions, None), grouped, small_groups, person_aggregate)
 
 
-def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> State:
+def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool) -> State:
     groups = node.groups
     measures = set(v.measures)
     names = expressions(node.code, measures, bool(v.person_key))
@@ -192,7 +196,7 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
         if set(names).intersection([*groups, *partition]) or any(source[k].null_count() for k in measures):
             raise ValueError("涉人度量缺失或列名冲突")
         # 与 SQL 共用固定分区和互补保护。小组在进入子进程之前即被拦截。
-        sql = "select department_name,count(*) from dataset group by department_name"
+        sql = f"select {DEPARTMENT_NAME},count(*) from dataset group by {DEPARTMENT_NAME}"
         _, small_groups = aggregate_with_protection(sql, v, limits)
     elif groups or set(names).intersection(v.dimensions):
         raise ValueError("非涉人 Python 节点只接受逐行变换，不能覆盖维度")
@@ -218,35 +222,55 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
     )
 
 
-def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *, schema_only: bool = False) -> State:
+def step(
+    node: Node,
+    state: State,
+    params: dict[str, Scalar],
+    limits: Limits,
+    *,
+    schema_only: bool = False,
+    port: str = "output",
+) -> State:
     v = state.view
     frame = v.frame
-    # 目录声明不能放行新算子。现有树按具体模型校验，统一在此执行。
+    if port not in {p.name for p in node.info.outputs}:
+        raise ValueError("输出端口无效")
+    # 隐藏后只允许展示。后续变换仅对空结构推导列，绝不计算占位行的值。
+    if state.hidden and isinstance(node, RatioNode | SelectNode | SortNode):
+        empty = replace(state, view=replace(v, frame=frame.clear()), small_groups=0)
+        shape = step(node, empty, params, limits, schema_only=True)
+        return replace(
+            shape, view=replace(shape.view, frame=shape.view.frame.clear(1)), small_groups=state.small_groups
+        )
+    if state.hidden and not isinstance(node, OutputNode):
+        raise ValueError("已隐藏的结果只能展示")
     if isinstance(node, DatasetNode | OutputNode):
         return state
-    if isinstance(node, FilterNode):
-        if (node.parameter is None) == (node.value is None) or node.column not in frame.columns:
+    if isinstance(node, FilterNode | SplitNode):
+        condition = node.config
+        if (condition.parameter is None) == (condition.value is None) or condition.column not in frame.columns:
             raise ValueError("筛选列或参数无效")
-        value = params[node.parameter] if node.parameter else node.value
+        value = params[condition.parameter] if condition.parameter else condition.value
         if v.person_key or state.person_aggregate:
             raise ValueError("涉人数据不允许筛选")
-        if not node.parameter and isinstance(value, int | float) and abs(value) >= 1000000000:
+        if not condition.parameter and isinstance(value, int | float) and abs(value) >= 1000000000:
             raise ValueError("长数字条件须使用运行时参数")
-        if isinstance(value, str) and not node.parameter:
+        if isinstance(value, str) and not condition.parameter:
             raise ValueError("文本条件须使用运行时参数")
-        filtered = frame.lazy().filter(_OPS[node.op](pl.col(node.column), pl.lit(value))).collect()
+        predicate = _OPS[condition.op](pl.col(condition.column), pl.lit(value)).fill_null(False)
+        filtered = frame.lazy().filter(~predicate if port == "unmatched" else predicate).collect()
         return replace(state, view=replace(v, frame=filtered))
     if isinstance(node, SqlNode | AggregateNode | PythonNode):
-        if state.grouped:
+        if state.person_aggregate:
             raise ValueError("不能再次汇总已保护的统计")
         if isinstance(node, PythonNode):
-            return _python(node, v, limits, schema_only)
+            return _python(node.config, v, limits, schema_only)
         result, small_groups = aggregate_with_protection(
-            node.sql if isinstance(node, SqlNode) else _query(node, v), v, limits
+            node.config.sql if isinstance(node, SqlNode) else _query(node.config, v), v, limits
         )
         frame = result.drop("suppressed")
         if isinstance(node, AggregateNode):
-            frame = frame.rename({f"metric_{i}": m.alias for i, m in enumerate(node.measures)})
+            frame = frame.rename({f"metric_{i}": m.alias for i, m in enumerate(node.config.measures)})
         return _derived(
             frame, True, small_groups, tuple(g for g in v.dimensions if g in frame.columns), bool(v.person_key)
         )
@@ -254,20 +278,22 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
         raise ValueError("涉人数据须先汇总")
     dimensions = v.dimensions
     if isinstance(node, RatioNode):
-        if not state.grouped or not {node.numerator, node.denominator} <= v.measures or node.alias in frame.columns:
+        ratio = node.config
+        if not state.grouped or not {ratio.numerator, ratio.denominator} <= v.measures or ratio.alias in frame.columns:
             raise ValueError("比值需要两个汇总数值列")
         frame = frame.with_columns(
-            pl.when(pl.col(node.denominator) != 0)
-            .then(pl.col(node.numerator) / pl.col(node.denominator))
-            .alias(node.alias)
+            pl.when(pl.col(ratio.denominator) != 0)
+            .then(pl.col(ratio.numerator) / pl.col(ratio.denominator))
+            .alias(ratio.alias)
         )
     elif isinstance(node, SelectNode):
-        if not node.columns.keys() <= set(frame.columns):
+        columns = node.config.columns
+        if not columns.keys() <= set(frame.columns):
             raise ValueError("选列不存在")
-        dimensions = tuple(node.columns[g] for g in v.dimensions if g in node.columns)
-        frame = frame.select([pl.col(k).alias(alias) for k, alias in node.columns.items()])
+        dimensions = tuple(columns[g] for g in v.dimensions if g in columns)
+        frame = frame.select([pl.col(k).alias(alias) for k, alias in columns.items()])
     elif isinstance(node, SortNode):
-        frame = frame.sort(node.column, descending=node.descending)
+        frame = frame.sort(node.config.column, descending=node.config.descending)
     else:
         raise ValueError("节点没有受检算子")
     return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate)

@@ -1,0 +1,67 @@
+"""从上一版租户库升级正式画布与配方，保留确认和对象授权。"""
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
+
+from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.plan import Plan
+from tests.conftest import ALEMBIC_INI, temporary_tenant_database
+
+
+def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
+    with (
+        temporary_tenant_database(platform_admin_url, use_template=False) as (_, url),
+        create_engine(url, poolclass=NullPool).connect() as db,
+    ):
+        cfg = Config(str(ALEMBIC_INI), ini_section="tenant")
+        cfg.attributes["connection"] = db
+        command.check(cfg)
+        command.downgrade(cfg, "e23456789abc")
+        db.exec_driver_sql("""
+        INSERT INTO departments (id,name,sort_order) VALUES (gen_random_uuid(),'总部',0);
+        INSERT INTO employees (id,account_id,employee_type,employee_no,display_name,primary_department_id)
+            SELECT gen_random_uuid(),gen_random_uuid(),'member','A','测试',id FROM departments;
+        INSERT INTO analysis_datasets(id,name,owner_employee_id,definition,version)
+            SELECT gen_random_uuid(),'部门',id,'{"kind":"departments"}',1 FROM employees;
+        INSERT INTO analysis_canvases(id,name,created_by,dataset_id,definition,is_recipe,
+            parameters,confirmations,version)
+            SELECT gen_random_uuid(),n,owner_employee_id,id,
+                jsonb_build_object('schema_version',1,'positions','{"root":{"x":31,"y":9}}'::jsonb,
+                'nodes',jsonb_build_array(jsonb_build_object('id','root','type','dataset','dataset_id',id),
+                    CASE WHEN r THEN '{"id":"next","type":"filter","column":"name","parameter":"dept"}'::jsonb
+                    ELSE '{"id":"next","type":"python","code":"def compute(df): return 1","code_source":"user"}'::jsonb
+                    END),
+                'edges','[{"source":"root","target":"next"}]'::jsonb),r,
+                CASE WHEN r THEN '[{"name":"dept","kind":"dimension"}]'::jsonb ELSE '[]'::jsonb END,
+                CASE WHEN r THEN '{}'::jsonb ELSE '{"next":{"version":5}}'::jsonb END,5
+            FROM analysis_datasets CROSS JOIN (VALUES ('画布',false),('配方',true)) t(n,r);
+        INSERT INTO object_grants(id,object_type,object_id,grantee_type,grantee_id,access_level,granted_by_employee_id)
+            SELECT gen_random_uuid(),'analysis_canvas',id,'employee',created_by,'read',created_by
+            FROM analysis_canvases;
+        """)
+        preserved = (
+            "SELECT id,dataset_id,created_by,parameters,confirmations,version,updated_at "
+            "FROM analysis_canvases ORDER BY id"
+        )
+        before = db.exec_driver_sql(preserved).all()
+        command.upgrade(cfg, "head")
+        assert db.exec_driver_sql(preserved).all() == before
+        assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 2
+        definitions = db.exec_driver_sql("SELECT definition FROM analysis_canvases").scalars().all()
+        assert len(definitions) == 2
+        for definition in definitions:
+            plan = Plan.model_validate(definition)
+            assert not PlanGraph(plan).issues
+            assert plan.positions["root"].x == 31
+            assert [n.id for n in plan.nodes] == ["root", "next"]
+            assert plan.edges[0].model_dump() == {
+                "id": "edge_1",
+                "source": "root",
+                "target": "next",
+                "source_port": "output",
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        command.check(cfg)

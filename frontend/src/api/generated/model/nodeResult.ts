@@ -9,6 +9,7 @@ import type { NodeResultRowsItem } from './nodeResultRowsItem';
 
 export interface NodeResult {
   node_id: string;
+  port: string;
   columns: NodeResultColumns;
   rows: NodeResultRowsItem[];
   suppressed: boolean;

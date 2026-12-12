@@ -6,6 +6,7 @@
  */
 import type { NodeSpecConfigSchema } from './nodeSpecConfigSchema';
 import type { NodeSpecIcon } from './nodeSpecIcon';
+import type { NodeSpecTransform } from './nodeSpecTransform';
 import type { Port } from './port';
 import type { Privacy } from './privacy';
 
@@ -18,6 +19,7 @@ export interface NodeSpec {
   description: string;
   icon: NodeSpecIcon;
   privacy: Privacy;
+  transform?: NodeSpecTransform;
   inputs?: Port[];
   outputs?: Port[];
   /** @minimum 0 */

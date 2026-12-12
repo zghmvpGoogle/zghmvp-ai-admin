@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from threading import Timer
 from time import monotonic
 from typing import Any
+from uuid import UUID
 
 import duckdb
 import polars as pl
@@ -25,6 +26,9 @@ class View:
     # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
     dimensions: tuple[str, ...]
     person_key: str | None
+    # 在取数服务核验逐行映射后写入。身份列可在取数投影时移除，不作为用户列。
+    department_domain: UUID | None = None
+    department_identity: str | None = None
 
     def __post_init__(self) -> None:
         if self.person_key is None:

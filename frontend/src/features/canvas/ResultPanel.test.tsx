@@ -7,6 +7,7 @@ import { ResultPanel } from './ResultPanel'
 
 const result: NodeResult = {
   node_id: 'out',
+  port: 'output',
   columns: { metric: 'Float64' },
   dimensions: [],
   rows: [{ metric: 12345 }],
@@ -16,7 +17,7 @@ const result: NodeResult = {
   small_groups: 0,
   min_group_size: 5,
 }
-const node = { id: 'out', type: 'output' } as const
+const node = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
 const groupedResult: NodeResult = {
   ...result,
@@ -37,7 +38,7 @@ describe('画布结果展示边界', () => {
   ])('禁用无效的默认透视并在原表保留每行，组件单独使用也拒绝绘制 · $message', ({ grouped, data, message }) => {
     const { rerender } = render(
       <ResultPanel
-        node={{ ...node, display: 'pivot' }}
+        node={{ ...node, config: { display: 'pivot' } }}
         result={data}
         personal={false}
         grouped={grouped}

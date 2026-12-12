@@ -2,6 +2,7 @@
 
 import asyncio
 import secrets
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -26,7 +27,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
         _temporary_external_pg_db(
             platform_admin_url,
             db_name=f"biz_privacy_{uuid4().hex[:8]}",
-            init_sql=["CREATE TABLE amounts (eno text, dept text, score float8)"],
+            init_sql=["CREATE TABLE amounts (eno text, dept text, score float8, department_key text)"],
         ) as (host, port, db, user, password),
     ):
         sample = asyncio.run(build_golden_sample(url))
@@ -126,7 +127,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                             "source_id": saved.json()["id"],
                             "employee_no_column": "eno",
                             "department_id_column": "dept" if source == "both" else None,
-                            "columns": {"score": "measure"},
+                            "columns": {"score": "measure", "department_key": "dimension"},
                         },
                     }
                 dataset = client.post(
@@ -156,15 +157,77 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         else "def compute(df): return 1",
                     },
                 ]
-                root = {"type": "dataset", "id": "root", "dataset_id": dataset.json()["id"]}
+                root = {
+                    "type": "dataset",
+                    "id": "root",
+                    "config_version": 1,
+                    "config": {"dataset_id": dataset.json()["id"]},
+                }
+                link = {"id": "edge", "source": "root", "source_port": "output", "target_port": "main", "ordinal": 0}
+                unsafe = {
+                    "id": "split",
+                    "type": "split",
+                    "config_version": 1,
+                    "config": {"column": "department_name", "value": 1},
+                }
+                rejected = client.post(
+                    API + "/canvases",
+                    headers=owner,
+                    json={
+                        "name": "禁止分流",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [root, unsafe],
+                            "edges": [{**link, "target": "split"}],
+                        },
+                    },
+                )
+                assert rejected.json()["detail"]["issues"] == [
+                    {
+                        "code": "person_filter_forbidden",
+                        "node_id": "split",
+                        "port": "main",
+                        "field": "column",
+                        "edge_id": "edge",
+                        "source_node_id": "root",
+                    }
+                ]
+                invalid = {"id": "sort", "type": "sort", "config_version": 1, "config": {"column": "原始字段秘密"}}
+                malformed = client.post(
+                    API + "/canvases",
+                    headers=owner,
+                    json={
+                        "name": "无效配置",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [root, invalid],
+                            "edges": [{**link, "target": "sort"}],
+                        },
+                    },
+                )
+                assert malformed.status_code == 422
+                assert "原始字段秘密" not in malformed.text
+                assert malformed.json()["detail"]["issues"][0]["field"] == "column"
                 created = client.post(
                     API + "/canvases",
                     headers=owner,
                     json={
                         "name": "同名分区",
                         "definition": {
-                            "nodes": [root, *branches],
-                            "edges": [{"source": "root", "target": n["id"]} for n in branches],
+                            "schema_version": 2,
+                            "nodes": [
+                                root,
+                                *[
+                                    {
+                                        "id": n["id"],
+                                        "type": n["type"],
+                                        "config_version": 1,
+                                        "config": {k: v for k, v in n.items() if k not in ("id", "type")},
+                                    }
+                                    for n in branches
+                                ],
+                            ],
+                            "edges": [{**link, "id": "edge_" + str(n["id"]), "target": n["id"]} for n in branches],
                         },
                     },
                 )
@@ -208,8 +271,8 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 with biz.begin() as ext:
                     ext.execute(text("DELETE FROM amounts"))
                 populate(5, 5)
-                labels = ("销售部（销售一部）", "销售部（销售二部）")
-                verify(viewer, labels=labels)
+                labels = tuple("销售部 · " + sha256(str(key).encode()).hexdigest()[:12] for key in (a, b))
+                verify(viewer, labels=tuple(sorted(labels)))
                 verify(limited, labels=labels[:1])
                 # 某个原名与生成的标签相同，甚至短编号也已被占用。可见范围缩小时仍要区分。
                 for name in (labels[0], labels[0] + " · 1", labels[0] + " · 2"):
@@ -219,7 +282,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 names = [r["department_name"] for r in collisions.json()["nodes"][0]["rows"]]
                 assert labels[1] in names
                 suffixed = next(n for n in names if n != labels[1])
-                assert suffixed.startswith(labels[0] + " · ")
+                assert suffixed == labels[0]
                 assert str(a) not in suffixed
                 verify(limited, labels=(suffixed,))
                 # 即使只看得到一个办事处，短编号仍须与同时看到两边的查看者一致。
@@ -231,9 +294,8 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         json={"new_parent_id": branch, "version": 1},
                     )
                     assert moved.status_code == 200, moved.text
-                numbered = ("销售部（办事处） · 1", "销售部（办事处） · 2")
-                verify(viewer, labels=numbered)
-                verify(limited, labels=(numbered[int(a > b)],))
+                verify(viewer, labels=tuple(sorted(labels)))
+                verify(limited, labels=labels[:1])
                 update = client.put(
                     "/api/v1/tenant/settings",
                     headers=owner,

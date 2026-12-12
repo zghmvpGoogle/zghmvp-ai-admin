@@ -5,10 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type PythonNodeCodeSource = typeof PythonNodeCodeSource[keyof typeof PythonNodeCodeSource];
+export type PythonConfigCodeSource = typeof PythonConfigCodeSource[keyof typeof PythonConfigCodeSource];
 
 
-export const PythonNodeCodeSource = {
+export const PythonConfigCodeSource = {
   user: 'user',
   ai_draft: 'ai_draft',
 } as const;

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useController, useForm } from 'react-hook-form'
-import type { DatasetItem, Parameter } from '@/api/generated/model'
+import type { DatasetItem, Parameter, Position } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
@@ -10,7 +10,10 @@ import { specFor, type Catalogue } from './schema'
 import {
   canConnect,
   locate,
-  reconnect,
+  address,
+  disconnect,
+  incoming,
+  type Issue,
   structure,
   updateNode,
   validateDraft,
@@ -30,6 +33,8 @@ interface Props {
   apply: (next: Draft) => void
   readOnly: boolean
   pending: boolean
+  issues: Issue[]
+  point?: Position
 }
 export function NodeEditor({
   specs,
@@ -42,19 +47,42 @@ export function NodeEditor({
   close,
   readOnly,
   pending,
+  issues,
+  point: dropPoint,
 }: Props) {
   const existing = draft.plan.nodes.some((n) => n.id === initial.id)
-  const original = existing ? (draft.plan.edges.find((e) => e.target === initial.id)?.source ?? '') : draft.selected
-  const [parent, setParent] = useState(original)
-  const [point, move] = useState(() => (existing ? locate(draft.plan, initial.id) : null))
-  const s = structure(draft.plan, parent, dataset, schema)
+  const original = incoming(draft.plan, initial.id)[0]
+  const selected = draft.plan.nodes.find((n) => n.id === draft.selected)
+  const [parent, setParent] = useState(() =>
+    existing
+      ? original
+        ? address(original.source, original.source_port)
+        : ''
+      : selected
+        ? address(selected.id, draft.port ?? specFor(specs, selected.type).primary)
+        : '',
+  )
+  const [source = '', sourceHandle] = parent.split(':')
+  const [point, move] = useState(() =>
+    existing
+      ? locate(draft.plan, initial.id)
+      : dropPoint
+        ? { x: Math.round(dropPoint.x), y: Math.round(dropPoint.y) }
+        : null,
+  )
+  const s = structure(draft.plan, source, dataset, schema, specs, sourceHandle)
   const { control } = useForm<{ node: Step }>({ defaultValues: { node: initial } })
   const { field } = useController({ control, name: 'node' })
   const n = field.value
   const spec = specFor(specs, n.type)
   const fields = spec.form.properties
   const code = Object.values(fields).some((f) => f['x-widget'] === 'code')
-  const output = results[parent] ?? (parent === original ? results[n.id] : undefined)
+  const targetHandle = spec.inputs[0]?.name
+  const output =
+    results[parent] ??
+    (original && parent === address(original.source, original.source_port)
+      ? results[address(n.id, spec.primary)]
+      : undefined)
   const pivotWarning =
     spec.privacy !== 'display'
       ? undefined
@@ -65,26 +93,31 @@ export function NodeEditor({
           : undefined
   const [kind, setKind] = useState<Parameter['kind']>(
     () =>
-      draft.parameters.find((p) => 'parameter' in initial && initial.parameter === p.name)?.kind ??
-      ('column' in initial && s.measures.includes(initial.column) ? 'number' : 'dimension'),
+      draft.parameters.find((p) => 'parameter' in initial.config && initial.config.parameter === p.name)?.kind ??
+      ('column' in initial.config && s.measures.includes(initial.config.column) ? 'number' : 'dimension'),
   )
   const [error, fail] = useState('')
   const submit = () => {
-    if ('display' in n && n.display === 'pivot' && pivotWarning) {
+    if ('display' in n.config && n.config.display === 'pivot' && pivotWarning) {
       fail('请更改默认展示或调整上游分组。')
       return
     }
-    const parameter = 'parameter' in n && n.parameter ? { name: n.parameter, kind } : undefined
+    const parameter = 'parameter' in n.config && n.config.parameter ? { name: n.config.parameter, kind } : undefined
     if (
       parameter &&
       draft.parameters.some((p) => p.name === parameter.name && p.kind !== kind) &&
-      draft.plan.nodes.some((x) => x.id !== n.id && 'parameter' in x && x.parameter === parameter.name)
+      draft.plan.nodes.some((x) => x.id !== n.id && 'parameter' in x.config && x.config.parameter === parameter.name)
     ) {
       fail('同名参数的类型必须相同')
       return
     }
-    const next = updateNode(draft, n, parameter)
-    if (parent !== original) next.plan = reconnect(next.plan, parent, n.id)
+    const next = updateNode(
+      draft,
+      n,
+      parameter,
+      source && sourceHandle && targetHandle ? { source, sourceHandle, target: n.id, targetHandle } : undefined,
+    )
+    if (!parent && original) next.plan = disconnect(next.plan, original.id)
     if (point) next.plan.positions = { ...next.plan.positions, [n.id]: point }
     const issue = validateDraft(next)
     if (issue) {
@@ -103,14 +136,29 @@ export function NodeEditor({
       large={code}
     >
       {spec.deprecated && <p>{spec.deprecated_message}</p>}
-      {existing && parent && !readOnly && (
+      {existing && targetHandle && !readOnly && (
         <ProSelect
           label="上游节点"
           searchable
           value={parent}
-          options={draft.plan.nodes
-            .filter((step) => step.id === original || canConnect(draft.plan, step.id, n.id))
-            .map((step) => ({ value: step.id, label: `${specFor(specs, step.type).label} · ${step.id}` }))}
+          options={[
+            { value: '', label: '断开连线' },
+            ...draft.plan.nodes.flatMap((step) => {
+              const from = specFor(specs, step.type)
+              return from.outputs
+                .filter(
+                  (p) =>
+                    (original?.source === step.id && original.source_port === p.name) ||
+                    canConnect(
+                      draft.plan,
+                      { source: step.id, sourceHandle: p.name, target: n.id, targetHandle },
+                      { dataset, schema, specs },
+                      original?.id,
+                    ),
+                )
+                .map((p) => ({ value: address(step.id, p.name), label: `${from.label} · ${step.id} · ${p.label}` }))
+            }),
+          ]}
           onChange={setParent}
         />
       )}
@@ -129,12 +177,15 @@ export function NodeEditor({
         <SchemaForm
           spec={spec}
           fields={fields}
-          values={{ ...n }}
+          values={{ ...n.config }}
+          invalidFields={issues.flatMap((i) => (i.field ? [i.field] : []))}
           inputs={{ main: s }}
           dataset={dataset}
           kind={kind}
           setKind={setKind}
-          change={field.onChange}
+          change={(config) => {
+            field.onChange({ ...n, config })
+          }}
           readOnly={readOnly}
           pivotWarning={pivotWarning}
         />

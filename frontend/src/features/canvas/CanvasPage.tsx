@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { FolderOpen, GitBranch, LayoutDashboard, Plus, Redo2, Save, Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
-import type { AnalysisResult, CanvasItem, DatasetItem, RunParameters } from '@/api/generated/model'
+import type { AnalysisResult, CanvasItem, DatasetItem, RunParameters, Position } from '@/api/generated/model'
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
@@ -28,13 +28,16 @@ import { Dialog } from './Dialogs'
 import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
 import { NodeEditor } from './NodeEditor'
 import { NodeLibrary } from './NodeLibrary'
-import { catalogue, createNode, specFor, type Spec } from './schema'
+import { allowed, catalogue, createNode, specFor, type Spec } from './schema'
 import { PythonConfirmation, codeDigest } from './PythonConfirmation'
 import { ResultPanel } from './ResultPanel'
 import {
   createWorkspace,
   needsConfirmation,
-  pathTo,
+  address,
+  fingerprint,
+  issueList,
+  missingInputs,
   removeBranch,
   structure,
   validateDraft,
@@ -44,12 +47,12 @@ import {
 
 type ModalState =
   | { type: 'library' | 'save' | 'remove' | 'confirm' }
-  | { type: 'edit'; node: Step; dataset: DatasetItem }
+  | { type: 'edit'; node: Step; dataset: DatasetItem; point?: Position }
   | { type: 'run'; target?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
   | { type: 'replace'; item?: CanvasItem; run: boolean }
 function indexResults(result: AnalysisResult): Results {
-  return Object.fromEntries(result.nodes.map((n) => [n.node_id, n]))
+  return Object.fromEntries(result.nodes.map((n) => [address(n.node_id, n.port), n]))
 }
 export function CanvasPage() {
   const session = useStore(sessionManager.store, (s) => s.session)
@@ -76,11 +79,11 @@ export function CanvasPage() {
   const source = Object.values(specs).find((spec) => spec.privacy === 'source')
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
-  const { current, past, future, saved, schema, results, open, undo, redo, edit, select } = useStore(store)
+  const { current, past, future, saved, schema, results, open, undo, redo, edit, select, issues } = useStore(store)
   const { plan, selected, parameters } = current
   const node = plan.nodes.find((n) => n.id === selected)
   const root = plan.nodes.find((n) => n.type === 'dataset')
-  const dataset = datasets.find((d) => d.id === root?.dataset_id)
+  const dataset = datasets.find((d) => d.id === root?.config.dataset_id)
   const dirty = saved
     ? JSON.stringify(plan) !== JSON.stringify(saved.definition) ||
       JSON.stringify(parameters) !== JSON.stringify(saved.parameters ?? [])
@@ -90,17 +93,27 @@ export function CanvasPage() {
   const pending = plan.nodes.filter((n) => needsConfirmation(n, saved))
   const known = dirty
     ? Object.fromEntries(
-        Object.entries(schema).filter(
-          ([id]) =>
-            saved &&
-            plan.nodes.some((n) => n.id === id) &&
-            JSON.stringify(pathTo(plan, id)) === JSON.stringify(pathTo(saved.definition, id)),
-        ),
+        Object.entries(schema).filter(([, result]) => {
+          if (!saved || !result) return false
+          const id = result.node_id
+          return plan.nodes.some((n) => n.id === id) && fingerprint(plan, id) === fingerprint(saved.definition, id)
+        }),
       )
     : schema
-  const info = dataset ? structure(plan, selected, dataset, known) : undefined
+  const outputs = node ? specs[node.type]?.outputs : undefined
+  const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
+  const key = port ? address(selected, port) : ''
+  const ready = plan.nodes.every((n) => specs[n.type])
+  const info = dataset && ready ? structure(plan, selected, dataset, known, specs, port) : undefined
+  const problems = ready ? [...issues, ...missingInputs(plan, specs)] : issues
   const [modal, show] = useState<ModalState | null>(null)
   const action = useMutation({
+    onError: (error) => {
+      if (error instanceof ApiError) {
+        const parsed = issueList.safeParse(error.detail?.issues)
+        if (parsed.success) store.setState({ issues: parsed.data })
+      }
+    },
     mutationFn: async (task: () => Promise<void>) => {
       await task()
     },
@@ -165,14 +178,15 @@ export function CanvasPage() {
   const configure = (step: Step) => {
     if (dataset) show({ type: 'edit', node: step, dataset })
   }
-  const add = (spec: Spec) => {
-    if (!dataset || !info) return
+  const add = (spec: Spec, point?: Position) => {
+    if (!dataset || !info || !editable || busy || plan.nodes.length >= 64 || !spec.can_add || !allowed(spec, info))
+      return
     let i = plan.nodes.length + 1
     while (plan.nodes.some((n) => n.id === `step_${String(i)}`)) i++
-    configure(createNode(spec, `step_${String(i)}`, dataset, info))
+    show({ type: 'edit', node: createNode(spec, `step_${String(i)}`, dataset, info), dataset, point })
   }
   const blocked = !execute || dirty || !saved || !!pending.length || busy
-  const result = results[selected] ?? known[selected]
+  const result = results[key] ?? known[key]
   if (types.isLoading) return <p role="status">正在加载节点库…</p>
   if (!source || types.isError || plan.nodes.some((n) => !specs[n.type]))
     return <p role="alert">节点目录不可用，请刷新后重试。</p>
@@ -328,7 +342,11 @@ export function CanvasPage() {
               onChange={(id) => {
                 const d = datasets.find((v) => v.id === id)
                 if (d)
-                  show({ type: 'edit', node: createNode(source, 'root', d, structure(plan, '', d, {})), dataset: d })
+                  show({
+                    type: 'edit',
+                    node: createNode(source, 'root', d, structure(plan, '', d, {}, specs)),
+                    dataset: d,
+                  })
               }}
             />
           )}
@@ -349,8 +367,25 @@ export function CanvasPage() {
               <div className="flex flex-wrap items-center gap-2 border-b border-separator p-2">
                 <span className="mr-auto flex min-w-0 items-center gap-1 text-xs text-muted">
                   <GitBranch size={15} className="shrink-0" />
-                  从「{specFor(specs, node.type).label}」添加分支
+                  {problems.some((i) => i.node_id === node.id && i.code === 'required_input')
+                    ? '请在配置节点中选择上游，或拖动端口连线'
+                    : `从「${specFor(specs, node.type).label}」添加分支`}
                 </span>
+                {outputs &&
+                  outputs.length > 1 &&
+                  outputs.map((p) => (
+                    <Button
+                      key={p.name}
+                      size="sm"
+                      variant={port === p.name ? 'secondary' : 'ghost'}
+                      aria-pressed={port === p.name}
+                      onPress={() => {
+                        select(selected, p.name)
+                      }}
+                    >
+                      {p.label}
+                    </Button>
+                  ))}
                 <Button
                   variant="outline"
                   size="sm"
@@ -386,7 +421,10 @@ export function CanvasPage() {
                     disabled={busy || !editable}
                     edit={edit}
                     select={select}
-                    dataset={dataset?.name ?? ''}
+                    dataset={dataset}
+                    schema={known}
+                    issues={problems}
+                    drop={add}
                     configure={configure}
                   />
                 </div>
@@ -418,8 +456,9 @@ export function CanvasPage() {
           saved?.id,
           selected,
           saved?.version,
-          node && 'display' in node ? node.display : null,
-          !!results[selected],
+          port,
+          node && 'display' in node.config ? node.config.display : null,
+          !!results[key],
         ])}
         node={node}
         label={node && specFor(specs, node.type).label}
@@ -436,6 +475,8 @@ export function CanvasPage() {
           specs={specs}
           draft={current}
           initial={modal.node}
+          point={modal.point}
+          issues={problems.filter((i) => i.node_id === modal.node.id)}
           dataset={modal.dataset}
           schema={known}
           results={results}
@@ -459,7 +500,7 @@ export function CanvasPage() {
             close()
           }}
         >
-          删除此节点及其所有下游步骤？可通过撤销恢复。
+          删除此节点和只依赖此分支的下游步骤？可通过撤销恢复。
         </Dialog>
       )}
       {modal?.type === 'replace' && (
@@ -497,7 +538,7 @@ export function CanvasPage() {
           parameters={parameters}
           submit={(name, is_recipe) => {
             action.mutate(async () => {
-              const issue = validateDraft(current)
+              const issue = validateDraft(current, specs)
               if (issue) throw new Error(issue)
               const response = await saveAnalysisCanvas({
                 id: saved?.id,
@@ -569,7 +610,7 @@ export function CanvasPage() {
             action.mutate(async () => {
               await confirmAnalysisPython(saved.id, node.id, {
                 version: saved.version,
-                code_sha256: await codeDigest(node.code),
+                code_sha256: await codeDigest(node.config.code),
               })
               await load(saved.id, true)
             })
