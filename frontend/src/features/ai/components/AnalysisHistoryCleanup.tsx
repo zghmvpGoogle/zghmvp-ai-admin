@@ -11,24 +11,13 @@ import { withTenantQueryKey } from '@/lib/query-client'
 
 // 撤销画布访问权后仍可清理自己的对话。这里不读取会话详情，也不复用画布列表的缓存。
 export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
-  const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(1)
-  const [target, setTarget] = useState<{ id: string; label: string } | null>(null)
   const params = { cleanup: true, page, page_size: 10 }
   const history = useListAnalysisConversations(params, {
     query: { enabled: open, queryKey: withTenantQueryKey(getListAnalysisConversationsQueryKey(params), tenant) },
   })
   const data = history.data?.status === 200 ? history.data.data : null
-  const remove = useDeleteAnalysisConversation({
-    mutation: {
-      onSuccess: () => {
-        setTarget(null)
-        if (page > 1 && data?.items.length === 1) setPage(page - 1)
-        void client.invalidateQueries({ queryKey: getListAnalysisConversationsQueryKey() })
-      },
-    },
-  })
   return (
     <section aria-label="分析会话清理" className="flex flex-col gap-1 text-xs">
       <Button
@@ -57,17 +46,13 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
               return (
                 <div key={item.conversation_id} className="flex flex-wrap items-center justify-between gap-1">
                   <span className="tabular-nums">{label}</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`删除分析会话 ${label}`}
-                    onPress={() => {
-                      remove.reset()
-                      setTarget({ id: item.conversation_id, label })
+                  <DeleteConversationButton
+                    id={item.conversation_id}
+                    label={label}
+                    onDeleted={() => {
+                      if (page > 1 && data.items.length === 1) setPage(page - 1)
                     }}
-                  >
-                    删除
-                  </Button>
+                  />
                 </div>
               )
             })
@@ -99,10 +84,51 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
           )}
         </>
       )}
+    </section>
+  )
+}
+
+// 两个入口共用决定和缓存失效逻辑。清理分页与各画布列表使用相同的查询键前缀。
+export function DeleteConversationButton({
+  id,
+  label,
+  disabled,
+  onDeleted,
+}: {
+  id: string
+  label: string
+  disabled?: boolean
+  onDeleted: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const client = useQueryClient()
+  const remove = useDeleteAnalysisConversation({
+    mutation: {
+      onSuccess: () => {
+        setOpen(false)
+        onDeleted()
+        void client.invalidateQueries({ queryKey: getListAnalysisConversationsQueryKey() })
+      },
+    },
+  })
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        isDisabled={disabled}
+        aria-label={`删除分析会话 ${label}`}
+        onPress={() => {
+          remove.reset()
+          setOpen(true)
+        }}
+      >
+        删除
+      </Button>
       <AlertDialog.Backdrop
-        isOpen={!!target}
+        isOpen={open}
         onOpenChange={(next) => {
-          if (!next && !remove.isPending) setTarget(null)
+          if (!next && !remove.isPending) setOpen(false)
         }}
       >
         <AlertDialog.Container placement="center">
@@ -111,7 +137,7 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
               <AlertDialog.Heading>确认删除分析会话</AlertDialog.Heading>
             </AlertDialog.Header>
             <AlertDialog.Body>
-              <p>删除「{target?.label}」的全部正文？删除后无法恢复，计量和工具审计仍会保留。</p>
+              <p>删除「{label}」的全部正文和待处理提案？删除后无法恢复，计量和工具审计仍会保留。</p>
               {remove.isError && (
                 <p role="alert" className="text-danger">
                   删除未完成，请确认问答已结束后重试。
@@ -124,7 +150,7 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
                 variant="outline"
                 isDisabled={remove.isPending}
                 onPress={() => {
-                  setTarget(null)
+                  setOpen(false)
                 }}
               >
                 取消
@@ -134,7 +160,7 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
                 variant="danger"
                 isPending={remove.isPending}
                 onPress={() => {
-                  if (target) remove.mutate({ conversationId: target.id })
+                  remove.mutate({ conversationId: id })
                 }}
               >
                 确认删除
@@ -143,6 +169,6 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
           </AlertDialog.Dialog>
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
-    </section>
+    </>
   )
 }

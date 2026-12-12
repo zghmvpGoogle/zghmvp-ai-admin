@@ -13,7 +13,7 @@ export interface ProposalEditor {
 }
 
 export interface Alternative {
-  plan: Plan
+  draft: Draft
   dataset: DatasetItem
   proposalId: string
 }
@@ -26,14 +26,18 @@ function anchorPort(current: Draft, editor: ProposalEditor) {
   throw new Error('当前端口不可用')
 }
 
-export async function captureBase(editor: ProposalEditor, dataset: DatasetItem): Promise<ProposalBase> {
+export async function captureBase(
+  editor: ProposalEditor,
+  dataset: DatasetItem,
+  turnId: string = crypto.randomUUID(),
+): Promise<ProposalBase> {
   const { current, saved, workspaceId, revision } = editor.store.getState()
   const draftRevision = await editor.flush()
   if (editor.store.getState().revision !== revision) throw new Error('草稿已变化')
   return {
     dataset_id: dataset.id,
     workspace_id: workspaceId,
-    turn_id: crypto.randomUUID(),
+    turn_id: turnId,
     revision,
     draft_revision: draftRevision,
     anchor: current.selected || undefined,

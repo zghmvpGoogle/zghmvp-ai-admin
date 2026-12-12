@@ -134,7 +134,7 @@ export function CanvasPage() {
   const outputs = node ? specs[node.type]?.outputs : undefined
   const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
   const key = port ? address(selected, port) : ''
-  const diff = comparison && difference(plan, comparison.plan)
+  const diff = comparison && difference(plan, comparison.draft.plan)
   const ready = plan.nodes.every((n) => specs[n.type])
   const info = dataset && ready ? structure(plan, selected, dataset, known, specs, port) : undefined
   const problems = useMemo(
@@ -343,7 +343,7 @@ export function CanvasPage() {
               <Button
                 size="sm"
                 variant="outline"
-                isDisabled={!root || busy || conflict || !!draftError}
+                isDisabled={!!comparison || !root || busy || conflict || !!draftError}
                 onPress={() => {
                   show({ type: 'save' })
                 }}
@@ -368,7 +368,7 @@ export function CanvasPage() {
             execute && (
               <Button
                 size="sm"
-                isDisabled={blocked || dirty || !saved}
+                isDisabled={!!comparison || blocked || dirty || !saved}
                 onPress={() => {
                   preview()
                 }}
@@ -561,7 +561,7 @@ export function CanvasPage() {
                   <CanvasGraph
                     key={comparison.proposalId}
                     specs={specs}
-                    draft={{ ...current, plan: diff.plan }}
+                    draft={{ ...comparison.draft, plan: diff.plan }}
                     fitRequest={fitRequest}
                     diff={diff}
                     results={{}}

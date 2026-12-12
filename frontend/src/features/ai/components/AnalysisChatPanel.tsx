@@ -3,6 +3,7 @@ import { Button } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
 import { ProposalCard, type Ticket } from './ProposalCard'
+import { DeleteConversationButton } from './AnalysisHistoryCleanup'
 import { DefaultChatTransport, validateUIMessages } from 'ai'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
@@ -28,7 +29,8 @@ interface Props {
 
 function failureMessage(error: Error | undefined) {
   if (error instanceof ApiError) {
-    if (error.status === 422) return '请按示例提问，去掉名称和筛选条件。询问汇总前请重新运行并选中节点。'
+    if (error.status === 422)
+      return '请按示例提问，去掉名称和筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
     if (error.status === 403 || error.status === 404) return '无法访问这段对话，请检查画布和数据集权限。'
     if (error.status === 429) return '已达到问答使用上限，请稍后再试或联系管理员。'
     if (error.status === 409) return '对话仍在处理中，请稍后再试。'
@@ -106,8 +108,10 @@ function Conversation({
     onFinish: ({ isAbort, isDisconnect, isError }) => {
       const active = sending.current
       sending.current = undefined
-      if (active && (received.current || isDisconnect || (!answered.current && !isError)))
+      if (active && (received.current || isDisconnect || (!answered.current && !isError))) {
+        editor?.store.setState({ comparison: undefined })
         setTicket({ ...active, cancelled: isAbort })
+      }
       void client.invalidateQueries({ queryKey: getListAnalysisConversationsQueryKey() })
     },
   })
@@ -210,6 +214,17 @@ function Conversation({
         >
           新对话
         </Button>
+        {id && (
+          <DeleteConversationButton
+            key={id}
+            id={id}
+            label={`当前对话 ${id.slice(-8)}`}
+            disabled={pending || streaming}
+            onDeleted={() => {
+              void open('')
+            }}
+          />
+        )}
       </div>
       <p className="text-xs leading-relaxed text-muted">
         {editor

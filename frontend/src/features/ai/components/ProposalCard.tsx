@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { Plan, ProposalBase, ProposalRequestAction, ProposalReview } from '@/api/generated/model'
 import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
-import { applyReviewed, difference, isCurrent, type ProposalEditor } from '@/features/canvas/proposal'
+import { applyReviewed, captureBase, difference, isCurrent, type ProposalEditor } from '@/features/canvas/proposal'
 import { formatNumber } from '@/lib/format'
 import { analysisBinding } from '@/features/ai/analysis-context'
 
@@ -164,8 +164,11 @@ export function ProposalCard({ ticket, editor }: { ticket: Ticket; editor: Propo
     setFailed(false)
     const signal = controller.current.signal
     try {
-      const result = await decide(ticket, action, id, signal)
-      if (signal.aborted) return
+      const decision =
+        action === 'accept' && dataset ? { ...ticket, base: await captureBase(editor, dataset, base.turn_id) } : ticket
+      signal.throwIfAborted()
+      const result = await decide(decision, action, id, signal)
+      signal.throwIfAborted()
       if (result.state === 'accepted' && action === 'accept') {
         const latest = analysisBinding.getState().editor
         if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
@@ -201,7 +204,11 @@ export function ProposalCard({ ticket, editor }: { ticket: Ticket; editor: Propo
         草稿或权限已变化，旧提案无法应用。请重新提问。
       </p>
     )
-  const copy = { plan: candidate, dataset, proposalId: id }
+  const copy = {
+    draft: { plan: candidate, parameters: base.draft.parameters ?? [], selected: candidate.nodes.at(-1)?.id ?? '' },
+    dataset,
+    proposalId: id,
+  }
   const comparing = comparison?.proposalId === id
   return (
     <section
