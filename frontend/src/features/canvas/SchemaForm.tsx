@@ -70,6 +70,7 @@ export function SchemaForm(props: Props) {
           )
         case 'column': {
           const columns = s[f['x-role'] ?? 'columns']
+          if (!columns.length && f['x-role'] === 'dimensions') return <p key={key}>{label} · 全部汇总</p>
           const all = !s.personal && matches(f['x-all-rows-if'], values)
           return (
             <ProSelect

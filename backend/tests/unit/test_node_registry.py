@@ -23,6 +23,7 @@ def test_privacy_and_contract() -> None:
         "select_rename": "post",
         "sort": "post",
         "output": "display",
+        "chart": "display",
     }
     union = Plan.model_json_schema()["properties"]["nodes"]["items"]["discriminator"]["mapping"]
     assert set(union) == {s.type for s in specs}

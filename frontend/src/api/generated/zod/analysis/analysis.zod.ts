@@ -322,6 +322,15 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroC
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigDisplayDefault = `table`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigChartTypeDefault = `bar`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresMax = 32;
+
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax = 64;
 
@@ -441,6 +450,15 @@ export const ListAnalysisCanvases200Response = zod.object({
   "config": zod.object({
   "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigDisplayDefault)
 })
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneIdRegExp),
+  "type": zod.literal("chart").meta({ title: 'Type' }),
+  "config": zod.object({
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresMax)
+})
 })])).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax),
   "edges": zod.array(zod.object({
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemIdRegExp),
@@ -551,6 +569,15 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigVersionMin = 
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigDisplayDefault = `table`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigChartTypeDefault = `bar`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMax = 32;
+
 export const saveAnalysisCanvasBodyDefinitionNodesMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesMax = 64;
 
@@ -668,6 +695,15 @@ export const SaveAnalysisCanvasBody = zod.object({
   "config": zod.object({
   "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigDisplayDefault)
 })
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneIdRegExp),
+  "type": zod.literal("chart").meta({ title: 'Type' }),
+  "config": zod.object({
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMax)
+})
 })])).min(saveAnalysisCanvasBodyDefinitionNodesMin).max(saveAnalysisCanvasBodyDefinitionNodesMax),
   "edges": zod.array(zod.object({
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemIdRegExp),
@@ -774,6 +810,15 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigVersion
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigDisplayDefault = `table`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigChartTypeDefault = `bar`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresMax = 32;
+
 export const getAnalysisCanvas200ResponseDefinitionNodesMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesMax = 64;
 
@@ -891,6 +936,15 @@ export const GetAnalysisCanvas200Response = zod.object({
   "type": zod.literal("output").meta({ title: 'Type' }),
   "config": zod.object({
   "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigDisplayDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneIdRegExp),
+  "type": zod.literal("chart").meta({ title: 'Type' }),
+  "config": zod.object({
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresMax)
 })
 })])).min(getAnalysisCanvas200ResponseDefinitionNodesMin).max(getAnalysisCanvas200ResponseDefinitionNodesMax),
   "edges": zod.array(zod.object({
@@ -1070,7 +1124,11 @@ export const DeriveAnalysisSchema200Response = zod.object({
   "min_group_size": zod.int(),
   "dimensions": zod.array(zod.string()),
   "schema_only": zod.boolean(),
-  "protected_display": zod.union([zod.literal("—"),zod.null()])
+  "protected_display": zod.union([zod.literal("—"),zod.null()]),
+  "insight": zod.union([zod.object({
+  "text": zod.string(),
+  "node_ids": zod.array(zod.string())
+}),zod.null()]).optional()
 }))
 })
 
@@ -1111,7 +1169,11 @@ export const ExecuteAnalysisCanvas200Response = zod.object({
   "min_group_size": zod.int(),
   "dimensions": zod.array(zod.string()),
   "schema_only": zod.boolean(),
-  "protected_display": zod.union([zod.literal("—"),zod.null()])
+  "protected_display": zod.union([zod.literal("—"),zod.null()]),
+  "insight": zod.union([zod.object({
+  "text": zod.string(),
+  "node_ids": zod.array(zod.string())
+}),zod.null()]).optional()
 }))
 })
 

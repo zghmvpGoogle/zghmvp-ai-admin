@@ -1,6 +1,6 @@
 import { Button } from '@heroui/react'
 import { useState } from 'react'
-import type { NodeResult, Scalar } from '@/api/generated/model'
+import type { ChartConfig, NodeResult, Scalar } from '@/api/generated/model'
 import { Chart } from '@/components/charts/Chart'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
@@ -45,8 +45,8 @@ function ResultTable({ result }: { result: NodeResult }) {
   )
 }
 
-type PreviewProps = { result: NodeResult; display: Display; personal: boolean; grouped: boolean }
-function Preview({ result, display, personal, grouped }: PreviewProps) {
+type PreviewProps = { result: NodeResult; display: Display; personal: boolean; grouped: boolean; chart?: ChartConfig }
+function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   const columns = Object.keys(result.columns)
   if (result.suppressed)
     return (
@@ -71,27 +71,64 @@ function Preview({ result, display, personal, grouped }: PreviewProps) {
         无数据
       </p>
     )
+  if (chart && !grouped) return <p role="status">图表只能展示汇总结果。</p>
   if (display === 'pivot') return <PivotTable result={result} grouped={grouped} />
-  if (display === 'table') return <ResultTable result={result} />
-  const values = columns.filter((c) => !result.dimensions.includes(c))
+  if (display === 'table' && chart?.chart_type !== 'table') return <ResultTable result={result} />
+  const values = chart?.measures ?? columns.filter((c) => !result.dimensions.includes(c))
   if (!values.length) return <p>请先添加汇总度量，或切换到表格查看。</p>
+  const axis = chart?.axis
+  const dims = axis ? [axis, ...result.dimensions.filter((d) => d !== axis)] : result.dimensions
+  const type = chart?.chart_type ?? 'bar'
+  if (type === 'table') {
+    const selected = Object.fromEntries(
+      [...dims, ...values].map((k) => {
+        const column = result.columns[k]
+        if (!column) throw new Error('汇总结果缺少已配置的列')
+        return [k, column] as const
+      }),
+    )
+    return <ResultTable result={{ ...result, columns: selected }} />
+  }
+  const labels = result.rows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
+  const legend = { type: 'scroll', top: 0, selectedMode: false } as const
+  if (type === 'pie') {
+    const [name] = values
+    if (!name || values.length !== 1) throw new Error('饼图只能展示一个度量')
+    const data = labels.map((label, i) => ({ name: label, value: result.rows[i]?.[name] }))
+    if (data.some((d) => typeof d.value !== 'number' || d.value < 0) || !data.some((d) => d.value))
+      return <p role="status">饼图需要非负数值且至少有一项大于零，请查看数据表。</p>
+    return (
+      <Chart
+        height={250}
+        ariaLabel={`汇总饼图 · ${name}`}
+        option={{
+          tooltip: { trigger: 'item', renderMode: 'richText' },
+          legend: { ...legend, data: labels },
+          series: [
+            {
+              type,
+              name,
+              radius: '62%',
+              center: ['50%', '56%'],
+              data: data.map((d) => ({ name: d.name, value: Number(d.value) })),
+            },
+          ],
+        }}
+      />
+    )
+  }
   return (
     <Chart
       height={230}
-      ariaLabel="汇总柱状图"
+      ariaLabel={`汇总${type === 'line' ? '折线' : '柱状'}图 · ${values.join('、')}`}
       option={{
         tooltip: { trigger: 'axis', renderMode: 'richText' },
-        legend: { type: 'scroll' },
-        grid: { left: 48, right: 24, bottom: 32 },
-        xAxis: {
-          type: 'category',
-          data: result.rows.map(
-            (r, i) => result.dimensions.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`,
-          ),
-        },
+        legend: { ...legend, data: values },
+        grid: { top: 44, left: 48, right: 24, bottom: 36 },
+        xAxis: { type: 'category', data: labels, axisLabel: { hideOverlap: true } },
         yAxis: { type: 'value' },
         series: values.map((name) => ({
-          type: 'bar',
+          type,
           name,
           data: result.rows.map((r) => {
             const v = r[name]
@@ -119,8 +156,9 @@ export function ResultPanel({
   run: () => void
   disabled: boolean
 }) {
+  const chart = node?.type === 'chart' ? node.config : undefined
   const [requested, setDisplay] = useState<Display>(
-    node && 'display' in node.config ? (node.config.display ?? 'table') : 'table',
+    chart ? 'chart' : node && 'display' in node.config ? (node.config.display ?? 'table') : 'table',
   )
   const switchable = (node?.type === 'aggregate' || node?.type === 'output') && !personal
   const issue = switchable && result ? pivotIssue(result, grouped) : undefined
@@ -132,6 +170,24 @@ export function ResultPanel({
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">{label ? label + ' · ' : ''}节点结果</h2>
+        {chart &&
+          chart.chart_type !== 'table' &&
+          grouped &&
+          !personal &&
+          result &&
+          !result.schema_only &&
+          !result.suppressed &&
+          !!result.rows.length && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                setDisplay(display === 'chart' ? 'table' : 'chart')
+              }}
+            >
+              {display === 'chart' ? '查看数据表' : '返回图表'}
+            </Button>
+          )}
         {switchable && (
           <div className="flex flex-wrap gap-1">
             {(['table', 'chart', 'pivot'] as const).map((mode) => (
@@ -163,7 +219,7 @@ export function ResultPanel({
         </p>
       )}
       {result ? (
-        <Preview result={result} display={display} personal={personal} grouped={grouped} />
+        <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
       ) : (
         <p className="py-5 text-center text-muted">
           {node ? '保存画布后，预览所选节点的结果。' : '选择一个节点查看列结构和运行结果。'}

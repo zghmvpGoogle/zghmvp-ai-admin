@@ -10,6 +10,7 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    PrivateAttr,
     ValidationError,
     ValidatorFunctionWrapHandler,
     field_validator,
@@ -18,6 +19,7 @@ from pydantic import (
 
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
+from app.engine.analytics.facts import RunFacts, Sentence
 from app.engine.analytics.graph import Issue
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.plan import Parameter, Plan
@@ -221,7 +223,16 @@ class NodeResult(BaseModel):
     dimensions: list[str]
     schema_only: bool
     protected_display: Literal["—"] | None
+    insight: Sentence | None = None
 
 
 class AnalysisResult(BaseModel):
     nodes: list[NodeResult]
+    # 仅供本次服务端调用取证，不进入响应、历史或模型上下文。
+    _facts: RunFacts | None = PrivateAttr(default=None)
+
+    @property
+    def facts(self) -> RunFacts:
+        if self._facts is None:
+            raise ValueError("未运行或证据已失效")
+        return self._facts

@@ -12,6 +12,7 @@ from pydantic_core import to_json
 from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
+    ChartNode,
     DatasetNode,
     FilterNode,
     Key,
@@ -242,6 +243,17 @@ def step(
         return replace(
             shape, view=replace(shape.view, frame=shape.view.frame.clear(1)), small_groups=state.small_groups
         )
+    if isinstance(node, ChartNode):
+        chart = node.config
+        if v.person_key is not None or not state.grouped:
+            raise ValueError("图表只能展示汇总结果")
+        if chart.axis not in (v.dimensions or (None,)):
+            raise ValueError("图表分类必须使用上游分组维度")
+        if len(set(chart.measures)) != len(chart.measures) or not set(chart.measures) <= v.measures:
+            raise ValueError("请选择互不重复的汇总度量")
+        if chart.chart_type == "pie" and len(chart.measures) != 1:
+            raise ValueError("饼图只能展示一个度量")
+        return state
     if state.hidden and not isinstance(node, OutputNode):
         raise ValueError("已隐藏的结果只能展示")
     if isinstance(node, DatasetNode | OutputNode):

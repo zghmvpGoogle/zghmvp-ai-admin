@@ -223,6 +223,8 @@ export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
       )
         return '请选择列并填写互不重复的有效列名'
     }
+    if (n.type === 'chart' && n.config.chart_type === 'pie' && n.config.measures.length !== 1)
+      return '饼图只能展示一个度量'
     if (n.type === 'aggregate') {
       const names = [...(n.config.groups ?? []), ...n.config.measures.map((m) => m.alias)]
       if (

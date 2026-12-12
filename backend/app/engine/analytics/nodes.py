@@ -152,6 +152,21 @@ class PythonConfig(Strict):
     groups: Groups = Field(json_schema_extra={"x-requires-person": True})
 
 
+class ChartConfig(Strict):
+    chart_type: Literal["bar", "line", "pie", "table"] = Field(
+        "bar",
+        title="图表类型",
+        json_schema_extra={"x-labels": {"bar": "柱状图", "line": "折线图", "pie": "饼图", "table": "表格"}},
+    )
+    axis: Key | None = Field(None, title="横轴或分类维度", json_schema_extra=column("dimensions"))
+    measures: list[Key] = Field(
+        min_length=1,
+        max_length=32,
+        title="数值度量（饼图只选一项）",
+        json_schema_extra={"x-widget": "columns", "x-port": "main", "x-role": "measures"},
+    )
+
+
 class OutputConfig(Strict):
     display: Display = "table"
 
@@ -281,6 +296,21 @@ class OutputNode(BaseNode):
     config: OutputConfig
 
 
+@registry.register
+class ChartNode(BaseNode):
+    info = NodeInfo(
+        label="图表展示",
+        category="展示",
+        description="用汇总结果绘制柱状图、折线图、饼图或表格",
+        icon="chart",
+        privacy="display",
+        min_measures=1,
+        requires_grouped=True,
+    )
+    type: Literal["chart"]
+    config: ChartConfig
+
+
 if TYPE_CHECKING:
     Node = (
         DatasetNode
@@ -293,6 +323,7 @@ if TYPE_CHECKING:
         | SqlNode
         | PythonNode
         | OutputNode
+        | ChartNode
     )
 else:
     Node = Annotated[reduce(operator.or_, registry.models()), Field(discriminator="type")]

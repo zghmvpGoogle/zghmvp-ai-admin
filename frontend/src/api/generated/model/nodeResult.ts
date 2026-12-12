@@ -6,6 +6,7 @@
  */
 import type { NodeResultColumns } from './nodeResultColumns';
 import type { NodeResultRowsItem } from './nodeResultRowsItem';
+import type { Sentence } from './sentence';
 
 export interface NodeResult {
   node_id: string;
@@ -18,4 +19,5 @@ export interface NodeResult {
   dimensions: string[];
   schema_only: boolean;
   protected_display: '—' | null;
+  insight?: Sentence | null;
 }

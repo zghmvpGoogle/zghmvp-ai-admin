@@ -29939,6 +29939,97 @@
                         "type": "object"
                       },
                       "can_add": true
+                    },
+                    {
+                      "label": "图表展示",
+                      "category": "展示",
+                      "description": "用汇总结果绘制柱状图、折线图、饼图或表格",
+                      "icon": "chart",
+                      "privacy": "display",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 1,
+                      "requires_grouped": true,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "chart",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "chart_type": {
+                            "default": "bar",
+                            "enum": [
+                              "bar",
+                              "line",
+                              "pie",
+                              "table"
+                            ],
+                            "title": "图表类型",
+                            "type": "string",
+                            "x-labels": {
+                              "bar": "柱状图",
+                              "line": "折线图",
+                              "pie": "饼图",
+                              "table": "表格"
+                            }
+                          },
+                          "axis": {
+                            "anyOf": [
+                              {
+                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "横轴或分类维度",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "column"
+                          },
+                          "measures": {
+                            "items": {
+                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 32,
+                            "minItems": 1,
+                            "title": "数值度量（饼图只选一项）",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "columns"
+                          }
+                        },
+                        "required": [
+                          "measures"
+                        ],
+                        "title": "ChartConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
                     }
                   ]
                 }
@@ -38301,6 +38392,92 @@
         ],
         "title": "ChangePasswordResponse"
       },
+      "ChartConfig": {
+        "properties": {
+          "chart_type": {
+            "type": "string",
+            "enum": [
+              "bar",
+              "line",
+              "pie",
+              "table"
+            ],
+            "title": "图表类型",
+            "default": "bar",
+            "x-labels": {
+              "bar": "柱状图",
+              "line": "折线图",
+              "pie": "饼图",
+              "table": "表格"
+            }
+          },
+          "axis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "横轴或分类维度",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "column"
+          },
+          "measures": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "数值度量（饼图只选一项）",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "measures"
+        ],
+        "title": "ChartConfig"
+      },
+      "ChartNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "chart",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChartConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "ChartNode"
+      },
       "CollaboratorGrantItem": {
         "properties": {
           "grantee_type": {
@@ -45693,6 +45870,16 @@
               }
             ],
             "title": "Protected Display"
+          },
+          "insight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sentence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -46806,12 +46993,16 @@
                 },
                 {
                   "$ref": "#/components/schemas/OutputNode"
+                },
+                {
+                  "$ref": "#/components/schemas/ChartNode"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "aggregate": "#/components/schemas/AggregateNode",
+                  "chart": "#/components/schemas/ChartNode",
                   "dataset": "#/components/schemas/DatasetNode",
                   "filter": "#/components/schemas/FilterNode",
                   "output": "#/components/schemas/OutputNode",
@@ -50048,6 +50239,28 @@
           "config"
         ],
         "title": "SelectNode"
+      },
+      "Sentence": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "node_ids"
+        ],
+        "title": "Sentence"
       },
       "ServiceAccountDetail": {
         "properties": {
