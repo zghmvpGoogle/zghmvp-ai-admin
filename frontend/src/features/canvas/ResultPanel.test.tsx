@@ -1,0 +1,120 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { NodeResult } from '@/api/generated/model'
+import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
+import { ResultPanel } from './ResultPanel'
+
+const result: NodeResult = {
+  node_id: 'out',
+  columns: { metric: 'Float64' },
+  dimensions: [],
+  rows: [{ metric: 12345 }],
+  suppressed: false,
+  schema_only: false,
+  protected_display: null,
+  small_groups: 0,
+  min_group_size: 5,
+}
+const node = { id: 'out', type: 'output' } as const
+
+const groupedResult: NodeResult = {
+  ...result,
+  columns: { department: 'String', month: 'String', metric: 'Float64' },
+  dimensions: ['department', 'month'],
+  rows: [
+    { department: '一部', month: '五月', metric: 17 },
+    { department: '一部', month: '六月', metric: 29 },
+    { department: '二部', month: '五月', metric: 43 },
+  ],
+}
+const repeated = { ...groupedResult, rows: [...groupedResult.rows, { department: '一部', month: '五月', metric: 73 }] }
+
+describe('画布结果展示边界', () => {
+  it.each([
+    { grouped: false, data: groupedResult, message: '请先添加分组汇总' },
+    { grouped: true, data: repeated, message: '多行数据对应同一透视单元格' },
+  ])('禁用无效的默认透视并在原表保留每行，组件单独使用也拒绝绘制 · $message', ({ grouped, data, message }) => {
+    const { rerender } = render(
+      <ResultPanel
+        node={{ ...node, display: 'pivot' }}
+        result={data}
+        personal={false}
+        grouped={grouped}
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '透视表' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '表格' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByRole('row')).toHaveLength(data.rows.length + 1)
+    expect(screen.getByRole('status')).toHaveTextContent(message)
+    expect(screen.queryByLabelText('透视表结果')).toBeNull()
+    rerender(<PivotTable result={data} grouped={grouped} />)
+    expect(screen.getByRole('status')).toHaveTextContent(message)
+    expect(screen.queryByLabelText('透视表结果')).toBeNull()
+  })
+  it('按完整行列组合判重，无维度时只允许单行总计', () => {
+    expect(pivotIssue(groupedResult, true)).toBeUndefined()
+    expect(pivotIssue(result, true)).toBeUndefined()
+    expect(pivotIssue({ ...result, rows: [{ metric: 1 }, { metric: 2 }] }, true)).toContain('同一透视单元格')
+  })
+  it.each([
+    [null, '—'],
+    [1, '1'],
+    [true, '是'],
+  ] as const)('按 S2 的维度文本判重 · %s 与 %s', (first, second) => {
+    const rows = [
+      { department: first, metric: 11 },
+      { department: second, metric: 17 },
+    ]
+    expect(pivotIssue({ ...groupedResult, dimensions: ['department'], rows }, true)).toContain('同一透视单元格')
+  })
+  it('跨页重复不允许透视，仍可在第二页查看对应数值', async () => {
+    const user = userEvent.setup()
+    const rows = Array.from({ length: 51 }, (_, i) => ({ department: String(i % 50), month: '五月', metric: 100 + i }))
+    render(
+      <ResultPanel
+        node={node}
+        result={{ ...groupedResult, rows }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '透视表' })).toBeDisabled()
+    expect(screen.getByText('100')).toBeVisible()
+    await user.click(screen.getByText('下一页'))
+    expect(screen.getByText('150')).toBeVisible()
+  })
+  it('三种展示均先处理小样本保护，不把任何数值传入图表', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <ResultPanel
+        node={node}
+        result={{ ...result, small_groups: 2, suppressed: true, protected_display: '—' }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    for (const name of ['图表', '透视表', '表格']) {
+      await user.click(screen.getByRole('button', { name }))
+      expect(screen.getByRole('status')).toHaveTextContent('2 个分组人数不足 5，已隐藏')
+      expect(screen.getByRole('status')).toHaveTextContent('—')
+      expect(container.querySelector('canvas,table')).toBeNull()
+      expect(container.textContent).not.toContain('12,345')
+    }
+  })
+  it('涉人汇总前只显示结构，即使返回体误含明细也不渲染', () => {
+    const { container } = render(
+      <ResultPanel node={node} result={result} personal grouped={false} disabled={false} run={vi.fn()} />,
+    )
+    expect(screen.getByText('metric · Float64')).toBeVisible()
+    expect(container.querySelector('table')).toBeNull()
+    expect(container.textContent).not.toContain('12,345')
+    expect(screen.queryByRole('button', { name: '图表' })).toBeNull()
+  })
+})

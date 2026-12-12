@@ -3681,6 +3681,7 @@ export const responseExamples = {
     "200": {
       "name": "部门分析",
       "definition": {
+        "positions": {},
         "schema_version": 1,
         "nodes": [
           {

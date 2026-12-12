@@ -127,6 +127,8 @@ class Confirmation(CanvasVersion):
 
 
 class Stamp(CanvasVersion):
+    """版本记录确认发生时的画布版本。后续版本仅在节点不变时沿用，执行另核对代码摘要。"""
+
     confirmed_code_sha256: str = Field(pattern="^[a-f0-9]{64}$")
     confirmed_by: UUID
     confirmed_at: datetime
@@ -156,6 +158,10 @@ class NodeResult(BaseModel):
     columns: dict[str, str]
     rows: list[dict[str, Scalar | None]]
     suppressed: bool
+    small_groups: int
+    min_group_size: int
+    dimensions: list[str]
+    schema_only: bool
     protected_display: Literal["—"] | None
 
 

@@ -8,6 +8,12 @@ import tseslint from 'typescript-eslint'
 
 const parentImport = { regex: '^\\.\\./', message: '跨目录导入改用 @/ 别名，不写 ../ 相对路径。' }
 
+const heavyModules = ['@xyflow/react', 'elkjs', '@antv/s2', 'monaco-editor']
+const canvasImports = {
+  group: heavyModules.flatMap((name) => [name, `${name}/**`]),
+  message: '画布重型依赖只能在封装内动态加载。',
+}
+
 const routeBusinessImports = {
   group: ['@/api/generated/**', '@tiptap/*', '@ai-sdk/*', 'echarts/**'],
   message: 'routes/ 只组装页面：数据请求、表单、表格、富文本、AI SDK 和图表写在 features/ 或 components/ 中。',
@@ -101,7 +107,7 @@ export default defineConfig([
         'error',
         {
           paths: [...pageAiRestrictedPaths, ...globalSidebarRestrictedPaths],
-          patterns: [parentImport],
+          patterns: [parentImport, canvasImports],
         },
       ],
     },
@@ -113,7 +119,7 @@ export default defineConfig([
         'error',
         {
           paths: [],
-          patterns: [parentImport],
+          patterns: [parentImport, canvasImports],
         },
       ],
     },
@@ -125,7 +131,7 @@ export default defineConfig([
         'error',
         {
           paths: globalSidebarRestrictedPaths,
-          patterns: [parentImport],
+          patterns: [parentImport, canvasImports],
         },
       ],
     },
@@ -137,7 +143,7 @@ export default defineConfig([
         'error',
         {
           paths: pageAiRestrictedPaths,
-          patterns: [parentImport],
+          patterns: [parentImport, canvasImports],
         },
       ],
     },
@@ -162,7 +168,7 @@ export default defineConfig([
         'error',
         {
           paths: [...pageAiRestrictedPaths, ...globalSidebarRestrictedPaths, ...routeBusinessPaths],
-          patterns: [parentImport, routeBusinessImports],
+          patterns: [parentImport, canvasImports, routeBusinessImports],
         },
       ],
       'max-lines': ['error', { max: 80, skipBlankLines: true, skipComments: true }],

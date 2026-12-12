@@ -65,6 +65,16 @@ def source(n: int) -> State:
     return State(View("dataset", frame, frozenset({"score"}), tuple(GROUPS), "person", True))
 
 
+def test_count_small_partitions_without_disclosing_values() -> None:
+    limits = Limits(6, 256, 1, 5, 100)
+    state = step(MONTH, source(4), {}, limits)
+    for node in (AGG, PY, SQL):
+        protected = step(node, state, {}, limits)
+        assert protected.small_groups == 2
+        assert protected.visible(False).drop_nulls().is_empty()
+        assert step(OutputNode(type="output", id="out"), protected, {}, limits).small_groups == 2
+
+
 def test_branch_and_schema() -> None:
     root = DatasetNode(type="dataset", id="root", dataset_id=uuid4())
     nodes = [root, MONTH, AGG, PY, SQL]
@@ -98,6 +108,7 @@ def test_protected_branch(n: int) -> None:
     for node in (AGG, PY, SQL):
         result = step(node, state, {}, LIMITS)
         assert result.hidden == (n < 5)
+        assert result.small_groups == int(n < 5)
         if n < 5:
             assert result.visible(False).drop_nulls().height == 0
         else:

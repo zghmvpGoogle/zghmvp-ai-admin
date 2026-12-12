@@ -1457,6 +1457,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=ANALYSIS_DATASET_READ,
         order=85,
     ),
+    MenuDescriptor(
+        key="tenant.analysis.canvas",
+        title="分析画布",
+        path="/analysis/canvas",
+        session_type=SessionType.TENANT,
+        permission=ANALYSIS_CANVAS_READ,
+        order=86,
+    ),
 )
 
 

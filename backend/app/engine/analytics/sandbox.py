@@ -118,7 +118,11 @@ def _compile(node: dict[str, Any], view: View) -> str:
 
 
 def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
-    """拒绝截断统计。任一固定分区不足阈值时同时隐藏所有组和总计。"""
+    return aggregate_with_protection(sql, view, limits)[0]
+
+
+def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.DataFrame, int]:
+    """任一固定分区不足阈值时隐藏全部组，仅附带低于阈值的分区总数。"""
     _require(0 < len(sql) <= 8192 and 1 <= limits.max_rows <= 10000 and 1 <= limits.threads <= 8)
     _require(64 <= limits.memory_mb <= 1024 and 0 < limits.timeout_seconds <= 60 and limits.threshold >= 5)
     _quote(view.name)
@@ -153,12 +157,14 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
                 raise TimeoutError("分析查询超时")
             con.register("approved_data", ArrowStreamAdapter(view.frame))
             smallest = None
+            small_groups = 0
             if view.person_key and view.dimensions:
                 cell = con.execute(
-                    f"SELECT min(n) FROM (SELECT count(distinct {_quote(view.person_key)}) n "
+                    f"SELECT min(n), count(*) FILTER (WHERE n < {limits.threshold}) "
+                    f"FROM (SELECT count(distinct {_quote(view.person_key)}) n "
                     f"FROM approved_data GROUP BY {','.join(_quote(d) for d in view.dimensions)})"
                 ).fetchall()[0]
-                smallest = cell[0]
+                smallest, small_groups = cell
             if monotonic() >= deadline:
                 raise TimeoutError("分析查询超时")
             result = pl.DataFrame(con.sql(f"SELECT * FROM ({query}) LIMIT {limits.max_rows + 1}"))
@@ -174,7 +180,7 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
                 result = result.drop("persons")
             if hide:
                 result = result.clear(1)
-            return result.with_columns(pl.lit(hide).alias("suppressed"))
+            return result.with_columns(pl.lit(hide).alias("suppressed")), max(small_groups, int(hide))
         except duckdb.InterruptException:
             raise TimeoutError("分析查询超时") from None
         except duckdb.Error, KeyError, RecursionError, TypeError:

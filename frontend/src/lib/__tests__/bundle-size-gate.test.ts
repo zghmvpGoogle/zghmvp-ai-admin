@@ -96,6 +96,12 @@ describe('首屏包体积与代码分割门禁 (E-08)', () => {
     expect(report.violations.some((msg) => msg.includes('UsersPage.tsx'))).toBe(true)
   })
 
+  it.each(['@xyflow/react', 'elkjs', '@antv/s2', 'monaco-editor'])('首屏禁止加载 %s', (name) => {
+    const report = evaluateBundleBudget(makeChunkList(100, { sources: [`node_modules/${name}/index.js`] }))
+    expect(report.ok).toBe(false)
+    expect(report.violations.some((msg) => msg.includes(name))).toBe(true)
+  })
+
   it('缺少首屏入口 JS 时直接失败', () => {
     const report = evaluateBundleBudget(
       [{ fileName: 'lazy-1.js', rawBytes: 10_000, gzipBytes: 3_000, isInitial: false }],

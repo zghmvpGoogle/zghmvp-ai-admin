@@ -11,7 +11,7 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.engine.analytics.python_sandbox import compute, expressions
-from app.engine.analytics.sandbox import Limits, View, aggregate
+from app.engine.analytics.sandbox import Limits, View, aggregate_with_protection
 
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 type Scalar = str | float | int | bool
@@ -112,7 +112,13 @@ class Parameter(Strict):
     kind: Literal["month", "department", "dimension", "number"]
 
 
+class Position(Strict):
+    x: int = Field(ge=-100000, le=100000)
+    y: int = Field(ge=-100000, le=100000)
+
+
 class Plan(Strict):
+    positions: dict[Key, Position] = Field(default_factory=dict, max_length=64)
     schema_version: Literal[1] = 1
     nodes: list[Node] = Field(min_length=1, max_length=64)
     edges: list[Edge] = Field(max_length=63)
@@ -129,7 +135,8 @@ class Plan(Strict):
         ids = {n.id for n in self.nodes}
         parents = {e.target: e.source for e in self.edges}
         if (
-            len(ids) != len(self.nodes)
+            not self.positions.keys() <= ids
+            or len(ids) != len(self.nodes)
             or len(parents) != len(self.edges)
             or parents.keys() != ids - {self.root.id}
             or not set(parents.values()) <= ids
@@ -204,7 +211,11 @@ def bind(plan: Plan, parameters: list[Parameter], values: dict[str, Scalar] | No
 class State:
     view: View
     grouped: bool = False
-    hidden: bool = False
+    small_groups: int = 0
+
+    @property
+    def hidden(self) -> bool:
+        return self.small_groups > 0
 
     def visible(self, schema_only: bool) -> pl.DataFrame:
         frame = self.view.frame
@@ -238,19 +249,19 @@ def _query(node: AggregateNode, view: View) -> str:
     )
 
 
-def _derived(frame: pl.DataFrame, grouped: bool, hidden: bool, dimensions: tuple[str, ...]) -> State:
+def _derived(frame: pl.DataFrame, grouped: bool, small_groups: int, dimensions: tuple[str, ...]) -> State:
     if "suppressed" in frame.columns or frame.width > 64:
         raise ValueError("输出列无效")
     # 分类来自上游授权；数值型部门编号等维度不能因为排序或改名变成度量。
     measures = frozenset(k for k, d in frame.schema.items() if k not in dimensions and d.is_numeric())
-    return State(View("dataset", frame, measures, dimensions, None), grouped, hidden)
+    return State(View("dataset", frame, measures, dimensions, None), grouped, small_groups)
 
 
 def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> State:
     groups = node.groups
     measures = set(v.measures)
     names = expressions(node.code, measures, bool(v.person_key))
-    hidden = False
+    small_groups = 0
     source = v.frame
     if v.person_key:
         v.check_groups(groups)
@@ -259,22 +270,21 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
         # 与 SQL 共用固定分区和互补保护。小组在进入子进程之前即被拦截。
         cols = ",".join(f'"{g}"' for g in groups)
         sql = f"select {cols},count(*) from dataset group by {cols}" if groups else "select count(*) from dataset"
-        counts = aggregate(sql, v, limits)
-        hidden = bool(counts["suppressed"].any())
+        _, small_groups = aggregate_with_protection(sql, v, limits)
         source = source.select(*groups, *sorted(measures))
     elif groups or set(names).intersection(v.dimensions):
         raise ValueError("非涉人 Python 节点只接受逐行变换，不能覆盖维度")
-    if hidden or schema_only:
+    if small_groups or schema_only:
         frame = (
             (source.select(groups) if v.person_key else source)
             .clear()
             .with_columns([pl.lit(None, dtype=pl.Float64).alias(k) for k in names])
         )
-        if hidden:
+        if small_groups:
             frame = frame.clear(1)
     else:
         frame = compute(node.code, source, groups, measures, bool(v.person_key), limits)
-    return _derived(frame, bool(v.person_key), hidden, tuple(groups) if v.person_key else v.dimensions)
+    return _derived(frame, bool(v.person_key), small_groups, tuple(groups) if v.person_key else v.dimensions)
 
 
 def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *, schema_only: bool = False) -> State:
@@ -306,12 +316,13 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
             raise ValueError("不能再次汇总已保护的统计")
         if isinstance(node, PythonNode):
             return _python(node, v, limits, schema_only)
-        result = aggregate(node.sql if isinstance(node, SqlNode) else _query(node, v), v, limits)
-        hidden = bool(result["suppressed"].any())
+        result, small_groups = aggregate_with_protection(
+            node.sql if isinstance(node, SqlNode) else _query(node, v), v, limits
+        )
         frame = result.drop("suppressed")
         if isinstance(node, AggregateNode):
             frame = frame.rename({f"metric_{i}": m.alias for i, m in enumerate(node.measures)})
-        return _derived(frame, True, hidden, tuple(g for g in v.dimensions if g in frame.columns))
+        return _derived(frame, True, small_groups, tuple(g for g in v.dimensions if g in frame.columns))
     if v.person_key:
         raise ValueError("涉人数据须先汇总")
     dimensions = v.dimensions
@@ -330,4 +341,4 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
         frame = frame.select([pl.col(k).alias(alias) for k, alias in node.columns.items()])
     elif isinstance(node, SortNode):
         frame = frame.sort(node.column, descending=node.descending)
-    return _derived(frame, state.grouped, state.hidden, dimensions)
+    return _derived(frame, state.grouped, state.small_groups, dimensions)

@@ -195,7 +195,7 @@ async def grant_canvas(
 )
 async def confirm_python(
     canvas_id: UUID,
-    node_id: str,
+    node_id: dto.Identifier,
     payload: dto.Confirmation,
     clock: ClockDep,
     ctx: TenantContextDep,

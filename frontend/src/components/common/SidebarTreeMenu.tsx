@@ -58,6 +58,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
       'tenant.assessment.results',
       'tenant.assessment.dashboard',
       'tenant.analysis.datasets',
+      'tenant.analysis.canvas',
       'tenant.assessment.data_sources',
     ],
   },

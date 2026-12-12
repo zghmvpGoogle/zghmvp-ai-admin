@@ -251,6 +251,8 @@ async def _external(
     box: SecretBox,
     settings: Settings,
     execution_permissions: tuple[str, ...] = (),
+    *,
+    structure_only: bool = False,
 ) -> pl.DataFrame:
     """建集及执行共用整表核验，在同一份数据上完成范围裁剪，映射键不对外显示。"""
     dept = binding.department_id_column
@@ -266,10 +268,13 @@ async def _external(
         columns=[*binding.columns, *(k for k in (dept, emp) if k)],
         timeout=timeout,
         max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
+        schema_only=structure_only,
     )
     for col, kind in binding.columns.items():
         if kind == "measure" and not frame.schema[col].is_numeric():
             raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
+    if structure_only:
+        return frame
     if emp:
         members = sa.select(Employee.employee_no).where(
             Employee.employee_no.is_not(None),
@@ -461,6 +466,8 @@ async def _load(
     settings: Settings,
     scheme_id: UUID | None,
     execution_permissions: tuple[str, ...],
+    *,
+    structure_only: bool = False,
 ) -> tuple[View, Limits]:
     row = await db.get(AnalysisDataset, dataset_id)
     if row is None or not _check(ctx, ANALYSIS_DATASET_READ):
@@ -480,11 +487,21 @@ async def _load(
     if scheme_id is not None and kind not in ("results", "metrics"):
         raise AppError(ErrorCode.VALIDATION_FAILED, "该视图不支持方案")
     if binding := definition.external:
-        frame = await _external(ctx, db, binding, box, settings, execution_permissions)
+        frame = await _external(ctx, db, binding, box, settings, execution_permissions, structure_only=structure_only)
         fields = list(binding.columns)
         if binding.employee_no_column:
             fields.append(binding.employee_no_column)
         return _input(ctx, frame.select(fields), binding.columns, binding.employee_no_column)
+
+    if structure_only:
+        assessment = kind in ("results", "metrics")
+        if assessment and not scheme_id:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "必须选择考核方案")
+        schema = {k: pl.Float64 if v == "measure" else pl.String for k, v in _FIELDS[kind].items()}
+        key = None if kind == "departments" else "person_key"
+        if key:
+            schema[key] = pl.String
+        return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key, assessment)
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
     if kind == "departments":
@@ -648,7 +665,9 @@ def _stamp(ctx: TenantContext, node: PythonNode, version: int, clock: UtcClock) 
     ).model_dump(mode="json")
 
 
-async def _finish(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> dto.CanvasChange:
+async def _finish(
+    ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas, confirmed: PythonNode | None = None
+) -> dto.CanvasChange:
     change = dto.CanvasChange(id=row.id, version=row.version)
     await db.flush()
     await write_tenant_audit(
@@ -660,7 +679,11 @@ async def _finish(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> 
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="analysis_canvas",
         target_id=row.id,
-        detail={"dataset_id": str(row.dataset_id)},
+        detail={
+            "dataset_id": str(row.dataset_id),
+            "version": row.version,
+            **({"node_id": confirmed.id, "sha256": digest(confirmed.code)} if confirmed else {}),
+        },
     )
     await db.commit()
     return change
@@ -701,6 +724,12 @@ async def save_canvas(
     confirmations = {}
     if old:
         _require(ctx, ANALYSIS_PYTHON_AUTHOR)
+    drafts = {digest(n.code) for n in old.values() if n.code_source == "ai_draft" and n.id not in row.confirmations}
+    drafts.update(
+        digest(n.code)
+        for n in plan.nodes
+        if isinstance(n, PythonNode) and n.code_source == "ai_draft" and old.get(n.id) != n
+    )
     for node in plan.nodes:
         if isinstance(node, PythonNode):
             _require(ctx, ANALYSIS_PYTHON_AUTHOR)
@@ -708,10 +737,14 @@ async def save_canvas(
             if previous and previous.code_source == "ai_draft" and node.code_source != "ai_draft":
                 raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
             if node.code_source == "user":
+                if previous != node and digest(node.code) in drafts:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先显式确认相同代码的 Python 草稿")
                 confirmations[node.id] = _stamp(ctx, node, row.version, clock)
             elif previous == node and node.id in row.confirmations:
                 confirmations[node.id] = row.confirmations[node.id]
-    view, limits = await _load(ctx, db, plan.root.dataset_id, box, settings, plan.root.scheme_id, ())
+    view, limits = await _load(
+        ctx, db, plan.root.dataset_id, box, settings, plan.root.scheme_id, (), structure_only=True
+    )
     await _evaluate(plan, payload.parameters, None, view, limits, True, [])
     row.name = payload.name
     row.dataset_id = plan.root.dataset_id
@@ -745,7 +778,8 @@ async def modify_canvas(
         if not isinstance(node, PythonNode) or digest(node.code) != payload.code_sha256:
             raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
         row.confirmations = {**row.confirmations, node.id: _stamp(ctx, node, row.version, clock)}
-    elif isinstance(payload, dto.CanvasGrantSave):
+        return await _finish(ctx, db, row, node)
+    if isinstance(payload, dto.CanvasGrantSave):
         await _validate_grants(db, payload.grants)
         await replace_object_grants(
             db,
@@ -806,11 +840,17 @@ async def _evaluate(
                     columns={k: str(v) for k, v in visible.schema.items()},
                     rows=visible.to_dicts(),
                     suppressed=state.hidden and not schema_only,
+                    small_groups=0 if schema_only else state.small_groups,
+                    min_group_size=limits.threshold,
+                    dimensions=list(state.view.dimensions),
+                    schema_only=schema_only or state.view.person_key is not None,
                     protected_display="—" if state.hidden and not schema_only else None,
                 )
             )
         return dto.AnalysisResult(nodes=results)
-    except (ValueError, TypeError, TimeoutError, pl.exceptions.PolarsError, OverflowError, KeyError) as exc:
+    except TimeoutError as exc:
+        raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
+    except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
         raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数、列结构或资源限制不符合要求") from exc
 
 

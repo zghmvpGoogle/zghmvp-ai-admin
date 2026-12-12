@@ -12,5 +12,9 @@ export interface NodeResult {
   columns: NodeResultColumns;
   rows: NodeResultRowsItem[];
   suppressed: boolean;
+  small_groups: number;
+  min_group_size: number;
+  dimensions: string[];
+  schema_only: boolean;
   protected_display: '—' | null;
 }
