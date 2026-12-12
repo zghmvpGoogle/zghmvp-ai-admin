@@ -478,10 +478,11 @@ export function EmployeeGrantRulesTab({
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
             <Ban className="size-4 text-danger" aria-hidden="true" />
-            显式拒绝规则（同域拒绝优先于允许）
+            显式拒绝规则
           </h3>
-          <span className="text-xs text-muted tabular-nums">共 {String(denyRules.length)} 条</span>
+          <span className="text-xs whitespace-nowrap text-muted tabular-nums">共 {String(denyRules.length)} 条</span>
         </div>
+        <p className="text-xs text-muted">同域拒绝优先于允许</p>
 
         {denyRules.length === 0 ? (
           <div className="rounded-md border border-separator bg-surface-secondary px-3 py-4 text-center text-xs text-muted">
