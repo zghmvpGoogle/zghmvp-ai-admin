@@ -270,7 +270,8 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
     elif v.person_key:
         # 子进程只接收本次计算的分区序号与获批度量，序号不在表达式白名单内。
         labels = source.select(*partition, *groups).unique().with_row_index("_partition")
-        inputs = source.join(labels, on=partition, how="left").select("_partition", *sorted(measures))
+        partitions = labels.select(*partition, "_partition")
+        inputs = source.join(partitions, on=partition, how="left").select("_partition", *sorted(measures))
         values = compute(node.code, inputs, ["_partition"], measures, True, limits)
         frame = labels.join(values, on="_partition", validate="1:1").select(*groups, *names)
     else:

@@ -127,6 +127,14 @@ def test_python_partition_is_opaque_and_skips_empty_inputs() -> None:
         assert sorted(inputs[groups[0]].unique()) == [0, 1]
 
 
+def test_python_accepts_measure_named_like_join_suffix() -> None:
+    v = source(5).view
+    name = "department_name_right"
+    state = State(replace(v, frame=v.frame.rename({"score": name}), measures=frozenset({name})))
+    node = PY.model_copy(update={"code": PY.code.replace("score", name)})
+    assert step(node, state, {}, LIMITS).visible(False)["average"].to_list() == [10, 10]
+
+
 def test_count_small_partitions_without_disclosing_values() -> None:
     limits = Limits(6, 256, 1, 5, 100)
     state = source(4)
