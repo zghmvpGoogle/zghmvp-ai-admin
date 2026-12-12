@@ -800,7 +800,7 @@ async def create_analysis_conversation(
 @router.get(
     "/tenant/ai/analysis/conversations",
     operation_id="listAnalysisConversations",
-    summary="分页查询本人当前画布的分析会话",
+    summary="查询本人当前画布的分析会话或全部分析会话的清理列表",
     openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
     responses=contract_examples(AiConversationListResponse(items=[], total=0, page=1, page_size=20)),
 )
@@ -809,6 +809,7 @@ async def list_analysis_conversations(
     tenant_session: TenantReadSession,
     clock: ClockDep,
     canvas_id: UUID | None = None,
+    cleanup: Annotated[bool, Query(description="仅列出本人的全部分析会话编号和时间，不读取画布或正文")] = False,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> AiConversationListResponse:
@@ -817,6 +818,7 @@ async def list_analysis_conversations(
         ctx=tenant_ctx,
         scene=AiScene.ANALYSIS_CHAT,
         canvas_id=canvas_id,
+        cleanup=cleanup,
         page=page,
         page_size=page_size,
         now=clock(),
@@ -897,7 +899,18 @@ async def delete_analysis_conversation(
                     "example": 'data: {"type":"data-analysis-progress","data":{"stage":"reading"}}\n\ndata: [DONE]\n\n',
                 }
             },
-        }
+        },
+        **{
+            code: {"model": ErrorResponse, "content": {"application/json": {"example": error.model_dump(mode="json")}}}
+            for code, error in {
+                403: _ERR_QUOTA,
+                404: _ERR_NOT_FOUND,
+                409: _ERR_BUSY,
+                422: _ERR_VALIDATION,
+                429: _ERR_RATE_LIMITED,
+                503: _ERR_UNAVAILABLE,
+            }.items()
+        },
     },
 )
 async def stream_analysis_chat(

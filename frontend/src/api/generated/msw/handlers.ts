@@ -10078,7 +10078,56 @@ export const responseExamples = {
     }
   },
   "streamAnalysisChat": {
-    "200": "data: {\"type\":\"data-analysis-progress\",\"data\":{\"stage\":\"reading\"}}\n\ndata: [DONE]\n\n"
+    "200": "data: {\"type\":\"data-analysis-progress\",\"data\":{\"stage\":\"reading\"}}\n\ndata: [DONE]\n\n",
+    "403": {
+      "code": "PLAN_LIMIT_EXCEEDED",
+      "message": "本月平台 AI 额度已用尽",
+      "detail": {
+        "quota": "ai_monthly_tokens",
+        "limit": 5000000,
+        "used": 5000000
+      }
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "AI_CONVERSATION_BUSY",
+      "message": "该会话已有回复正在进行中",
+      "detail": null
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    },
+    "429": {
+      "code": "RATE_LIMITED",
+      "message": "请求过于频繁，请稍后重试",
+      "detail": {
+        "retry_after_seconds": 30
+      }
+    },
+    "503": {
+      "code": "AI_UNAVAILABLE",
+      "message": "AI 服务暂时不可用，请稍后重试",
+      "detail": {
+        "reason": "route_not_configured"
+      }
+    }
   },
   "testDataSourceConnection": {
     "200": {
@@ -12947,6 +12996,14 @@ export const errorHandlers = {
     "422": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["422"], { status: 422 })),
     "429": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["429"], { status: 429 })),
     "503": http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAiChat"]["503"], { status: 503 })),
+  },
+  "streamAnalysisChat": {
+    "403": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAnalysisChat"]["403"], { status: 403 })),
+    "404": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAnalysisChat"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAnalysisChat"]["409"], { status: 409 })),
+    "422": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAnalysisChat"]["422"], { status: 422 })),
+    "429": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAnalysisChat"]["429"], { status: 429 })),
+    "503": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => HttpResponse.json(responseExamples["streamAnalysisChat"]["503"], { status: 503 })),
   },
   "testDataSourceConnection": {
     "403": http.post("*/api/v1/tenant/data-sources/:data_source_id/test-connection", () => HttpResponse.json(responseExamples["testDataSourceConnection"]["403"], { status: 403 })),

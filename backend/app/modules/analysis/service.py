@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Facts
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
-from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
     ObjectGrantSpec,
@@ -657,6 +657,7 @@ async def analysis_snapshot(
     *,
     token: str | None = None,
     box: SecretBox | None = None,
+    clock: UtcClock = utc_now,
 ) -> tuple[Catalog, Facts | None]:
     # 仅供分析会话门禁调用。工具不可指定对象、版本、凭据或运行参数。
     ctx.require_human_account_id()
@@ -687,6 +688,7 @@ async def analysis_snapshot(
             token,
             box,
             evidence.binding(ctx, canvas.id, canvas.version, dataset.id, dataset.version, _limits(ctx).threshold),
+            clock,
         )
     query = sa.select(AnalysisDataset).order_by(AnalysisDataset.id)
     if canvas is not None:
@@ -1344,6 +1346,7 @@ async def preview_draft(
     payload: dto.DraftPreview,
     box: SecretBox,
     settings: Settings,
+    clock: UtcClock,
 ) -> dto.DraftResult:
     ctx = await _snapshot(ctx, db, platform)
     _require(ctx, ANALYSIS_CANVAS_EXECUTE)
@@ -1366,6 +1369,7 @@ async def preview_draft(
         recipe=bool(payload.parameters),
         schema_only=False,
         candidate=True,
+        clock=clock,
     )
     return dto.DraftResult(nodes=result.nodes)
 
@@ -1378,6 +1382,7 @@ async def run_canvas(
     request: dto.Run,
     box: SecretBox,
     settings: Settings,
+    clock: UtcClock,
     *,
     schema_only: bool,
 ) -> dto.AnalysisResult:
@@ -1400,6 +1405,7 @@ async def run_canvas(
         recipe=row.is_recipe,
         schema_only=schema_only,
         candidate=False,
+        clock=clock,
     )
 
 
@@ -1416,6 +1422,7 @@ async def _run(
     recipe: bool,
     schema_only: bool,
     candidate: bool,
+    clock: UtcClock,
 ) -> dto.AnalysisResult:
     graph = PlanGraph(plan, request.node_id)
     if graph.issues:
@@ -1463,7 +1470,7 @@ async def _run(
     try:
         result = await _evaluate(graph, parameters, request, view, limits, schema_only, logs, execution=execution)
         if binding is not None:
-            evidence.attach_evidence(result, plan, box, binding)
+            evidence.attach_evidence(result, plan, box, binding, clock)
         success = True
         return result
     finally:

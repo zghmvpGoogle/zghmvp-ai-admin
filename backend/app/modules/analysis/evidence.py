@@ -2,14 +2,15 @@
 
 import base64
 import json
-import math
-import time
+from datetime import datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel
 
 from app.ai.analysis import Fact, Facts
 from app.auth import TenantContext
+from app.auth.guard import UtcClock, read_clock
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError
 from app.engine.analytics.nodes import AggregateNode
@@ -18,7 +19,7 @@ from app.modules.analysis.schemas import AnalysisResult
 
 
 class Receipt(BaseModel):
-    expires: float
+    expires: datetime
     facts: Facts
 
 
@@ -50,7 +51,8 @@ def binding(
     ).encode()
 
 
-def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: bytes) -> None:
+def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: bytes, clock: UtcClock) -> None:
+    expires = read_clock(clock) + timedelta(minutes=5)
     nodes = {n.id: (i, n) for i, n in enumerate(plan.nodes, 1)}
     for output in result.nodes:
         index, node = nodes[output.node_id]
@@ -63,19 +65,24 @@ def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: byt
                 continue
             for group, row in enumerate(output.rows, 1):
                 for metric, measure in enumerate(node.config.measures, 1):
-                    value = row[measure.alias]
-                    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
-                        items.append(Fact(group=group, metric=metric, operation=measure.op, value=value))
+                    if row[measure.alias] is None:
+                        continue
+                    # 和卡片共用同次执行的可见事实。render_sentence 会带真实组名和列名，不能作为外发片段。
+                    point = result.facts.point(output.node_id, output.port, measure.alias, group - 1)
+                    if point.value is None:
+                        raise ValueError("汇总事实缺少数值")
+                    value = float(point.value) if isinstance(point.value, Decimal) else point.value
+                    items.append(Fact(group=group, metric=metric, operation=measure.op, value=value))
         facts = Facts(node=f"N{index}", suppressed=output.suppressed, items=tuple(items))
-        receipt = Receipt(expires=time.time() + 300, facts=facts)
+        receipt = Receipt(expires=expires, facts=facts)
         output.evidence = base64.urlsafe_b64encode(box.encrypt(receipt.model_dump_json(), aad=aad)).decode()
 
 
-def open_evidence(token: str, box: SecretBox, aad: bytes) -> Facts:
+def open_evidence(token: str, box: SecretBox, aad: bytes, clock: UtcClock) -> Facts:
     try:
         raw = base64.b64decode(token, altchars=b"-_", validate=True)
         receipt = Receipt.model_validate_json(box.decrypt(raw, aad=aad))
-        if receipt.expires > time.time():
+        if receipt.expires > read_clock(clock):
             return receipt.facts
     except ValueError, SecretBoxDecryptError:
         raise AppError(ErrorCode.VALIDATION_FAILED, "汇总依据无效，请重新运行节点") from None

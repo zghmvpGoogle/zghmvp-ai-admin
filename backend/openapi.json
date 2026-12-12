@@ -33488,7 +33488,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "分页查询本人当前画布的分析会话",
+        "summary": "查询本人当前画布的分析会话或全部分析会话的清理列表",
         "operationId": "listAnalysisConversations",
         "security": [
           {
@@ -33512,6 +33512,18 @@
               ],
               "title": "Canvas Id"
             }
+          },
+          {
+            "name": "cleanup",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "仅列出本人的全部分析会话编号和时间，不读取画布或正文",
+              "default": false,
+              "title": "Cleanup"
+            },
+            "description": "仅列出本人的全部分析会话编号和时间，不读取画布或正文"
           },
           {
             "name": "page",
@@ -33754,6 +33766,115 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_CONVERSATION_BUSY",
+                  "message": "该会话已有回复正在进行中",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "x-route-category": "tenant",

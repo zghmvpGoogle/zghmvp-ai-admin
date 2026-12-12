@@ -27,6 +27,7 @@ import { AiAssistantFrame } from '@/features/ai/components/AiAssistantFrame'
 import { AiConfirmationCard } from '@/features/ai/components/AiConfirmationCard'
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { AiSender } from '@/features/ai/components/AiSender'
+import { AnalysisHistoryCleanup } from '@/features/ai/components/AnalysisHistoryCleanup'
 import { AiThoughtChain, type ThoughtStepItem } from '@/features/ai/components/AiThoughtChain'
 import {
   confirmationCardsReducer,
@@ -723,6 +724,7 @@ export function AiAssistantSidebarPanel({
               <span>本人历史会话</span>
               <span className="tabular-nums">{formatNumber(conversations.length)} 条</span>
             </div>
+            {tenantId && !session?.support && <AnalysisHistoryCleanup key={workspaceKey} tenant={tenantId} />}
             {conversationsQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted">
                 <Spinner size="sm" />

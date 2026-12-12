@@ -162,6 +162,7 @@ def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
         Catalog.model_validate({"source": "rows", "datasets": (), "types": (), "nodes": {}, "edges": ()})
     facts = Facts(node="N2", suppressed=True, items=())
     turn = AnalysisTurn("facts", Catalog(datasets=(), types=(), nodes={}, edges=()), facts, AsyncMock())
+    assert turn.answer("clarify") == "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
     turn.returned.add("analysis_read_facts")
     assert "保护" in turn.answer("facts")
     with pytest.raises(AppError):

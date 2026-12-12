@@ -653,8 +653,43 @@ describe('AiAssistantSidebar 完整流式对话、双卡并发恢复、IME 守�
     })
     expect(await screen.findByText(/草稿一已保存更新/)).toBeInTheDocument()
 
-    // 会话删除二次确认文案检查
+    // 即使没有画布权限，也可通过助手管理仅含时间和编号的本人分析会话。
+    const analysisPath = '/api/v1/tenant/ai/analysis/conversations'
+    const analysisId = '00000000-0000-4000-8000-00000000a321'
+    let deleted = false
+    server.use(
+      http.get(analysisPath, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('cleanup')).toBe('true')
+        return HttpResponse.json({
+          items: deleted
+            ? []
+            : [
+                {
+                  conversation_id: analysisId,
+                  created_at: '2026-12-12T12:00:00Z',
+                  last_message_at: null,
+                  has_pending_confirmation: false,
+                  title: null,
+                },
+              ],
+          total: deleted ? 0 : 1,
+          page: 1,
+          page_size: 10,
+        })
+      }),
+      http.delete(`${analysisPath}/${analysisId}`, () => {
+        deleted = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
     await user.click(screen.getByTestId('ai-history-toggle-btn'))
+    await user.click(screen.getByRole('button', { name: '管理我的分析会话' }))
+    await user.click(await screen.findByRole('button', { name: /删除分析会话 .*0000a321/ }))
+    expect(deleted).toBe(false)
+    await user.click(await screen.findByRole('button', { name: '确认删除' }))
+    expect(await screen.findByText('暂无分析会话')).toBeInTheDocument()
+    expect(deleted).toBe(true)
+    // 通用会话删除仍使用原来的独立接口。
     await user.click(await screen.findByTestId(`ai-delete-conv-${convId}`))
     expect(await screen.findByText(/正文立即清除、保留计量与工具审计/)).toBeInTheDocument()
     await user.click(screen.getByTestId('ai-delete-conv-confirm-btn'))

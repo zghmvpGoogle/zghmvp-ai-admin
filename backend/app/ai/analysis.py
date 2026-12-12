@@ -17,7 +17,7 @@ from app.db.ai_enums import AiScene
 
 type Intent = Literal["graph", "fields", "nodes", "facts"]
 type NodeKind = Literal[
-    "dataset", "filter", "split", "aggregate", "post_calc", "select_rename", "sort", "output", "sql", "python"
+    "dataset", "filter", "split", "aggregate", "post_calc", "select_rename", "sort", "output", "chart", "sql", "python"
 ]
 type NodeCode = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
 
@@ -147,6 +147,8 @@ class AnalysisTurn:
         return messages, ModelRequestParameters(function_tools=tools), schema_chars
 
     def answer(self, output: object) -> str:
+        if output == "clarify":
+            return "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
         if output != self.intent or (READ_FACTS if self.intent == "facts" else DESCRIBE) not in self.returned:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "未取得可验证的分析回答")
         if self.intent == "facts":
@@ -177,6 +179,7 @@ class AnalysisTurn:
             "select_rename": "选列改名",
             "sort": "排序",
             "output": "输出",
+            "chart": "图表展示",
             "sql": "SQL",
             "python": "Python",
         }

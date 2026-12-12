@@ -34,7 +34,7 @@ from pydantic_ai.ui.vercel_ai.response_types import (
     TextStartChunk,
 )
 from pydantic_ai.usage import RunUsage, UsageLimits
-from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy import delete, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import StreamingResponse
 
@@ -75,9 +75,14 @@ from app.ai.tools.registry import (
     get_writing_assist_spec,
     verify_live_ai_session_state,
 )
-from app.auth.authorization import TenantContext, has_permission_anywhere, refresh_tenant_grants
+from app.auth.authorization import (
+    TenantContext,
+    align_read_grants_to_snapshot,
+    has_permission_anywhere,
+    refresh_tenant_grants,
+)
 from app.auth.guard import enter_tenant_write_guard
-from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE, ANALYSIS_CANVAS_READ
+from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE
 from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
@@ -225,6 +230,7 @@ async def list_ai_conversations(
     now: datetime | None = None,
     scene: AiScene = AiScene.ASSISTANT_CHAT,
     canvas_id: UUID | None = None,
+    cleanup: bool = False,
 ) -> AiConversationListResponse:
     """分页列出当前账号本人未删除的 AI 会话。"""
     account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
@@ -234,14 +240,22 @@ async def list_ai_conversations(
     clamped_size = max(1, min(page_size, _MAX_PAGE_SIZE))
 
     if scene is AiScene.ANALYSIS_CHAT:
-        await analysis_service.analysis_snapshot(ctx, tenant_session, canvas_id)
-    base_filter = (
+        ctx = await align_read_grants_to_snapshot(ctx, tenant_session, now=effective_now)
+        if not has_permission_anywhere(ctx, AI_ASSISTANT_USE):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "缺少助手使用权限")
+    base_filter = [
         AiConversation.scene == scene,
-        AiConversation.canvas_id == canvas_id,
         AiConversation.account_id == account_id,
         AiConversation.employee_id == employee_id,
         AiConversation.deleted_at.is_(None),
-    )
+    ]
+    if cleanup:
+        if scene is not AiScene.ANALYSIS_CHAT or canvas_id is not None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "清理列表不能指定画布或其他场景")
+    else:
+        if scene is AiScene.ANALYSIS_CHAT:
+            await analysis_service.analysis_snapshot(ctx, tenant_session, canvas_id)
+        base_filter.append(AiConversation.canvas_id == canvas_id)
     total = int((await tenant_session.scalar(select(func.count(AiConversation.id)).where(*base_filter))) or 0)
 
     has_pending_expr = exists(
@@ -258,7 +272,14 @@ async def list_ai_conversations(
     sort_ts = func.coalesce(AiConversation.last_message_at, AiConversation.created_at)
     rows = (
         await tenant_session.execute(
-            select(AiConversation, has_pending_expr.label("has_pending"))
+            # 清理入口不加载标题、画布标识、正文或确认状态，即使对象授权已撤销也可使用。
+            select(
+                AiConversation.id,
+                AiConversation.created_at,
+                AiConversation.last_message_at,
+                literal(None) if cleanup else AiConversation.title,
+                has_pending_expr if scene is AiScene.ASSISTANT_CHAT else literal(False),
+            )
             .where(*base_filter)
             .order_by(sort_ts.desc(), AiConversation.id.desc())
             .offset((clamped_page - 1) * clamped_size)
@@ -268,13 +289,13 @@ async def list_ai_conversations(
 
     items = [
         AiConversationListItem(
-            conversation_id=conv.id,
-            title=conv.title,
-            created_at=conv.created_at,
-            last_message_at=conv.last_message_at,
+            conversation_id=identifier,
+            title=title,
+            created_at=created,
+            last_message_at=last_message,
             has_pending_confirmation=bool(has_pending),
         )
-        for conv, has_pending in rows
+        for identifier, created, last_message, title, has_pending in rows
     ]
     return AiConversationListResponse(items=items, total=total, page=clamped_page, page_size=clamped_size)
 
@@ -305,6 +326,7 @@ async def get_ai_conversation(
     ):
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
     if scene is AiScene.ANALYSIS_CHAT:
+        ctx = await align_read_grants_to_snapshot(ctx, tenant_session, now=effective_now)
         await analysis_service.analysis_snapshot(ctx, tenant_session, conv.canvas_id)
 
     msg_rows = list(
@@ -517,8 +539,6 @@ async def delete_ai_conversation(
     ):
         raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
 
-    if scene is AiScene.ANALYSIS_CHAT and not has_permission_anywhere(fresh_ctx, ANALYSIS_CANVAS_READ):
-        raise AppError(ErrorCode.PERMISSION_DENIED, "无权使用分析问答")
     if (
         conv.active_run_id is not None
         and conv.active_run_lease_until is not None
@@ -988,7 +1008,7 @@ async def stream_ai_chat(
             intent = parse_intent(analysis_request.question)
             token = analysis_request.evidence if intent == "facts" else None
             catalog, facts = await analysis_service.analysis_snapshot(
-                fresh, t_sess, canvas_id, token=token, box=secret_box
+                fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
             )
             if intent == "facts":
                 if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
@@ -1009,7 +1029,7 @@ async def stream_ai_chat(
                 ):
                     current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=effective_clock())
                     snapshot = await analysis_service.analysis_snapshot(
-                        current, ts, canvas_id, token=token, box=secret_box
+                        current, ts, canvas_id, token=token, box=secret_box, clock=effective_clock
                     )
                     if snapshot != (catalog, facts):
                         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")

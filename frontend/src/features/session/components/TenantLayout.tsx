@@ -373,12 +373,13 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
               {!isSupportSession &&
               session?.tenant &&
               permissions.includes('ai:assistant:use') &&
+              permissions.includes('analysis:canvas:read') &&
               permissions.includes('analysis:dataset:read') ? (
                 <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
                   <AnalysisChatPanel sessionManager={sessionManager} tenant={session.tenant.tenant_id} />
                 </Suspense>
               ) : (
-                <p className="text-sm text-muted">分析对话需要助手使用和数据集读取权限。</p>
+                <p className="text-sm text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
               )}
             </AnalysisConversationSlot>
           )

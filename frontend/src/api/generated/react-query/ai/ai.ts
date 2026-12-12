@@ -1985,7 +1985,7 @@ export const getListAnalysisConversationsUrl = (params?: ListAnalysisConversatio
 }
 
 /**
- * @summary 分页查询本人当前画布的分析会话
+ * @summary 查询本人当前画布的分析会话或全部分析会话的清理列表
  */
 export const listAnalysisConversations = async (params?: ListAnalysisConversationsParams, options?: RequestInit): Promise<listAnalysisConversationsResponse> => {
 
@@ -2031,7 +2031,7 @@ export type ListAnalysisConversationsQueryResult = NonNullable<Awaited<ReturnTyp
 export type ListAnalysisConversationsQueryError = ErrorResponse
 
 
-/** @summary 分页查询本人当前画布的分析会话 */
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
 export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
  params: undefined |  ListAnalysisConversationsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -2042,7 +2042,7 @@ export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof l
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 分页查询本人当前画布的分析会话 */
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
 export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
  params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -2053,12 +2053,12 @@ export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof l
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 分页查询本人当前画布的分析会话 */
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
 export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
  params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 分页查询本人当前画布的分析会话 */
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
 export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
  params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>>, }
  , queryClient?: QueryClient
@@ -2300,15 +2300,45 @@ export const useDeleteAnalysisConversation = <TError = ErrorResponse,
   status: 200
 }
 
+export type streamAnalysisChatResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type streamAnalysisChatResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type streamAnalysisChatResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type streamAnalysisChatResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type streamAnalysisChatResponse429 = {
+  data: ErrorResponse
+  status: 429
+}
+
+export type streamAnalysisChatResponse503 = {
+  data: ErrorResponse
+  status: 503
+}
+
 export type streamAnalysisChatResponseDefault = {
   data: ErrorResponse
-  status: Exclude<HTTPStatusCodes, 200>
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422 | 429 | 503>
 }
 
 export type streamAnalysisChatResponseSuccess = (streamAnalysisChatResponse200) & {
   headers: Headers;
 };
-export type streamAnalysisChatResponseError = (streamAnalysisChatResponseDefault) & {
+export type streamAnalysisChatResponseError = (streamAnalysisChatResponse403 | streamAnalysisChatResponse404 | streamAnalysisChatResponse409 | streamAnalysisChatResponse422 | streamAnalysisChatResponse429 | streamAnalysisChatResponse503 | streamAnalysisChatResponseDefault) & {
   headers: Headers;
 };
 

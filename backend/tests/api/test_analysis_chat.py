@@ -1,15 +1,18 @@
 """分析会话只读问答，从 API 到本地模型与真实双库。"""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
+from app.auth.guard import get_clock
 from app.main import create_app
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
@@ -217,4 +220,174 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                     )
                     assert db.exec_driver_sql("SELECT count(*) FROM ai_messages").scalar_one() == 0
         finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str, tmp_path: Path) -> None:
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        settings = _build_settings(url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        now = datetime.now(UTC)
+        requests: list[str] = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            requests.append(repr(messages))
+            if info.function_tools:
+                return ModelResponse(parts=[ToolCallPart("analysis_read_facts", {})])
+            return ModelResponse(parts=[TextPart("facts")])
+
+        app = create_app(settings=settings)
+        app.dependency_overrides[get_clock] = lambda: lambda: now
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+        try:
+            with local.begin() as db:
+                for action in (
+                    "analysis:canvas:read",
+                    "analysis:canvas:execute",
+                    "analysis:dataset:read",
+                    "org:department:read",
+                ):
+                    db.execute(
+                        text("INSERT INTO role_permissions(role_id, permission_code) VALUES (:role, :code)"),
+                        {"role": tenant.roles["dept_manager"], "code": action},
+                    )
+            with TestClient(app) as client:
+
+                def login(username: str) -> dict[str, str]:
+                    return _auth(
+                        _login_tenant(
+                            client, username=username, password=GOLDEN_ACCOUNT_PASSWORD, tenant_id=tenant.tenant_id
+                        )
+                    )
+
+                owner = login(tenant.initial_admin_username)
+                manager = login(sample.accounts["王芳"].username)
+                grants = [
+                    {
+                        "grantee_type": "employee",
+                        "grantee_id": str(sample.accounts["王芳"].employee_ids_by_tenant["A"]),
+                        "access_level": "read",
+                    }
+                ]
+                dataset = client.post(
+                    ANALYSIS + "/datasets",
+                    headers=owner,
+                    json={"name": "部门范围", "definition": {"kind": "departments"}, "grants": grants},
+                )
+                assert dataset.status_code == 200, dataset.text
+                plan = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {
+                            "type": "dataset",
+                            "id": "root",
+                            "config_version": 1,
+                            "config": {"dataset_id": dataset.json()["id"]},
+                        },
+                        {
+                            "type": "aggregate",
+                            "id": "result",
+                            "config_version": 1,
+                            "config": {"groups": ["name"], "measures": [{"op": "count", "alias": "private_label"}]},
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e",
+                            "source": "root",
+                            "target": "result",
+                            "source_port": "output",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        }
+                    ],
+                }
+                canvas = client.post(
+                    ANALYSIS + "/canvases", headers=owner, json={"name": "部门画布", "definition": plan}
+                )
+                assert canvas.status_code == 200, canvas.text
+                cid = canvas.json()["id"]
+                resource = f"{ANALYSIS}/canvases/{cid}"
+                shared = client.put(resource + "/grants", headers=owner, json={"version": 1, "grants": grants})
+                assert shared.status_code == 200, shared.text
+
+                def execute(headers: dict[str, str]) -> dict:
+                    response = client.post(resource + "/execute", headers=headers, json={"version": 2})
+                    assert response.status_code == 200, response.text
+                    return response.json()["nodes"][-1]
+
+                preview = client.post(
+                    ANALYSIS + "/draft/preview",
+                    headers=owner,
+                    json={
+                        "canvas_id": cid,
+                        "version": 2,
+                        "dataset_version": 1,
+                        "definition": plan,
+                        "node_id": "result",
+                        "port": "output",
+                    },
+                )
+                assert preview.status_code == 200, preview.text
+                assert preview.json()["nodes"][0]["rows"]
+                assert preview.json()["nodes"][0]["evidence"] is None
+                scoped = execute(manager)
+                full = execute(owner)
+                assert 0 < len(scoped["rows"]) < len(full["rows"])
+                assert scoped["insight"]["node_ids"] == ["result"]
+                conv = client.post(CHAT, headers=manager, json={"canvas_id": cid})
+                assert conv.status_code == 201, conv.text
+                identifier = conv.json()["conversation_id"]
+                path = f"{CHAT}/{identifier}"
+
+                def ask(token: str) -> Response:
+                    return client.post(
+                        path + "/chat", headers=manager, json={"question": "汇总结果", "evidence": token}
+                    )
+
+                assert ask(full["evidence"]).status_code == 422
+                assert not requests
+                now += timedelta(seconds=299)
+                answer = ask(scoped["evidence"])
+                assert "data-analysis-answer" in answer.text, answer.text
+                for index, row in enumerate(scoped["rows"], 1):
+                    assert f"第 {index} 组，指标 1 的计数为 {row['private_label']}。" in answer.text
+                    assert row["name"] not in str(requests)
+                assert "private_label" not in str(requests)
+                now += timedelta(seconds=1)
+                expired = ask(scoped["evidence"])
+                assert expired.status_code == 422, expired.text
+                assert "已过期" in expired.text
+                assert len(requests) == 2
+                with local.begin() as db:
+                    db.execute(
+                        text(
+                            "DELETE FROM role_permissions WHERE role_id=:role "
+                            "AND permission_code='analysis:canvas:read'"
+                        ),
+                        {"role": tenant.roles["dept_manager"]},
+                    )
+                    db.exec_driver_sql("UPDATE policy_version SET version=version+1, updated_at=now() WHERE id=1")
+                # 不重新登录也不发缓存通知，列表与详情必须按本次读取快照识别撤权。
+                assert client.get(path, headers=manager).status_code == 403
+                assert client.get(CHAT, headers=manager, params={"canvas_id": cid}).status_code == 403
+                assert client.post(path + "/chat", headers=manager, json={"question": "画布结构"}).status_code == 403
+                assert len(requests) == 2
+                cleanup = CHAT + "?cleanup=true"
+                assert client.get(cleanup, headers=owner).json()["total"] == 0
+                assert client.delete(path, headers=owner).status_code == 404
+                listing = client.get(cleanup, headers=manager)
+                assert listing.status_code == 200, listing.text
+                assert listing.json()["total"] == 1
+                item = listing.json()["items"][0]
+                assert item["conversation_id"] == identifier
+                assert item["title"] is None
+                assert all(marker not in listing.text for marker in (cid, "汇总结果", "private_label", "messages"))
+                assert client.delete(path, headers=manager).status_code == 204
+                assert client.get(cleanup, headers=manager).json()["total"] == 0
+        finally:
+            local.dispose()
             asyncio.run(cleanup_golden_sample(sample))

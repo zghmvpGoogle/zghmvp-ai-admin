@@ -7,6 +7,8 @@
 
 export type ListAnalysisConversationsParams = {
   canvas_id?: string | null;
+  /** 仅列出本人的全部分析会话编号和时间，不读取画布或正文 */
+  cleanup?: boolean;
   /** @minimum 1 */
   page?: number;
   /**
