@@ -50,7 +50,8 @@ from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
-from app.engine.analytics.plan import Node, Parameter, Plan, PythonNode, SqlNode, State, bind, digest, step
+from app.engine.analytics.nodes import Node, PythonNode, SqlNode, registry
+from app.engine.analytics.plan import Parameter, Plan, State, bind, digest, step
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
@@ -637,6 +638,17 @@ async def _dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) ->
                 manage_permission=ANALYSIS_DATASET_MANAGE,
             )
         ).can_read
+    )
+
+
+NODE_TYPES_EXAMPLE = dto.NodeTypes(items=registry.specs(manage=True, author=True))
+
+
+def node_types(ctx: TenantContext) -> dto.NodeTypes:
+    # 目录含表单模板和代码样例，仅供画布使用。分析 AI 将单独投影允许外发的元数据。
+    _require(ctx, ANALYSIS_CANVAS_READ)
+    return dto.NodeTypes(
+        items=registry.specs(manage=_check(ctx, ANALYSIS_CANVAS_MANAGE), author=_check(ctx, ANALYSIS_PYTHON_AUTHOR))
     )
 
 

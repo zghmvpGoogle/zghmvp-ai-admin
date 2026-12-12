@@ -1,0 +1,117 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import type { DatasetItem, Parameter } from '@/api/generated/model'
+import { responseExamples } from '@/api/generated/msw/handlers'
+import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
+import { draftOf, structure } from './model'
+import { NodeLibrary } from './NodeLibrary'
+import { allowed, catalogue, createNode, initialValues, specFor, type Values } from './schema'
+import { SchemaForm } from './SchemaForm'
+
+vi.mock('./CodeEditor', () => ({
+  SqlEditor: ({ value }: { value: string }) => <code aria-label="SQL">{value}</code>,
+  PythonEditor: ({ value }: { value: string }) => <code aria-label="Python">{value}</code>,
+}))
+const items = ListAnalysisNodeTypes200Response.parse(responseExamples.listAnalysisNodeTypes['200']).items
+const specs = catalogue(items)
+const dataset: DatasetItem = {
+  id: '42d8d8c6-f8ae-4130-91f9-0e41799841d4',
+  name: '部门概况',
+  person_related: false,
+  kind: 'external',
+  group_by: ['department_name'],
+  columns: { department_name: 'dimension', sales: 'measure', cost: 'measure' },
+  version: 1,
+  filterable: [],
+  can_edit: true,
+}
+const main = structure(draftOf().plan, '', dataset, {})
+const person = structure(draftOf().plan, '', { ...dataset, person_related: true }, {})
+function Form({ type, personal = false }: { type: string; personal?: boolean }) {
+  const spec = specFor(specs, type)
+  const source = personal ? person : main
+  const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source) }))
+  const [kind, setKind] = useState<Parameter['kind']>('dimension')
+  return (
+    <SchemaForm
+      spec={spec}
+      fields={spec.form.properties}
+      inputs={{ main: source }}
+      dataset={dataset}
+      kind={kind}
+      setKind={setKind}
+      values={values}
+      change={change}
+      readOnly={false}
+    />
+  )
+}
+
+describe('按节点目录生成表单', () => {
+  it.each([
+    ['dataset', '部门概况 · 3 列'],
+    ['filter', '参数名'],
+    ['sort', '降序'],
+    ['output', '默认展示'],
+    ['post_calc', '分母'],
+    ['aggregate', '汇总方式'],
+    ['select_rename', 'sales'],
+    ['sql', /SELECT count/],
+    ['python', /pl.col\("sales"\)/],
+  ] as const)('渲染 %s 的配置控件', (type, text) => {
+    render(<Form type={type} />)
+    expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+  })
+  it('根据端口选择度量，配置错误直接报错', () => {
+    const spec = specFor(specs, 'post_calc')
+    const fields = {
+      pick: { title: '右表度量', 'x-widget': 'column', 'x-port': 'right', 'x-role': 'measures' },
+    } as const
+    expect(initialValues(spec, fields, dataset, { main, right: { ...main, measures: ['total'] } })).toEqual({
+      pick: 'total',
+    })
+    expect(() => initialValues(spec, fields, dataset, { main })).toThrow('上游端口')
+  })
+  it('涉人汇总固定部门和去重人数，嵌套配置行可增删', async () => {
+    const user = userEvent.setup()
+    render(<Form type="aggregate" personal />)
+    expect(screen.getByText('仅按部门汇总')).toBeVisible()
+    expect(screen.getByRole('button', { name: /汇总方式/ })).toHaveTextContent('去重人数')
+    expect(screen.queryByText('度量列')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '添加度量' }))
+    expect(screen.getByDisplayValue('total_2')).toBeVisible()
+    const [remove] = screen.getAllByRole('button', { name: '移除度量' })
+    if (!remove) throw new Error('缺少移除按钮')
+    await user.click(remove)
+    expect(screen.queryByDisplayValue('total')).toBeNull()
+  })
+  it('数值筛选可切换参数和字面量，文本条件只显示参数', async () => {
+    const user = userEvent.setup()
+    render(<Form type="filter" />)
+    expect(screen.queryByText('运行时填写参数')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /筛选列/ }))
+    await user.click(await screen.findByRole('option', { name: /sales/ }))
+    await user.click(screen.getByText('运行时填写参数'))
+    expect(screen.getByText('筛选值')).toBeVisible()
+    expect(screen.queryByText('参数名')).toBeNull()
+    await user.click(screen.getByText('运行时填写参数'))
+    expect(screen.getByDisplayValue('condition')).toBeVisible()
+    expect(screen.queryByText('筛选值')).toBeNull()
+  })
+  it('目录按权限与弃用状态隐藏，按隐私状态禁用，支持搜索说明', async () => {
+    const user = userEvent.setup()
+    const visible = catalogue(
+      items.map((item) => ({ ...item, deprecated: item.type === 'sort', can_add: !item.author_only })),
+    )
+    render(<NodeLibrary specs={visible} info={person} disabled={false} add={vi.fn()} />)
+    expect(screen.queryByText('Python')).toBeNull()
+    expect(screen.queryByText('排序')).toBeNull()
+    expect(screen.getByRole('button', { name: '筛选' })).toBeDisabled()
+    expect(allowed(specFor(specs, 'filter'), { ...person, personal: false, grouped: true })).toBe(false)
+    await user.type(screen.getByRole('textbox', { name: '搜索节点' }), '求和')
+    expect(screen.getByRole('button', { name: '分组汇总' })).toBeEnabled()
+    expect(screen.queryByText('筛选')).toBeNull()
+  })
+})

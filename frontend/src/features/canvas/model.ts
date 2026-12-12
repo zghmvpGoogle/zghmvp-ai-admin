@@ -5,20 +5,8 @@ import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zo
 import { formatNumber } from '@/lib/format'
 
 export type Step = Plan['nodes'][number]
-export type Kind = Step['type']
 export type Display = 'table' | 'chart' | 'pivot'
 export type Results = Record<string, NodeResult | undefined>
-export const labels = {
-  dataset: '读取数据集',
-  filter: '筛选',
-  aggregate: '分组汇总',
-  post_calc: '计算比值',
-  select_rename: '选列与改名',
-  sort: '排序',
-  output: '输出',
-  sql: 'SQL',
-  python: 'Python',
-} satisfies Record<Kind, string>
 export const modes = { table: '表格', chart: '图表', pivot: '透视表' }
 export const parameterLabels = { department: '部门', dimension: '维度文本', number: '数值' }
 export const keyPattern = /^[a-z][a-z0-9_]{0,62}$/

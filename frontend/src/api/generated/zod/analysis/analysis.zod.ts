@@ -182,6 +182,77 @@ export const DeleteAnalysisDatasetDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 查看分析节点目录与配置结构
+ */
+export const listAnalysisNodeTypes200ResponseItemsItemLabelMin = 1;
+
+export const listAnalysisNodeTypes200ResponseItemsItemCategoryMin = 1;
+
+export const listAnalysisNodeTypes200ResponseItemsItemDescriptionMin = 1;
+
+export const listAnalysisNodeTypes200ResponseItemsItemInputsItemNameRegExp = new RegExp('^[a-z][a-z0-9_]*$');
+export const listAnalysisNodeTypes200ResponseItemsItemInputsItemLabelMin = 1;
+
+export const listAnalysisNodeTypes200ResponseItemsItemInputsItemKindDefault = `table`;
+export const listAnalysisNodeTypes200ResponseItemsItemInputsItemRequiredDefault = true;
+export const listAnalysisNodeTypes200ResponseItemsItemInputsItemMultipleDefault = false;
+export const listAnalysisNodeTypes200ResponseItemsItemOutputsItemNameRegExp = new RegExp('^[a-z][a-z0-9_]*$');
+export const listAnalysisNodeTypes200ResponseItemsItemOutputsItemLabelMin = 1;
+
+export const listAnalysisNodeTypes200ResponseItemsItemOutputsItemKindDefault = `table`;
+export const listAnalysisNodeTypes200ResponseItemsItemOutputsItemRequiredDefault = true;
+export const listAnalysisNodeTypes200ResponseItemsItemOutputsItemMultipleDefault = false;
+export const listAnalysisNodeTypes200ResponseItemsItemMinMeasuresDefault = 0;
+export const listAnalysisNodeTypes200ResponseItemsItemMinMeasuresMin = 0;
+
+export const listAnalysisNodeTypes200ResponseItemsItemRequiresGroupedDefault = false;
+export const listAnalysisNodeTypes200ResponseItemsItemAuthorOnlyDefault = false;
+export const listAnalysisNodeTypes200ResponseItemsItemConfigVersionDefault = 1;
+export const listAnalysisNodeTypes200ResponseItemsItemConfigVersionMin = 1;
+
+export const listAnalysisNodeTypes200ResponseItemsItemDeprecatedDefault = false;
+
+export const ListAnalysisNodeTypes200Response = zod.object({
+  "items": zod.array(zod.object({
+  "label": zod.string().min(listAnalysisNodeTypes200ResponseItemsItemLabelMin),
+  "category": zod.string().min(listAnalysisNodeTypes200ResponseItemsItemCategoryMin),
+  "description": zod.string().min(listAnalysisNodeTypes200ResponseItemsItemDescriptionMin),
+  "icon": zod.enum(['database', 'funnel', 'sigma', 'divide', 'columns', 'order', 'chart', 'query', 'braces']),
+  "privacy": zod.enum(['source', 'row_filter', 'protect', 'post', 'display']),
+  "inputs": zod.array(zod.object({
+  "name": zod.string().regex(listAnalysisNodeTypes200ResponseItemsItemInputsItemNameRegExp),
+  "label": zod.string().min(listAnalysisNodeTypes200ResponseItemsItemInputsItemLabelMin),
+  "kind": zod.literal("table").default(listAnalysisNodeTypes200ResponseItemsItemInputsItemKindDefault).meta({ title: 'Kind' }),
+  "required": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemInputsItemRequiredDefault),
+  "multiple": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemInputsItemMultipleDefault)
+})).default([{ name: 'main', label: '输入', kind: 'table', required: true, multiple: false, }]),
+  "outputs": zod.array(zod.object({
+  "name": zod.string().regex(listAnalysisNodeTypes200ResponseItemsItemOutputsItemNameRegExp),
+  "label": zod.string().min(listAnalysisNodeTypes200ResponseItemsItemOutputsItemLabelMin),
+  "kind": zod.literal("table").default(listAnalysisNodeTypes200ResponseItemsItemOutputsItemKindDefault).meta({ title: 'Kind' }),
+  "required": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemOutputsItemRequiredDefault),
+  "multiple": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemOutputsItemMultipleDefault)
+})).default([{ name: 'output', label: '输出', kind: 'table', required: false, multiple: true, }]),
+  "min_measures": zod.int().min(listAnalysisNodeTypes200ResponseItemsItemMinMeasuresMin).default(listAnalysisNodeTypes200ResponseItemsItemMinMeasuresDefault),
+  "requires_grouped": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemRequiresGroupedDefault),
+  "author_only": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemAuthorOnlyDefault),
+  "config_version": zod.int().min(listAnalysisNodeTypes200ResponseItemsItemConfigVersionMin).default(listAnalysisNodeTypes200ResponseItemsItemConfigVersionDefault),
+  "deprecated": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemDeprecatedDefault),
+  "deprecated_message": zod.union([zod.string(),zod.null()]).optional(),
+  "replaced_by": zod.union([zod.string(),zod.null()]).optional(),
+  "type": zod.string(),
+  "config_schema": zod.record(zod.string(), zod.unknown()),
+  "can_add": zod.boolean()
+}))
+})
+
+export const ListAnalysisNodeTypesDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 查看画布与配方
  */
 export const listAnalysisCanvases200ResponseItemsItemNameMin = 1;
@@ -291,11 +362,11 @@ export const ListAnalysisCanvases200Response = zod.object({
 }),zod.object({
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenIdRegExp),
   "type": zod.literal("sql").meta({ title: 'Type' }),
-  "sql": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenSqlMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenSqlMax).regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenSqlRegExp)
+  "sql": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenSqlMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenSqlMax).regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 }),zod.object({
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightIdRegExp),
   "type": zod.literal("python").meta({ title: 'Type' }),
-  "code": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightCodeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightCodeMax),
+  "code": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightCodeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
   "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightGroupsMax).optional()
 }),zod.object({
@@ -448,11 +519,11 @@ export const SaveAnalysisCanvasBody = zod.object({
 }),zod.object({
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenIdRegExp),
   "type": zod.literal("sql").meta({ title: 'Type' }),
-  "sql": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemSevenSqlMin).max(saveAnalysisCanvasBodyDefinitionNodesItemSevenSqlMax).regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenSqlRegExp)
+  "sql": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemSevenSqlMin).max(saveAnalysisCanvasBodyDefinitionNodesItemSevenSqlMax).regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 }),zod.object({
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightIdRegExp),
   "type": zod.literal("python").meta({ title: 'Type' }),
-  "code": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemEightCodeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemEightCodeMax),
+  "code": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemEightCodeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemEightCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
   "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemEightGroupsMax).optional()
 }),zod.object({
@@ -602,11 +673,11 @@ export const GetAnalysisCanvas200Response = zod.object({
 }),zod.object({
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenIdRegExp),
   "type": zod.literal("sql").meta({ title: 'Type' }),
-  "sql": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemSevenSqlMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemSevenSqlMax).regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenSqlRegExp)
+  "sql": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemSevenSqlMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemSevenSqlMax).regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 }),zod.object({
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightIdRegExp),
   "type": zod.literal("python").meta({ title: 'Type' }),
-  "code": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemEightCodeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemEightCodeMax),
+  "code": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemEightCodeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemEightCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
   "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemEightGroupsMax).optional()
 }),zod.object({

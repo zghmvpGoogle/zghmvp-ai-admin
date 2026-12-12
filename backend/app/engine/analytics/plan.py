@@ -3,17 +3,29 @@
 import hashlib
 import operator
 from dataclasses import dataclass, replace
-from typing import Annotated, Literal, Self
-from uuid import UUID
+from typing import Literal, Self
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.engine.analytics.nodes import (
+    AggregateNode,
+    DatasetNode,
+    FilterNode,
+    Key,
+    Node,
+    OutputNode,
+    PythonNode,
+    RatioNode,
+    Scalar,
+    SelectNode,
+    SortNode,
+    SqlNode,
+)
 from app.engine.analytics.python_sandbox import compute, expressions
+from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, Limits, View, aggregate_with_protection
 
-Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
-type Scalar = str | float | int | bool
 _OPS = {
     "eq": operator.eq,
     "ne": operator.ne,
@@ -22,81 +34,6 @@ _OPS = {
     "lt": operator.lt,
     "le": operator.le,
 }
-
-
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-
-
-class BaseNode(Strict):
-    id: Key
-
-
-class DatasetNode(BaseNode):
-    type: Literal["dataset"]
-    dataset_id: UUID
-
-
-class FilterNode(BaseNode):
-    type: Literal["filter"]
-    column: Key
-    op: Literal["eq", "ne", "gt", "ge", "lt", "le"] = "eq"
-    parameter: Key | None = None
-    value: Scalar | None = None
-
-
-class Measure(Strict):
-    op: Literal["count", "distinct_person", "sum", "avg"]
-    column: Key | None = None
-    alias: Key
-
-
-class AggregateNode(BaseNode):
-    type: Literal["aggregate"]
-    groups: list[Key] = Field(default_factory=list, max_length=8)
-    measures: list[Measure] = Field(min_length=1, max_length=32)
-    display: Literal["table", "chart", "pivot"] = "table"
-
-
-class RatioNode(BaseNode):
-    type: Literal["post_calc"]
-    numerator: Key
-    denominator: Key
-    alias: Key
-
-
-class SelectNode(BaseNode):
-    type: Literal["select_rename"]
-    columns: dict[Key, Key] = Field(min_length=1, max_length=64)
-
-
-class SortNode(BaseNode):
-    type: Literal["sort"]
-    column: Key
-    descending: bool = False
-
-
-class SqlNode(BaseNode):
-    type: Literal["sql"]
-    sql: str = Field(min_length=1, max_length=8192, pattern=r'^[a-zA-Z0-9_"(),* \t\r\n]+$')
-
-
-class PythonNode(BaseNode):
-    type: Literal["python"]
-    code: str = Field(min_length=1, max_length=4096)
-    code_source: Literal["user", "ai_draft"]
-    groups: list[Key] = Field(default_factory=list, max_length=8)
-
-
-class OutputNode(BaseNode):
-    type: Literal["output"]
-    display: Literal["table", "chart", "pivot"] = "table"
-
-
-Node = Annotated[
-    DatasetNode | FilterNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode,
-    Field(discriminator="type"),
-]
 
 
 class Edge(Strict):
@@ -284,6 +221,7 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
 def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *, schema_only: bool = False) -> State:
     v = state.view
     frame = v.frame
+    # 目录声明不能放行新算子。现有树按具体模型校验，统一在此执行。
     if isinstance(node, DatasetNode | OutputNode):
         return state
     if isinstance(node, FilterNode):
@@ -330,4 +268,6 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
         frame = frame.select([pl.col(k).alias(alias) for k, alias in node.columns.items()])
     elif isinstance(node, SortNode):
         frame = frame.sort(node.column, descending=node.descending)
+    else:
+        raise ValueError("节点没有受检算子")
     return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate)

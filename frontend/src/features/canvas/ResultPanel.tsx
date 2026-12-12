@@ -5,7 +5,7 @@ import { Chart } from '@/components/charts/Chart'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
 import { formatNumber } from '@/lib/format'
-import { labels, modes, protection, type Display, type Step } from './model'
+import { modes, protection, type Display, type Step } from './model'
 
 function cell(v: Scalar | null | undefined) {
   return typeof v === 'number'
@@ -104,6 +104,7 @@ function Preview({ result, display, personal, grouped }: PreviewProps) {
 }
 export function ResultPanel({
   node,
+  label,
   result,
   personal,
   grouped,
@@ -111,6 +112,7 @@ export function ResultPanel({
   disabled,
 }: {
   node?: Step
+  label?: string
   result?: NodeResult
   personal: boolean
   grouped: boolean
@@ -127,7 +129,7 @@ export function ResultPanel({
       className="min-w-0 rounded-lg border border-separator bg-surface p-3 text-sm shadow-surface"
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto font-semibold">{node ? labels[node.type] + ' · ' : ''}节点结果</h2>
+        <h2 className="mr-auto font-semibold">{label ? label + ' · ' : ''}节点结果</h2>
         {switchable && (
           <div className="flex flex-wrap gap-1">
             {(['table', 'chart', 'pivot'] as const).map((mode) => (

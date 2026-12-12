@@ -11,6 +11,8 @@ import {
   executeAnalysisCanvas,
   getAnalysisCanvas,
   getListAnalysisDatasetsQueryKey,
+  getListAnalysisNodeTypesQueryKey,
+  useListAnalysisNodeTypes,
   grantAnalysisCanvas,
   saveAnalysisCanvas,
   useListAnalysisDatasets,
@@ -21,24 +23,23 @@ import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
-import { CanvasGraph, icons, layout } from './CanvasGraph'
+import { CanvasGraph, layout } from './CanvasGraph'
 import { Dialog } from './Dialogs'
 import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
-import { NodeEditor, createNode } from './NodeEditor'
+import { NodeEditor } from './NodeEditor'
+import { NodeLibrary } from './NodeLibrary'
+import { catalogue, createNode, specFor, type Spec } from './schema'
 import { PythonConfirmation, codeDigest } from './PythonConfirmation'
 import { ResultPanel } from './ResultPanel'
 import {
   createWorkspace,
-  labels,
   needsConfirmation,
   pathTo,
   removeBranch,
   structure,
   validateDraft,
-  type Kind,
   type Results,
   type Step,
-  type Structure,
 } from './model'
 
 type ModalState =
@@ -49,15 +50,6 @@ type ModalState =
   | { type: 'replace'; item?: CanvasItem; run: boolean }
 function indexResults(result: AnalysisResult): Results {
   return Object.fromEntries(result.nodes.map((n) => [n.node_id, n]))
-}
-const kinds: Kind[] = ['filter', 'aggregate', 'post_calc', 'select_rename', 'sort', 'output', 'sql', 'python']
-function allowed(kind: Kind, s: Structure) {
-  if (kind === 'output') return true
-  if (kind === 'filter') return !s.personRelated && s.columns.length > 0
-  if (kind === 'post_calc') return s.grouped && s.measures.length >= 2
-  if (kind === 'aggregate' || kind === 'sql' || kind === 'python')
-    return !s.grouped && (kind !== 'python' || s.measures.length > 0)
-  return !s.personal && s.columns.length > 0
 }
 export function CanvasPage() {
   const session = useStore(sessionManager.store, (s) => s.session)
@@ -73,6 +65,15 @@ export function CanvasPage() {
     },
   })
   const datasets = query.data?.status === 200 ? query.data.data.items : []
+  const types = useListAnalysisNodeTypes({
+    query: {
+      queryKey: withTenantQueryKey(getListAnalysisNodeTypesQueryKey(), tenant),
+      enabled: !!tenant && can('analysis:canvas:read'),
+      select: (response) => catalogue(response.status === 200 ? response.data.items : []),
+    },
+  })
+  const specs = types.data ?? {}
+  const source = Object.values(specs).find((spec) => spec.privacy === 'source')
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const { current, past, future, saved, schema, results, open, undo, redo, edit, select } = useStore(store)
@@ -164,14 +165,17 @@ export function CanvasPage() {
   const configure = (step: Step) => {
     if (dataset) show({ type: 'edit', node: step, dataset })
   }
-  const add = (kind: Kind) => {
+  const add = (spec: Spec) => {
     if (!dataset || !info) return
     let i = plan.nodes.length + 1
     while (plan.nodes.some((n) => n.id === `step_${String(i)}`)) i++
-    configure(createNode(kind, `step_${String(i)}`, dataset, info))
+    configure(createNode(spec, `step_${String(i)}`, dataset, info))
   }
   const blocked = !execute || dirty || !saved || !!pending.length || busy
   const result = results[selected] ?? known[selected]
+  if (types.isLoading) return <p role="status">正在加载节点库…</p>
+  if (!source || types.isError || plan.nodes.some((n) => !specs[n.type]))
+    return <p role="alert">节点目录不可用，请刷新后重试。</p>
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3 text-sm">
       <header className="flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-surface p-3 shadow-surface">
@@ -295,7 +299,7 @@ export function CanvasPage() {
           ))}
         </div>
       )}
-      <div className="grid min-w-0 grid-cols-1 gap-3 @min-[620px]:grid-cols-[176px_minmax(0,1fr)]">
+      <div className="grid min-w-0 grid-cols-1 gap-3 @min-[620px]:grid-cols-[212px_minmax(0,1fr)]">
         <aside
           aria-label="节点库"
           className="flex min-w-0 flex-col gap-2 rounded-lg border border-separator bg-surface p-3 shadow-surface"
@@ -315,15 +319,16 @@ export function CanvasPage() {
             </Button>
           ) : (
             <ProSelect
-              aria-label="读取数据集"
+              aria-label={source.label}
               searchable
               placeholder="选择数据集"
-              disabled={!editable || busy}
+              disabled={!editable || !source.can_add || busy}
               value=""
               options={datasets.map((d) => ({ label: d.name, value: d.id }))}
               onChange={(id) => {
                 const d = datasets.find((v) => v.id === id)
-                if (d) show({ type: 'edit', node: { type: 'dataset', id: 'root', dataset_id: id }, dataset: d })
+                if (d)
+                  show({ type: 'edit', node: createNode(source, 'root', d, structure(plan, '', d, {})), dataset: d })
               }}
             />
           )}
@@ -333,28 +338,7 @@ export function CanvasPage() {
             !datasets.length &&
             !query.isLoading && <p className="text-xs text-muted">暂无可用数据集，请联系管理员授权。</p>
           )}
-          <h2 className="mt-2 border-t border-separator pt-3 font-semibold">节点库</h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-1">
-            {kinds
-              .filter((k) => author || k !== 'python')
-              .map((k) => {
-                const Icon = icons[k]
-                return (
-                  <Button
-                    className="justify-start gap-2 whitespace-nowrap"
-                    key={k}
-                    variant="ghost"
-                    isDisabled={busy || !editable || !info || !allowed(k, info) || plan.nodes.length >= 64}
-                    onPress={() => {
-                      add(k)
-                    }}
-                  >
-                    <Icon size={15} className="text-link" />
-                    {labels[k]}
-                  </Button>
-                )
-              })}
-          </div>
+          <NodeLibrary specs={specs} info={info} add={add} disabled={busy || !editable || plan.nodes.length >= 64} />
         </aside>
         <section
           aria-label="分析计划"
@@ -365,7 +349,7 @@ export function CanvasPage() {
               <div className="flex flex-wrap items-center gap-2 border-b border-separator p-2">
                 <span className="mr-auto flex min-w-0 items-center gap-1 text-xs text-muted">
                   <GitBranch size={15} className="shrink-0" />
-                  从「{labels[node.type]}」添加分支
+                  从「{specFor(specs, node.type).label}」添加分支
                 </span>
                 <Button
                   variant="outline"
@@ -394,6 +378,7 @@ export function CanvasPage() {
               <div className="relative min-h-80 flex-1">
                 <div className="absolute inset-0">
                   <CanvasGraph
+                    specs={specs}
                     draft={current}
                     fitRequest={fitRequest}
                     saved={saved}
@@ -437,6 +422,7 @@ export function CanvasPage() {
           !!results[selected],
         ])}
         node={node}
+        label={node && specFor(specs, node.type).label}
         result={result}
         personal={!!info?.personal}
         grouped={!!info?.grouped}
@@ -447,6 +433,7 @@ export function CanvasPage() {
       />
       {modal?.type === 'edit' && (
         <NodeEditor
+          specs={specs}
           draft={current}
           initial={modal.node}
           dataset={modal.dataset}
