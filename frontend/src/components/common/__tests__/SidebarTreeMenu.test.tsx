@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import type { SessionMenuItem } from '@/api/generated/model'
 import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
+import { useWorkspaceNavigation } from '@/components/common/useWorkspaceNavigation'
 
 const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.analysis.datasets', title: '数据集', path: '/analysis/datasets' },
@@ -46,6 +47,39 @@ const FULL_PLATFORM_MENUS: readonly SessionMenuItem[] = [
 describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
   beforeEach(() => {
     window.localStorage.clear()
+  })
+
+  test('小屏导航以弹窗打开，点击树形菜单后关闭并跳转', async () => {
+    const user = userEvent.setup()
+    const onNavigate = vi.fn()
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    function Workspace() {
+      const { navigationToggle, navigationSidebar } = useWorkspaceNavigation({
+        workspace: 'platform',
+        menus: FULL_PLATFORM_MENUS,
+        pathname: '/platform/admins',
+        ariaLabel: '平台管理导航',
+        onNavigate,
+      })
+      return (
+        <>
+          {navigationToggle}
+          {navigationSidebar}
+        </>
+      )
+    }
+
+    try {
+      render(<Workspace />)
+      expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '展开侧边导航' }))
+      const dialog = await screen.findByRole('dialog', { name: '平台管理导航' })
+      await user.click(within(dialog).getByRole('link', { name: '租户管理' }))
+      expect(onNavigate).toHaveBeenCalledWith('/platform/tenants')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   test('租户工作区严格呈现 7 个一级分组，默认仅展开当前路由所在分组，支持切换展开并持久化到 localStorage', async () => {

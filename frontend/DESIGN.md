@@ -65,10 +65,10 @@ frontend/src/themes/brand/
 
 ## 2. 视觉定位与基础原则
 
-- **整体气质**：**极客蓝混合（Geek Blue · Mix ProLayout）**——纯白浮卡 × 净浅灰画布、高对比极客蓝主强调、克制的微圆角与清晰信息层级，天然承载「平台管理 + 租户工作台」双工作区与多租户切换。
+- **整体气质**：**极客蓝混合（Geek Blue · Mix ProLayout）**——纯白工作区与白卡、高对比极客蓝主强调、克制的微圆角与清晰信息层级，天然承载「平台管理 + 租户工作台」双工作区与多租户切换。
 - **语义优先**：业务代码**只允许使用语义类**（`bg-background`、`bg-surface`、`text-foreground`、`text-muted`、`border-separator`、`bg-accent`、`bg-accent-soft` 等），严禁写死 hex/rgb/oklch 任意色值类名（ESLint `better-tailwindcss/no-restricted-classes` 已强制拦截）。
 - **中文本地化**：全站界面文字采用简体中文；字体使用系统中文无衬线栈（`-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`），**不引入大型中文网络字体**；日期、千分位、百分比与大数统一调用 `lib/format.ts`（`zh-CN` / `Asia/Shanghai`），列表数字、指标值、分页总数、金额与比例**必须添加 `tabular-nums`**。
-- **纯白表面**：顶栏、侧栏、卡片、表格、弹窗等容器一律纯白 `bg-surface`（亮色 `#FFFFFF`），不得换成带灰调的底色；浅灰只用于画布 `bg-background` 与表头、悬停等次级层级。
+- **纯白表面**：顶栏、侧栏、卡片、表格、弹窗等容器一律纯白 `bg-surface`（亮色 `#FFFFFF`），不得换成带灰调的底色；工作区 `bg-background` 同为纯白，浅灰只用于表头、悬停等次级层级。
 - **身份展示红线**：系统采用纯账号密码登录，顶栏身份区仅展示用户头像、姓名与角色标签（如「租户管理员」）。
 
 ---
@@ -81,7 +81,7 @@ frontend/src/themes/brand/
 
 | 语义角色 | Tailwind 工具类 | CSS 变量 | 亮色（`brand-light`） | 暗色（`brand-dark`） | 用途 |
 | --- | --- | --- | --- | --- | --- |
-| 画布背景 | `bg-background` | `--background` | `oklch(0.9702 0 0)` (`#F5F5F5`) | `oklch(0.1448 0 0)` (`#0A0A0A`) | 全局工作区底层画布 |
+| 画布背景 | `bg-background` | `--background` | `oklch(1 0 0)` (`#FFFFFF`) | `oklch(0.1448 0 0)` (`#0A0A0A`) | 全局工作区底层画布 |
 | 主文字 | `text-foreground` | `--foreground` | `oklch(0.18 0 0)` | `oklch(0.93 0 0)` | 标题、正文、表行主文字（亮 18.81:1 / 暗 14.99:1） |
 | 次级文字 | `text-muted` | `--muted` | `oklch(0.47 0 0)` | `oklch(0.71 0 0)` | 辅助说明、占位符、次级图标（亮 6.83:1 / 暗 7.16:1） |
 | 主容器表面 | `bg-surface` | `--surface` | `oklch(1 0 0)` (`#FFFFFF`) | `oklch(0.1913 0 0)` (`#141414`) | 顶栏、侧栏、白底卡片、表格卡片、AI 面板 |
@@ -155,7 +155,7 @@ frontend/src/themes/brand/
 │  52px 全宽纯白通栏顶栏（bg-surface + border-b border-separator）             │
 │  [品牌标识] [租户切换器] [租户工作台 | 平台管理]   [全局搜索] [通知] [主题] [用户+角色] │
 ├──────────────┬──────────────────────────────────────────────────┬────────────┤
-│ 204px 侧栏   │  净浅灰工作区（bg-background，p-4，gap-3）       │ 328px AI   │
+│ 204px 侧栏   │  纯白工作区（bg-background，p-4，gap-3）       │ 328px AI   │
 │ bg-surface   │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐     │ 助手侧栏   │
 │ 可折叠至56px │  │Stat 1  │ │Stat 2  │ │Stat 3  │ │Stat 4  │     │ bg-surface │
 │ 菜单项 40px  │  └────────┘ └────────┘ └────────┘ └────────┘     │ 可收起     │
@@ -173,9 +173,9 @@ frontend/src/themes/brand/
 | 维度 | 规范值 | 说明 |
 | --- | --- | --- |
 | 顶栏高度 | `52px`（`h-[52px]`） | 全宽通栏，固定置顶，承载品牌、租户切换、双工作区切换、全局搜索、通知、主题、身份区 |
-| 侧栏宽度 | `204px`（折叠 `56px`） | 位于顶栏下方，纯白底色 + 右侧 `1px border-separator`；采用 `SidebarTreeMenu` 二级可折叠树形分组菜单（分组头 `36px`、子项 `32px`、`rounded-md` 6px、缩进树线 `border-l border-separator`，默认仅展开当前路由所属分组；折叠态通过分组图标 Popover 展示子菜单） |
-| AI 助手侧栏 | `328px`（可收起） | 位于工作区右侧，纯白底色 + 左侧 `1px border-separator` |
-| 工作区内边距 / 卡片间距 | `16px`（`p-4`） / `12px`（`gap-3`） | 保持顶部 Statistic + QueryFilter + ProTable 一屏完整可见 |
+| 侧栏宽度 | `204px`（折叠 `56px`） | 位于顶栏下方，纯白底色 + 右侧 `1px border-separator`；采用 `SidebarTreeMenu` 二级可折叠树形分组菜单（分组头 `36px`、子项 `32px`、`rounded-md` 6px、缩进树线 `border-l border-separator`，默认仅展开当前路由所属分组；折叠态通过分组图标 Popover 展示子菜单）。小于 640px 时使用居中弹窗展示同一棵导航树，选择页面后关闭，不占用内容宽度 |
+| AI 助手侧栏 | `328px`（可收起） | 1280px 起位于工作区右侧，纯白底色 + 左侧 `1px border-separator`。更窄时使用居中弹窗，消息区独立滚动 |
+| 工作区内边距 / 卡片间距 | `16px`（小于 640px 时为 `12px`） / `12px`（`gap-3`） | 保持顶部 Statistic + QueryFilter + ProTable 一屏完整可见 |
 | 标准控件高度 | `32px`（`h-8`） | 按钮、输入框、选择框、分页块统一 32px；小号按钮 `24px`（`h-6`） |
 | 表头 / 表行高度 | 表头 `40px` / 标准行 `44px` | 密度切换支持：宽松（52px）、默认（44px）、紧凑（36px） |
 | 字号阶梯 | 页面标题 `16px` / 正文 `14px` / 表格与表头 `13px` / Tag 与辅助 `12px` | 正文行高 `1.57`，数字一律 `tabular-nums` |
@@ -204,9 +204,10 @@ frontend/src/themes/brand/
 3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`（使用 `border-separate border-spacing-0` 确保固定列边框无亚像素渗漏），普通行悬停 `bg-surface-secondary`（不覆盖选中行 `bg-accent-soft` 与拖放目标 `bg-accent-soft-hover` 状态底色）；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；短字段（状态、时间、编码、数字、手机号、单行标签组）统一 `whitespace-nowrap`，长文本列（备注、原因、摘要、目标说明）设置合理 `min-w-[...]` + `max-w-[...]` + `truncate` 并提供 `title` 悬停完整值，避免单元格垂直挤压撑高表行。
 4. **操作列右侧固定与单行横排规范（Sticky-Right Actions）**：
    - 全站所有含「操作」列的数据表格（`ProTable` 及自定义表如 `DictionaryItemsTable`）一律将操作列固定在表格右侧（`ProTable` 支持 `fixed?: 'left' | 'right' | false`，`id === 'actions'` 默认 `fixed: 'right'`，业务列显式声明 `fixed: 'right'`）；
-   - 操作列内按钮容器严禁 `flex-wrap`，统一采用 `inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap`（`ProRowActions` 已内置），单个按钮使用 `shrink-0 whitespace-nowrap` 与 `text-link` / `text-danger`，确保 2–6 个操作按钮始终单行排布、不换行撑高表行；
+   - 操作列内按钮容器严禁 `flex-wrap`，统一采用 `inline-flex flex-nowrap items-center whitespace-nowrap`。`ProRowActions` 在宽度小于 32rem 的表格容器内使用 `gap-1` 和按钮 `px-1`，其余使用 `gap-1.5` 和按钮 `px-2`，单个按钮使用 `shrink-0 whitespace-nowrap` 与 `text-link` / `text-danger`，确保 2–6 个操作按钮始终单行排布、不换行撑高表行；
    - 固定列表头（`sticky right-0 z-20`）与固定列单元格（`sticky right-0 z-10`）在亮暗双模式下必须使用 **100% 不透明语义背景色**（表头 `bg-surface-secondary`，普通行 `bg-surface` + `group-hover/tr:bg-surface-secondary`，选中行 `bg-accent-soft`，危险行 `bg-danger-soft`，停用行 `bg-surface-tertiary`），严禁半透明背景防止底层滚动内容透出；
    - 操作列宽度按该表最多可同时出现的按钮数单行完整显示来设定，不得截断、省略或挤压按钮文字；
+   - 表格空状态相对于横向滚动容器的可视区域居中，横向滚动时提示保持可见；
    - 表格横向滚动容器通过 `useTableScrollPing` 实时维护 `data-ping-left` / `data-ping-right`；仅当右侧仍存在未滚到的横向溢出（`data-ping-right="true"`）时，在固定列左侧边缘呈现 `1px var(--separator)` 细分隔线与 Ant Design 5 风格柔和方向投影（`--brand-table-sticky-shadow`），滚动至最右或无横向溢出时自动隐去。
 5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
 
