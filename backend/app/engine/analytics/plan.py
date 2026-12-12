@@ -10,7 +10,7 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.engine.analytics.python_sandbox import compute, expressions
-from app.engine.analytics.sandbox import Limits, View, aggregate_with_protection
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, Limits, View, aggregate_with_protection
 
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 type Scalar = str | float | int | bool
@@ -204,7 +204,8 @@ class State:
     def visible(self, schema_only: bool) -> pl.DataFrame:
         frame = self.view.frame
         if self.view.person_key:
-            return frame.drop(self.view.person_key).clear()
+            public = set(self.view.dimensions) | self.view.measures
+            return frame.clear().select([name for name in frame.columns if name in public])
         return frame.clear() if schema_only else frame
 
 
@@ -236,7 +237,7 @@ def _query(node: AggregateNode, view: View) -> str:
 def _derived(
     frame: pl.DataFrame, grouped: bool, small_groups: int, dimensions: tuple[str, ...], person_aggregate: bool
 ) -> State:
-    if "suppressed" in frame.columns or frame.width > 64:
+    if "suppressed" in frame.columns or (person_aggregate and DEPARTMENT_KEY in frame.columns) or frame.width > 64:
         raise ValueError("输出列无效")
     # 分类来自上游授权；数值型部门编号等维度不能因为排序或改名变成度量。
     measures = frozenset(k for k, d in frame.schema.items() if k not in dimensions and d.is_numeric())
@@ -250,17 +251,15 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
     small_groups = 0
     source = v.frame
     if v.person_key:
-        v.check_groups(groups)
-        if set(names).intersection(groups) or any(source[k].null_count() for k in measures):
+        partition = v.partition(groups)
+        if set(names).intersection([*groups, *partition]) or any(source[k].null_count() for k in measures):
             raise ValueError("涉人度量缺失或列名冲突")
         # 与 SQL 共用固定分区和互补保护。小组在进入子进程之前即被拦截。
-        cols = ",".join(f'"{g}"' for g in groups)
-        sql = f"select {cols},count(*) from dataset group by {cols}" if groups else "select count(*) from dataset"
+        sql = "select department_name,count(*) from dataset group by department_name"
         _, small_groups = aggregate_with_protection(sql, v, limits)
-        source = source.select(*groups, *sorted(measures))
     elif groups or set(names).intersection(v.dimensions):
         raise ValueError("非涉人 Python 节点只接受逐行变换，不能覆盖维度")
-    if small_groups or schema_only:
+    if small_groups or schema_only or (v.person_key and source.is_empty()):
         frame = (
             (source.select(groups) if v.person_key else source)
             .clear()
@@ -268,8 +267,14 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
         )
         if small_groups:
             frame = frame.clear(1)
+    elif v.person_key:
+        # 子进程只接收本次计算的分区序号与获批度量，序号不在表达式白名单内。
+        labels = source.select(*partition, *groups).unique().with_row_index("_partition")
+        inputs = source.join(labels, on=partition, how="left").select("_partition", *sorted(measures))
+        values = compute(node.code, inputs, ["_partition"], measures, True, limits)
+        frame = labels.join(values, on="_partition", validate="1:1").select(*groups, *names)
     else:
-        frame = compute(node.code, source, groups, measures, bool(v.person_key), limits)
+        frame = compute(node.code, source, groups, measures, False, limits)
     return _derived(
         frame, bool(v.person_key), small_groups, tuple(groups) if v.person_key else v.dimensions, bool(v.person_key)
     )

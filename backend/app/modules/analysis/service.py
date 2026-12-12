@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
@@ -50,7 +51,7 @@ from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.plan import Node, Parameter, Plan, PythonNode, SqlNode, State, bind, digest, step
-from app.engine.analytics.sandbox import Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
     Classification,
@@ -239,6 +240,59 @@ def _limits(ctx: TenantContext) -> Limits:
     )
 
 
+async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: pl.DataFrame) -> pl.DataFrame:
+    """仅为已裁剪的主部门补展示名。重名判定覆盖整个租户，上级名须另有读取权。"""
+    if frame.is_empty():
+        return frame.with_columns(pl.lit(None, dtype=pl.String).alias(DEPARTMENT_NAME))
+    parent = aliased(Department)
+    can_read_parent = scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=parent.id, owner_column=sa.null())
+    # 先在租户内计算候选名称，再按可见部门取标签，避免同名部门随查看范围收缩而合并。
+    name = Department.name
+    candidate = sa.case(
+        (sa.func.count().over(partition_by=name) == 1, name),
+        (sa.and_(parent.id.is_not(None), can_read_parent), name + "（" + parent.name + "）"),
+        else_=name + " · " + sa.cast(sa.func.row_number().over(partition_by=name, order_by=Department.id), sa.String),
+    )
+    labels = (
+        sa.select(
+            Department.id.label("id"),
+            candidate.label("label"),
+            scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()).label(
+                "visible"
+            ),
+        )
+        .outerjoin(parent, parent.id == Department.parent_id)
+        .subquery()
+    )
+    # 上级也可能重名，或候选名称恰好是另一个部门的原名。短编号与 UUID 无关。
+    label = labels.c.label
+    numbered = sa.select(
+        labels.c.id,
+        labels.c.visible,
+        sa.case(
+            (
+                sa.func.count().over(partition_by=label) > 1,
+                label + " · " + sa.cast(sa.func.row_number().over(partition_by=label, order_by=labels.c.id), sa.String),
+            ),
+            else_=label,
+        ).label(DEPARTMENT_NAME),
+    ).subquery()
+    rows = await db.execute(
+        sa.select(sa.cast(numbered.c.id, sa.String), numbered.c.department_name).where(numbered.c.visible)
+    )
+    lookup = pl.DataFrame(rows.all(), schema={DEPARTMENT_KEY: pl.String, DEPARTMENT_NAME: pl.String}, orient="row")
+    # 人工名称也可包含短编号；每次只延长仍冲突的标签，直到与所有名称区分。
+    while lookup[DEPARTMENT_NAME].is_duplicated().any():
+        current = pl.col(DEPARTMENT_NAME)
+        lookup = lookup.with_columns(
+            pl.when(current.is_duplicated())
+            .then(pl.concat_str(current, pl.lit(" · "), pl.col(DEPARTMENT_KEY).rank("ordinal").over(current)))
+            .otherwise(current)
+            .alias(DEPARTMENT_NAME)
+        )
+    return frame.join(lookup, on=DEPARTMENT_KEY, how="left", validate="m:1")
+
+
 async def _external(
     ctx: TenantContext,
     db: AsyncSession,
@@ -252,6 +306,12 @@ async def _external(
     """建集及执行共用整表核验，在同一份数据上完成范围裁剪，映射键不对外显示。"""
     dept = binding.department_id_column
     emp = binding.employee_no_column
+    if emp and (
+        DEPARTMENT_KEY in (*binding.columns, emp, dept)
+        or DEPARTMENT_NAME in (emp, dept)
+        or binding.columns.get(DEPARTMENT_NAME) == "measure"
+    ):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "涉人外表字段与系统部门列冲突")
     timeout = int(_limits(ctx).timeout_seconds)
     frame = await extract_analysis_columns(
         db,
@@ -268,10 +328,14 @@ async def _external(
     for col, kind in binding.columns.items():
         if kind == "measure" and not frame.schema[col].is_numeric():
             raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
-    if emp and (emp == "department_name" or binding.columns.get("department_name") == "measure"):
-        raise AppError(ErrorCode.VALIDATION_FAILED, "涉人外表的 department_name 保留给系统部门")
+    if emp and DEPARTMENT_NAME in frame.columns:
+        frame = frame.drop(DEPARTMENT_NAME)
     if structure_only:
-        return frame.with_columns(pl.lit(None, dtype=pl.String).alias("department_name")) if emp else frame
+        return (
+            frame.with_columns(pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME))
+            if emp
+            else frame
+        )
     if emp:
         members = sa.select(Employee.employee_no).where(
             Employee.employee_no.is_not(None),
@@ -286,7 +350,7 @@ async def _external(
             if not expected.eq_missing(frame[dept].cast(pl.String)).all():
                 raise AppError(ErrorCode.VALIDATION_FAILED, "工号对应的主部门与部门列不一致")
         permitted = (
-            members.add_columns(Department.name)
+            members.add_columns(sa.cast(Employee.primary_department_id, sa.String))
             .join(Department, Employee.primary_department_id == Department.id)
             .where(
                 scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
@@ -298,9 +362,9 @@ async def _external(
                 ),
             )
         )
-        names = dict((await db.execute(permitted)).all())
+        keys = dict((await db.execute(permitted)).all())
         employee_no = pl.col(emp).cast(pl.String)
-        frame = frame.filter(employee_no.is_in(list(names)))
+        frame = frame.filter(employee_no.is_in(list(keys)))
         if dept:
             # 部门列已与主部门逐行核对，沿用部门映射时的逐域交集。
             visible = sa.select(sa.cast(Department.id, sa.String)).where(
@@ -312,7 +376,8 @@ async def _external(
                 )
             )
             frame = frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
-        return frame.with_columns(employee_no.replace_strict(names, return_dtype=pl.String).alias("department_name"))
+        frame = frame.with_columns(employee_no.replace_strict(keys, return_dtype=pl.String).alias(DEPARTMENT_KEY))
+        return await _with_department_labels(ctx, db, frame)
     if not dept:
         raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射")
     departments = sa.select(sa.cast(Department.id, sa.String))
@@ -500,7 +565,7 @@ async def _load(
         external_fields = _external_fields(binding)
         fields = list(external_fields)
         if binding.employee_no_column:
-            fields.append(binding.employee_no_column)
+            fields.extend([binding.employee_no_column, DEPARTMENT_KEY])
         return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column)
 
     if structure_only:
@@ -508,6 +573,7 @@ async def _load(
         key = None if kind == "departments" else "person_key"
         if key:
             schema[key] = pl.String
+            schema[DEPARTMENT_KEY] = pl.String
         return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key)
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
@@ -517,7 +583,10 @@ async def _load(
         )
     else:
         stmt = (
-            sa.select(sa.cast(Employee.id, sa.String).label("person_key"), Department.name.label("department_name"))
+            sa.select(
+                sa.cast(Employee.id, sa.String).label("person_key"),
+                sa.cast(Department.id, sa.String).label(DEPARTMENT_KEY),
+            )
             .join(Department, Employee.primary_department_id == Department.id)
             .where(
                 Employee.employee_type == EmployeeType.MEMBER.value,
@@ -531,6 +600,8 @@ async def _load(
     frame = pl.DataFrame(result.all(), schema=list(result.keys()), orient="row")
     if not frame.height:
         frame = frame.cast({k: (pl.Float64 if _FIELDS[kind].get(k) == "measure" else pl.String) for k in frame.columns})
+    if kind == "employees":
+        frame = await _with_department_labels(ctx, db, frame)
     return _input(ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key")
 
 

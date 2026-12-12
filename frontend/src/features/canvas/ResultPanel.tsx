@@ -65,7 +65,12 @@ function Preview({ result, display, personal, grouped }: PreviewProps) {
         ))}
       </div>
     )
-  if (!result.rows.length) return <p className="py-6 text-center text-muted">当前条件下没有数据</p>
+  if (!result.rows.length)
+    return (
+      <p role="status" className="py-6 text-center text-muted">
+        无数据
+      </p>
+    )
   if (display === 'pivot') return <PivotTable result={result} grouped={grouped} />
   if (display === 'table') return <ResultTable result={result} />
   const values = columns.filter((c) => !result.dimensions.includes(c))
@@ -148,7 +153,7 @@ export function ResultPanel({
         )}
       </div>
       {personal && <p className="mb-2 text-muted">涉人数据汇总前仅显示列名和类型。</p>}
-      {issue && !result?.suppressed && (
+      {issue && !result?.suppressed && (result?.schema_only || !!result?.rows.length) && (
         <p role="status" className="mb-2 text-muted">
           {issue}
         </p>
