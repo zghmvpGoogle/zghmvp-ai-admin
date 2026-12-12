@@ -608,7 +608,7 @@ export function AssessmentFormulaWorkbenchPage({
 
       {/* 只读 / 不可编辑状态说明 */}
       {!canEditCurrentVersion && !isExtracting ? (
-        <Alert status="accent" data-testid="formula-readonly-notice">
+        <Alert status="accent" className="max-sm:flex-col max-sm:items-start" data-testid="formula-readonly-notice">
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Title>当前公式版本处于只读模式</Alert.Title>

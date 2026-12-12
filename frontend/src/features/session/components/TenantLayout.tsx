@@ -309,7 +309,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
       <div className="flex min-h-0 flex-1">
         <aside
           aria-label="租户工作区侧栏"
-          className={`shrink-0 border-r border-separator bg-surface transition-[width] duration-200 motion-reduce:transition-none ${
+          className={`shrink-0 border-r border-separator bg-surface duration-200 motion-reduce:transition-none max-sm:transition-none sm:transition-[width] ${
             sidebarCollapsed ? 'w-[56px]' : 'w-[204px]'
           }`}
         >
