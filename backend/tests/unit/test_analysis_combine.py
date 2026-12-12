@@ -215,6 +215,19 @@ def test_fact_sources_follow_ports_and_ordinals(kind: str) -> None:
         assert not result.facts.issued
 
 
+def test_lookup_matches_department_name_before_display_suffix() -> None:
+    left = person()
+    labeled = replace(
+        left, frame=left.frame.with_columns((pl.col("department_name") + " · 短码").alias("department_name"))
+    )
+    *_, lookup, result = execute(graph("lookup"), labeled)
+    assert "_department_match" not in lookup.model_dump_json()
+    assert sorted((row["department_name"], row["total"]) for row in result.rows) == [
+        ("乙 · 短码", 220),
+        ("甲 · 短码", 110),
+    ]
+
+
 def test_lookup_preserves_partition_and_suppression() -> None:
     for n in [4, 5]:
         plan = graph("lookup").plan

@@ -6,7 +6,7 @@ import polars as pl
 
 from app.engine.analytics.nodes import JoinNode, LookupNode, UnionNode
 from app.engine.analytics.plan import State
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
 
 
 class CombinationError(ValueError):
@@ -43,6 +43,8 @@ def _join(node: JoinNode | LookupNode, left: View, right: View) -> View:
     for view, key, field in [(left, lk, "left_key"), (right, rk, "right_key")]:
         if key not in view.dimensions and key not in view.measures:
             raise CombinationError("join_key", field)
+    if lookup and lk == DEPARTMENT_NAME:
+        lk = DEPARTMENT_MATCH
     if left.frame.schema[lk] != right.frame.schema[rk]:
         raise CombinationError("join_type", "right_key")
     # 右侧匹配键不重复输出。查维只附加获批度量，不能改变分组白名单。

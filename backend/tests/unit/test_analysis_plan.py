@@ -33,7 +33,7 @@ from app.engine.analytics.nodes import (
 )
 from app.engine.analytics.plan import Edge, Plan, State, step
 from app.engine.analytics.python_sandbox import compute
-from app.engine.analytics.sandbox import Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_MATCH, Limits, View
 
 DOMAIN = uuid4()
 LIMITS = Limits(5, 256, 1, 5, 100)
@@ -70,6 +70,7 @@ def source(n: int) -> State:
         {
             "person": list(range(size)) * 2,
             "department_name": (["甲"] * n + ["乙"] * 5) * 2,
+            DEPARTMENT_MATCH: (["甲"] * n + ["乙"] * 5) * 2,
             "department_key": (["private_a"] * n + ["private_b"] * 5) * 2,
             "score": [10] * size * 2,
         }

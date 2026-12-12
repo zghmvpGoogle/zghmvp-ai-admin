@@ -63,7 +63,7 @@ from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import ComputeError, IsolationError, Job, LimitExceeded
 from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
 from app.modules.analysis import evidence, runs
 from app.modules.analysis import proposal_service as proposals
 from app.modules.analysis import schemas as dto
@@ -153,6 +153,8 @@ async def grant_names(
 
 def _readable(ctx: TenantContext, definition: DatasetDefinition) -> bool:
     if not _check(ctx, _READ[definition.kind]):
+        return False
+    if definition.kind == "employees" and not _check(ctx, ORG_DEPARTMENT_READ):
         return False
     if binding := definition.external:
         if binding.employee_no_column and not _check(ctx, USER_EMPLOYEE_READ):
@@ -260,7 +262,7 @@ def _limits(ctx: TenantContext) -> Limits:
 async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: pl.DataFrame) -> pl.DataFrame:
     """全租户判重，只有获授权的上级可参与显示。聚合始终使用部门编号。"""
     if frame.is_empty():
-        return frame.with_columns(pl.lit(None, dtype=pl.String).alias(DEPARTMENT_NAME))
+        return frame.with_columns(pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_NAME, DEPARTMENT_MATCH))
     visible = (
         sa.select(Department.id)
         .where(scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()))
@@ -289,8 +291,10 @@ async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: p
         (parent_visible & (counted.c.copies == 1), counted.c.label),
         else_=sa.case((parent_visible, counted.c.label), else_=counted.c.name) + " · " + suffix,
     )
-    rows = await db.execute(sa.select(key, label).where(counted.c.id.in_(sa.select(visible.c.id))))
-    lookup = pl.DataFrame(rows.all(), schema={DEPARTMENT_KEY: pl.String, DEPARTMENT_NAME: pl.String}, orient="row")
+    rows = await db.execute(sa.select(key, label, counted.c.name).where(counted.c.id.in_(sa.select(visible.c.id))))
+    lookup = pl.DataFrame(
+        rows.all(), schema=dict.fromkeys((DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH), pl.String), orient="row"
+    )
     try:
         return frame.join(lookup, on=DEPARTMENT_KEY, how="left", validate="m:1")
     except pl.exceptions.PolarsError as exc:
@@ -337,7 +341,9 @@ async def _external(
         frame = frame.drop([k for k in (DEPARTMENT_KEY, DEPARTMENT_NAME) if k in frame.columns])
     if structure_only:
         return (
-            frame.with_columns(pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME))
+            frame.with_columns(
+                pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH)
+            )
             if emp
             else frame.with_columns(pl.lit(None, dtype=pl.String).alias(ROW_DEPARTMENT))
         ), frozenset()
@@ -592,7 +598,7 @@ async def _load(
         external_fields = _external_fields(binding)
         fields = list(external_fields)
         if binding.employee_no_column:
-            fields.extend([binding.employee_no_column, DEPARTMENT_KEY])
+            fields.extend([binding.employee_no_column, DEPARTMENT_KEY, DEPARTMENT_MATCH])
         else:
             fields.append(ROW_DEPARTMENT)
         return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column, allowed)
@@ -603,6 +609,7 @@ async def _load(
         if key:
             schema[key] = pl.String
             schema[DEPARTMENT_KEY] = pl.String
+            schema[DEPARTMENT_MATCH] = pl.String
         else:
             schema[ROW_DEPARTMENT] = pl.String
         return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key, frozenset())

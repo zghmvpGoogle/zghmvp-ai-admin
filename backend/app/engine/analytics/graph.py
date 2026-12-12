@@ -23,7 +23,7 @@ from app.engine.analytics.nodes import (
 )
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
 from app.engine.analytics.registry import Strict
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
 
 type Address = tuple[str, str]
 
@@ -56,12 +56,13 @@ class PortState:
     def source(cls, identifier: UUID, view: View) -> PortState:
         person = view.person_key is not None
         identity = DEPARTMENT_KEY if person else ROW_DEPARTMENT
-        internal = {identity, view.person_key} if person else {identity}
+        internal = {identity, view.person_key, DEPARTMENT_MATCH} if person else {identity}
         if (
             not identifier
             or view.department_domain is None
             or view.department_identity != identity
             or view.frame.schema.get(identity) != pl.String
+            or (person and view.frame.schema.get(DEPARTMENT_MATCH) != pl.String)
             or not internal.isdisjoint(view.dimensions)
             or not internal.isdisjoint(view.measures)
             or (person and (not view.person_key or view.person_key not in view.frame.columns))

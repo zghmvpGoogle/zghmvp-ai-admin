@@ -16,6 +16,8 @@ from app.engine.analytics.privacy import suppressed
 
 # 前导下划线不属于画布公开列名，避免与任意已获批的非涉人外表列冲突。
 ROW_DEPARTMENT = "_system_department"
+# 查维使用授权的部门原名，展示名可能带有用于区分同名部门的附加信息。
+DEPARTMENT_MATCH = "_department_match"
 DEPARTMENT_KEY = "department_key"
 DEPARTMENT_NAME = "department_name"
 
