@@ -2,6 +2,7 @@
 
 import io
 import os
+import signal
 import subprocess
 import sys
 from dataclasses import replace
@@ -82,9 +83,11 @@ def test_group_stopped_and_reaped(cancel: bool) -> None:
                 Timer(0.05, job.cancel).start()
             pipe.receive()
 
-    with pytest.raises(Cancelled if cancel else TimeoutError):
+    with patch("os.killpg", wraps=os.killpg) as kill, pytest.raises(Cancelled if cancel else TimeoutError):
         wait_for_stop()
     assert len(pids) == 2
+    assert sorted(call.args for call in kill.call_args_list) == [(pid, signal.SIGKILL) for pid in sorted(pids)]
+    assert not job._groups
     for pid in pids:
         with pytest.raises(ProcessLookupError):
             os.killpg(pid, 0)

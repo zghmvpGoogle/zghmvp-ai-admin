@@ -119,23 +119,26 @@ class Job:
         if monotonic() >= self.deadline:
             raise TimeoutError("分析运行超时")
 
-    @staticmethod
-    def _kill(proc: subprocess.Popen[bytes]) -> None:
-        if proc.returncode is not None:
+    def _kill(self, proc: subprocess.Popen[bytes]) -> None:
+        # 持锁登记已发信号的组。取消、超时和管道清理可能并发，只有创建方负责 wait。
+        if proc not in self._groups:
             return
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except PermissionError:
-            # Darwin 对仅剩僵尸的进程组也会返回 EPERM。确认退出后才算回收成功。
-            if proc.poll() is None:
-                raise
+            # Darwin 在组退出途中也可能返回 EPERM。必须确认退出，不能仅凭一次 poll 判定。
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired as exc:
+                raise IsolationError("无法终止分析进程组") from exc
         except ProcessLookupError:
             # 进程组已退出，仍由创建方 wait 回收。
-            return
+            pass
+        self._groups.remove(proc)
 
     def _stop(self) -> None:
         with self._lock:
-            for proc in self._groups:
+            for proc in tuple(self._groups):
                 self._kill(proc)
 
     def cancel(self) -> None:
@@ -198,7 +201,6 @@ class Job:
         finally:
             with self._lock:
                 self._kill(proc)
-                self._groups.remove(proc)
             proc.wait()
             if proc.stdin:
                 # 子进程被终止时管道可能还有未发送的缓冲区。
