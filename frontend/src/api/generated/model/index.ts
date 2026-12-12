@@ -125,6 +125,7 @@ export * from './assessmentDashboardKpiSummary';
 export * from './assessmentDashboardMonthlyTrendPoint';
 export * from './assessmentDashboardOptionsResponse';
 export * from './assessmentDashboardResponse';
+export * from './assessmentDashboardResponseProtectedSectionsItem';
 export * from './assessmentDashboardScoreBucket';
 export * from './assessmentDashboardScoreBucketKey';
 export * from './assessmentEmployeeTrendPoint';

@@ -4,7 +4,7 @@
 - 仅注册只读工具（assessment_results_summary / assessment_indicator_explain）与只读页面 AI 规格
   （assessments.results 列表筛选 / assessments.result 单条受限摘要），严禁注册任何考核写入或触发计算工具；
 - 全部查询经 assessments.results_service 统一数据范围引擎（按计算时固化主部门）执行；
-- 外发给模型的所有考核数据严格遵循白名单：绝不发送员工工号、姓名、账号或手机号，员工仅以匿名序号（员工 #1…）代替。
+- 外发给模型的所有考核数据严格遵循白名单：绝不发送员工工号、姓名、账号或手机号，不提供个人样例。
 """
 
 from __future__ import annotations
@@ -88,12 +88,6 @@ class AssessmentResultsSummaryParams(BaseModel):
         max_length=120,
         description="固化部门名称或编号（选填；仅在当前用户数据范围内筛选，范围外部门不返回任何数据）",
     )
-    sample_limit: int = Field(
-        default=5,
-        ge=0,
-        le=10,
-        description="返回的高分与低分匿名样例条数上限（0–10，默认 5；员工以「员工 #1」等匿名序号表示）",
-    )
 
 
 class AiAssessmentScoreBand(BaseModel):
@@ -129,41 +123,29 @@ class AiAssessmentMetricAverage(BaseModel):
     weight: float = Field(description="指标权重")
 
 
-class AiAssessmentAnonymousSample(BaseModel):
-    """匿名化考核结果样例（严禁包含工号、姓名或手机号）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    employee_label: str = Field(description="匿名员工序号，如「员工 #1」")
-    department_name: str = Field(description="计算时固化部门名称")
-    total_score: float = Field(description="综合总分")
-    rank: int = Field(ge=1, description="批次内全员排名")
-    department_rank: int = Field(ge=1, description="批次内固化部门排名")
-
-
 class AssessmentResultsSummaryOutput(BaseModel):
     """assessment_results_summary 工具严格白名单出参模型（零员工 PII）。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    scheme_code: str = Field(description="考核方案编码")
-    scheme_name: str = Field(description="考核方案名称")
-    assessment_month: str = Field(description="考核月份（YYYY-MM）")
+    suppressed: bool
+    protected_sections: list[str]
+    scheme_code: str | None = Field(default=None, description="考核方案编码")
+    scheme_name: str | None = Field(default=None, description="考核方案名称")
+    assessment_month: str | None = Field(default=None, description="考核月份（YYYY-MM）")
     department_filter: str | None = Field(default=None, description="当前限定的固化部门名称（未限定部门时为空）")
-    formula_version_no: int = Field(ge=1, description="所用已发布公式版本号")
-    formula_effective_month: str = Field(description="所用公式生效月份（YYYY-MM）")
-    participant_count: int = Field(ge=0, description="当前数据范围内参评人数")
-    average_score: float = Field(description="平均分")
-    median_score: float = Field(description="中位数")
-    min_score: float = Field(description="最低分")
-    max_score: float = Field(description="最高分")
-    score_bands: list[AiAssessmentScoreBand] = Field(description="10 分一档分数段分布")
-    department_averages: list[AiAssessmentDepartmentAverage] = Field(description="各固化部门平均分汇总")
-    metric_averages: list[AiAssessmentMetricAverage] = Field(description="逐指标平均分汇总")
-    top_samples: list[AiAssessmentAnonymousSample] = Field(description="高分匿名样例列表（以员工序号代替姓名与工号）")
-    bottom_samples: list[AiAssessmentAnonymousSample] = Field(
-        description="低分匿名样例列表（以员工序号代替姓名与工号）"
+    formula_version_no: int | None = Field(default=None, ge=1, description="所用已发布公式版本号")
+    formula_effective_month: str | None = Field(default=None, description="所用公式生效月份（YYYY-MM）")
+    participant_count: int | None = Field(default=None, ge=0, description="当前数据范围内参评人数")
+    average_score: float | None = Field(default=None, description="平均分")
+    median_score: float | None = Field(default=None, description="中位数")
+    min_score: float | None = Field(default=None, description="最低分")
+    max_score: float | None = Field(default=None, description="最高分")
+    score_bands: list[AiAssessmentScoreBand] | None = Field(default=None, description="10 分一档分数段分布")
+    department_averages: list[AiAssessmentDepartmentAverage] | None = Field(
+        default=None, description="各固化部门平均分汇总"
     )
+    metric_averages: list[AiAssessmentMetricAverage] | None = Field(default=None, description="逐指标平均分汇总")
 
 
 @ai_tool(
@@ -171,7 +153,7 @@ class AssessmentResultsSummaryOutput(BaseModel):
     title="考核结果摘要",
     description=(
         "按考核方案、月份与可选固化部门汇总当前用户数据范围内可见的月度考核结果（含参评人数、平均分、中位数、"
-        "最高/最低分、分数段分布、各部门均分与匿名序号样例，绝不返回员工工号、姓名或手机号）。"
+        "最高/最低分、分数段分布、各部门均分，受保护项显示为—，绝不返回员工工号、姓名或手机号）。"
     ),
     params=AssessmentResultsSummaryParams,
     output=AssessmentResultsSummaryOutput,
@@ -191,10 +173,13 @@ async def assessment_results_summary_tool(
             scheme=params.scheme,
             assessment_month=params.assessment_month,
             department=params.department,
-            sample_limit=params.sample_limit,
         )
 
+    if summary is None:
+        return AssessmentResultsSummaryOutput(suppressed=True, protected_sections=["all"])
     return AssessmentResultsSummaryOutput(
+        suppressed=False,
+        protected_sections=list(summary.protected_sections),
         scheme_code=summary.scheme_code,
         scheme_name=summary.scheme_name,
         assessment_month=summary.assessment_month,
@@ -227,26 +212,6 @@ async def assessment_results_summary_tool(
                 weight=m.weight,
             )
             for m in summary.metric_averages
-        ],
-        top_samples=[
-            AiAssessmentAnonymousSample(
-                employee_label=s.employee_label,
-                department_name=s.department_name,
-                total_score=s.total_score,
-                rank=s.rank,
-                department_rank=s.department_rank,
-            )
-            for s in summary.top_samples
-        ],
-        bottom_samples=[
-            AiAssessmentAnonymousSample(
-                employee_label=s.employee_label,
-                department_name=s.department_name,
-                total_score=s.total_score,
-                rank=s.rank,
-                department_rank=s.department_rank,
-            )
-            for s in summary.bottom_samples
         ],
     )
 
@@ -637,10 +602,7 @@ async def prepare_assessment_results_list_filter(
     "assessments.result",
     permission=ASSESSMENT_RESULT_READ,
     title="单条考核结果受限摘要",
-    description=(
-        "按当前用户数据范围重取单条月度考核结果明细，剥离工号、姓名与手机号并以匿名序号「员工 #1」代替，"
-        "仅外发总分、排名、固化部门、数值型原始输入与逐指标计算步骤结果生成中文解读摘要。"
-    ),
+    description="核对原结果权限后提示小样本保护，单人明细不外发。",
 )
 async def prepare_single_assessment_result_summary(
     deps: AiRunDeps,
@@ -655,68 +617,12 @@ async def prepare_single_assessment_result_summary(
         )
 
     async with _open_readonly_tenant_sessions(deps) as (t_sess, p_sess):
-        detail = await results_service.load_scoped_assessment_result_detail(
+        await results_service.load_scoped_assessment_result_detail(
             deps.tenant_context,
             t_sess,
             result_id=record_id,
             platform_session=p_sess,
             include_sensitive_fields=False,
         )
-        identity_columns = await results_service.load_formula_identity_columns(
-            t_sess,
-            formula_version_id=detail.formula_version.formula_version_id,
-        )
-
-    # 严格匿名化外发载荷：绝不包含 employee_id / employee_no / employee_name / employee_phone；
-    # 原始输入只外发数值型且非员工标识列（含公式自定义主键列）；计算步骤只外发算子名与结果值，
-    # 不外发拼接了原始输入的中文说明文本
-    anonymized_metrics: list[dict[str, Any]] = []
-    for m in detail.metrics:
-        safe_inputs = [
-            {"label": ri.label, "value": ri.value}
-            for ri in m.raw_inputs
-            if ri.column_name.lower() not in identity_columns
-            and isinstance(ri.value, (int, float))
-            and not isinstance(ri.value, bool)
-        ]
-        safe_steps = [
-            {
-                "step_no": s.step_no,
-                "op_label": s.op_label,
-                "output_value": s.output_value,
-            }
-            for s in m.calculation_steps
-        ]
-        anonymized_metrics.append(
-            {
-                "metric_code": m.metric_code,
-                "metric_name": m.metric_name,
-                "achievement_rate": m.achievement_rate,
-                "unclamped_score": m.unclamped_score,
-                "final_metric_score": m.final_metric_score,
-                "weight": m.weight,
-                "weighted_score": m.weighted_score,
-                "raw_inputs": safe_inputs,
-                "calculation_steps": safe_steps,
-            }
-        )
-
-    egress_payload: dict[str, Any] = {
-        "page_key": "assessments.result",
-        "record_count": 1,
-        "record": {
-            "employee_label": "员工 #1",
-            "scheme_code": detail.scheme_code,
-            "scheme_name": detail.scheme_name,
-            "assessment_month": detail.assessment_month,
-            "department_name": detail.department_name,
-            "is_current_batch": detail.is_current_batch,
-            "total_score": detail.total_score,
-            "rank": detail.rank,
-            "department_rank": detail.department_rank,
-            "formula_version_no": detail.formula_version.version_no,
-            "formula_effective_month": detail.formula_version.effective_month,
-            "metrics": anonymized_metrics,
-        },
-    }
-    return RecordSummaryContextBundle(egress_payload=egress_payload, record_count=1)
+    # 单人记录必然低于阈值。保留原权限及固化部门校验，不调用主备模型。
+    return RecordSummaryContextBundle(egress_payload={}, record_count=0, suppressed=True)

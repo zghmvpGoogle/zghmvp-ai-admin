@@ -40,7 +40,6 @@ from app.modules.assessments.schemas import (
     AssessmentDashboardMonthlyTrendPoint,
     AssessmentDashboardOptionsResponse,
     AssessmentDashboardResponse,
-    AssessmentDashboardScoreBucket,
     AssessmentEmployeeTrendPoint,
     AssessmentFetchRequiredColumn,
     AssessmentFormulaVersionItem,
@@ -721,49 +720,16 @@ _DASHBOARD_EXAMPLE = AssessmentDashboardResponse(
         previous_min_score=56.0,
         min_score_delta=2.5,
     ),
-    score_distribution=[
-        AssessmentDashboardScoreBucket(
-            key="lt_10", label="10 分以下", min_score=None, max_score=10.0, count=0, ratio=0.0
-        ),
-        AssessmentDashboardScoreBucket(
-            key="10_19", label="10–19 分", min_score=10.0, max_score=20.0, count=0, ratio=0.0
-        ),
-        AssessmentDashboardScoreBucket(
-            key="20_29", label="20–29 分", min_score=20.0, max_score=30.0, count=0, ratio=0.0
-        ),
-        AssessmentDashboardScoreBucket(
-            key="30_39", label="30–39 分", min_score=30.0, max_score=40.0, count=0, ratio=0.0
-        ),
-        AssessmentDashboardScoreBucket(
-            key="40_49", label="40–49 分", min_score=40.0, max_score=50.0, count=0, ratio=0.0
-        ),
-        AssessmentDashboardScoreBucket(
-            key="50_59", label="50–59 分", min_score=50.0, max_score=60.0, count=1, ratio=0.0417
-        ),
-        AssessmentDashboardScoreBucket(
-            key="60_69", label="60–69 分", min_score=60.0, max_score=70.0, count=2, ratio=0.0833
-        ),
-        AssessmentDashboardScoreBucket(
-            key="70_79", label="70–79 分", min_score=70.0, max_score=80.0, count=4, ratio=0.1667
-        ),
-        AssessmentDashboardScoreBucket(
-            key="80_89", label="80–89 分", min_score=80.0, max_score=90.0, count=9, ratio=0.375
-        ),
-        AssessmentDashboardScoreBucket(
-            key="90_100", label="90–100 分", min_score=90.0, max_score=100.0, count=6, ratio=0.25
-        ),
-        AssessmentDashboardScoreBucket(
-            key="gt_100", label="100 分以上", min_score=100.0, max_score=None, count=2, ratio=0.0833
-        ),
-    ],
+    protected_sections=["distribution"],
+    score_distribution=[],
     department_averages=[
         AssessmentDashboardDepartmentAverage(
             department_id=_SAMPLE_DEPT_ID,
             department_name="销售一部",
-            participant_count=12,
-            avg_score=90.15,
+            participant_count=24,
+            avg_score=86.45,
             max_score=109.0,
-            min_score=72.0,
+            min_score=58.5,
         )
     ],
     monthly_trend=[

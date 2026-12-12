@@ -1201,11 +1201,13 @@ export const RunAiRecordSummaryBody = zod.object({
 }).describe('服务端重取目标参数')
 }).describe('受限记录摘要请求（<AiSummary>）。')
 
+export const runAiRecordSummary200ResponseSuppressedDefault = false;
 export const runAiRecordSummary200ResponseRecordCountMin = 0;
 
 
 
 export const RunAiRecordSummary200Response = zod.object({
+  "suppressed": zod.boolean().default(runAiRecordSummary200ResponseSuppressedDefault).describe('已启用小样本保护'),
   "summary_markdown": zod.string().describe('Markdown 格式的受限摘要正文'),
   "record_count": zod.int().min(runAiRecordSummary200ResponseRecordCountMin).describe('纳入统计摘要的可见记录条数')
 }).describe('受限记录摘要响应。')

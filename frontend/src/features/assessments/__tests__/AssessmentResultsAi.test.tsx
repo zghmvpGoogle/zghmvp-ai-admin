@@ -321,7 +321,7 @@ describe('考核结果页 <AiFilter> 与下钻弹窗 <AiSummary> 集成 (#218)',
     expect(screen.queryByTestId('ai-filter-trigger')).not.toBeInTheDocument()
   })
 
-  it('得分下钻弹窗内置 <AiSummary> 仅提交 record_id 并展示匿名化中文摘要', async () => {
+  it('得分下钻弹窗内置 <AiSummary> 仅提交 record_id 并展示小样本保护提示', async () => {
     const user = userEvent.setup()
     let capturedSummaryBody: Record<string, unknown> | null = null
 
@@ -330,8 +330,9 @@ describe('考核结果页 <AiFilter> 与下钻弹窗 <AiSummary> 集成 (#218)',
       http.post('*/api/v1/tenant/ai/record-summary', async ({ request }) => {
         capturedSummaryBody = (await request.json()) as Record<string, unknown>
         return HttpResponse.json({
-          summary_markdown: '### 单条结果解读\n- **员工 #1** 综合总分 **76.50**，销售额达成率 76.5%。',
-          record_count: 1,
+          summary_markdown: '— 小样本保护',
+          suppressed: true,
+          record_count: 0,
         })
       }),
     )
@@ -355,8 +356,9 @@ describe('考核结果页 <AiFilter> 与下钻弹窗 <AiSummary> 集成 (#218)',
     const dialog = await screen.findByTestId('ai-summary-dialog-assessments.result')
     expect(dialog).toHaveTextContent('已按字段策略与外发清单处理')
     const content = await screen.findByTestId('ai-summary-content-assessments.result')
-    expect(content).toHaveTextContent('已剔除工号、姓名与手机号并以匿名序号代替')
-    expect(content).toHaveTextContent('员工 #1')
+    expect(content).toHaveTextContent('已核对查看权限，未调用模型')
+    expect(content).toHaveTextContent('小样本保护')
+    expect(content).not.toHaveTextContent('员工 #1')
     expect(capturedSummaryBody).toEqual({
       page_key: 'assessments.result',
       target: { record_id: RESULT_ID },

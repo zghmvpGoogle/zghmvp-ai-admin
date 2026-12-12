@@ -18,14 +18,6 @@ interface DepartmentAveragePayload {
   max_score: number
 }
 
-interface AnonymousSamplePayload {
-  employee_label: string
-  department_name: string
-  total_score: number
-  rank: number
-  department_rank: number
-}
-
 interface AssessmentResultsSummaryPayload {
   scheme_code: string
   scheme_name: string
@@ -39,8 +31,7 @@ interface AssessmentResultsSummaryPayload {
   max_score: number
   score_bands?: ScoreBandPayload[]
   department_averages?: DepartmentAveragePayload[]
-  top_samples?: AnonymousSamplePayload[]
-  bottom_samples?: AnonymousSamplePayload[]
+  protected_sections?: string[]
 }
 
 interface IndicatorInputColumnPayload {
@@ -112,10 +103,6 @@ function formatScore(value: number, scale = 2): string {
 export function AssessmentResultsSummaryToolCard({ data }: { data: AssessmentResultsSummaryPayload }) {
   const bands = Array.isArray(data.score_bands) ? data.score_bands : []
   const deptAverages = Array.isArray(data.department_averages) ? data.department_averages : []
-  const topSamples = Array.isArray(data.top_samples) ? data.top_samples : []
-  const bottomSamples = Array.isArray(data.bottom_samples) ? data.bottom_samples : []
-  const samples = [...topSamples.slice(0, 3), ...bottomSamples.slice(0, 2)]
-
   return (
     <div data-testid="ai-tool-card-assessment-results-summary" className="flex flex-col gap-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -212,27 +199,7 @@ export function AssessmentResultsSummaryToolCard({ data }: { data: AssessmentRes
         </div>
       ) : null}
 
-      {samples.length > 0 ? (
-        <div className="flex flex-col gap-1">
-          <p className="text-[11px] font-medium text-muted">匿名代表样例（已剥离工号与姓名）</p>
-          <ul className="flex flex-col gap-1">
-            {samples.map((sample) => (
-              <li
-                key={`${sample.employee_label}-${String(sample.rank)}`}
-                className="flex items-center justify-between gap-2 rounded-sm border border-separator bg-surface-secondary px-2 py-1"
-              >
-                <span className="min-w-0 truncate text-foreground">
-                  <span className="font-medium">{sample.employee_label}</span>
-                  <span className="ml-1.5 text-muted">{sample.department_name}</span>
-                </span>
-                <span className="shrink-0 font-mono font-medium text-foreground tabular-nums">
-                  {formatScore(sample.total_score)} 分 · #{formatNumber(sample.rank)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      {data.protected_sections?.length ? <p className="text-muted">— 部分统计受小样本保护</p> : null}
     </div>
   )
 }
@@ -312,6 +279,13 @@ export function AssessmentIndicatorExplainToolCard({ data }: { data: AssessmentI
 }
 
 export function renderAssessmentToolOutputCard(toolName: string, output: unknown): ReactNode | null {
+  if (toolName === 'assessment_results_summary' && isRecord(output) && output.suppressed === true) {
+    return (
+      <p data-testid="ai-tool-card-assessment-results-summary" className="text-xs text-muted">
+        — 小样本保护
+      </p>
+    )
+  }
   if (toolName === 'assessment_results_summary' && isResultsSummaryPayload(output)) {
     return <AssessmentResultsSummaryToolCard data={output} />
   }

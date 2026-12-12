@@ -587,7 +587,7 @@ export function AssessmentResultDrillDownModal({
       pageKey="assessments.result"
       target={{ record_id: detail.id }}
       requiredPermission={ASSESSMENT_PERMISSIONS.resultRead}
-      label="AI 解读摘要"
+      label="AI 摘要保护说明"
       sessionManager={sessionManager}
     />
   ) : null

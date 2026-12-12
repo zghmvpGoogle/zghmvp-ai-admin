@@ -549,6 +549,7 @@ class AiRecordSummaryRequest(BaseModel):
 class AiRecordSummaryResponse(BaseModel):
     """受限记录摘要响应。"""
 
+    suppressed: bool = Field(default=False, description="已启用小样本保护")
     summary_markdown: str = Field(description="Markdown 格式的受限摘要正文")
     record_count: int = Field(ge=0, description="纳入统计摘要的可见记录条数")
 

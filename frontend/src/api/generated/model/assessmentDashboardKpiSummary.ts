@@ -9,11 +9,8 @@
  * 考核看板核心指标汇总与上月环比增量（在调用人数据范围内基于当前生效批次计算）。
  */
 export interface AssessmentDashboardKpiSummary {
-  /**
-     * 参评人数
-     * @minimum 0
-     */
-  participant_count: number;
+  /** 参评人数，小样本时隐藏 */
+  participant_count: number | null;
   /** 平均分 */
   avg_score?: number | null;
   /** 中位数 */

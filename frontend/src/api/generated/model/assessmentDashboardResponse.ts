@@ -7,6 +7,7 @@
 import type { AssessmentDashboardDepartmentAverage } from './assessmentDashboardDepartmentAverage';
 import type { AssessmentDashboardKpiSummary } from './assessmentDashboardKpiSummary';
 import type { AssessmentDashboardMonthlyTrendPoint } from './assessmentDashboardMonthlyTrendPoint';
+import type { AssessmentDashboardResponseProtectedSectionsItem } from './assessmentDashboardResponseProtectedSectionsItem';
 import type { AssessmentDashboardScoreBucket } from './assessmentDashboardScoreBucket';
 import type { AssessmentResultBatchSummary } from './assessmentResultBatchSummary';
 
@@ -14,6 +15,12 @@ import type { AssessmentResultBatchSummary } from './assessmentResultBatchSummar
  * 考核看板聚合响应（KPI 汇总与环比、得分分布、部门平均分对比、近 12 个月趋势）。
  */
 export interface AssessmentDashboardResponse {
+  /** 当月总体受小样本保护 */
+  suppressed?: boolean;
+  /** 趋势图中受小样本保护的月份 */
+  protected_months?: string[];
+  /** 已隐藏部分或全部统计的区域 */
+  protected_sections?: AssessmentDashboardResponseProtectedSectionsItem[];
   /** 所选方案与月份在调用人数据范围内是否存在当前生效批次数据 */
   has_data: boolean;
   /** 考核方案编号 */
