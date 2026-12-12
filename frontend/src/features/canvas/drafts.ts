@@ -9,6 +9,7 @@ import {
   validateAnalysisDraft,
 } from '@/api/generated/react-query/analysis/analysis'
 import { ApiError } from '@/lib/api-client'
+import { sessionStore } from '@/stores/session-store'
 import { address, ancestors, issueList, type createWorkspace, type Draft, type Results } from './model'
 
 type Store = ReturnType<typeof createWorkspace>
@@ -43,15 +44,38 @@ function message(error: unknown) {
 
 // 串行写入并在发送时读取上一份修订号。正式保存或切换画布前等待最后一次写入。
 export function createDraftSession(store: Store) {
+  const sessionVersion = sessionStore.getState().sessionVersion
   let revision: string | null = null
   let queue = Promise.resolve()
   let lastPlan: Plan | undefined
   let generation = 0
+  let timer: number | undefined
+  let pending: (() => void) | undefined
+  function cancelPending() {
+    window.clearTimeout(timer)
+    pending = undefined
+  }
+  function sendPending() {
+    const send = pending
+    cancelPending()
+    send?.()
+  }
+  function schedule(content: DraftContent | null, plan: Plan) {
+    cancelPending()
+    pending = () => {
+      void enqueue(content, plan).then(() => {
+        if (store.getState().current.plan === plan && !store.getState().draftError)
+          store.setState({ draftStatus: content ? '个人草稿已保存' : '' })
+      })
+    }
+    timer = window.setTimeout(sendPending, 600)
+  }
   function enqueue(content: DraftContent | null, plan: Plan) {
     const token = generation
     queue = queue
       .then(async () => {
         if (token !== generation || lastPlan === plan) return
+        if (sessionVersion !== sessionStore.getState().sessionVersion) throw new Error('会话已切换，个人草稿未同步')
         if (content) {
           const response = await saveAnalysisDraft({ ...content, revision })
           if (response.status !== 200 || !response.data.revision) throw new Error('个人草稿保存失败')
@@ -68,8 +92,10 @@ export function createDraftSession(store: Store) {
     return queue
   }
   async function open(item?: CanvasItem, keep = false, readDraft = true) {
+    cancelPending()
     const token = ++generation
     let content: DraftContent | null = null
+    let draftUnavailable = false
     let conflict = false
     let nextRevision: string | null = null
     if (readDraft) {
@@ -77,6 +103,8 @@ export function createDraftSession(store: Store) {
       if (response.status !== 200) throw new Error('无法读取个人草稿')
       content = response.data.draft
       nextRevision = response.data.revision
+      draftUnavailable = response.data.unavailable
+      if (draftUnavailable && (!nextRevision || content)) throw new Error('个人草稿状态异常，请重新打开')
       conflict = response.data.conflict || (!!item && !!content && item.version !== content.version)
     }
     if (generation !== token) return
@@ -90,17 +118,22 @@ export function createDraftSession(store: Store) {
       draftError: '',
       conflict,
       draftReady: true,
+      draftUnavailable,
     })
   }
   return {
     open,
-    enqueue,
+    schedule,
+    cancelPending,
+    sendPending,
     async flush() {
+      sendPending()
       await queue
       if (store.getState().draftError) throw new Error('请先解决个人草稿同步问题')
       return revision
     },
     async discard() {
+      cancelPending()
       await queue
       const { saved } = store.getState()
       if (revision) await discardAnalysisDraft({ revision, canvas_id: saved?.id })
@@ -132,14 +165,16 @@ export function useDraftSession(
       })
     }
   }, [manage, draftReady, draftError, session, store])
+  // 离开画布页时立即处理最后一次编辑。切换租户或退出时，队列会在发送前检查会话代次。
+  useEffect(() => session.sendPending, [session])
   useEffect(() => {
-    if (!draftReady || !editable || conflict || draftError || (dirty && !version)) return
+    if (!draftReady || !editable || conflict || draftError || (dirty && !version)) {
+      session.cancelPending()
+      return
+    }
     const content = dirty && version ? contentOf(store.getState().current, version, saved) : null
     if (dirty) store.setState({ draftStatus: '正在保存个人草稿…' })
-    void session.enqueue(content, plan).then(() => {
-      if (store.getState().current.plan === plan && !store.getState().draftError)
-        store.setState({ draftStatus: dirty ? '个人草稿已保存' : '' })
-    })
+    session.schedule(content, plan)
   }, [draftReady, editable, conflict, draftError, dirty, plan, parameters, version, saved, session, store])
   useEffect(() => {
     store.setState({ results: {}, schema: {} })

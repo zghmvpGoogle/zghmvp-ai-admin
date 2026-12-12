@@ -213,6 +213,8 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.DATA_SOURCE_UPDATED: "编辑业务数据源",
         TenantAuditAction.DATA_SOURCE_STATUS_CHANGED: "变更业务数据源状态",
         TenantAuditAction.DATA_SOURCE_CONNECTION_TESTED: "测试业务数据源连接",
+        TenantAuditAction.ANALYSIS_DRAFT_WRITE: "保存个人画布草稿",
+        TenantAuditAction.ANALYSIS_DRAFT_DISCARD: "丢弃个人画布草稿",
         TenantAuditAction.ANALYSIS_CANVAS_WRITE: "维护画布与配方",
         TenantAuditAction.ANALYSIS_CANVAS_EXECUTE: "运行画布",
         TenantAuditAction.ANALYSIS_RECIPE_EXECUTE: "运行配方",

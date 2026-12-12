@@ -35,6 +35,7 @@ import { ResultPanel } from './ResultPanel'
 import {
   createWorkspace,
   needsConfirmation,
+  savedPythonPending,
   address,
   fingerprint,
   issueList,
@@ -91,6 +92,7 @@ export function CanvasPage() {
     draftStatus,
     draftError,
     draftReady,
+    draftUnavailable,
     conflict,
     validationError,
   } = useStore(store)
@@ -105,6 +107,7 @@ export function CanvasPage() {
   const editable =
     manage &&
     draftReady &&
+    !draftUnavailable &&
     !conflict &&
     (!saved || saved.can_edit) &&
     (author || !saved?.definition.nodes.some((n) => n.type === 'python'))
@@ -157,7 +160,8 @@ export function CanvasPage() {
     const snapshot = store.getState()
     const item = snapshot.saved
     store.setState({ results: {} })
-    if (snapshot.current.plan.nodes.some((n) => needsConfirmation(n, item))) throw new Error('请先确认所有 Python 草稿')
+    if (savedPythonPending(item) || snapshot.current.plan.nodes.some((n) => needsConfirmation(n, item)))
+      throw new Error('请先确认所有 Python 草稿')
     const candidate = dirty && target && output && dataset
     if (!candidate && !item) throw new Error('请先选择要预览的端口')
     const response =
@@ -228,11 +232,13 @@ export function CanvasPage() {
     ? '仅可查看结构，预览需要运行权限。'
     : conflict
       ? '请先处理版本冲突。'
-      : changedCode
-        ? '请先正式保存代码和上游配置，确认 Python 后再预览。'
-        : problems.length
-          ? '请先修正标记的节点、连线或配方参数。'
-          : undefined
+      : savedPythonPending(saved)
+        ? '正式版本还有未确认的 Python 代码，请先确认代码或正式保存修改。'
+        : changedCode
+          ? '请先正式保存代码和上游配置，确认 Python 后再预览。'
+          : problems.length
+            ? '请先修正标记的节点、连线或配方参数。'
+            : undefined
   const blocked = !!hint || !dataset || !!pending.length || busy || !!validationError || !!draftError
   const result = dataset ? ((execute ? results[key] : undefined) ?? known[key]) : undefined
   if (types.isLoading) return <p role="status">正在加载节点库…</p>
@@ -374,9 +380,16 @@ export function CanvasPage() {
           </Button>
         </div>
       )}
-      {(dirty || conflict) && draftReady && (
+      {(dirty || conflict || draftUnavailable) && draftReady && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span role="status">仅本人可见。正式保存后协作者才能查看更新。</span>
+          {draftUnavailable ? (
+            <span role="alert" className="text-sm text-foreground">
+              个人草稿依赖的数据集或权限已不可用。
+              {saved ? '当前显示正式版本。丢弃草稿后可继续编辑。' : '丢弃草稿后可重新创建画布。'}
+            </span>
+          ) : (
+            <span role="status">仅本人可见。正式保存后协作者才能查看更新。</span>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -385,7 +398,7 @@ export function CanvasPage() {
               show({ type: 'discard' })
             }}
           >
-            丢弃个人草稿
+            {draftUnavailable && !saved ? '丢弃草稿并重新开始' : '丢弃个人草稿'}
           </Button>
         </div>
       )}

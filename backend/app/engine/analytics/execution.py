@@ -61,7 +61,7 @@ class Execution:
                 [(k, str(v)) for k, v in view.frame.schema.items()],
                 sorted(view.measures),
                 view.dimensions,
-                str(uuid4()) if mode != "schema" else None,
+                str(uuid4()),
                 _hash(sorted(values.items())),
                 threshold,
                 mode,

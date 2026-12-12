@@ -123,14 +123,19 @@ async def list_canvases(ctx: TenantContextDep, db: TenantWriteSession, platform:
     responses=contract_examples(
         dto.CanvasItem.model_validate(
             {
-                "id": UUID(int=1),
+                "id": UUID(int=1, version=4),
                 "version": 1,
                 "name": "部门分析",
                 "updated_at": "2026-12-12T00:00:00Z",
                 "definition": {
                     "schema_version": 2,
                     "nodes": [
-                        {"id": "root", "type": "dataset", "config_version": 1, "config": {"dataset_id": UUID(int=2)}}
+                        {
+                            "id": "root",
+                            "type": "dataset",
+                            "config_version": 1,
+                            "config": {"dataset_id": UUID(int=2, version=4)},
+                        }
                     ],
                     "edges": [],
                 },
@@ -222,7 +227,7 @@ async def confirm_python(
     return await service.modify_canvas(ctx, db, platform, canvas_id, payload, clock, node_id)
 
 
-_EMPTY = dto.DraftResponse(draft=None, revision=None, conflict=False)
+_EMPTY = dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
 
 
 @router.get(

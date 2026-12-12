@@ -1157,7 +1157,8 @@ export const GetAnalysisDraft200Response = zod.object({
 })).max(getAnalysisDraft200ResponseDraftOneParametersMax).optional()
 }),zod.null()]),
   "revision": zod.union([zod.uuid(),zod.null()]),
-  "conflict": zod.boolean()
+  "conflict": zod.boolean(),
+  "unavailable": zod.boolean().describe('副本依赖不可用或权限已变更，仅可按修订号丢弃')
 })
 
 export const GetAnalysisDraftDefaultResponse = zod.object({
@@ -1281,7 +1282,8 @@ export const SaveAnalysisDraft200Response = zod.object({
 })).max(saveAnalysisDraft200ResponseDraftOneParametersMax).optional()
 }),zod.null()]),
   "revision": zod.union([zod.uuid(),zod.null()]),
-  "conflict": zod.boolean()
+  "conflict": zod.boolean(),
+  "unavailable": zod.boolean().describe('副本依赖不可用或权限已变更，仅可按修订号丢弃')
 })
 
 export const SaveAnalysisDraftDefaultResponse = zod.object({
@@ -1354,7 +1356,8 @@ export const DiscardAnalysisDraft200Response = zod.object({
 })).max(discardAnalysisDraft200ResponseDraftOneParametersMax).optional()
 }),zod.null()]),
   "revision": zod.union([zod.uuid(),zod.null()]),
-  "conflict": zod.boolean()
+  "conflict": zod.boolean(),
+  "unavailable": zod.boolean().describe('副本依赖不可用或权限已变更，仅可按修订号丢弃')
 })
 
 export const DiscardAnalysisDraftDefaultResponse = zod.object({

@@ -8,6 +8,7 @@ import secrets
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -1300,6 +1301,11 @@ def _verify_canvas(
     )
     accepted = client.post(confirm, headers=admin, json=stamp)
     assert accepted.status_code == 200, accepted.text
+    with patch("app.modules.analysis.service.lineage", side_effect=ValueError("无法核对代码输入")):
+        rejected = client.post(canvases, headers=admin, json={**body, "version": 4})
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["code"] == "VALIDATION_FAILED"
+        assert rejected.json()["detail"]["issues"][0]["node_id"] == "py"
     changed_input = {
         **pending,
         "version": 4,

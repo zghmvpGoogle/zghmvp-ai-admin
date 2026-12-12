@@ -241,6 +241,7 @@ class DraftResponse(Strict):
     draft: DraftContent | None
     revision: UUID | None
     conflict: bool
+    unavailable: bool = Field(description="副本依赖不可用或权限已变更，仅可按修订号丢弃")
 
 
 class DraftPreview(DraftContent):

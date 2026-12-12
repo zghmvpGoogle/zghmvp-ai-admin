@@ -30191,14 +30191,14 @@
                         "id": "root",
                         "type": "dataset",
                         "config": {
-                          "dataset_id": "00000000-0000-0000-0000-000000000002"
+                          "dataset_id": "00000000-0000-4000-8000-000000000002"
                         }
                       }
                     ]
                   },
                   "is_recipe": false,
                   "parameters": [],
-                  "id": "00000000-0000-0000-0000-000000000001",
+                  "id": "00000000-0000-4000-8000-000000000001",
                   "version": 1,
                   "updated_at": "2026-12-12T00:00:00Z",
                   "confirmations": {},
@@ -30466,7 +30466,8 @@
                 "example": {
                   "draft": null,
                   "revision": null,
-                  "conflict": false
+                  "conflict": false,
+                  "unavailable": false
                 }
               }
             }
@@ -30517,7 +30518,8 @@
                 "example": {
                   "draft": null,
                   "revision": null,
-                  "conflict": false
+                  "conflict": false,
+                  "unavailable": false
                 }
               }
             }
@@ -30587,7 +30589,8 @@
                 "example": {
                   "draft": null,
                   "revision": null,
-                  "conflict": false
+                  "conflict": false,
+                  "unavailable": false
                 }
               }
             }
@@ -42710,6 +42713,11 @@
           "conflict": {
             "type": "boolean",
             "title": "Conflict"
+          },
+          "unavailable": {
+            "type": "boolean",
+            "title": "Unavailable",
+            "description": "副本依赖不可用或权限已变更，仅可按修订号丢弃"
           }
         },
         "additionalProperties": false,
@@ -42717,7 +42725,8 @@
         "required": [
           "draft",
           "revision",
-          "conflict"
+          "conflict",
+          "unavailable"
         ],
         "title": "DraftResponse"
       },

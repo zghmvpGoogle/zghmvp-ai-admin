@@ -252,6 +252,9 @@ export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
 export function protection(result: NodeResult) {
   return `${formatNumber(result.small_groups)} 个分组人数不足 ${formatNumber(result.min_group_size)}，已隐藏`
 }
+export function savedPythonPending(item?: CanvasItem) {
+  return !!item?.definition.nodes.some((node) => node.type === 'python' && !item.confirmations[node.id])
+}
 export function needsConfirmation(node: Step, item?: CanvasItem) {
   return (
     node.type === 'python' &&
@@ -335,6 +338,7 @@ export type Structure = ReturnType<typeof structure>
 interface Workspace {
   draftStatus: string
   draftReady: boolean
+  draftUnavailable: boolean
   draftError: string
   conflict: boolean
   validationError: string
@@ -372,6 +376,7 @@ export function createWorkspace() {
     validationError: '',
     conflict: false,
     draftReady: false,
+    draftUnavailable: false,
     past: [],
     future: [],
     schema: {},

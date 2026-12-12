@@ -740,6 +740,13 @@ def _stored(row: AnalysisCanvas) -> Plan:
         raise _invalid([Issue(code="invalid_definition")]) from exc
 
 
+def _lineage(plan: Plan, parameters: list[Parameter], node_id: str) -> str:
+    try:
+        return lineage(plan, parameters, node_id)
+    except ValueError as exc:
+        raise _invalid([Issue(code="invalid_definition", node_id=node_id)]) from exc
+
+
 def _stamp(ctx: TenantContext, node: PythonNode, version: int, clock: UtcClock) -> dict[str, object]:
     _require(ctx, ANALYSIS_PYTHON_AUTHOR)
     return dto.Stamp(
@@ -840,8 +847,8 @@ async def save_canvas(
                 previous == node
                 and node.id in row.confirmations
                 and original is not None
-                and lineage(original, [Parameter.model_validate(p) for p in row.parameters], node.id)
-                == lineage(plan, payload.parameters, node.id)
+                and _lineage(original, [Parameter.model_validate(p) for p in row.parameters], node.id)
+                == _lineage(plan, payload.parameters, node.id)
             ):
                 confirmations[node.id] = row.confirmations[node.id]
     view, limits = await _load(ctx, db, plan.root.config.dataset_id, box, settings, (), structure_only=True)
@@ -908,14 +915,13 @@ def _owner(ctx: TenantContext, canvas_id: UUID | None) -> tuple[sa.ColumnElement
     )
 
 
-async def _base(
-    ctx: TenantContext, db: AsyncSession, payload: dto.DraftContent, *, write: bool = False
-) -> AnalysisCanvas | None:
+async def _base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftContent) -> AnalysisCanvas | None:
     _require(ctx, ANALYSIS_CANVAS_READ)
     _require(ctx, ANALYSIS_CANVAS_MANAGE)
     if not payload.canvas_id:
         return None
-    row = await _canvas(ctx, db, payload.canvas_id, payload.version, write=write)
+    # 草稿按自身修订号并发写入。正式版在核对后变化时，恢复和提交会重新检查基准版本。
+    row = await _canvas(ctx, db, payload.canvas_id, payload.version)
     if not (await _access(ctx, db, row)).can_edit or not await _dependency(ctx, db, row.dataset_id):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑这份画布")
     return row
@@ -932,22 +938,39 @@ async def get_draft(
     ctx = await _snapshot(ctx, db, platform)
     draft = await db.scalar(sa.select(AnalysisDraft).where(*_owner(ctx, canvas_id)))
     if draft is None:
-        return dto.DraftResponse(draft=None, revision=None, conflict=False)
+        return dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
+    unavailable = dto.DraftResponse(draft=None, revision=draft.revision, conflict=False, unavailable=True)
     payload = dto.DraftContent.model_validate(draft.content)
     conflict = False
     if canvas_id:
         row = await db.get(AnalysisCanvas, canvas_id)
         if row is None or not (await _access(ctx, db, row)).can_edit or not await _dependency(ctx, db, row.dataset_id):
-            raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+            return unavailable
         conflict = row.version != payload.version
     for node in payload.definition.nodes:
+        if node.type == "python" and not _check(ctx, ANALYSIS_PYTHON_AUTHOR):
+            return unavailable
         if node.type == "dataset" and node.config.get("dataset_id"):
             identifier = UUID(str(node.config["dataset_id"]))
             dataset = await db.get(AnalysisDataset, identifier)
             if not dataset or not await _dependency(ctx, db, identifier):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "草稿数据集不可用")
+                return unavailable
             conflict |= dataset.version != payload.dataset_version
-    return dto.DraftResponse(draft=payload, revision=draft.revision, conflict=conflict)
+    return dto.DraftResponse(draft=payload, revision=draft.revision, conflict=conflict, unavailable=False)
+
+
+async def _audit_draft(ctx: TenantContext, db: AsyncSession, action: TenantAuditAction, canvas_id: UUID | None) -> None:
+    # 不记录个人副本、修订号和代码。审计与写入共用事务。
+    await write_tenant_audit(
+        db,
+        action=action,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=ctx.require_human_account_id(),
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_draft",
+        target_id=canvas_id,
+    )
 
 
 def _draft_conflict() -> AppError:
@@ -960,7 +983,7 @@ async def save_draft(
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
-    await _base(ctx, db, payload, write=True)
+    await _base(ctx, db, payload)
     for node in payload.definition.nodes:
         if node.type == "python":
             _require(ctx, ANALYSIS_PYTHON_AUTHOR)
@@ -997,8 +1020,11 @@ async def save_draft(
         )
     if not written:
         raise _draft_conflict()
+    await _audit_draft(ctx, db, TenantAuditAction.ANALYSIS_DRAFT_WRITE, payload.canvas_id)
     await db.commit()
-    return dto.DraftResponse(draft=dto.DraftContent.model_validate(content), revision=revision, conflict=False)
+    return dto.DraftResponse(
+        draft=dto.DraftContent.model_validate(content), revision=revision, conflict=False, unavailable=False
+    )
 
 
 async def _remove_draft(ctx: TenantContext, db: AsyncSession, canvas_id: UUID | None, revision: UUID) -> None:
@@ -1023,8 +1049,9 @@ async def discard_draft(
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
     await _remove_draft(ctx, db, canvas_id, revision)
+    await _audit_draft(ctx, db, TenantAuditAction.ANALYSIS_DRAFT_DISCARD, canvas_id)
     await db.commit()
-    return dto.DraftResponse(draft=None, revision=None, conflict=False)
+    return dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
 
 
 type _Log = tuple[Node, int, int, bool, bool]
@@ -1216,7 +1243,7 @@ def _restore_code(row: AnalysisCanvas | None, plan: Plan, parameters: list[Param
                 stored is None
                 or original is None
                 or original != node
-                or lineage(stored, declarations, node.id) != lineage(plan, parameters, node.id)
+                or _lineage(stored, declarations, node.id) != _lineage(plan, parameters, node.id)
             ):
                 raise AppError(ErrorCode.PERMISSION_DENIED, "请先正式保存代码及其上游，确认 Python 后再预览")
             nodes.append(original)

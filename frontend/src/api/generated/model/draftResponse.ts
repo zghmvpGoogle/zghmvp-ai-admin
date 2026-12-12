@@ -10,4 +10,6 @@ export interface DraftResponse {
   draft: DraftContent | null;
   revision: string | null;
   conflict: boolean;
+  /** 副本依赖不可用或权限已变更，仅可按修订号丢弃 */
+  unavailable: boolean;
 }

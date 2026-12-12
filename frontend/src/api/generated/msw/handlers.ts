@@ -2802,7 +2802,8 @@ export const responseExamples = {
     "200": {
       "draft": null,
       "revision": null,
-      "conflict": false
+      "conflict": false,
+      "unavailable": false
     }
   },
   "dismissMyAnnouncementBanner": {
@@ -3455,14 +3456,14 @@ export const responseExamples = {
             "id": "root",
             "type": "dataset",
             "config": {
-              "dataset_id": "00000000-0000-0000-0000-000000000002"
+              "dataset_id": "00000000-0000-4000-8000-000000000002"
             }
           }
         ]
       },
       "is_recipe": false,
       "parameters": [],
-      "id": "00000000-0000-0000-0000-000000000001",
+      "id": "00000000-0000-4000-8000-000000000001",
       "version": 1,
       "updated_at": "2026-12-12T00:00:00Z",
       "confirmations": {},
@@ -3475,7 +3476,8 @@ export const responseExamples = {
     "200": {
       "draft": null,
       "revision": null,
-      "conflict": false
+      "conflict": false,
+      "unavailable": false
     }
   },
   "getAnnouncement": {
@@ -9980,7 +9982,8 @@ export const responseExamples = {
     "200": {
       "draft": null,
       "revision": null,
-      "conflict": false
+      "conflict": false,
+      "unavailable": false
     }
   },
   "streamAiChat": {
