@@ -16,6 +16,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import Header
@@ -56,6 +57,7 @@ from app.tenancy import (
     create_tenant_database,
     dispose_all_tenant_engines,
     drop_tenant_database,
+    get_platform_schema_head,
     get_tenant_schema_head,
     migrate_all_tenants,
     migrate_tenant,
@@ -66,7 +68,7 @@ from app.tenancy import (
     tenant_migration_lock_key,
 )
 from app.tenancy.database import format_safe_database_error
-from tests.conftest import BACKEND_DIR, TEST_STORAGE_ROOT, temporary_platform_database
+from tests.conftest import ALEMBIC_INI, BACKEND_DIR, TEST_STORAGE_ROOT, temporary_platform_database
 from tests.support.pg import async_wait_for_lock_waiters, drop_database_force, wait_for_lock_waiters
 
 _REAL_TENANT_MIGRATIONS_DIR = BACKEND_DIR / "migrations" / "tenant"
@@ -1088,6 +1090,29 @@ def test_disabled_provisioning_failed_invariants_and_identity_mismatch_blocked(
                 _force_drop_database_if_exists(platform_admin_url, db_name)
 
     _assert_databases_absent(platform_admin_url, all_dbs)
+
+
+def test_tenants_migrate_requires_platform_head_before_loading_config(platform_admin_url: str) -> None:
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_, url):
+        settings = _make_settings(url)
+        with create_engine(url, poolclass=NullPool).begin() as conn:
+            cfg = Config(str(ALEMBIC_INI), ini_section="platform")
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "e1f23456789a")
+        for args in ([], ["--tenant", "alpha"]):
+            out, err = io.StringIO(), io.StringIO()
+            assert cli_main(["tenants", "migrate", *args], settings=settings, stdout=out, stderr=err) == 1
+            assert not out.getvalue()
+            assert "请先执行平台库迁移" in err.getvalue()
+            assert get_platform_schema_head() in err.getvalue()
+            assert "e1f23456789a" in err.getvalue()
+
+        with create_engine(url, poolclass=NullPool).begin() as conn:
+            conn.exec_driver_sql("DROP TABLE alembic_version, platform_config_state")
+        err = io.StringIO()
+        assert cli_main(["tenants", "migrate"], settings=settings, stderr=err) == 1
+        assert "未找到 alembic_version 表" in err.getvalue()
+        assert "请先执行平台库迁移" in err.getvalue()
 
 
 def test_tenants_migrate_cli_errors_redaction_and_real_subprocess(

@@ -38,7 +38,7 @@ from app.modules.ops.service import run_health_sweep
 from app.modules.platform.service import create_platform_admin, reset_platform_admin_password_cli
 from app.ops.egress_render import sync_egress_artifacts
 from app.tasks.worker import check_worker_health
-from app.tenancy import bind_migration_database_url
+from app.tenancy import bind_migration_database_url, verify_platform_schema_head
 from app.tenancy.backup import BackupToolError
 from app.tenancy.cli import register_tenants_subcommands, run_tenants_migrate_cli
 
@@ -422,6 +422,9 @@ async def _dispatch_command(
         engine_pool=None,
     )
     try:
+        # 旧平台库可能连配置表都没有，先核对版本再加载快照，批量迁移和单租户续跑共用此入口。
+        if args.command == "tenants" and args.tenants_command == "migrate":
+            await verify_platform_schema_head(engine)
         await config_store.load_platform_snapshot()
         with bind_config_store(config_store):
             if args.command == "ops":

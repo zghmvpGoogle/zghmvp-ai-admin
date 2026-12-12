@@ -1,5 +1,7 @@
 """两套迁移树共用的 env.py 执行逻辑。"""
 
+from collections.abc import Callable
+
 from alembic import context
 from alembic.runtime.environment import IncludeNameFn, IncludeObjectFn
 from sqlalchemy import Connection, MetaData, create_engine
@@ -11,12 +13,13 @@ def run_migrations(
     *,
     include_object: IncludeObjectFn | None = None,
     include_name: IncludeNameFn | None = None,
+    preflight: Callable[[Connection], None] | None = None,
 ) -> None:
     if context.is_offline_mode():
         raise RuntimeError("不支持离线（--sql）迁移")
     connection = context.config.attributes.get("connection")
     if isinstance(connection, Connection):
-        _run(connection, target_metadata, include_object=include_object, include_name=include_name)
+        _run(connection, target_metadata, include_object=include_object, include_name=include_name, preflight=preflight)
         return
     if connection is not None:
         raise TypeError("config.attributes['connection'] 必须是 SQLAlchemy Connection")
@@ -26,7 +29,7 @@ def run_migrations(
     engine = create_engine(db_url, poolclass=NullPool)
     try:
         with engine.connect() as conn:
-            _run(conn, target_metadata, include_object=include_object, include_name=include_name)
+            _run(conn, target_metadata, include_object=include_object, include_name=include_name, preflight=preflight)
     finally:
         engine.dispose()
 
@@ -36,7 +39,8 @@ def _run(
     target_metadata: MetaData,
     *,
     include_object: IncludeObjectFn | None = None,
-    include_name: IncludeNameFn | None = None,
+    include_name: IncludeNameFn | None,
+    preflight: Callable[[Connection], None] | None,
 ) -> None:
     context.configure(
         connection=connection,
@@ -45,4 +49,6 @@ def _run(
         include_name=include_name,
     )
     with context.begin_transaction():
+        if preflight is not None:
+            preflight(connection)
         context.run_migrations()

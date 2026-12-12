@@ -1,5 +1,8 @@
 """ADR 0020：在两个真实旧库上校验权限改名、后续数据清理与共享记录保留。"""
 
+import argparse
+
+import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine
@@ -89,6 +92,32 @@ def test_platform_data_source_codes_preserve_array_order_and_unrelated_plans(pla
             3,
         )
         assert conn.exec_driver_sql("SELECT count(*) FROM ai_usage_daily").scalar_one() == 0
+
+
+def test_direct_tenant_upgrade_requires_platform_retention_for_bound_files(platform_admin_url: str) -> None:
+    with (
+        temporary_tenant_database(platform_admin_url, use_template=False) as (_, url),
+        create_engine(url, poolclass=NullPool).connect() as conn,
+    ):
+        cfg = Config(str(ALEMBIC_INI), ini_section="tenant", cmd_opts=argparse.Namespace(x=[f"db_url={url}"]))
+        command.downgrade(cfg, "d0e1f2345678")
+        conn.exec_driver_sql("""
+            INSERT INTO stored_files (id, category, owner_account_id, original_name, extension, mime_type,
+                size_bytes, sha256, storage_key, status, bound_object_type, bound_object_id)
+            VALUES (gen_random_uuid(), 'export', gen_random_uuid(), '快照.xlsx', 'xlsx', 'application/zip',
+                    500, repeat('a', 64), 'tenants/' || gen_random_uuid() || '/export/2026/12/' || gen_random_uuid(),
+                    'bound', 'assessment_run_batch', '1')
+        """)
+        conn.commit()
+        with pytest.raises(RuntimeError, match=r"平台附件留存.*tenants migrate"):
+            command.upgrade(cfg, "head")
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "d0e1f2345678"
+        assert conn.exec_driver_sql("SELECT status, purge_after FROM stored_files").one() == ("bound", None)
+        conn.commit()
+        cfg.attributes["deleted_attachment_days"] = 45
+        command.upgrade(cfg, "head")
+        days = conn.exec_driver_sql("SELECT extract(day FROM purge_after - deleted_at) FROM stored_files").scalar_one()
+        assert days == 45
 
 
 def test_tenant_data_source_codes_preserve_grants_denials_and_ordered_sod(platform_admin_url: str) -> None:
@@ -196,8 +225,26 @@ def test_tenant_data_source_codes_preserve_grants_denials_and_ordered_sod(platfo
                     ('approval.decided','高危审批已通过：授予租户管理员','approvals.detail')) t(template,title,target)
                 WHERE employee_no = 'E1'
         """)
+        # ADR 0020 要求核对旧方案后才能删除原始示例角色。e23456789abc 随即删除方案表，
+        # 升级后的开发种子已无法区分原始角色和同名业务角色，所以这一步必须留在该历史修订中。
+        conn.exec_driver_sql("""
+            INSERT INTO tenant_meta (tenant_id, tenant_code) VALUES (gen_random_uuid(), 'alpha');
+            INSERT INTO assessment_schemes (id, code, name, department_id, owner_employee_id)
+                SELECT gen_random_uuid(), 'sales_monthly_demo', '示例', primary_department_id, id
+                FROM employees WHERE employee_no = 'E1';
+            INSERT INTO tenant_data_sources
+                (id, code, name, host, database_name, username, encrypted_password, ssl_mode)
+                VALUES (gen_random_uuid(), 'demo_sales_dw', '示例', 'localhost', 'demo', 'reader', 'unused', 'require');
+            INSERT INTO roles (id, code, name, data_scope_type, version) VALUES
+                (gen_random_uuid(), 'assessment_manager', '考核部门经理', 'department_and_below', 1),
+                (gen_random_uuid(), 'assessment_specialist', '考核方案专员', 'all', 2)
+        """)
+        with pytest.raises(RuntimeError, match=r"平台附件留存.*tenants migrate"):
+            command.upgrade(cfg, "head")
         cfg.attributes["deleted_attachment_days"] = 8
         command.upgrade(cfg, "head")
+        assert set(conn.exec_driver_sql("SELECT code FROM roles").scalars()) == {"reader", "assessment_specialist"}
+        assert conn.exec_driver_sql("SELECT code FROM tenant_data_sources").scalar_one() == "demo_sales_dw"
         assert conn.exec_driver_sql("SELECT title FROM notifications").scalar_one() == "高危审批已通过：授予租户管理员"
         assert conn.exec_driver_sql("SELECT used_bytes, file_count FROM tenant_storage_usage").one() == (1000, 2)
         assert conn.exec_driver_sql("""
