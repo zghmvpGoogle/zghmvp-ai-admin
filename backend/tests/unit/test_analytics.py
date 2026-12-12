@@ -47,3 +47,29 @@ def test_protection(sql: str) -> None:
 def test_reject(sql: str) -> None:
     with pytest.raises(ValueError, match="分析"):
         aggregate(sql, view(5), LIMITS)
+
+
+def test_distinct_count_limits_and_non_person_union() -> None:
+    from dataclasses import replace
+
+    sql = "select count(*) from results"
+    assert aggregate(sql, view(5), LIMITS)["metric_0"].item() == 10
+    assert aggregate(sql, view(5), replace(LIMITS, threshold=6))["suppressed"].item()
+    with pytest.raises(ValueError, match="行数上限"):
+        aggregate("select dept,count(*) from results group by dept", view(5), replace(LIMITS, max_rows=1))
+    with pytest.raises(TimeoutError, match="超时"):
+        aggregate(sql, view(5), replace(LIMITS, timeout_seconds=1e-9))
+    public = View("departments", pl.DataFrame({"dept": ["甲", "乙"]}), frozenset(), "dept", None)
+    branch = "select count(*) from departments"
+    assert aggregate(f"{branch} union all {branch}", public, LIMITS)["metric_0"].to_list() == [2, 2]
+
+
+def test_tenant_can_only_raise_threshold() -> None:
+    from app.core.config_registry import ANALYSIS_MIN_GROUP_SIZE_KEY, get_config_declaration
+    from app.core.config_store import is_stricter_or_equal
+
+    declaration = get_config_declaration(ANALYSIS_MIN_GROUP_SIZE_KEY)
+    assert declaration.default == declaration.minimum == 5
+    assert declaration.allow_tenant_override
+    assert not is_stricter_or_equal(declaration.stricter_direction, platform_value=8, override_value=5)
+    assert is_stricter_or_equal(declaration.stricter_direction, platform_value=8, override_value=9)

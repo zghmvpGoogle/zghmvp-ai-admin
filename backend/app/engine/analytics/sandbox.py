@@ -80,7 +80,7 @@ def _compile(node: dict[str, Any], view: View) -> str:
         fn = item["function_name"]
         args = item["arguments"]
         if fn == "count_star" and not args:
-            expression = "count(*)"
+            expression = f"count(distinct {_quote(view.person_key)})" if view.person_key else "count(*)"
         else:
             _require(fn in ("sum", "avg") and len(args) == 1)
             col = _column(args[0]["expression"])
@@ -99,7 +99,11 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
     _quote(view.name)
     names = view.frame.columns
     _require(len({n.lower() for n in names}) == len(names))
+    if view.dimension is not None:
+        _require(view.dimension in names and view.dimension not in view.measures)
+    _require(view.measures.issubset(names))
     if view.person_key is not None:
+        _require(view.person_key in names)
         _quote(view.person_key)
         _require(view.person_key not in view.measures and view.person_key != view.dimension)
         key = view.frame[view.person_key]
@@ -118,11 +122,11 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
         timer.start()
         try:
             parsed = con.execute("SELECT json_serialize_sql(?)", [sql]).fetchall()[0]
-            if parsed is None:
-                raise ValueError("无法解析分析语句")
             tree = json.loads(parsed[0])
             _require(not tree["error"] and len(tree["statements"]) == 1)
             query = _compile(tree["statements"][0]["node"], view)
+            if monotonic() >= deadline:
+                raise TimeoutError("分析查询超时")
             con.register("approved_data", ArrowStreamAdapter(view.frame))
             smallest = None
             if view.person_key and view.dimension:
@@ -130,8 +134,9 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
                     f"SELECT min(n) FROM (SELECT count(distinct {_quote(view.person_key)}) n "
                     f"FROM approved_data GROUP BY {_quote(view.dimension)})"
                 ).fetchall()[0]
-                if cell:
-                    smallest = cell[0]
+                smallest = cell[0]
+            if monotonic() >= deadline:
+                raise TimeoutError("分析查询超时")
             result = pl.DataFrame(con.sql(f"SELECT * FROM ({query}) LIMIT {limits.max_rows + 1}"))
             if monotonic() > deadline:
                 raise TimeoutError("分析查询超时")

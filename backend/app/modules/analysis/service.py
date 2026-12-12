@@ -25,7 +25,13 @@ from app.auth.permissions import (
     USER_EMPLOYEE_READ,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
-from app.core.config_registry import ANALYSIS_TIMEOUT_SECONDS_KEY
+from app.core.config_registry import (
+    ANALYSIS_MAX_ROWS_KEY,
+    ANALYSIS_MEMORY_MB_KEY,
+    ANALYSIS_MIN_GROUP_SIZE_KEY,
+    ANALYSIS_THREADS_KEY,
+    ANALYSIS_TIMEOUT_SECONDS_KEY,
+)
 from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
@@ -35,6 +41,7 @@ from app.db.tenant.assessments import AssessmentResult, AssessmentRunBatch, Asse
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
+from app.engine.analytics.sandbox import Limits, View
 from app.modules.analysis.schemas import (
     Classification,
     DatasetChange,
@@ -144,15 +151,29 @@ def _validate_keys(frame: pl.DataFrame, column: str, allowed: list[str]) -> None
         raise AppError(ErrorCode.VALIDATION_FAILED, "存在无法映射的部门或工号，请核对整张表")
 
 
+def _limits(ctx: TenantContext) -> Limits:
+    def integer(key: str) -> int:
+        value = get_tenant_config_value(key, ctx.tenant_id)
+        if type(value) is not int:
+            raise RuntimeError(f"分析配置 {key} 无效")
+        return value
+
+    return Limits(
+        threshold=integer(ANALYSIS_MIN_GROUP_SIZE_KEY),
+        memory_mb=integer(ANALYSIS_MEMORY_MB_KEY),
+        threads=integer(ANALYSIS_THREADS_KEY),
+        timeout_seconds=integer(ANALYSIS_TIMEOUT_SECONDS_KEY),
+        max_rows=integer(ANALYSIS_MAX_ROWS_KEY),
+    )
+
+
 async def _external(
     ctx: TenantContext, db: AsyncSession, binding: ExternalBinding, box: SecretBox, settings: Settings
 ) -> pl.DataFrame:
     """建集及执行共用整表核验，在同一份数据上完成范围裁剪，映射键不对外显示。"""
     dept = binding.department_id_column
     emp = binding.employee_no_column
-    timeout = get_tenant_config_value(ANALYSIS_TIMEOUT_SECONDS_KEY, ctx.tenant_id)
-    if type(timeout) is not int:
-        raise RuntimeError("分析超时配置无效")
+    timeout = int(_limits(ctx).timeout_seconds)
     frame = await extract_analysis_columns(
         db,
         tenant_id=ctx.tenant_id,
@@ -195,13 +216,28 @@ async def _external(
     return frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
 
 
-async def _locked(db: AsyncSession, dataset_id: UUID, version: int | None) -> AnalysisDataset:
+async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> AnalysisDataset:
     row = await db.get(AnalysisDataset, dataset_id, with_for_update=True)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    access = await check_object_access(
+        db,
+        ctx=ctx,
+        object_type=_KIND,
+        object_id=row.id,
+        owner_employee_id=row.owner_employee_id,
+        manage_permission=ANALYSIS_DATASET_MANAGE,
+    )
+    if not access.can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    if not access.can_edit or not _check(ctx, _READ[DatasetDefinition.model_validate(row.definition).kind]):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
+    return row
+
+
+def _check_version(row: AnalysisDataset, version: int | None) -> None:
     if version != row.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请刷新后重试")
-    return row
 
 
 async def _validate_grants(db: AsyncSession, grants: list[DatasetGrant]) -> None:
@@ -239,7 +275,8 @@ async def save(
     if not _check(ctx, _READ[definition.kind]):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问底层业务视图")
     if payload.id:
-        row = await _locked(db, payload.id, payload.version)
+        row = await _locked(db, payload.id, ctx)
+        _check_version(row, payload.version)
         row.version += 1
     else:
         if payload.version is not None:
@@ -280,17 +317,8 @@ async def change(
 ) -> DatasetChange:
     permission = ANALYSIS_DATASET_READ if rename else ANALYSIS_DATASET_MANAGE
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=permission, clock=clock)).ctx
-    row = await _locked(db, dataset_id, version)
-    access = await check_object_access(
-        db,
-        ctx=ctx,
-        object_type=_KIND,
-        object_id=row.id,
-        owner_employee_id=row.owner_employee_id,
-        manage_permission=ANALYSIS_DATASET_MANAGE,
-    )
-    if not access.can_edit or not _check(ctx, _READ[DatasetDefinition.model_validate(row.definition).kind]):
-        raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
+    row = await _locked(db, dataset_id, ctx)
+    _check_version(row, version)
     if rename:
         row.name = rename.name
         row.version += 1
@@ -303,9 +331,18 @@ async def change(
     return DatasetChange(id=dataset_id)
 
 
-async def load_authorized_frame(
+def _input(
+    ctx: TenantContext, frame: pl.DataFrame, fields: dict[str, Classification], key: str | None
+) -> tuple[View, Limits]:
+    measures = frozenset(k for k, v in fields.items() if v == "measure")
+    # 固定分区由定义决定，调用者无法用两套相邻的分区反推小组。
+    dimension = next((k for k in fields if k not in measures), None)
+    return View("dataset", frame, measures, dimension, key), _limits(ctx)
+
+
+async def load_authorized_view(
     ctx: TenantContext, db: AsyncSession, platform: AsyncSession, dataset_id: UUID, box: SecretBox, settings: Settings
-) -> tuple[pl.DataFrame, str | None]:
+) -> tuple[View, Limits]:
     """在本次只读快照内加载聚合输入及内部人员键。返回值禁止直接暴露给客户端或模型。"""
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
     row = await db.get(AnalysisDataset, dataset_id)
@@ -328,7 +365,7 @@ async def load_authorized_frame(
         fields = list(binding.columns)
         if binding.employee_no_column:
             fields.append(binding.employee_no_column)
-        return frame.select(fields), binding.employee_no_column
+        return _input(ctx, frame.select(fields), binding.columns, binding.employee_no_column)
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind])
     if kind == "departments":
@@ -372,6 +409,5 @@ async def load_authorized_frame(
         else:
             stmt = stmt.add_columns(AssessmentResult.total_score)
     result = await db.execute(stmt)
-    return pl.DataFrame(
-        result.all(), schema=list(result.keys()), orient="row"
-    ), None if kind == "departments" else "person_key"
+    frame = pl.DataFrame(result.all(), schema=list(result.keys()), orient="row")
+    return _input(ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key")

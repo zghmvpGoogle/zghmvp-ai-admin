@@ -21,19 +21,21 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
-from app.auth.guard import get_clock
+from app.auth.guard import build_cli_tenant_context, get_clock
 from app.auth.permissions import (
     ASSESSMENT_DATA_SOURCE_MANAGE,
     ASSESSMENT_DATA_SOURCE_READ,
     ORG_DEPARTMENT_READ,
 )
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.config_store import bind_config_store
 from app.core.errors import ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError, build_secret_aad, generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.data_sources import TenantDataSource
+from app.engine.analytics.sandbox import aggregate
 from app.engine.formulas import FormulaDefinition
 from app.engine.runner import run_assessment
 from app.engine.sources import (
@@ -43,6 +45,7 @@ from app.engine.sources import (
     write_parquet_snapshot,
 )
 from app.main import create_app
+from app.modules.analysis.service import load_authorized_view
 from app.modules.data_sources.connector import BusinessPgTarget, open_verified_readonly_pg_connection
 from app.tenancy import TenantEnginePool, open_tenant_session, tenant_identity_marker
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
@@ -412,6 +415,55 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                 assert item["management"]["grants"][0]["access_level"] == "read"
                 assert biz_pass not in datasets.text
                 assert client.get(endpoint, headers=_auth(tok_b)).json()["items"] == []
+
+                async def verify_views(identifiers: dict[str, UUID]) -> None:
+                    engine = create_platform_engine(p_url)
+                    factory = create_platform_session_factory(engine)
+                    pool = TenantEnginePool()
+                    try:
+                        with bind_config_store(app.state.config_store):
+                            async with (
+                                factory() as ps,
+                                open_tenant_session(tenant_a.tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                            ):
+                                ctx = await build_cli_tenant_context(
+                                    ps,
+                                    ts,
+                                    tenant_id=tenant_a.tenant_id,
+                                    actor_account_id=tenant_a.initial_admin_account_id,
+                                    clock=lambda: now_box[0],
+                                )
+                                await ts.rollback()
+                                await ps.rollback()
+                                await ts.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                                for source, identifier in identifiers.items():
+                                    view, limits = await load_authorized_view(
+                                        ctx, ts, ps, identifier, app.state.secret_box, settings
+                                    )
+                                    assert not {"employee_name", "phone", "employee_no"}.intersection(
+                                        view.frame.columns
+                                    )
+                                    if source == "external":
+                                        assert view.frame.height == 6
+                                        assert view.person_key == "mapped_no"
+                                        assert aggregate("select count(*) from dataset", view, limits).to_dict(
+                                            as_series=False
+                                        ) == {"metric_0": [None], "suppressed": [True]}
+                                    if source == "employees":
+                                        assert view.frame.height >= 5
+                                        assert view.person_key == "person_key"
+                    finally:
+                        await pool.dispose_all()
+                        await engine.dispose()
+
+                ids = {"external": UUID(item["id"])}
+                for kind in ("results", "metrics", "employees", "departments"):
+                    created_view = client.post(
+                        endpoint, headers=_auth(tok_a), json={"name": "内置视图", "definition": {"kind": kind}}
+                    )
+                    assert created_view.status_code == 200, created_view.text
+                    ids[kind] = UUID(created_view.json()["id"])
+                asyncio.run(verify_views(ids))
                 removed = client.delete(f"{endpoint}/{item['id']}?version=1", headers=_auth(tok_a))
                 assert removed.status_code == 200, removed.text
 
