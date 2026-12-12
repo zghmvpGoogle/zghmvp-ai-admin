@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AggregateNode } from './aggregateNode';
+import type { ChartNode } from './chartNode';
 import type { DatasetNode } from './datasetNode';
 import type { Edge } from './edge';
 import type { FilterNode } from './filterNode';
@@ -24,7 +25,7 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | FilterNode | SplitNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode)[];
+  nodes: (DatasetNode | FilterNode | SplitNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
   /** @maxItems 128 */
   edges: Edge[];
 }

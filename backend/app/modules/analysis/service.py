@@ -49,8 +49,9 @@ from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
+from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Address, Issue, PlanGraph
-from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, SqlNode, registry
+from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest, step
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
 from app.modules.analysis import schemas as dto
@@ -881,6 +882,7 @@ async def _evaluate(
         if graph.issues:
             raise _invalid(graph.issues)
         states: dict[Address, State] = {}
+        facts = None if schema_only else RunFacts(graph.plan, limits.threshold)
         results = []
         for node in graph.order:
             start = monotonic()
@@ -911,8 +913,14 @@ async def _evaluate(
                     continue
                 if visible.height > limits.max_rows:
                     raise ValueError("预览超过行数上限，请指定筛选后的节点")
+                insight = await asyncio.to_thread(facts.capture, node, port.name, state) if facts else None
+                if isinstance(node, ChartNode) and facts:
+                    visible = facts.chart_data(node.id, port.name, visible.clear())
+                if monotonic() > deadline:
+                    raise TimeoutError("画布超时")
                 results.append(
                     dto.NodeResult(
+                        insight=insight,
                         node_id=node.id,
                         port=port.name,
                         columns={k: str(v) for k, v in visible.schema.items()},
@@ -925,7 +933,9 @@ async def _evaluate(
                         protected_display="—" if state.hidden and not schema_only else None,
                     )
                 )
-        return dto.AnalysisResult(nodes=results)
+        result = dto.AnalysisResult(nodes=results)
+        result._facts = facts
+        return result
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
     except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:

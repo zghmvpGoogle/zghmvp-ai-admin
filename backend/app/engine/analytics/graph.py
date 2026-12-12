@@ -8,7 +8,7 @@ from uuid import UUID
 
 import polars as pl
 
-from app.engine.analytics.nodes import AggregateNode, DatasetNode, Node, PythonNode, Scalar, SqlNode
+from app.engine.analytics.nodes import AggregateNode, ChartNode, DatasetNode, Node, PythonNode, Scalar, SqlNode
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, Limits, View
@@ -342,5 +342,8 @@ class PlanGraph:
                         if isinstance(node, AggregateNode)
                         else {"rename": "columns", "ratio": "numerator"}.get(node.info.transform, "column")
                     )
+                    if isinstance(node, ChartNode):
+                        dimensions = upstream.shape.view.dimensions
+                        issue.field = "axis" if node.config.axis not in (dimensions or (None,)) else "measures"
                     self.issues.append(issue)
                     break

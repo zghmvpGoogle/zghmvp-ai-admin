@@ -1,0 +1,191 @@
+"""本次受检执行的证据。模型只能选择已签发的引用和固定模板，名称和值留在服务端。"""
+
+from dataclasses import dataclass
+from decimal import Decimal
+from math import isfinite
+from typing import Literal
+from uuid import UUID, uuid4
+
+import polars as pl
+from pydantic import Field
+
+from app.engine.analytics.nodes import ChartNode, Node
+from app.engine.analytics.plan import Plan, State, digest
+from app.engine.analytics.registry import Strict
+
+type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unavailable"]
+
+
+class SentenceRequest(Strict):
+    template: Kind
+    fact_refs: list[str] = Field(min_length=1, max_length=1)
+
+
+class Sentence(Strict):
+    text: str
+    node_ids: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class Fact:
+    run_id: UUID
+    plan_digest: str
+    node_id: str
+    port: str
+    kind: Kind
+    metric_ref: str | None = None
+    group_ref: str | None = None
+    value: int | float | Decimal | None = None
+    small_groups: int | None = None
+    threshold: int | None = None
+
+    @property
+    def suppressed(self) -> bool:
+        return self.kind == "suppressed"
+
+    @property
+    def ref(self) -> str:
+        return digest(
+            f"{self.run_id}/{self.plan_digest}/{self.node_id}/{self.port}/{self.kind}/{self.metric_ref}/{self.group_ref}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Table:
+    frame: pl.DataFrame
+    dimensions: tuple[str, ...]
+    measures: tuple[str, ...]
+
+
+class RunFacts:
+    """生命周期限一次执行。按列保留可见汇总，按需签发单元格引用，避免逐行复制业务数据。"""
+
+    def __init__(self, plan: Plan, threshold: int) -> None:
+        if threshold < 5:
+            raise ValueError("保护阈值不能低于 5")
+        self.run_id = uuid4()
+        self.plan_digest = digest(plan.model_dump_json())
+        self._threshold = threshold
+        self._nodes = {node.id: node for node in plan.nodes}
+        self._sources = {edge.target: edge.source for edge in plan.edges}
+        self._tables: dict[tuple[str, str], _Table] = {}
+        self._issued: dict[str, Fact] = {}
+        self._origins: dict[tuple[str, str], str] = {}
+
+    @property
+    def issued(self) -> tuple[Fact, ...]:
+        return tuple(self._issued.values())
+
+    def _issue(self, fact: Fact) -> Fact:
+        self._issued[fact.ref] = fact
+        return fact
+
+    def capture(self, node: Node, port: str, state: State) -> Sentence | None:
+        """仅在执行器完成保护与行数检查之后调用。结构推导不创建证据库。"""
+        view = state.view
+        if not state.grouped or view.person_key is not None:
+            return None
+        key = (node.id, port)
+        if (
+            key in self._origins
+            or self._nodes.get(node.id) != node
+            or node.id not in self._sources
+            or port not in {p.name for p in node.info.outputs}
+        ):
+            raise ValueError("证据来源无效或重复")
+        self._origins[key] = self._sources[node.id] if node.info.privacy == "display" else node.id
+        if state.hidden:
+            fact = self._issue(
+                Fact(
+                    self.run_id,
+                    self.plan_digest,
+                    *key,
+                    "suppressed",
+                    small_groups=state.small_groups,
+                    threshold=self._threshold,
+                )
+            )
+        elif state.view.frame.is_empty():
+            fact = self._issue(Fact(self.run_id, self.plan_digest, *key, "empty"))
+        else:
+            measures = (
+                tuple(node.config.measures)
+                if isinstance(node, ChartNode)
+                else tuple(name for name in view.frame.columns if name in view.measures)
+            )
+            if not set(measures) <= view.measures or any(not view.frame.schema[k].is_numeric() for k in measures):
+                raise ValueError("证据只能引用已获准的数值度量")
+            columns = view.measures.union(view.dimensions)
+            data = view.frame.lazy().select([k for k in view.frame.columns if k in columns]).collect()
+            table = _Table(data, view.dimensions, measures)
+            self._tables[key] = table
+            fact = self._summary(*key, table)
+        return self.render_sentence(fact.kind, [fact.ref])
+
+    def chart_data(self, node_id: str, port: str, schema: pl.DataFrame) -> pl.DataFrame:
+        if (node_id, port) not in self._origins or not isinstance(self._nodes[node_id], ChartNode):
+            raise ValueError("图表缺少受保护的汇总结果")
+        table = self._tables.get((node_id, port))
+        return table.frame.clone() if table else schema.clear()
+
+    def _summary(self, node_id: str, port: str, table: _Table) -> Fact:
+        first = None
+        # 并列时按维度选取，不改变上游排序和图表行序。下划线开头的列名为内部保留。
+        ordered = table.frame.lazy().with_row_index("_row")
+        if table.dimensions:
+            ordered = ordered.sort(list(table.dimensions))
+        ranked = ordered.collect()
+        for metric in table.measures:
+            values = ranked[metric]
+            if values.dtype.is_float() and not values.is_finite().all():
+                raise ValueError("汇总度量包含非有限值")
+            high = values.arg_max()
+            low = values.arg_min()
+            if high is None or low is None:
+                continue
+            if table.frame.height == 1:
+                fact = self.point(node_id, port, metric, high)
+            else:
+                fact = self._number(node_id, port, metric, ranked.item(high, "_row"), "maximum")
+                self._number(node_id, port, metric, ranked.item(low, "_row"), "minimum")
+            first = first or fact
+        return first or self._issue(Fact(self.run_id, self.plan_digest, node_id, port, "unavailable"))
+
+    def point(self, node_id: str, port: str, metric: str, index: int) -> Fact:
+        """服务端按可见分组顺序选取单元格。隐藏、空集和逐行输入均无可寻址的表。"""
+        return self._number(node_id, port, metric, index, "value")
+
+    def _number(self, node_id: str, port: str, metric: str, index: int, kind: Kind) -> Fact:
+        table = self._tables.get((node_id, port))
+        if not table or metric not in table.measures or not 0 <= index < table.frame.height:
+            raise ValueError("没有可用的汇总证据")
+        value = table.frame.item(index, metric)
+        if not isinstance(value, int | float | Decimal) or not isfinite(value):
+            raise ValueError("证据缺少有效数值")
+        return self._issue(
+            Fact(
+                self.run_id, self.plan_digest, node_id, port, kind, str(table.measures.index(metric)), str(index), value
+            )
+        )
+
+    def render_sentence(self, template: str, fact_refs: list[str]) -> Sentence:
+        request = SentenceRequest.model_validate({"template": template, "fact_refs": fact_refs})
+        fact = self._issued.get(request.fact_refs[0])
+        if fact is None or request.template != fact.kind:
+            raise ValueError("证据不属于本次执行或模板不匹配")
+        if fact.kind == "suppressed":
+            text = f"{fact.small_groups:,} 个分组人数不足 {fact.threshold:,}，已隐藏"
+        elif fact.kind == "empty":
+            text = "无数据"
+        elif fact.kind == "unavailable":
+            text = "暂无可用的汇总数值"
+        else:
+            if fact.metric_ref is None or fact.group_ref is None or fact.value is None:
+                raise ValueError("证据不完整")
+            table = self._tables[fact.node_id, fact.port]
+            metric = table.measures[int(fact.metric_ref)]
+            labels = [table.frame.item(int(fact.group_ref), dim) for dim in table.dimensions]
+            group = " · ".join("（空）" if v is None else str(v) for v in labels)
+            relation = {"maximum": "最高", "minimum": "最低", "value": ""}[fact.kind]
+            text = f"{group + '的' if group else ''}{metric}{relation + '，' if relation else ''}为 {fact.value:,}"
+        return Sentence(text=text, node_ids=[self._origins[fact.node_id, fact.port]])

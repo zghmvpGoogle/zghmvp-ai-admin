@@ -247,6 +247,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         assert secret not in response.text
                     root_result, *results = response.json()["nodes"]
                     assert root_result["schema_only"]
+                    assert root_result["insight"] is None
                     assert root_result["rows"] == []
                     assert set(root_result["columns"]) == (
                         {"department_name"} if source == "employees" else {"department_name", "score"}
@@ -257,7 +258,12 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         assert node["small_groups"] == small, node
                         assert node["schema_only"] == schema
                         assert node["columns"]["department_name"] == "String"
+                        if schema:
+                            assert node["insight"] is None
+                        else:
+                            assert node["insight"]["node_ids"] == [node["node_id"]]
                         if small:
+                            assert node["insight"]["text"] == f"{small} 个分组人数不足 {node['min_group_size']}，已隐藏"
                             assert node["rows"] == [{"department_name": None, metric: None}]
                         else:
                             value = 1 if metric == "value" and source == "employees" else 5

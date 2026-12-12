@@ -6132,6 +6132,97 @@ export const responseExamples = {
             "type": "object"
           },
           "can_add": true
+        },
+        {
+          "label": "图表展示",
+          "category": "展示",
+          "description": "用汇总结果绘制柱状图、折线图、饼图或表格",
+          "icon": "chart",
+          "privacy": "display",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 1,
+          "requires_grouped": true,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "chart",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "chart_type": {
+                "default": "bar",
+                "enum": [
+                  "bar",
+                  "line",
+                  "pie",
+                  "table"
+                ],
+                "title": "图表类型",
+                "type": "string",
+                "x-labels": {
+                  "bar": "柱状图",
+                  "line": "折线图",
+                  "pie": "饼图",
+                  "table": "表格"
+                }
+              },
+              "axis": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "横轴或分类维度",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "measures": {
+                "items": {
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "数值度量（饼图只选一项）",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "columns"
+              }
+            },
+            "required": [
+              "measures"
+            ],
+            "title": "ChartConfig",
+            "type": "object"
+          },
+          "can_add": true
         }
       ]
     }

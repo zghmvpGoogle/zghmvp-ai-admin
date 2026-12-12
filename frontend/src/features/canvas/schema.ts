@@ -106,7 +106,7 @@ export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, 
         case 'column':
           return [key, f['x-visible-if'] ? null : s[f['x-role'] ?? 'columns'][f['x-index'] ?? 0]]
         case 'columns':
-          return [key, initial ?? []]
+          return [key, initial ?? s[f['x-role'] ?? 'columns'].slice(0, f.minItems ?? 0)]
         case 'mapping':
           return [key, Object.fromEntries(s.columns.map((c) => [c, c]))]
         case 'table':

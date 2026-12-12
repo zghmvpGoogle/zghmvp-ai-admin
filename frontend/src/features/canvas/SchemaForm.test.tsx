@@ -65,6 +65,7 @@ describe('按节点目录生成表单', () => {
     ['split', '参数名'],
     ['sort', '降序'],
     ['output', '默认展示'],
+    ['chart', '横轴或分类维度'],
     ['post_calc', '分母'],
     ['aggregate', '汇总方式'],
     ['select_rename', 'sales'],
@@ -73,6 +74,19 @@ describe('按节点目录生成表单', () => {
   ] as const)('渲染 %s 的配置控件', (type, text) => {
     render(<Form type={type} />)
     expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+  })
+  it('图表要求上游已汇总，分类和度量按列角色初始化', () => {
+    const spec = specFor(specs, 'chart')
+    expect(allowed(spec, main)).toBe(false)
+    expect(allowed(spec, { ...main, grouped: true })).toBe(true)
+    expect(createNode(spec, 'chart', dataset, main).config).toMatchObject({
+      chart_type: 'bar',
+      axis: 'department_name',
+      measures: ['sales'],
+    })
+    render(<Form type="chart" />)
+    expect(screen.getByRole('checkbox', { name: 'sales' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'cost' })).not.toBeChecked()
   })
   it('保存校验问题高亮对应字段，示例保留空条件规则', () => {
     render(<Form type="split" invalidFields={['column']} />)

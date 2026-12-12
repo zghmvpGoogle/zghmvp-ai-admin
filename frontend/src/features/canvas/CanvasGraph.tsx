@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { formatNumber } from '@/lib/format'
-import type { CanvasItem, DatasetItem, Plan, Position } from '@/api/generated/model'
+import type { CanvasItem, DatasetItem, Plan, Position, Sentence } from '@/api/generated/model'
 import {
   canConnect,
   locate,
@@ -32,6 +32,7 @@ import {
   type Step,
 } from './model'
 
+import { InsightButton } from './InsightButton'
 import { specFor, type Catalogue, type Spec } from './schema'
 
 export const icons = {
@@ -120,10 +121,12 @@ const Flow = lazy(async () => {
       status: string
       warning: boolean
       active: boolean
-      select: () => void
+      select: (id?: string) => void
+      insight?: Sentence | null
       issues: Issue[]
     }
   }) {
+    const { fitView } = useReactFlow()
     const Icon = icons[data.spec.icon]
     function ports(side: 'source' | 'target') {
       const output = side === 'source'
@@ -161,19 +164,39 @@ const Flow = lazy(async () => {
         className={`relative flex h-32 w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
         {ports('target')}
-        <Button size="sm" variant="ghost" onPress={data.select} className="justify-start gap-2 px-0 font-semibold">
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={() => {
+            data.select()
+          }}
+          className="justify-start gap-2 px-0 font-semibold"
+        >
           <Icon size={16} className="text-link" />
           {data.spec.label}
         </Button>
-        <span className="truncate text-xs" title={data.title}>
-          {data.title}
-        </span>
-        <span
-          className={`truncate text-xs tabular-nums ${data.warning ? 'text-warning-soft-foreground' : 'text-muted'}`}
-          title={data.status}
-        >
-          {data.status}
-        </span>
+        {data.insight ? (
+          <InsightButton
+            insight={data.insight}
+            warning={data.warning}
+            jump={(id) => {
+              data.select(id)
+              void fitView({ nodes: [{ id }], padding: 18, maxZoom: 1 })
+            }}
+          />
+        ) : (
+          <>
+            <span className="truncate text-xs" title={data.title}>
+              {data.title}
+            </span>
+            <span
+              className={`truncate text-xs tabular-nums ${data.warning ? 'text-warning-soft-foreground' : 'text-muted'}`}
+              title={data.status}
+            >
+              {data.status}
+            </span>
+          </>
+        )}
         {ports('source')}
       </div>
     )
@@ -260,7 +283,7 @@ const Flow = lazy(async () => {
       const title = summary(node, dataset?.name ?? '数据集不可用', spec)
       return {
         id: node.id,
-        ariaLabel: `${spec.label}，${title}，${status}`,
+        ariaLabel: `${spec.label}，${result?.insight?.text ?? `${title}，${status}`}`,
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
         width: 220,
@@ -273,8 +296,9 @@ const Flow = lazy(async () => {
           issues: problems,
           warning: !!(pending || result?.suppressed || problems.length),
           active: selected === node.id,
-          select: () => {
-            select(node.id)
+          insight: !pending && !problems.length && !result?.schema_only ? result?.insight : null,
+          select: (id = node.id) => {
+            select(id)
           },
         },
       }
@@ -332,8 +356,9 @@ const Flow = lazy(async () => {
         minZoom={0.08}
         maxZoom={2}
         fitView
-        onNodeClick={(_, n) => {
+        onNodeClick={(event, n) => {
           focus(undefined)
+          if (event.target instanceof Element && event.target.closest('[data-insight]')) return
           select(n.id)
         }}
         onNodeDoubleClick={(_, n) => {
