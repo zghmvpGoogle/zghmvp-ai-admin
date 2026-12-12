@@ -101,6 +101,19 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                     "proposal_id": item["proposal_id"],
                     "decision_id": str(uuid4()),
                 }
+                platform = create_engine(url, poolclass=NullPool)
+                with platform.begin() as db:
+                    plan_id, limit = db.exec_driver_sql(
+                        "SELECT p.id, p.ai_monthly_token_quota FROM plans p JOIN tenants t ON p.id=t.plan_id "
+                        "WHERE t.id=%s",
+                        (tenant.tenant_id,),
+                    ).one()
+                    db.exec_driver_sql("UPDATE plans SET ai_monthly_token_quota=0 WHERE id=%s", (plan_id,))
+                denied = client.post(path, headers=headers, json=accept)
+                assert denied.status_code == 403, denied.text
+                assert client.post(path, headers=headers, json=inspect).json()["state"] == "ready"
+                with platform.begin() as db:
+                    db.exec_driver_sql("UPDATE plans SET ai_monthly_token_quota=%s WHERE id=%s", (limit, plan_id))
                 for _ in range(2):
                     accepted = client.post(path, headers=headers, json=accept)
                     assert accepted.json()["state"] == "accepted", accepted.text
@@ -108,29 +121,47 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                 assert (
                     client.post(path, headers=headers, json={**accept, "decision_id": str(uuid4())}).status_code == 409
                 )
-                for _ in range(2):
-                    receipt = client.post(path, headers=headers, json={**accept, "action": "applied_local"})
-                    assert receipt.json()["state"] == "applied_local"
                 local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
                 with local.connect() as db:
                     assert db.exec_driver_sql("SELECT count(*) FROM analysis_canvases").scalar_one() == 0
                 save = {"proposal_id": item["proposal_id"], "definition": item["candidate"], "name": "单独保存"}
+                # 未送达回执、当前会话不可见和内容不一致均只拒绝关联，不能阻断正式保存。
+                for proposal_id, name in [(item["proposal_id"], "缺少回执"), (str(uuid4()), "提案不可见")]:
+                    saved = client.post(
+                        ANALYSIS + "/canvases", headers=headers, json={**save, "proposal_id": proposal_id, "name": name}
+                    )
+                    assert saved.status_code == 200, saved.text
+                for _ in range(2):
+                    receipt = client.post(path, headers=headers, json={**accept, "action": "applied_local"})
+                    assert receipt.json()["state"] == "applied_local"
                 different = {**item["candidate"], "positions": {}}
-                refused = client.post(ANALYSIS + "/canvases", headers=headers, json={**save, "definition": different})
-                assert refused.status_code == 409
+                saved = client.post(
+                    ANALYSIS + "/canvases", headers=headers, json={**save, "definition": different, "name": "内容不同"}
+                )
+                assert saved.status_code == 200, saved.text
                 with local.connect() as db:
                     assert db.exec_driver_sql("SELECT saved_version FROM analysis_proposals").scalar_one() is None
                 canvas = client.post(ANALYSIS + "/canvases", headers=headers, json=save)
                 assert canvas.status_code == 200, canvas.text
+                duplicate = client.post(ANALYSIS + "/canvases", headers=headers, json={**save, "name": "另存副本"})
+                assert duplicate.status_code == 200, duplicate.text
                 with local.connect() as db:
-                    assert db.exec_driver_sql("SELECT saved_version FROM analysis_proposals").scalar_one() == 1
+                    linked = db.exec_driver_sql("SELECT saved_canvas_id, saved_version FROM analysis_proposals").one()
+                    assert (str(linked.saved_canvas_id), linked.saved_version) == (canvas.json()["id"], 1)
                     details = (
                         db.exec_driver_sql("SELECT detail FROM tenant_audit_events WHERE action='ai.analysis_proposal'")
                         .scalars()
                         .all()
                     )
-                    assert len(details) == 4
-                    assert {d["state"] for d in details} == {"ready", "accepted", "applied_local"}
+                    assert len(details) == 8
+                    assert sorted(d["failure_code"] for d in details if "failure_code" in d) == [
+                        "save_link_mismatch",
+                        "save_link_mismatch",
+                        "save_link_mismatch",
+                        "save_link_unavailable",
+                    ]
+                    assert [d["canvas_id"] for d in details if "new_version" in d] == [canvas.json()["id"]]
+                    assert {d["state"] for d in details if "state" in d} == {"ready", "accepted", "applied_local"}
                     assert all(
                         set(d)
                         <= {
@@ -140,6 +171,7 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                             "digest",
                             "base_digest",
                             "op_count",
+                            "failure_code",
                             "new_version",
                             "canvas_id",
                         }
@@ -165,6 +197,31 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                             db.exec_driver_sql("UPDATE analysis_proposals SET expires_at=now() WHERE state='ready'")
                     assert client.post(path, headers=headers, json=decision).json()["state"] == state
                     assert client.post(path, headers=headers, json=inspect).json()["candidate"] is None
+                # 合法汇总不能掩盖另一支逐人排序后绕过部门保护的计数。
+                operations.extend(
+                    [
+                        {
+                            "op": "add_node",
+                            "node": "N3",
+                            "config": {"type": "sort", "column": "F1", "descending": True},
+                        },
+                        {
+                            "op": "add_node",
+                            "node": "N4",
+                            "config": {"type": "aggregate", "groups": [], "operation": "count"},
+                        },
+                        {"op": "add_edge", "source": "N1", "target": "N3"},
+                        {"op": "add_edge", "source": "N3", "target": "N4"},
+                    ]
+                )
+                base["turn_id"] = str(uuid4())
+                before = len(requests)
+                bypass = client.post(chat, headers=headers, json=query)
+                assert bypass.status_code == 200, bypass.text
+                assert len(requests) == before + 2, bypass.text
+                assert "data-analysis-proposal" not in bypass.text
+                assert client.post(path, headers=headers, json=inspect).status_code == 404
+                del operations[3:]
                 operations.pop(1)
                 operations.insert(1, {"op": "add_node", "node": "N2", "config": {"type": "output", "display": "table"}})
                 base["turn_id"] = str(uuid4())

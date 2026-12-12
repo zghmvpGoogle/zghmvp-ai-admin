@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.ai.proposal import ProposalBatch
 from app.engine.analytics.plan import Edge
-from app.modules.analysis.proposal import Change, Vocabulary, normalize, replay
+from app.modules.analysis.proposal import Change, Vocabulary, base_digest, normalize, replay
 from app.modules.analysis.schemas import DraftContent, DraftNode, DraftPlan, ProposalBase
 
 
@@ -33,6 +33,13 @@ def _base() -> ProposalBase:
 
 
 VOCABULARY = Vocabulary({"F1": "department_name"}, {}, True)
+
+
+def test_selection_is_not_a_graph_change() -> None:
+    base = _base()
+    assert base_digest(base) == base_digest(base.model_copy(update={"anchor": None, "anchor_port": None}))
+    assert base_digest(base) == base_digest(base.model_copy(update={"anchor": "result"}))
+    assert base_digest(base) != base_digest(base.model_copy(update={"revision": uuid4()}))
 
 
 def test_before_and_edges_checked_on_immutable_base() -> None:

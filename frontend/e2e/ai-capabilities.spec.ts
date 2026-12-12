@@ -295,7 +295,7 @@ test.describe
   let scenario2ConversationId = ''
 
   test('00a. 配置 6 场景默认路由，验证分析问答主备切换与历史', async ({ browser, fullstack }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(150_000)
     expect(isProcessGroupAlive(fullstack.backendPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.mockAiProviderPid)).toBe(true)
@@ -530,6 +530,39 @@ test.describe
       await expect(panel).toContainText('旧提案无法应用')
       await expect(panel.getByRole('button', { name: '应用到草稿' })).toHaveCount(0)
       await expect(graph.locator('.react-flow__node')).toHaveCount(1)
+
+      // 回到空图再生成一次。核对浏览器往返后的候选摘要，之前撤销的提案不能关联这次保存。
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect(graph).toContainText('从一个数据集开始分析')
+      await panel.getByTestId('ai-sender-input').fill(question)
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(card).toBeVisible({ timeout: 20000 })
+      const receipt = page.waitForResponse(
+        (response) =>
+          response.url().includes('/analysis/proposals/') &&
+          response.request().method() === 'POST' &&
+          (response.request().postDataJSON() as { action: string }).action === 'applied_local',
+      )
+      await card.getByRole('button', { name: '应用到草稿' }).click()
+      const applied = await receipt
+      const decision = (await applied.json()) as { state: string; proposal_id: string }
+      expect(decision.state).toBe('applied_local')
+      await page.getByRole('button', { name: '保存画布', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('画布名称').fill('提案保存验证')
+      const saved = page.waitForResponse(
+        (response) => response.url().endsWith('/analysis/canvases') && response.request().method() === 'POST',
+      )
+      await dialog.getByRole('button', { name: '保存', exact: true }).click()
+      const canvas = (await (await saved).json()) as { id: string; version: number }
+      expect(canvas.version).toBe(1)
+      const persisted = await fullstack.inspectAiConversationState({
+        tenantCode: TENANT_ALPHA_CODE,
+        conversationId: requireValue(applied.url().split('/').at(-1), '分析会话编号'),
+      })
+      expect(persisted.savedProposals).toEqual([
+        { proposal_id: decision.proposal_id, canvas_id: canvas.id, version: canvas.version },
+      ])
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])

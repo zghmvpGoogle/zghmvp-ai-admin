@@ -952,8 +952,7 @@ async def stream_ai_chat(
     session_version: int,
     conversation_id: UUID,
     payload: AiChatStreamRequest | AnalysisChatRequest,
-    settings: Settings | None = None,
-    app_env: AppEnv,
+    settings: Settings,
     secret_box: SecretBox,
     engine_pool: TenantEnginePool | None = None,
     storage_root: Path | None = None,
@@ -1016,7 +1015,7 @@ async def stream_ai_chat(
             anchor = None
             if intent in PROPOSAL_INTENTS:
                 base = analysis_request.proposal
-                if not base or not settings:
+                if not base:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请先选择提案数据集")
                 if await t_sess.scalar(
                     select(ProposalRow.id).where(
@@ -1115,7 +1114,7 @@ async def stream_ai_chat(
             t_sess,
             tenant_id=ctx.tenant_id,
             scene=scene,
-            app_env=app_env,
+            app_env=settings.app_env,
             secret_box=secret_box,
         )
         # 结束前面的只读隐式事务，再开启短写事务
@@ -1461,7 +1460,7 @@ async def stream_ai_chat(
                 required_permission=AI_ASSISTANT_USE,
                 clock=lambda: end_now,
             )
-            if base and turn and turn.batch and result.output == turn.intent and settings:
+            if base and turn and turn.batch and result.output == turn.intent:
                 try:
                     proposal_id = await analysis_service.proposals.publish_proposal(
                         guard.ctx, t_s, conversation_id, run_id, base, turn, secret_box, settings, end_now

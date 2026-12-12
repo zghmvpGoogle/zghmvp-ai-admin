@@ -2108,8 +2108,8 @@ def inspect_ai_conversation_state(
     tenant_code: str,
     conversation_id: str,
 ) -> dict[str, object]:
-    """只读核验指定租户库中某 AI 会话删除后的正文清除、计量与确认审计保留状态。"""
-    from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall
+    """只读核验指定租户库的会话清理、计量、确认审计和提案保存关联。"""
+    from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AnalysisProposal
 
     _platform_url, tenant_db, _tenant_id = _verify_and_lookup_tenant_db(
         admin_url,
@@ -2155,12 +2155,25 @@ def inspect_ai_conversation_state(
         conf_row = cur.fetchone()
         confirmation_count = int(conf_row[0]) if conf_row is not None else 0
 
+        cur.execute(
+            sql.SQL(
+                "SELECT id, saved_canvas_id, saved_version FROM {} "
+                "WHERE conversation_id = %s AND saved_version IS NOT NULL"
+            ).format(sql.Identifier(AnalysisProposal.__tablename__)),
+            (conv_uuid,),
+        )
+        saved_proposals = [
+            {"proposal_id": str(proposal_id), "canvas_id": str(canvas_id), "version": version}
+            for proposal_id, canvas_id, version in cur.fetchall()
+        ]
+
     return {
         "conversation_exists": conv_exists,
         "deleted_at": deleted_at,
         "message_count": message_count,
         "model_call_count": model_call_count,
         "confirmation_count": confirmation_count,
+        "saved_proposals": saved_proposals,
     }
 
 

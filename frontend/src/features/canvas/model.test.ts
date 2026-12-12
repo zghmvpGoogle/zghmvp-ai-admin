@@ -109,6 +109,24 @@ const item: CanvasItem = {
 const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
 describe('端口图画布', () => {
+  it('切换所选节点和端口后仍可应用提案，撤销恢复应用前的选择', async () => {
+    const store = createWorkspace()
+    store.setState({ draftReady: true, current: split })
+    const editor = { store, specs, datasets: [dataset], blocked: false, flush: () => Promise.resolve(null) }
+    const base = await captureBase(editor, dataset)
+    store.getState().select('root', 'output')
+    const before = store.getState().current
+    expect(
+      applyReviewed(editor, base, {
+        state: 'accepted',
+        proposal_id: 'proposal',
+        operation_count: 2,
+        candidate: aggregate.plan,
+      }),
+    ).toBe(true)
+    store.getState().undo()
+    expect(store.getState().current).toBe(before)
+  })
   it('提案差异不改图，整批只压栈一次，撤销恢复空白且重复事件不生效', async () => {
     const store = createWorkspace()
     store.setState({ draftReady: true })

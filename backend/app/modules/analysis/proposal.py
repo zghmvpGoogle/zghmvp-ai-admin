@@ -46,7 +46,8 @@ def fingerprint(value: object) -> str:
 
 
 def base_digest(base: ProposalBase) -> str:
-    return fingerprint(base.model_dump(mode="json"))
+    # 锚点仅用于生成时限定分支，归一化后的操作已绑定实际节点和端口。
+    return fingerprint(base.model_dump(mode="json", exclude={"anchor", "anchor_port"}))
 
 
 def candidate_digest(plan: Plan, parameters: list[Parameter]) -> str:

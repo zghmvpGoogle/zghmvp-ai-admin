@@ -133,7 +133,11 @@ async def _audit(db: AsyncSession, row: AnalysisProposal, failure: str | None = 
             "digest": row.candidate_digest,
             "base_digest": row.base_digest,
             **({"old_version": row.base_version} if row.base_version else {}),
-            **({"new_version": row.saved_version, "canvas_id": str(row.saved_canvas_id)} if row.saved_version else {}),
+            **(
+                {"new_version": row.saved_version, "canvas_id": str(row.saved_canvas_id)}
+                if row.saved_version and not failure
+                else {}
+            ),
             **({"failure_code": failure} if failure else {}),
         },
     )
@@ -241,6 +245,15 @@ async def review_proposal(
             if row.base_digest != proposal.base_digest(base) or row.policy_version != ctx.grants.policy_version:
                 raise _conflict()
             _, _, vocabulary = await proposal_input(ctx, db, row.canvas_id, base, lock=True)
+            changes = [proposal.Change.model_validate(c) for c in row.operations]
+            plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected)
+            if row.candidate_digest != proposal.candidate_digest(plan, base.draft.parameters):
+                raise _conflict()
+        except (AppError, ValueError, KeyError) as exc:
+            row.state, failure = "conflict", exc.code.value if isinstance(exc, AppError) else "invalid_operation"
+            plan = stats = None
+        else:
+            # 路由或额度暂时不可用时直接返回原错误，保留提案与决定供重试。
             if action == "accept":
                 route = await resolve_scene_route(
                     platform,
@@ -261,15 +274,7 @@ async def review_proposal(
                     )
                     if (consumed or 0) >= route.monthly_token_quota:
                         raise AppError(ErrorCode.PERMISSION_DENIED, "分析问答额度已用尽")
-            changes = [proposal.Change.model_validate(c) for c in row.operations]
-            plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected)
-            if row.candidate_digest != proposal.candidate_digest(plan, base.draft.parameters):
-                raise _conflict()
-            if action == "accept":
                 row.state = "accepted"
-        except (AppError, ValueError, KeyError) as exc:
-            row.state, failure = "conflict", exc.code.value if isinstance(exc, AppError) else "invalid_operation"
-            plan = stats = None
     elif action != "inspect" and previous != "applied_local":
         raise _conflict()
     if row.state != previous:
@@ -293,15 +298,30 @@ async def link_save(ctx: TenantContext, db: AsyncSession, payload: dto.CanvasSav
     row = await db.scalar(
         sa.select(AnalysisProposal).where(*_owner(ctx), AnalysisProposal.id == payload.proposal_id).with_for_update()
     )
+    if not row:
+        # 会话变更和未知编号统一处理，不读取或披露其他会话的提案。
+        await write_tenant_audit(
+            db,
+            action=TenantAuditAction.AI_ANALYSIS_PROPOSAL,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=ctx.require_human_account_id(),
+            actor_employee_id=ctx.employee_id,
+            outcome=TenantAuditOutcome.DENIED,
+            denied_reason="save_link_unavailable",
+            target_type="analysis_proposal",
+            target_id=payload.proposal_id,
+            detail={"proposal_id": str(payload.proposal_id), "failure_code": "save_link_unavailable"},
+        )
+        return
     if (
-        not row
-        or row.state != "applied_local"
+        row.state != "applied_local"
         or row.saved_version
         or row.canvas_id != payload.id
         or row.base_version != payload.version
         or row.candidate_digest != proposal.candidate_digest(payload.definition, payload.parameters)
     ):
-        raise _conflict()
+        await _audit(db, row, "save_link_mismatch")
+        return
     row.saved_canvas_id, row.saved_version = canvas.id, canvas.version
     await _audit(db, row)
 

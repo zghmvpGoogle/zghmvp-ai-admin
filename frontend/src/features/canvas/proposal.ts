@@ -51,8 +51,6 @@ export function isCurrent(editor: ProposalEditor, base: ProposalBase) {
   return (
     state.workspaceId === base.workspace_id &&
     state.revision === base.revision &&
-    (state.current.selected || undefined) === base.anchor &&
-    anchorPort(state.current, editor) === base.anchor_port &&
     state.saved?.id === base.draft.canvas_id &&
     state.saved?.version === base.draft.version &&
     editor.datasets.some((d) => d.id === base.dataset_id && d.version === base.draft.dataset_version)
