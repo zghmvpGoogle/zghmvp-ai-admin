@@ -112,7 +112,8 @@ _ASSESSMENT_TOOL_FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
 
 TOOL_FORBIDDEN_EGRESS_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
-        "assessment_results_summary": _ASSESSMENT_TOOL_FORBIDDEN_KEYS,
+        "assessment_results_summary": _ASSESSMENT_TOOL_FORBIDDEN_KEYS
+        | frozenset({"employee_label", "rank", "department_rank", "total_score", "top_samples", "bottom_samples"}),
         "assessment_indicator_explain": _ASSESSMENT_TOOL_FORBIDDEN_KEYS,
     }
 )
@@ -313,8 +314,8 @@ EGRESS_WHITELIST: Final[Mapping[AiScene, frozenset[str]]] = MappingProxyType(
                 "ratio",
                 "department_averages",
                 "metric_averages",
-                "top_samples",
-                "bottom_samples",
+                "suppressed",
+                "protected_sections",
                 "employee_label",
                 "total_score",
                 "rank",
@@ -463,6 +464,8 @@ def project_for_egress(
         forbidden = forbidden | extra_forbidden_keys
     raw = payload.model_dump(mode="json") if isinstance(payload, BaseModel) else dict(payload)
     page_key = raw.get("page_key")
+    if scene is AiScene.RECORD_SUMMARY and page_key == "assessments.result":
+        return {"suppressed": True}
     if isinstance(page_key, str) and page_key in PAGE_FORBIDDEN_EGRESS_KEYS:
         forbidden = forbidden | PAGE_FORBIDDEN_EGRESS_KEYS[page_key]
     result = _project_value(raw, allowed_keys=allowed, forbidden_keys=forbidden)

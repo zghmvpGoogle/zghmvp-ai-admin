@@ -6,6 +6,7 @@ export type { HTTPStatusCode5xx } from './access-reviews/access-reviews';
 export type { HTTPStatusCodes } from './access-reviews/access-reviews';
 export * from './access-reviews/access-reviews';
 export * from './ai/ai';
+export * from './analysis/analysis';
 export * from './announcements/announcements';
 export * from './approvals/approvals';
 export * from './assessments/assessments';

@@ -567,53 +567,15 @@ def test_assessment_dashboard_aggregation_scopes_transfer_isolation_and_result_t
                 assert kpi["median_score"] == 84.0
                 assert kpi["max_score"] == 108.0
                 assert kpi["min_score"] == 58.0
-                # MoM 对比 2026-10 当前生效批次（排除历史 999 批次！）
-                assert kpi["previous_month"] == "2026-10"
-                assert kpi["previous_participant_count"] == 4
-                assert kpi["participant_count_delta"] == 1
-                assert kpi["previous_avg_score"] == 73.75
-                assert kpi["avg_score_delta"] == 9.85
-                assert kpi["previous_median_score"] == 75.0
-                assert kpi["median_score_delta"] == 9.0
-                assert kpi["previous_max_score"] == 90.0
-                assert kpi["max_score_delta"] == 18.0
-                assert kpi["previous_min_score"] == 55.0
-                assert kpi["min_score_delta"] == 3.0
-
-                # 10 分一档得分分布：11 档（含 10 分以下与 100 分以上）覆盖全部，总人数 == 5
-                buckets = {b["key"]: b["count"] for b in d_nov["score_distribution"]}
-                assert buckets == {
-                    "lt_10": 0,
-                    "10_19": 0,
-                    "20_29": 0,
-                    "30_39": 0,
-                    "40_49": 0,
-                    "50_59": 1,
-                    "60_69": 0,
-                    "70_79": 1,
-                    "80_89": 1,
-                    "90_100": 1,
-                    "gt_100": 1,
-                }
-                assert sum(buckets.values()) == 5
-
-                # 部门平均分对比（按均分降序）
-                actual_dept_avgs = [
-                    (dept["department_id"], dept["participant_count"], dept["avg_score"])
-                    for dept in d_nov["department_averages"]
-                ]
-                assert actual_dept_avgs == [
-                    (str(sales_2_dept), 3, 92.0),
-                    (str(sales_1_dept), 1, 84.0),
-                    (str(finance_dept), 1, 58.0),
-                ]
-
-                # 近 12 个月趋势：包含 2026-05..2026-11（共 7 个月），严格排除超出 12 月窗的 2025-10
-                trend_months = [pt["assessment_month"] for pt in d_nov["monthly_trend"]]
-                assert trend_months == ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
+                # 本月恰好 5 人。上月只有 4 人，环比也不能透露上月统计。
+                assert d_nov["suppressed"] is False
+                assert d_nov["protected_months"] == ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"]
+                assert set(d_nov["protected_sections"]) == {"distribution", "departments", "comparison", "trend"}
+                assert all(v is None for k, v in kpi.items() if k.startswith("previous_") or k.endswith("_delta"))
+                assert d_nov["score_distribution"] == []
+                assert d_nov["department_averages"] == []
+                assert [pt["assessment_month"] for pt in d_nov["monthly_trend"]] == ["2026-11"]
                 trend_by_month = {pt["assessment_month"]: pt for pt in d_nov["monthly_trend"]}
-                assert trend_by_month["2026-10"]["avg_score"] == 73.75
-                assert trend_by_month["2026-10"]["participant_count"] == 4
                 assert trend_by_month["2026-11"]["avg_score"] == 83.6
                 assert trend_by_month["2026-11"]["participant_count"] == 5
 
@@ -628,18 +590,9 @@ def test_assessment_dashboard_aggregation_scopes_transfer_isolation_and_result_t
                 assert r_s2_nov.status_code == 200, r_s2_nov.text
                 d_s2 = r_s2_nov.json()
                 assert d_s2["has_data"] is True
-                assert d_s2["kpi"]["participant_count"] == 3
-                assert d_s2["kpi"]["avg_score"] == 92.0
-                assert d_s2["kpi"]["median_score"] == 96.0
-                assert d_s2["kpi"]["max_score"] == 108.0
-                assert d_s2["kpi"]["min_score"] == 72.0
-                assert d_s2["kpi"]["previous_participant_count"] == 1
-                assert d_s2["kpi"]["previous_avg_score"] == 90.0
-                assert d_s2["kpi"]["avg_score_delta"] == 2.0
-                assert [dept["department_id"] for dept in d_s2["department_averages"]] == [str(sales_2_dept)]
-                s2_oct_pt = next(pt for pt in d_s2["monthly_trend"] if pt["assessment_month"] == "2026-10")
-                assert s2_oct_pt["participant_count"] == 1
-                assert s2_oct_pt["avg_score"] == 90.0
+                assert d_s2["suppressed"] is True
+                assert all(value is None for value in d_s2["kpi"].values())
+                assert d_s2["monthly_trend"] == d_s2["department_averages"] == d_s2["score_distribution"] == []
 
                 # sales_1 经理看 2026-11：仅见 sales_1 的 1 人（E102=84），
                 # 上月 2026-10 见 E101=80 & E102=70（偶数中位数 75）
@@ -650,13 +603,9 @@ def test_assessment_dashboard_aggregation_scopes_transfer_isolation_and_result_t
                 )
                 assert r_s1_nov.status_code == 200, r_s1_nov.text
                 d_s1 = r_s1_nov.json()
-                assert d_s1["kpi"]["participant_count"] == 1
-                assert d_s1["kpi"]["avg_score"] == 84.0
-                assert d_s1["kpi"]["previous_participant_count"] == 2
-                assert d_s1["kpi"]["previous_avg_score"] == 75.0
-                assert d_s1["kpi"]["previous_median_score"] == 75.0
-                assert d_s1["kpi"]["avg_score_delta"] == 9.0
-                assert [dept["department_id"] for dept in d_s1["department_averages"]] == [str(sales_1_dept)]
+                assert d_s1["suppressed"] is True
+                assert all(value is None for value in d_s1["kpi"].values())
+                assert d_s1["monthly_trend"] == d_s1["department_averages"] == d_s1["score_distribution"] == []
 
                 # 华东含下级但显式拒绝 sales_2：与 sales_1 经理看到完全一致（排除 sales_2 与 finance）
                 r_ed_nov = client.get(
@@ -665,8 +614,7 @@ def test_assessment_dashboard_aggregation_scopes_transfer_isolation_and_result_t
                     params={"scheme_id": str(scheme_id), "assessment_month": "2026-11"},
                 )
                 assert r_ed_nov.status_code == 200, r_ed_nov.text
-                assert r_ed_nov.json()["kpi"]["participant_count"] == 1
-                assert [dept["department_id"] for dept in r_ed_nov.json()["department_averages"]] == [str(sales_1_dept)]
+                assert r_ed_nov.json() == d_s1
 
                 # === E) 空态（无批次月份 / 缺参自动定位 / 跨租户隔离） ===
                 # 省略 scheme_id 与 assessment_month 自动定位到最新方案与最新月份（2026-11）

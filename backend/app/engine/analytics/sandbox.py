@@ -1,0 +1,160 @@
+"""仅执行由受限语法树重新生成的聚合。调用方须先应用行域、字段策略及对象授权。"""
+
+import json
+import re
+from dataclasses import dataclass
+from threading import Timer
+from time import monotonic
+from typing import Any
+
+import duckdb
+import polars as pl
+
+from app.engine.analytics.privacy import suppressed
+from app.engine.sources.duckdb_source import ArrowStreamAdapter
+
+
+@dataclass(frozen=True)
+class View:
+    name: str
+    frame: pl.DataFrame
+    measures: frozenset[str]
+    # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
+    dimension: str | None
+    person_key: str | None
+
+
+@dataclass(frozen=True)
+class Limits:
+    threshold: int
+    memory_mb: int
+    threads: int
+    timeout_seconds: float
+    max_rows: int
+
+
+def _require(valid: object) -> None:
+    if not valid:
+        raise ValueError("分析仅支持授权视图上的固定分组聚合")
+
+
+def _quote(name: str) -> str:
+    _require(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,62}", name))
+    return f'"{name}"'
+
+
+def _column(node: dict[str, Any]) -> str:
+    _require(node["class"] == "COLUMN_REF" and len(node["column_names"]) == 1 and not node["alias"])
+    return node["column_names"][0]
+
+
+def _compile(node: dict[str, Any], view: View) -> str:
+    _require(not node["modifiers"] and not node["cte_map"]["map"])
+    if node["type"] == "SET_OPERATION_NODE":
+        _require(view.person_key is None and node["setop_type"] == "UNION" and node["setop_all"])
+        return " UNION ALL ".join(_compile(child, view) for child in node["children"])
+    _require(node["type"] == "SELECT_NODE")
+    table = node["from_table"]
+    _require(
+        table["type"] == "BASE_TABLE"
+        and table["table_name"] == view.name
+        and not any(
+            table[k] for k in ("schema_name", "catalog_name", "alias", "sample", "at_clause", "column_name_alias")
+        )
+    )
+    _require(not any(node[k] for k in ("where_clause", "having", "sample", "qualify")))
+    groups = [_column(item) for item in node["group_expressions"]]
+    _require(node["aggregate_handling"] == "STANDARD_HANDLING" and node["group_sets"] == ([[0]] if groups else []))
+    _require(not groups or groups == [view.dimension])
+    items = node["select_list"]
+    _require([_column(x) for x in items[: len(groups)]] == groups and len(items) > len(groups))
+    parts = [f"{_quote(g)} AS dimension" for g in groups]
+    for index, item in enumerate(items[len(groups) :]):
+        _require(
+            item["class"] == "FUNCTION"
+            and not item["order_bys"]["orders"]
+            and not any(
+                item[k] for k in ("filter", "distinct", "alias", "schema", "catalog", "export_state", "is_operator")
+            )
+        )
+        fn = item["function_name"]
+        args = item["arguments"]
+        if fn == "count_star" and not args:
+            expression = f"count(distinct {_quote(view.person_key)})" if view.person_key else "count(*)"
+        else:
+            _require(fn in ("sum", "avg") and len(args) == 1)
+            col = _column(args[0]["expression"])
+            _require(col in view.measures and view.frame[col].null_count() == 0 and view.frame.schema[col].is_numeric())
+            expression = f"{fn}({_quote(col)})"
+        parts.append(f"{expression} AS metric_{index}")
+    if view.person_key:
+        parts.append(f"count(distinct {_quote(view.person_key)}) AS persons")
+    return "SELECT " + ",".join(parts) + " FROM approved_data" + (" GROUP BY 1" if groups else "")
+
+
+def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
+    """拒绝截断统计。任一固定分区不足阈值时同时隐藏所有组和总计。"""
+    _require(0 < len(sql) <= 8192 and 1 <= limits.max_rows <= 10000 and 1 <= limits.threads <= 8)
+    _require(64 <= limits.memory_mb <= 1024 and 0 < limits.timeout_seconds <= 60 and limits.threshold >= 5)
+    _quote(view.name)
+    names = view.frame.columns
+    _require(len({n.lower() for n in names}) == len(names))
+    if view.dimension is not None:
+        _require(view.dimension in names and view.dimension not in view.measures)
+    _require(view.measures.issubset(names))
+    if view.person_key is not None:
+        _require(view.person_key in names)
+        _quote(view.person_key)
+        _require(view.person_key not in view.measures and view.person_key != view.dimension)
+        key = view.frame[view.person_key]
+        _require(not key.null_count() and not key.cast(pl.String).str.strip_chars().eq("").any())
+    with duckdb.connect(
+        ":memory:",
+        config={
+            "enable_external_access": False,
+            "threads": limits.threads,
+            "memory_limit": f"{limits.memory_mb}MB",
+            "max_temp_directory_size": "0B",
+        },
+    ) as con:
+        deadline = monotonic() + limits.timeout_seconds
+        timer = Timer(limits.timeout_seconds, con.interrupt)
+        timer.start()
+        try:
+            parsed = con.execute("SELECT json_serialize_sql(?)", [sql]).fetchall()[0]
+            tree = json.loads(parsed[0])
+            _require(not tree["error"] and len(tree["statements"]) == 1)
+            query = _compile(tree["statements"][0]["node"], view)
+            if monotonic() >= deadline:
+                raise TimeoutError("分析查询超时")
+            con.register("approved_data", ArrowStreamAdapter(view.frame))
+            smallest = None
+            if view.person_key and view.dimension:
+                cell = con.execute(
+                    f"SELECT min(n) FROM (SELECT count(distinct {_quote(view.person_key)}) n "
+                    f"FROM approved_data GROUP BY {_quote(view.dimension)})"
+                ).fetchall()[0]
+                smallest = cell[0]
+            if monotonic() >= deadline:
+                raise TimeoutError("分析查询超时")
+            result = pl.DataFrame(con.sql(f"SELECT * FROM ({query}) LIMIT {limits.max_rows + 1}"))
+            if monotonic() > deadline:
+                raise TimeoutError("分析查询超时")
+            if result.height > limits.max_rows:
+                raise ValueError("分析结果超过行数上限")
+            hide = False
+            if view.person_key:
+                hide = suppressed(
+                    int(result.select(pl.col("persons").min()).item() or 0), limits.threshold, smallest_cell=smallest
+                )
+                result = result.drop("persons")
+            if hide:
+                result = result.clear(1)
+            return result.with_columns(pl.lit(hide).alias("suppressed"))
+        except duckdb.InterruptException:
+            raise TimeoutError("分析查询超时") from None
+        except duckdb.Error, KeyError, RecursionError, TypeError:
+            raise ValueError("无法执行受限分析查询") from None
+        finally:
+            timer.cancel()
+            timer.join()

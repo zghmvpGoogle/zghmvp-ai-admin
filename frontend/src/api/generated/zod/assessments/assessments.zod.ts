@@ -3290,9 +3290,10 @@ export const GetAssessmentDashboardQueryParams = zod.object({
   "assessment_month": zod.union([zod.string().regex(getAssessmentDashboardQueryAssessmentMonthOneRegExp),zod.null()]).optional().describe('考核月份 YYYY-MM（省略时自动选取该方案最新有当前生效数据的月份）')
 })
 
+export const getAssessmentDashboard200ResponseSuppressedDefault = false;
 export const getAssessmentDashboard200ResponseBatchOneFormulaVersionNoMin = 1;
 
-export const getAssessmentDashboard200ResponseKpiParticipantCountMin = 0;
+export const getAssessmentDashboard200ResponseKpiParticipantCountOneMin = 0;
 
 export const getAssessmentDashboard200ResponseKpiPreviousParticipantCountOneMin = 0;
 
@@ -3308,6 +3309,9 @@ export const getAssessmentDashboard200ResponseMonthlyTrendItemParticipantCountMi
 
 
 export const GetAssessmentDashboard200Response = zod.object({
+  "suppressed": zod.boolean().default(getAssessmentDashboard200ResponseSuppressedDefault).describe('当月总体受小样本保护'),
+  "protected_months": zod.array(zod.string()).optional().describe('趋势图中受小样本保护的月份'),
+  "protected_sections": zod.array(zod.enum(['distribution', 'departments', 'trend', 'comparison'])).optional().describe('已隐藏部分或全部统计的区域'),
   "has_data": zod.boolean().describe('所选方案与月份在调用人数据范围内是否存在当前生效批次数据'),
   "scheme_id": zod.union([zod.uuid(),zod.null()]).optional().describe('考核方案编号'),
   "scheme_code": zod.union([zod.string(),zod.null()]).optional().describe('考核方案编码'),
@@ -3327,7 +3331,7 @@ export const GetAssessmentDashboard200Response = zod.object({
   "created_at": zod.iso.datetime({"offset":true}).describe('批次创建时间')
 }).describe('结果查询命中的计算批次摘要元数据。'),zod.null()]).optional().describe('当月命中的当前生效计算批次摘要'),
   "kpi": zod.object({
-  "participant_count": zod.int().min(getAssessmentDashboard200ResponseKpiParticipantCountMin).describe('参评人数'),
+  "participant_count": zod.union([zod.int().min(getAssessmentDashboard200ResponseKpiParticipantCountOneMin),zod.null()]).describe('参评人数，小样本时隐藏'),
   "avg_score": zod.union([zod.number(),zod.null()]).optional().describe('平均分'),
   "median_score": zod.union([zod.number(),zod.null()]).optional().describe('中位数'),
   "max_score": zod.union([zod.number(),zod.null()]).optional().describe('最高分'),

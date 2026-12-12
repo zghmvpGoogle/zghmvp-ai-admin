@@ -1105,3 +1105,40 @@ async def execute_data_source_readonly_fetch_full_internal(
             allowed_tables=fetch_ctx.allowed_tables,
         ),
     )
+
+
+async def extract_analysis_columns(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    source_id: UUID,
+    secret_box: SecretBox,
+    settings: Settings,
+    table: str,
+    columns: list[str],
+    timeout: int,
+) -> pl.DataFrame:
+    """仅供分析服务加载已分类列和映射键，涉及原始数据，不注册为 AI 工具。"""
+    from app.engine.sources.duckdb_source import PgTableExtractSpec, extract_tables_from_readonly_pg
+
+    ctx = await _prepare_readonly_fetch_context(
+        session,
+        tenant_id=tenant_id,
+        data_source_id=source_id,
+        secret_box=secret_box,
+        settings=settings,
+        include_field_errors=False,
+        not_found_message="数据源不存在",
+        disabled_message="数据源已停用",
+        no_tables_message="未配置白名单表",
+    )
+    spec = PgTableExtractSpec(table_name=table, columns=columns)
+    return await asyncio.to_thread(
+        _execute_readonly_fetch_sync,
+        ctx,
+        timeout_seconds=timeout,
+        include_field_errors=False,
+        runner=lambda conn: extract_tables_from_readonly_pg(
+            conn, schema_name=ctx.target.schema_name, allowed_tables=ctx.allowed_tables, table_specs=[spec]
+        )[table],
+    )

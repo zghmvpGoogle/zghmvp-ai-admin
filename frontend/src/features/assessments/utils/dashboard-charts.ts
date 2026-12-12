@@ -186,6 +186,7 @@ function shiftYearMonth(yearMonth: string, delta: number): string {
 export function buildMonthlyTrendChartOption(
   points: readonly AssessmentDashboardMonthlyTrendPoint[],
   endMonth: string | null | undefined,
+  protectedMonths: readonly string[] = [],
 ): AppChartOption | null {
   if (points.length === 0) {
     return null
@@ -219,6 +220,9 @@ export function buildMonthlyTrendChartOption(
         const pt = typeof first?.dataIndex === 'number' ? slots[first.dataIndex] : undefined
         if (!pt) {
           const month = typeof first?.dataIndex === 'number' ? months[first.dataIndex] : undefined
+          if (month && protectedMonths.includes(month)) {
+            return `<div>${escapeHtml(month)}</div><div>— 小样本保护</div>`
+          }
           return month ? `<div style="font-weight:600;">${escapeHtml(month)}</div><div>暂无考核数据</div>` : ''
         }
         return [

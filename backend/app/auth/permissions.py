@@ -233,6 +233,8 @@ ASSESSMENT_RESULT_READ: Final[str] = "assessment:result:read"
 ASSESSMENT_RESULT_EXPORT: Final[str] = "assessment:result:export"
 
 # 租户月度考核看板权限码（v2 #217）
+ANALYSIS_DATASET_READ: Final[str] = "analysis:dataset:read"
+ANALYSIS_DATASET_MANAGE: Final[str] = "analysis:dataset:manage"
 ASSESSMENT_DASHBOARD_READ: Final[str] = "assessment:dashboard:read"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
@@ -1084,6 +1086,22 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         name="查看考核看板",
         description="按部门数据范围查看考核看板指标汇总、得分分布、部门平均分对比与近 12 个月趋势",
     ),
+    PermissionDescriptor(
+        code=ANALYSIS_DATASET_READ,
+        scope=PermissionScope.TENANT,
+        module="analysis",
+        module_title="数据分析",
+        name="查看数据集",
+        description="查看分析数据集定义和字段结构",
+    ),
+    PermissionDescriptor(
+        code=ANALYSIS_DATASET_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="analysis",
+        module_title="数据分析",
+        name="管理数据集",
+        description="管理分析数据集定义和字段结构",
+    ),
 )
 
 
@@ -1393,6 +1411,14 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         permission=ASSESSMENT_DASHBOARD_READ,
         order=84,
     ),
+    MenuDescriptor(
+        key="tenant.analysis.datasets",
+        title="数据集",
+        path="/analysis/datasets",
+        session_type=SessionType.TENANT,
+        permission=ANALYSIS_DATASET_READ,
+        order=85,
+    ),
 )
 
 
@@ -1568,6 +1594,8 @@ __all__ = [
     "AI_SETTING_EDIT",
     "AI_SETTING_READ",
     "AI_USAGE_READ",
+    "ANALYSIS_DATASET_MANAGE",
+    "ANALYSIS_DATASET_READ",
     "ANNOUNCEMENT_DRAFT_EDIT",
     "ANNOUNCEMENT_ITEM_EXPORT",
     "ANNOUNCEMENT_ITEM_MANAGE",

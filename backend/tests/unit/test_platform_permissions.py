@@ -10,6 +10,8 @@ from app.auth.permissions import (
     AI_SETTING_EDIT,
     AI_SETTING_READ,
     AI_USAGE_READ,
+    ANALYSIS_DATASET_MANAGE,
+    ANALYSIS_DATASET_READ,
     ANNOUNCEMENT_DRAFT_EDIT,
     ANNOUNCEMENT_ITEM_EXPORT,
     ANNOUNCEMENT_ITEM_MANAGE,
@@ -252,6 +254,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         AI_SETTING_EDIT,
         AI_SETTING_READ,
         AI_USAGE_READ,
+        ANALYSIS_DATASET_MANAGE,
+        ANALYSIS_DATASET_READ,
         ANNOUNCEMENT_DRAFT_EDIT,
         ANNOUNCEMENT_ITEM_EXPORT,
         ANNOUNCEMENT_ITEM_MANAGE,
@@ -326,6 +330,8 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         "ai:setting:edit",
         "ai:setting:read",
         "ai:usage:read",
+        "analysis:dataset:manage",
+        "analysis:dataset:read",
         "announcement:draft:edit",
         "announcement:item:export",
         "announcement:item:manage",
@@ -518,6 +524,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.assessment.runs", "计算批次", "/assessment/runs"),
         ("tenant.assessment.results", "考核结果", "/assessment/results"),
         ("tenant.assessment.dashboard", "考核看板", "/assessment/dashboard"),
+        ("tenant.analysis.datasets", "数据集", "/analysis/datasets"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),
@@ -560,6 +567,14 @@ def test_list_grouped_permission_options_filters_tenant_scope_and_sorts_determin
                 PermissionOptionItem(code="ai:setting:edit", title="管理租户 AI 密钥与路由"),
                 PermissionOptionItem(code="ai:setting:read", title="查看租户 AI 配置"),
                 PermissionOptionItem(code="ai:usage:read", title="查看租户 AI 用量与额度"),
+            ),
+        ),
+        PermissionOptionGroup(
+            module="analysis",
+            module_title="数据分析",
+            permissions=(
+                PermissionOptionItem(code="analysis:dataset:manage", title="管理数据集"),
+                PermissionOptionItem(code="analysis:dataset:read", title="查看数据集"),
             ),
         ),
         PermissionOptionGroup(

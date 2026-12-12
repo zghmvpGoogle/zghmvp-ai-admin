@@ -339,6 +339,7 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                         "title": "考核看板",
                         "path": "/assessment/dashboard",
                     },
+                    {"key": "tenant.analysis.datasets", "title": "数据集", "path": "/analysis/datasets"},
                 ]
 
                 # 缩减套餐至仅含 org:department:read 与 user:employee:create -> getCurrentSession 实时封顶生效

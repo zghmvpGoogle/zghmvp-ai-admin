@@ -53,6 +53,7 @@ const s = (tag: string, exportName: string, importer: () => Promise<Record<strin
 
 const loadAccessReviewsZod = (): Promise<Record<string, unknown>> => import('./zod/access-reviews/access-reviews.zod')
 const loadAiZod = (): Promise<Record<string, unknown>> => import('./zod/ai/ai.zod')
+const loadAnalysisZod = (): Promise<Record<string, unknown>> => import('./zod/analysis/analysis.zod')
 const loadAnnouncementsZod = (): Promise<Record<string, unknown>> => import('./zod/announcements/announcements.zod')
 const loadApprovalsZod = (): Promise<Record<string, unknown>> => import('./zod/approvals/approvals.zod')
 const loadAssessmentsZod = (): Promise<Record<string, unknown>> => import('./zod/assessments/assessments.zod')
@@ -138,6 +139,8 @@ export const operationContracts: readonly OperationContract[] = [
   { operationId: "updateTenantAiKey", method: "PUT", pathTemplate: "/api/v1/tenant/ai/keys/{provider_code}", pattern: /^\/api\/v1\/tenant\/ai\/keys\/[^/]+$/, statuses: { 200: s("ai", "UpdateTenantAiKey200Response", loadAiZod) } },
   { operationId: "resetTenantAiSceneRoute", method: "DELETE", pathTemplate: "/api/v1/tenant/ai/scene-routes/{scene}", pattern: /^\/api\/v1\/tenant\/ai\/scene-routes\/[^/]+$/, statuses: { 204: 'no-content' } },
   { operationId: "updateTenantAiSceneRoute", method: "PUT", pathTemplate: "/api/v1/tenant/ai/scene-routes/{scene}", pattern: /^\/api\/v1\/tenant\/ai\/scene-routes\/[^/]+$/, statuses: { 200: s("ai", "UpdateTenantAiSceneRoute200Response", loadAiZod) } },
+  { operationId: "deleteAnalysisDataset", method: "DELETE", pathTemplate: "/api/v1/tenant/analysis/datasets/{dataset_id}", pattern: /^\/api\/v1\/tenant\/analysis\/datasets\/[^/]+$/, statuses: { 200: s("analysis", "DeleteAnalysisDataset200Response", loadAnalysisZod) } },
+  { operationId: "renameAnalysisDataset", method: "PATCH", pathTemplate: "/api/v1/tenant/analysis/datasets/{dataset_id}", pattern: /^\/api\/v1\/tenant\/analysis\/datasets\/[^/]+$/, statuses: { 200: s("analysis", "RenameAnalysisDataset200Response", loadAnalysisZod) } },
   { operationId: "downloadAnnouncementStagedAsset", method: "GET", pathTemplate: "/api/v1/tenant/announcements/assets/{file_id}", pattern: /^\/api\/v1\/tenant\/announcements\/assets\/[^/]+$/, statuses: { 200: 'binary' } },
   { operationId: "getAssessmentResultDetail", method: "GET", pathTemplate: "/api/v1/tenant/assessments/results/{result_id}", pattern: /^\/api\/v1\/tenant\/assessments\/results\/[^/]+$/, statuses: { 200: s("assessments", "GetAssessmentResultDetail200Response", loadAssessmentsZod) } },
   { operationId: "getAssessmentRun", method: "GET", pathTemplate: "/api/v1/tenant/assessments/runs/{batch_id}", pattern: /^\/api\/v1\/tenant\/assessments\/runs\/[^/]+$/, statuses: { 200: s("assessments", "GetAssessmentRun200Response", loadAssessmentsZod) } },
@@ -186,6 +189,8 @@ export const operationContracts: readonly OperationContract[] = [
   { operationId: "getTenantAiSettings", method: "GET", pathTemplate: "/api/v1/tenant/ai/settings", pattern: /^\/api\/v1\/tenant\/ai\/settings$/, statuses: { 200: s("ai", "GetTenantAiSettings200Response", loadAiZod) } },
   { operationId: "getTenantAiUsage", method: "GET", pathTemplate: "/api/v1/tenant/ai/usage", pattern: /^\/api\/v1\/tenant\/ai\/usage$/, statuses: { 200: s("ai", "GetTenantAiUsage200Response", loadAiZod) } },
   { operationId: "runAiWritingAssist", method: "POST", pathTemplate: "/api/v1/tenant/ai/writing-assist", pattern: /^\/api\/v1\/tenant\/ai\/writing-assist$/, statuses: { 200: s("ai", "RunAiWritingAssist200Response", loadAiZod) } },
+  { operationId: "listAnalysisDatasets", method: "GET", pathTemplate: "/api/v1/tenant/analysis/datasets", pattern: /^\/api\/v1\/tenant\/analysis\/datasets$/, statuses: { 200: s("analysis", "ListAnalysisDatasets200Response", loadAnalysisZod) } },
+  { operationId: "saveAnalysisDataset", method: "POST", pathTemplate: "/api/v1/tenant/analysis/datasets", pattern: /^\/api\/v1\/tenant\/analysis\/datasets$/, statuses: { 200: s("analysis", "SaveAnalysisDataset200Response", loadAnalysisZod) } },
   { operationId: "uploadAnnouncementAsset", method: "POST", pathTemplate: "/api/v1/tenant/announcements/assets", pattern: /^\/api\/v1\/tenant\/announcements\/assets$/, statuses: { 200: s("announcements", "UploadAnnouncementAsset200Response", loadAnnouncementsZod) } },
   { operationId: "listAnnouncementTargetOptions", method: "GET", pathTemplate: "/api/v1/tenant/announcements/target-options", pattern: /^\/api\/v1\/tenant\/announcements\/target-options$/, statuses: { 200: s("announcements", "ListAnnouncementTargetOptions200Response", loadAnnouncementsZod) } },
   { operationId: "getAssessmentDashboard", method: "GET", pathTemplate: "/api/v1/tenant/assessments/dashboard", pattern: /^\/api\/v1\/tenant\/assessments\/dashboard$/, statuses: { 200: s("assessments", "GetAssessmentDashboard200Response", loadAssessmentsZod) } },

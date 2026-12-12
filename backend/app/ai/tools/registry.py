@@ -162,6 +162,7 @@ class RecordSummaryContextBundle:
 
     egress_payload: dict[str, Any]
     record_count: int
+    suppressed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

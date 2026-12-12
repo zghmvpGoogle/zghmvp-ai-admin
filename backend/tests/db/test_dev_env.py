@@ -3964,8 +3964,9 @@ def test_setup_seeds_v2_two_month_assessment_demo_idempotently_with_transfer_iso
             assert r_dash_s1.status_code == 200
             dash_s1 = r_dash_s1.json()
             assert dash_s1["has_data"] is True
-            assert dash_s1["kpi"]["participant_count"] == 2
-            assert len(dash_s1["monthly_trend"]) == 2
+            assert dash_s1["suppressed"] is True
+            assert all(value is None for value in dash_s1["kpi"].values())
+            assert dash_s1["monthly_trend"] == dash_s1["department_averages"] == dash_s1["score_distribution"] == []
 
         # 重复 setup 严格幂等且保留经理已改密码
         out_2, err_2 = io.StringIO(), io.StringIO()

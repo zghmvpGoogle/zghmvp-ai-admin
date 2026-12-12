@@ -83,18 +83,27 @@ export function AssessmentDashboardPage({
   const prevMonthLabel = kpi?.previous_month ? `较 ${kpi.previous_month}` : '较上月'
 
   const scoreDistOption = useMemo(
-    () => (hasData && dashboardData ? buildScoreDistributionChartOption(dashboardData.score_distribution ?? []) : null),
+    () =>
+      hasData && dashboardData?.score_distribution?.length
+        ? buildScoreDistributionChartOption(dashboardData.score_distribution ?? [])
+        : null,
     [dashboardData, hasData],
   )
   const deptAvgOption = useMemo(
     () =>
-      hasData && dashboardData ? buildDepartmentComparisonChartOption(dashboardData.department_averages ?? []) : null,
+      hasData && dashboardData?.department_averages?.length
+        ? buildDepartmentComparisonChartOption(dashboardData.department_averages ?? [])
+        : null,
     [dashboardData, hasData],
   )
   const monthlyTrendOption = useMemo(
     () =>
-      hasData && dashboardData
-        ? buildMonthlyTrendChartOption(dashboardData.monthly_trend ?? [], dashboardData.assessment_month)
+      hasData && dashboardData?.monthly_trend?.length
+        ? buildMonthlyTrendChartOption(
+            dashboardData.monthly_trend ?? [],
+            dashboardData.assessment_month,
+            dashboardData.protected_months,
+          )
         : null,
     [dashboardData, hasData],
   )
@@ -242,6 +251,11 @@ export function AssessmentDashboardPage({
         </Card>
       ) : (
         <>
+          {dashboardData?.protected_sections?.length ? (
+            <p role="status" className="text-sm text-muted">
+              — 已启用小样本保护，隐藏人数不足的统计及可反推该统计的对比数据。
+            </p>
+          ) : null}
           <section aria-label="核心指标汇总" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <KpiCard
               data-testid="kpi-participant-count"
@@ -320,7 +334,9 @@ export function AssessmentDashboardPage({
               error={errorMessage}
               onRetry={handleRefresh}
               empty={!isLoading && !errorMessage && !scoreDistOption}
-              emptyTitle="暂无得分分布数据"
+              emptyTitle={
+                dashboardData?.protected_sections?.includes('distribution') ? '— 小样本保护' : '暂无得分分布数据'
+              }
               height={280}
             />
             <Chart
@@ -332,7 +348,9 @@ export function AssessmentDashboardPage({
               error={errorMessage}
               onRetry={handleRefresh}
               empty={!isLoading && !errorMessage && !deptAvgOption}
-              emptyTitle="暂无部门对比数据"
+              emptyTitle={
+                dashboardData?.protected_sections?.includes('departments') ? '— 小样本保护' : '暂无部门对比数据'
+              }
               height={deptChartHeight}
             />
           </section>
@@ -347,7 +365,7 @@ export function AssessmentDashboardPage({
               error={errorMessage}
               onRetry={handleRefresh}
               empty={!isLoading && !errorMessage && !monthlyTrendOption}
-              emptyTitle="暂无历史趋势数据"
+              emptyTitle={dashboardData?.protected_sections?.includes('trend') ? '— 小样本保护' : '暂无历史趋势数据'}
               height={300}
             />
           </section>

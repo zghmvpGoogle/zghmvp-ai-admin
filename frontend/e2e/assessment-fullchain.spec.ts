@@ -1101,14 +1101,14 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await expect(drillModal).toContainText('销售业绩达成率', { timeout: 15_000 })
       await expect(drillModal).toContainText('回款占比得分')
 
-      // 在得分下钻弹窗内触发单条 AI 摘要（<AiSummary>）
+      // 在得分下钻弹窗内触发单条 AI 摘要保护（<AiSummary>）
       await drillModal.getByTestId('ai-summary-trigger-assessments.result').click()
       const summaryDialog = adminPage.getByTestId('ai-summary-dialog-assessments.result')
       await expect(summaryDialog).toBeVisible({ timeout: 15_000 })
-      await expect(summaryDialog.getByTestId('ai-summary-content-assessments.result')).toContainText('员工 #1', {
+      await expect(summaryDialog.getByTestId('ai-summary-content-assessments.result')).toContainText('小样本保护', {
         timeout: 15_000,
       })
-      await expect(summaryDialog.getByTestId('ai-summary-content-assessments.result')).toContainText('销售一部')
+      await expect(summaryDialog.getByTestId('ai-summary-content-assessments.result')).toContainText('未调用模型')
       await summaryDialog.getByRole('button', { name: '关闭' }).click()
       await expect(summaryDialog).toBeHidden({ timeout: 5_000 })
       await drillModal.getByRole('button', { name: '关闭' }).click()
@@ -1119,11 +1119,7 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       const captureLines = readFileSync(capturePath, 'utf8')
         .split('\n')
         .filter((ln) => ln.includes('assessments.result'))
-      expect(captureLines.length).toBeGreaterThanOrEqual(1)
-      const latestResultCapture = captureLines[captureLines.length - 1]
-      expect(latestResultCapture).toContain('员工 #1')
-      expect(latestResultCapture).not.toContain('员工甲一')
-      expect(latestResultCapture).not.toContain('13800138001')
+      expect(captureLines).toEqual([])
 
       // 11. 正式导出（含水印 Excel 核验）
       await adminPage.getByRole('button', { name: '导出结果' }).click()
@@ -1161,7 +1157,7 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await expect(adminPage.locator('tbody tr', { hasText: 'R1' })).toHaveCount(0)
       await expect(adminPage.locator('tbody tr', { hasText: 'R2' })).toHaveCount(0)
 
-      // 13. 考核看板：验证 5 张 KPI 指标卡与 3 个 ECharts 图表正常渲染且零报错
+      // 13. 考核看板：验证 5 张 KPI、受保护的分组与正常趋势图
       await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核与分析', '考核看板')
       await expect(adminPage).toHaveURL(/\/assessment\/dashboard/, { timeout: 15_000 })
       await waitForPageSettled(adminPage)
@@ -1177,7 +1173,11 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       }
       await expect(adminPage.getByTestId('kpi-participant-count')).toContainText('6')
 
-      for (const chartId of ['chart-score-distribution', 'chart-department-comparison', 'chart-monthly-trend']) {
+      for (const chartId of ['chart-score-distribution', 'chart-department-comparison']) {
+        await expect(adminPage.getByTestId(chartId)).toContainText('小样本保护')
+        await expect(adminPage.getByTestId(chartId).locator('canvas')).toHaveCount(0)
+      }
+      for (const chartId of ['chart-monthly-trend']) {
         const chartEl = adminPage.getByTestId(chartId)
         await expect(chartEl).toBeVisible({ timeout: 15_000 })
         const canvas = chartEl.locator('canvas').first()

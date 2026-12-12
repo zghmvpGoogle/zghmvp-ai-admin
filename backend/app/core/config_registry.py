@@ -34,6 +34,11 @@ MONITORING_SERVER_DSN_KEY: Final[str] = "monitoring.server_dsn"
 GRANTS_CACHE_MAX_ENTRIES_KEY: Final[str] = "auth.grants_cache_max_entries"
 POLICY_CALIBRATION_INTERVAL_SECONDS_KEY: Final[str] = "auth.policy_calibration_interval_seconds"
 CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY: Final[str] = "config.calibration_interval_seconds"
+ANALYSIS_MIN_GROUP_SIZE_KEY: Final[str] = "analysis.min_group_size"
+ANALYSIS_TIMEOUT_SECONDS_KEY: Final[str] = "analysis.timeout_seconds"
+ANALYSIS_MAX_ROWS_KEY: Final[str] = "analysis.max_rows"
+ANALYSIS_MEMORY_MB_KEY: Final[str] = "analysis.memory_mb"
+ANALYSIS_THREADS_KEY: Final[str] = "analysis.threads"
 TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
@@ -227,6 +232,7 @@ class ConfigCategory(StrEnum):
     RETENTION = "retention"
     USERS = "users"
     ANNOUNCEMENT = "announcement"
+    ANALYSIS = "analysis"
     AI = "ai"
     DISPLAY = "display"
     MONITORING = "monitoring"
@@ -251,6 +257,7 @@ CONFIG_CATEGORIES: Final[tuple[ConfigCategoryMeta, ...]] = (
     ConfigCategoryMeta(key=ConfigCategory.RETENTION, title="数据留存", order=48),
     ConfigCategoryMeta(key=ConfigCategory.USERS, title="用户管理", order=50),
     ConfigCategoryMeta(key=ConfigCategory.ANNOUNCEMENT, title="公告", order=55),
+    ConfigCategoryMeta(key=ConfigCategory.ANALYSIS, title="数据分析", order=57),
     ConfigCategoryMeta(key=ConfigCategory.AI, title="AI 助手", order=58),
     ConfigCategoryMeta(key=ConfigCategory.DISPLAY, title="页面显示", order=60),
     ConfigCategoryMeta(key=ConfigCategory.MONITORING, title="错误监控", order=70),
@@ -264,6 +271,7 @@ _SECURITY_STRICT_CATEGORIES: Final[frozenset[ConfigCategory]] = frozenset(
         ConfigCategory.EXPORT,
         ConfigCategory.UPLOAD,
         ConfigCategory.RETENTION,
+        ConfigCategory.ANALYSIS,
         ConfigCategory.AI,
     }
 )
@@ -1269,6 +1277,76 @@ for _default_declaration in (
         unit=ConfigUnit.MINUTES,
         minimum=MIN_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
         maximum=MAX_ANNOUNCEMENT_REMIND_MIN_INTERVAL_MINUTES,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_MIN_GROUP_SIZE_KEY,
+        title="统计最少人数",
+        description="统计最少人数，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=5,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=5,
+        maximum=100000,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_TIMEOUT_SECONDS_KEY,
+        title="分析查询超时",
+        description="分析查询超时，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=10,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=1,
+        maximum=60,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_MAX_ROWS_KEY,
+        title="分析结果行数上限",
+        description="分析结果行数上限，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=1000,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=1,
+        maximum=10000,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_MEMORY_MB_KEY,
+        title="分析内存上限",
+        description="分析内存上限，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=256,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MB,
+        minimum=64,
+        maximum=1024,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_THREADS_KEY,
+        title="分析线程数上限",
+        description="分析线程数上限，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=2,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ENTRIES,
+        minimum=1,
+        maximum=8,
     ),
     ConfigDeclaration(
         name=AI_CONFIRMATION_TTL_SECONDS_KEY,

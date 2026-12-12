@@ -21,6 +21,7 @@ SERVICE_ACCOUNT_FORBIDDEN_PERMISSION_PREFIXES: Final[tuple[str, ...]] = (
     "system:service_account:",
     "approval:request:",
     "auth:access_review:",
+    "analysis:",
     "assessment:data_source:",
     "assessment:scheme:manage",
     "assessment:formula:",

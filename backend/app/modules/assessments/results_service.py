@@ -60,6 +60,7 @@ from app.db.tenant.assessments import (
 )
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.exports import ExportScope
+from app.engine.analytics.privacy import suppressed
 from app.engine.formulas.models import (
     AchievementRateStep,
     AdjustmentStep,
@@ -75,6 +76,7 @@ from app.engine.formulas.models import (
 from app.modules.assessments.dashboard_service import (
     SCORE_BUCKET_SPECS,
     assessment_result_owner_column,
+    group_threshold,
     score_bucket_case_expr,
     shift_year_month,
 )
@@ -1784,18 +1786,6 @@ IDENTITY_INPUT_COLUMNS: Final[frozenset[str]] = frozenset(
 )
 
 
-# 不注册为 AI 工具：供单条结果 AI 摘要外发前剔除公式自定义的员工主键列（validation.key_column）。
-async def load_formula_identity_columns(tenant_session: AsyncSession, *, formula_version_id: UUID) -> frozenset[str]:
-    """返回外发时必须剔除的员工标识列：固定标识列名 ∪ 该公式版本声明的员工主键列（小写）。"""
-    raw_def = (
-        await tenant_session.execute(
-            select(AssessmentFormulaVersion.formula_definition).where(AssessmentFormulaVersion.id == formula_version_id)
-        )
-    ).scalar_one()
-    key_column = _parse_formula_definition(raw_def).validation.key_column
-    return IDENTITY_INPUT_COLUMNS | {key_column.lower()}
-
-
 @dataclass(frozen=True, slots=True)
 class ScopedScoreBand:
     band_label: str
@@ -1821,15 +1811,6 @@ class ScopedMetricAverage:
 
 
 @dataclass(frozen=True, slots=True)
-class ScopedAnonymousSample:
-    employee_label: str
-    department_name: str
-    total_score: float
-    rank: int
-    department_rank: int
-
-
-@dataclass(frozen=True, slots=True)
 class ScopedAssessmentResultsSummary:
     scheme_code: str
     scheme_name: str
@@ -1845,8 +1826,7 @@ class ScopedAssessmentResultsSummary:
     score_bands: tuple[ScopedScoreBand, ...]
     department_averages: tuple[ScopedDepartmentAverage, ...]
     metric_averages: tuple[ScopedMetricAverage, ...]
-    top_samples: tuple[ScopedAnonymousSample, ...]
-    bottom_samples: tuple[ScopedAnonymousSample, ...]
+    protected_sections: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -2025,9 +2005,8 @@ async def summarize_scoped_assessment_results(
     scheme: str | None = None,
     assessment_month: str | None = None,
     department: str | None = None,
-    sample_limit: int = 5,
-) -> ScopedAssessmentResultsSummary:
-    """在当前用户数据范围内汇总当前生效批次考核结果，仅输出统计量与匿名化样例（员工 #1…）。"""
+) -> ScopedAssessmentResultsSummary | None:
+    """在当前用户数据范围内汇总当前生效批次考核结果，仅输出受保护的统计量。"""
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session, platform_session=platform_session)
     if not has_permission_anywhere(aligned_ctx, ASSESSMENT_RESULT_READ):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权查看考核结果")
@@ -2101,6 +2080,18 @@ async def summarize_scoped_assessment_results(
         scope_expr,
     ]
 
+    threshold = group_threshold(aligned_ctx)
+    # 在部门筛选之前检查完整分区，防止逐个查询大部门后与总数做差。
+    small_department = (
+        await tenant_session.execute(
+            select(AssessmentResult.department_id)
+            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
+            .where(*base_where)
+            .group_by(AssessmentResult.department_id)
+            .having(func.count(sa.distinct(AssessmentResult.employee_id)) < threshold)
+            .limit(1)
+        )
+    ).first() is not None
     # 4) 若指定了固化部门，仅在已过数据范围的可见部门集合中匹配；范围外部门直接返回 NOT_FOUND（绝不泄露）
     department_filter_label: str | None = None
     if department is not None and department.strip():
@@ -2131,6 +2122,8 @@ async def summarize_scoped_assessment_results(
         if not exact_depts:
             raise AppError(ErrorCode.NOT_FOUND, "指定部门不在当前数据范围内或暂无考核结果")
         matched_dept_ids = tuple(dict.fromkeys(did for did, _dname in exact_depts))
+        if small_department or len(matched_dept_ids) != 1:
+            return None
         base_where.append(AssessmentResult.department_id.in_(matched_dept_ids))
         department_filter_label = exact_depts[0][1]
 
@@ -2138,7 +2131,7 @@ async def summarize_scoped_assessment_results(
     stats_row = (
         await tenant_session.execute(
             select(
-                func.count(AssessmentResult.id),
+                func.count(sa.distinct(AssessmentResult.employee_id)),
                 func.avg(AssessmentResult.total_score),
                 func.percentile_cont(0.5).within_group(AssessmentResult.total_score.asc()),
                 func.min(AssessmentResult.total_score),
@@ -2155,6 +2148,8 @@ async def summarize_scoped_assessment_results(
     if participant_count == 0:
         raise AppError(ErrorCode.NOT_FOUND, "指定方案与月份在当前数据范围内暂无考核结果")
 
+    if suppressed(participant_count, threshold):
+        return None
     avg_score = _round_half_up(float(stats_row[1]), 2)
     med_score = _round_half_up(float(stats_row[2]), 2)
     min_score = _round_half_up(float(stats_row[3]), 2)
@@ -2166,7 +2161,7 @@ async def summarize_scoped_assessment_results(
     bucket_case = score_bucket_case_expr()
     bucket_rows = (
         await tenant_session.execute(
-            select(bucket_case, func.count(AssessmentResult.id))
+            select(bucket_case, func.count(sa.distinct(AssessmentResult.employee_id)))
             .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
             .where(*base_where)
             .group_by(bucket_case)
@@ -2188,14 +2183,14 @@ async def summarize_scoped_assessment_results(
         await tenant_session.execute(
             select(
                 AssessmentResult.department_name,
-                func.count(AssessmentResult.id),
+                func.count(sa.distinct(AssessmentResult.employee_id)),
                 dept_avg_col,
                 func.min(AssessmentResult.total_score),
                 func.max(AssessmentResult.total_score),
             )
             .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
             .where(*base_where)
-            .group_by(AssessmentResult.department_name)
+            .group_by(AssessmentResult.department_id, AssessmentResult.department_name)
             .order_by(dept_avg_col.desc(), AssessmentResult.department_name.asc())
         )
     ).all()
@@ -2228,6 +2223,7 @@ async def summarize_scoped_assessment_results(
                 func.avg(metric_score_expr).label("avg_score"),
                 func.min(metric_weight_expr).label("weight"),
                 func.min(metric_elem.c.ordinality).label("first_ord"),
+                func.count(sa.distinct(AssessmentResult.employee_id)).filter(metric_score_expr.is_not(None)),
             )
             .select_from(
                 sa.join(AssessmentResult, AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id).join(
@@ -2246,77 +2242,20 @@ async def summarize_scoped_assessment_results(
             average_score=_round_half_up(float(str(mavg)), 2),
             weight=float(str(mweight)),
         )
-        for mcode, mname, mavg, mweight, _ord in metric_rows
+        for mcode, mname, mavg, mweight, _ord, count in metric_rows
+        if not suppressed(int(count), threshold)
     )
 
-    # 9) 匿名化最高分与最低分样例（仅拉取 LIMIT 条非 PII 列，以“员工 #1”“员工 #2”… 顺序编号）
-    safe_limit = max(0, min(int(sample_limit), 10))
-    top_samples: list[ScopedAnonymousSample] = []
-    bottom_samples: list[ScopedAnonymousSample] = []
-    if safe_limit > 0:
-        top_rows = (
-            await tenant_session.execute(
-                select(
-                    AssessmentResult.id,
-                    AssessmentResult.department_name,
-                    AssessmentResult.total_score,
-                    AssessmentResult.rank,
-                    AssessmentResult.department_rank,
-                )
-                .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
-                .where(*base_where)
-                .order_by(AssessmentResult.total_score.desc(), AssessmentResult.rank.asc(), AssessmentResult.id.asc())
-                .limit(safe_limit)
-            )
-        ).all()
-        seq = 0
-        top_ids: list[UUID] = []
-        for rid, dname, tscore, rank_val, dept_rank_val in top_rows:
-            seq += 1
-            top_ids.append(rid)
-            top_samples.append(
-                ScopedAnonymousSample(
-                    employee_label=f"员工 #{seq}",
-                    department_name=str(dname),
-                    total_score=_round_half_up(float(tscore), 2),
-                    rank=int(rank_val),
-                    department_rank=int(dept_rank_val),
-                )
-            )
-        if participant_count > len(top_ids):
-            bottom_where = list(base_where)
-            if top_ids:
-                bottom_where.append(AssessmentResult.id.notin_(tuple(top_ids)))
-            bottom_rows = (
-                await tenant_session.execute(
-                    select(
-                        AssessmentResult.department_name,
-                        AssessmentResult.total_score,
-                        AssessmentResult.rank,
-                        AssessmentResult.department_rank,
-                    )
-                    .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
-                    .where(*bottom_where)
-                    .order_by(
-                        AssessmentResult.total_score.asc(),
-                        AssessmentResult.rank.desc(),
-                        AssessmentResult.id.desc(),
-                    )
-                    .limit(safe_limit)
-                )
-            ).all()
-            for dname, tscore, rank_val, dept_rank_val in bottom_rows:
-                seq += 1
-                bottom_samples.append(
-                    ScopedAnonymousSample(
-                        employee_label=f"员工 #{seq}",
-                        department_name=str(dname),
-                        total_score=_round_half_up(float(tscore), 2),
-                        rank=int(rank_val),
-                        department_rank=int(dept_rank_val),
-                    )
-                )
-
+    sections = []
+    if small_department:
+        department_averages = ()
+        sections.append("departments")
+    if any(suppressed(n, threshold) for n in bucket_counts.values()):
+        score_bands = ()
+        sections.append("distribution")
+    if len(metric_averages) != len(metric_rows):
+        metric_averages = ()
+        sections.append("metrics")
     return ScopedAssessmentResultsSummary(
         scheme_code=target_scheme_code,
         scheme_name=target_scheme_name,
@@ -2332,8 +2271,7 @@ async def summarize_scoped_assessment_results(
         score_bands=score_bands,
         department_averages=department_averages,
         metric_averages=metric_averages,
-        top_samples=tuple(top_samples),
-        bottom_samples=tuple(bottom_samples),
+        protected_sections=tuple(sections),
     )
 
 
@@ -2607,7 +2545,6 @@ __all__ = [
     "ASSESSMENT_RESULT_EXPORT_TASK_KIND",
     "IDENTITY_INPUT_COLUMNS",
     "AssessmentResultExportDataSource",
-    "ScopedAnonymousSample",
     "ScopedAssessmentIndicatorExplanation",
     "ScopedAssessmentResultsSummary",
     "ScopedDepartmentAverage",
@@ -2625,7 +2562,6 @@ __all__ = [
     "get_assessment_result_export",
     "list_assessment_result_options",
     "list_assessment_results",
-    "load_formula_identity_columns",
     "load_scoped_assessment_result_detail",
     "project_assessment_result_row",
     "retry_assessment_result_export",

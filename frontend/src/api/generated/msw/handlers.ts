@@ -2418,6 +2418,11 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "deleteAnalysisDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "deleteAnnouncementDraft": {
     "200": {
       "deleted_id": "00000000-0000-4000-8000-000000000801"
@@ -3790,6 +3795,11 @@ export const responseExamples = {
   },
   "getAssessmentDashboard": {
     "200": {
+      "suppressed": false,
+      "protected_months": [],
+      "protected_sections": [
+        "distribution"
+      ],
       "has_data": true,
       "scheme_id": "00000000-0000-4000-8000-000000000951",
       "scheme_code": "sales_monthly",
@@ -3826,104 +3836,15 @@ export const responseExamples = {
         "previous_min_score": 56,
         "min_score_delta": 2.5
       },
-      "score_distribution": [
-        {
-          "key": "lt_10",
-          "label": "10 分以下",
-          "min_score": null,
-          "max_score": 10,
-          "count": 0,
-          "ratio": 0
-        },
-        {
-          "key": "10_19",
-          "label": "10–19 分",
-          "min_score": 10,
-          "max_score": 20,
-          "count": 0,
-          "ratio": 0
-        },
-        {
-          "key": "20_29",
-          "label": "20–29 分",
-          "min_score": 20,
-          "max_score": 30,
-          "count": 0,
-          "ratio": 0
-        },
-        {
-          "key": "30_39",
-          "label": "30–39 分",
-          "min_score": 30,
-          "max_score": 40,
-          "count": 0,
-          "ratio": 0
-        },
-        {
-          "key": "40_49",
-          "label": "40–49 分",
-          "min_score": 40,
-          "max_score": 50,
-          "count": 0,
-          "ratio": 0
-        },
-        {
-          "key": "50_59",
-          "label": "50–59 分",
-          "min_score": 50,
-          "max_score": 60,
-          "count": 1,
-          "ratio": 0.0417
-        },
-        {
-          "key": "60_69",
-          "label": "60–69 分",
-          "min_score": 60,
-          "max_score": 70,
-          "count": 2,
-          "ratio": 0.0833
-        },
-        {
-          "key": "70_79",
-          "label": "70–79 分",
-          "min_score": 70,
-          "max_score": 80,
-          "count": 4,
-          "ratio": 0.1667
-        },
-        {
-          "key": "80_89",
-          "label": "80–89 分",
-          "min_score": 80,
-          "max_score": 90,
-          "count": 9,
-          "ratio": 0.375
-        },
-        {
-          "key": "90_100",
-          "label": "90–100 分",
-          "min_score": 90,
-          "max_score": 100,
-          "count": 6,
-          "ratio": 0.25
-        },
-        {
-          "key": "gt_100",
-          "label": "100 分以上",
-          "min_score": 100,
-          "max_score": null,
-          "count": 2,
-          "ratio": 0.0833
-        }
-      ],
+      "score_distribution": [],
       "department_averages": [
         {
           "department_id": "00000000-0000-4000-8000-000000000952",
           "department_name": "销售一部",
-          "participant_count": 12,
-          "avg_score": 90.15,
+          "participant_count": 24,
+          "avg_score": 86.45,
           "max_score": 109,
-          "min_score": 72
+          "min_score": 58.5
         }
       ],
       "monthly_trend": [
@@ -5960,6 +5881,12 @@ export const responseExamples = {
       "page_size": 20
     }
   },
+  "listAnalysisDatasets": {
+    "200": {
+      "items": [],
+      "can_manage": true
+    }
+  },
   "listAnnouncements": {
     "200": {
       "items": [
@@ -7229,6 +7156,20 @@ export const responseExamples = {
           {
             "code": "ai:usage:read",
             "title": "查看租户 AI 用量与额度"
+          }
+        ]
+      },
+      {
+        "module": "analysis",
+        "module_title": "数据分析",
+        "permissions": [
+          {
+            "code": "analysis:dataset:manage",
+            "title": "管理数据集"
+          },
+          {
+            "code": "analysis:dataset:read",
+            "title": "查看数据集"
           }
         ]
       },
@@ -9270,6 +9211,11 @@ export const responseExamples = {
     }
   },
   "removeUserGroupMember": {},
+  "renameAnalysisDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "reorderDictionaryItems": {
     "200": {
       "type_id": "11111111-1111-4111-8111-111111111111",
@@ -10059,6 +10005,7 @@ export const responseExamples = {
   },
   "runAiRecordSummary": {
     "200": {
+      "suppressed": false,
       "summary_markdown": "### 概览\n当前筛选范围内共 3 名正常在职员工。",
       "record_count": 3
     },
@@ -10185,6 +10132,11 @@ export const responseExamples = {
       "detail": {
         "reason": "batch_incomplete"
       }
+    }
+  },
+  "saveAnalysisDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
     }
   },
   "streamAiChat": {
@@ -13790,6 +13742,8 @@ export const handlers = [
   http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/scene-routes/:scene", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/runs/:batch_id", () => HttpResponse.json(responseExamples["getAssessmentRun"]["200"], { status: 200 })),
@@ -13838,6 +13792,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/ai/settings", () => HttpResponse.json(responseExamples["getTenantAiSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/usage", () => HttpResponse.json(responseExamples["getTenantAiUsage"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["listAnalysisDatasets"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["saveAnalysisDataset"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/dashboard", () => HttpResponse.json(responseExamples["getAssessmentDashboard"]["200"], { status: 200 })),

@@ -56,6 +56,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "confirmation_id",
         "conversation_id",
         "data_source_id",
+        "dataset_id",
         "delegation_id",
         "department_id",
         "employee_id",
@@ -190,6 +191,13 @@ def _build_minimal_payload(
 
     custom: dict[str, dict[str, Any]] = {
         # 含对象引用的跨租户探测载荷
+        "renameAnalysisDataset": {"name": "跨租户改名", "version": 1},
+        "saveAnalysisDataset": {
+            "id": tenant_b_ids["dataset_id"],
+            "version": 1,
+            "name": "跨租户替换",
+            "definition": {"kind": "employees"},
+        },
         "updateDepartment": {"name": "跨租户篡改部门", "sort_order": 1, "version": 1},
         "moveDepartment": {"target_parent_id": tb_dept, "version": 1},
         "updateEmployee": {"display_name": "跨租户篡改员工", "version": 1},
@@ -624,7 +632,15 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert r_formula_ver.status_code in (200, 201), r_formula_ver.text
                 tb_formula_ver_id = str(r_formula_ver.json()["id"])
 
+                canary_dataset = f"租户乙数据集_{uuid4().hex[:8]}"
+                datasets_url = "/api/v1/tenant/analysis/datasets"
+                dataset = client.post(
+                    datasets_url, headers=tb_headers, json={"name": canary_dataset, "definition": {"kind": "results"}}
+                )
+                assert dataset.status_code == 200, dataset.text
+                tb_dataset_id = dataset.json()["id"]
                 tenant_b_ids: dict[str, str] = {
+                    "dataset_id": tb_dataset_id,
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
                     "assignment_id": str(uuid4()),
@@ -672,6 +688,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_review,
                     canary_ds,
                     canary_scheme,
+                    tb_dataset_id,
+                    canary_dataset,
                     tb_scheme_id,
                     tb_formula_ver_id,
                     tb_dept_id,
@@ -699,6 +717,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 ta_headers = _auth_headers(ta_token)
 
                 required_query_params: dict[str, dict[str, str]] = {
+                    "deleteAnalysisDataset": {"version": "1"},
                     "listAnnouncementTargetOptions": {"type": "department"},
                     "listTenantAuditEvents": {
                         "occurred_from": "2026-12-01T00:00:00Z",
@@ -750,6 +769,9 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                         scanned_ops.add(op_id)
                         body_text = resp.text
 
+                        if op_id in {"saveAnalysisDataset", "renameAnalysisDataset", "deleteAnalysisDataset"}:
+                            assert resp.status_code == 404, resp.text
+                            assert resp.json()["code"] == ErrorCode.NOT_FOUND.value
                         # 断言 A：任何响应体中绝不可出现租户 B 的任何哨兵或对象编号
                         for canary in canaries:
                             assert canary not in body_text, (
@@ -791,6 +813,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_role,
                     canary_tpl,
                     canary_ds,
+                    canary_dataset,
                 ):
                     assert content_canary not in all_logs, f"后端日志泄露租户 B 业务内容：{content_canary}"
 
@@ -802,6 +825,10 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tenant_id=str(tenant_b.tenant_id),
                 )
                 tb_headers2 = _auth_headers(tb_token2)
+                preserved = client.get(datasets_url, headers=tb_headers2).json()["items"]
+                assert [(item["id"], item["name"], item["version"]) for item in preserved] == [
+                    (tb_dataset_id, canary_dataset, 1)
+                ]
 
                 assert (
                     client.get(f"/api/v1/tenant/roles/{tb_role_id}", headers=tb_headers2).json()["name"] == canary_role

@@ -58,7 +58,7 @@ export function QueryFilter({
           }}
           className="flex flex-wrap items-end justify-between gap-3"
         >
-          <div className="flex min-w-0 flex-1 flex-wrap items-end gap-3">
+          <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-end gap-3">
             {visibleItems.map((item) => (
               <div
                 key={item.key}
@@ -72,7 +72,7 @@ export function QueryFilter({
             ))}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             {hasOverflow ? (
               <Button
                 type="button"

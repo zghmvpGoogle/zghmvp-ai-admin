@@ -29,11 +29,8 @@ describe('考核只读 AI 工具结果展示卡片 (#218)', () => {
           median_score: 88.0,
           min_score: 71.5,
           max_score: 98.4,
-          score_bands: [
-            { band_label: '90 分及以上', count: 3, ratio: 0.375 },
-            { band_label: '80–89 分', count: 4, ratio: 0.5 },
-            { band_label: '70–79 分', count: 1, ratio: 0.125 },
-          ],
+          score_bands: [],
+          protected_sections: ['distribution'],
           department_averages: [
             {
               department_name: '销售一部',
@@ -67,9 +64,9 @@ describe('考核只读 AI 工具结果展示卡片 (#218)', () => {
     expect(card).toHaveTextContent('86.25')
     expect(card).toHaveTextContent('88.00')
     expect(card).toHaveTextContent('98.40 / 71.50')
-    expect(card).toHaveTextContent('90 分及以上：3人')
-    expect(card).toHaveTextContent('员工 #1')
-    expect(card).toHaveTextContent('员工 #3')
+    expect(card).toHaveTextContent('小样本保护')
+    expect(card).not.toHaveTextContent('员工 #1')
+    expect(card).not.toHaveTextContent('员工 #3')
   })
 
   it('AiThoughtChain 渲染 assessment_indicator_explain 专用指标解释卡片', async () => {

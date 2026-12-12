@@ -966,7 +966,7 @@ class AssessmentDashboardKpiSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    participant_count: int = Field(ge=0, description="参评人数")
+    participant_count: int | None = Field(ge=0, description="参评人数，小样本时隐藏")
     avg_score: float | None = Field(default=None, description="平均分")
     median_score: float | None = Field(default=None, description="中位数")
     max_score: float | None = Field(default=None, description="最高分")
@@ -1026,6 +1026,11 @@ class AssessmentDashboardResponse(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    suppressed: bool = Field(default=False, description="当月总体受小样本保护")
+    protected_months: list[str] = Field(default_factory=list, description="趋势图中受小样本保护的月份")
+    protected_sections: list[Literal["distribution", "departments", "trend", "comparison"]] = Field(
+        default_factory=list, description="已隐藏部分或全部统计的区域"
+    )
     has_data: bool = Field(description="所选方案与月份在调用人数据范围内是否存在当前生效批次数据")
     scheme_id: UUID | None = Field(default=None, description="考核方案编号")
     scheme_code: str | None = Field(default=None, description="考核方案编码")

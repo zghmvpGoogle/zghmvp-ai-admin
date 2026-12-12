@@ -7,13 +7,13 @@
    - 模型越权输出范围外部门时由服务端再校验器剔除并记入 unresolved；
    - 缺少 assessment:result:read 权限返回 403 且零模型调用。
 2. @ai_record_summary("assessments.result")：
-   - 范围内单条结果返回中文摘要（record_count=1），发往模型的外发载荷以「员工 #1」代替身份，零工号/姓名/手机号；
+   - 范围内单条结果受小样本保护，零模型调用；
    - 范围外、员工调岗后历史固化部门隔离与跨租户访问均返回 404 NOT_FOUND 且零模型调用；
    - 缺少 assessment:result:read 返回 403。
 3. 只读助手工具 assessment_results_summary：
    - 工具清单按权限动态装配（无 assessment:result:read 不出现在 function_tools，含 TestModel 验证）；
    - 部门 A 经理与部门 B 经理分别仅汇总各自数据范围内结果，跨部门查询返回「无权限或不存在」；
-   - 发往模型的工具返回与上下文仅含匿名序号（员工 #1…），零工号/姓名/手机号。
+   - 发往模型的工具返回与上下文不含排名样例，零工号/姓名/手机号。
 4. 只读助手工具 assessment_indicator_explain：
    - 准确解释可见已发布公式中指标的权重、输入列、原文出处与中文算子步骤，零员工 PII；
    - 范围外方案与跨租户方案返回「无权限或不存在」；无权限用户工具清单不包含该工具。
@@ -818,20 +818,10 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 )
                 assert r_sum.status_code == 200, r_sum.text
                 sum_body = r_sum.json()
-                assert sum_body["record_count"] == 1
-                assert "员工 #1" in sum_body["summary_markdown"]
-
-                # 校验发往模型的单条摘要载荷：含「员工 #1」、分数、部门与计算步骤，且零工号/姓名/手机号
-                assert len(model_calls) == 1
-                summary_prompt = model_calls[-1]["messages"]
-                assert "员工 #1" in summary_prompt
-                assert "销售一部" in summary_prompt
-                assert "calculation_steps" in summary_prompt
-                assert "output_value" in summary_prompt
-                # 计算步骤的中文说明会拼接原始输入，不外发
-                assert '"description"' not in summary_prompt
-                for pii in all_pii_tokens:
-                    assert pii not in summary_prompt
+                assert sum_body["record_count"] == 0
+                assert sum_body["suppressed"] is True
+                assert "小样本保护" in sum_body["summary_markdown"]
+                assert not model_calls
 
                 # 范围外（财务部结果）-> 404 且零模型调用
                 calls_before = len(model_calls)
@@ -967,32 +957,18 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 )
                 assert tool_out_evt is not None, s1_events
                 s1_output = tool_out_evt["output"]
-                assert s1_output["participant_count"] == 2
-                assert len(s1_output["department_averages"]) == 1
-                assert s1_output["department_averages"][0]["department_name"] == "销售一部"
-                assert [b["band_label"] for b in s1_output["score_bands"]] == [
-                    "10 分以下",
-                    "10–19 分",
-                    "20–29 分",
-                    "30–39 分",
-                    "40–49 分",
-                    "50–59 分",
-                    "60–69 分",
-                    "70–79 分",
-                    "80–89 分",
-                    "90–100 分",
-                    "100 分以上",
-                ]
-                assert sum(b["count"] for b in s1_output["score_bands"]) == 2
-                assert len(s1_output["metric_averages"]) == len(formula.metrics)
-                assert [m["metric_code"] for m in s1_output["metric_averages"]] == [m.code for m in formula.metrics]
-                assert [s["employee_label"] for s in s1_output["top_samples"]] == ["员工 #1", "员工 #2"]
+                assert s1_output["suppressed"] is True
+                assert s1_output["protected_sections"] == ["all"]
+                assert all(v is None for k, v in s1_output.items() if k not in {"suppressed", "protected_sections"})
+                assert "top_samples" not in s1_output
+                assert "bottom_samples" not in s1_output
                 assert "财务部" not in json.dumps(s1_output, ensure_ascii=False)
 
                 # 校验进入模型的完整工具返回文本零工号/姓名/手机号、零财务部数据
                 assert len(model_calls) >= 2
                 second_turn_payload = model_calls[-1]["messages"]
-                assert "员工 #1" in second_turn_payload
+                assert "员工 #1" not in second_turn_payload
+                assert "suppressed" in second_turn_payload
                 assert "财务部" not in second_turn_payload
                 for pii in all_pii_tokens:
                     assert pii not in second_turn_payload
@@ -1038,8 +1014,7 @@ def test_assessment_ai_page_specs_and_readonly_tools_full_boundary(tmp_path: Pat
                 assert r_fin_sum.status_code == 200, r_fin_sum.text
                 fin_evt = next(e for e in _parse_sse_events(r_fin_sum.text) if e.get("type") == "tool-output-available")
                 fin_output = fin_evt["output"]
-                assert fin_output["participant_count"] == 1
-                assert [d["department_name"] for d in fin_output["department_averages"]] == ["财务部"]
+                assert fin_output == s1_output
                 assert "销售一部" not in json.dumps(fin_output, ensure_ascii=False)
                 for pii in all_pii_tokens:
                     assert pii not in model_calls[-1]["messages"]

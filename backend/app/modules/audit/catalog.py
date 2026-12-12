@@ -225,6 +225,8 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ASSESSMENT_FORMULA_TRIAL_RUN: "执行考核公式标准答案试算",
         TenantAuditAction.ASSESSMENT_FORMULA_PUBLISHED: "双人审批发布考核公式版本",
         TenantAuditAction.ASSESSMENT_FORMULA_REVISION_CREATED: "新建考核公式修订版本",
+        TenantAuditAction.ANALYSIS_DATASET_READ: "查看数据集结构",
+        TenantAuditAction.ANALYSIS_DATASET_WRITE: "维护数据集及协作者",
         TenantAuditAction.ASSESSMENT_RUN_BATCH_CREATED: "发起月度考核计算批次",
         TenantAuditAction.ASSESSMENT_RUN_BATCH_SUCCEEDED: "完成月度考核计算批次",
         TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED: "月度考核计算批次失败",

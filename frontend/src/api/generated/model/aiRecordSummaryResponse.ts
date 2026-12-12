@@ -9,6 +9,8 @@
  * 受限记录摘要响应。
  */
 export interface AiRecordSummaryResponse {
+  /** 已启用小样本保护 */
+  suppressed?: boolean;
   /** Markdown 格式的受限摘要正文 */
   summary_markdown: string;
   /**

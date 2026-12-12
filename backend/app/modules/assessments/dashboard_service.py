@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantContext, align_read_grants_to_snapshot, scope_filter
 from app.auth.permissions import ASSESSMENT_DASHBOARD_READ
+from app.core.config_registry import ANALYSIS_MIN_GROUP_SIZE_KEY
+from app.core.config_store import get_tenant_config_value
 from app.db.tenant.assessments import (
     AssessmentFormulaVersion,
     AssessmentResult,
@@ -27,6 +29,7 @@ from app.db.tenant.assessments import (
     AssessmentRunBatchStatus,
     AssessmentScheme,
 )
+from app.engine.analytics.privacy import suppressed
 from app.modules.assessments.schemas import (
     AssessmentDashboardDepartmentAverage,
     AssessmentDashboardKpiSummary,
@@ -84,6 +87,13 @@ def shift_year_month(year_month: str, delta_months: int) -> str:
     total_months = int(year_str) * 12 + (int(month_str) - 1) + delta_months
     next_year, zero_based_month = divmod(total_months, 12)
     return f"{next_year:04d}-{zero_based_month + 1:02d}"
+
+
+def group_threshold(ctx: TenantContext) -> int:
+    value = get_tenant_config_value(ANALYSIS_MIN_GROUP_SIZE_KEY, ctx.tenant_id)
+    if type(value) is not int or value < 5:
+        raise RuntimeError("统计最少人数配置无效")
+    return value
 
 
 def _round_score(value: Decimal | float | int | str) -> float:
@@ -151,7 +161,7 @@ async def _query_month_stats(
     row = (
         await tenant_session.execute(
             select(
-                func.count(AssessmentResult.id),
+                func.count(sa.distinct(AssessmentResult.employee_id)),
                 func.avg(AssessmentResult.total_score),
                 func.percentile_cont(0.5).within_group(AssessmentResult.total_score.asc()),
                 func.max(AssessmentResult.total_score),
@@ -329,6 +339,16 @@ async def get_assessment_dashboard(
             assessment_month=resolved_month,
         )
 
+    threshold = group_threshold(aligned_ctx)
+    if suppressed(curr_stats.participant_count, threshold):
+        result = _empty_dashboard_response(scheme_id=resolved_scheme_id, assessment_month=resolved_month)
+        result.has_data = True
+        result.suppressed = True
+        result.kpi.participant_count = None
+        result.protected_sections = ["distribution", "departments", "trend", "comparison"]
+        result.protected_months = [resolved_month]
+        return result
+
     # 2) 命中的当前生效批次与方案元信息（仅当数据范围内有可见行后才读取，杜绝跨租户/域外存在性泄露）
     batch_row = (
         await tenant_session.execute(
@@ -378,7 +398,7 @@ async def get_assessment_dashboard(
         assessment_month=prev_month,
         scope_expr=scope_expr,
     )
-    has_prev = prev_stats.participant_count > 0
+    has_prev = not suppressed(prev_stats.participant_count, threshold)
     assert curr_stats.avg_score is not None
     assert curr_stats.median_score is not None
     assert curr_stats.max_score is not None
@@ -422,7 +442,7 @@ async def get_assessment_dashboard(
     bucket_case = score_bucket_case_expr()
     bucket_rows = (
         await tenant_session.execute(
-            select(bucket_case, func.count(AssessmentResult.id))
+            select(bucket_case, func.count(sa.distinct(AssessmentResult.employee_id)))
             .where(
                 AssessmentResult.batch_id == batch.id,
                 scope_expr,
@@ -445,7 +465,7 @@ async def get_assessment_dashboard(
 
     # 5) 固化部门平均分对比（SQL GROUP BY department_id，按平均分降序）
     dept_avg_col = func.avg(AssessmentResult.total_score).label("dept_avg")
-    dept_cnt_col = func.count(AssessmentResult.id).label("dept_cnt")
+    dept_cnt_col = func.count(sa.distinct(AssessmentResult.employee_id)).label("dept_cnt")
     dept_name_col = func.max(AssessmentResult.department_name).label("dept_name")
     dept_rows = (
         await tenant_session.execute(
@@ -490,7 +510,7 @@ async def get_assessment_dashboard(
                 AssessmentResult.assessment_month,
                 func.avg(AssessmentResult.total_score),
                 func.percentile_cont(0.5).within_group(AssessmentResult.total_score.asc()),
-                func.count(AssessmentResult.id),
+                func.count(sa.distinct(AssessmentResult.employee_id)),
             )
             .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
             .where(
@@ -513,9 +533,11 @@ async def get_assessment_dashboard(
             participant_count=int(cnt),
         )
         for month, avg_val, median_val, cnt in trend_rows
+        if not suppressed(int(cnt), threshold)
     ]
 
-    return AssessmentDashboardResponse(
+    # 整个分区同时隐藏，避免总数减去其余组推回小组，也避免排序泄露。
+    result = AssessmentDashboardResponse(
         has_data=True,
         scheme_id=resolved_scheme_id,
         scheme_code=str(scheme_code),
@@ -527,6 +549,19 @@ async def get_assessment_dashboard(
         department_averages=department_averages,
         monthly_trend=monthly_trend,
     )
+
+    if any(suppressed(n, threshold) for n in bucket_counts.values()):
+        result.score_distribution = []
+        result.protected_sections.append("distribution")
+    if any(suppressed(dept.participant_count, threshold) for dept in department_averages):
+        result.department_averages = []
+        result.protected_sections.append("departments")
+    if len(monthly_trend) != len(trend_rows):
+        result.protected_sections.append("trend")
+        result.protected_months = [str(month) for month, _, _, count in trend_rows if suppressed(int(count), threshold)]
+    if not has_prev and prev_stats.participant_count:
+        result.protected_sections.append("comparison")
+    return result
 
 
 __all__ = [

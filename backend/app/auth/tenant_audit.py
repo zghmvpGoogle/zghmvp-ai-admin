@@ -188,6 +188,8 @@ class TenantAuditAction(StrEnum):
     ASSESSMENT_FORMULA_TRIAL_RUN = "assessment_formula.trial_run"
     ASSESSMENT_FORMULA_PUBLISHED = "assessment_formula.published"
     ASSESSMENT_FORMULA_REVISION_CREATED = "assessment_formula.revision_created"
+    ANALYSIS_DATASET_READ = "analysis_dataset.read"
+    ANALYSIS_DATASET_WRITE = "analysis_dataset.write"
     ASSESSMENT_RUN_BATCH_CREATED = "assessment_run.batch_created"
     ASSESSMENT_RUN_BATCH_SUCCEEDED = "assessment_run.batch_succeeded"
     ASSESSMENT_RUN_BATCH_FAILED = "assessment_run.batch_failed"
@@ -1803,6 +1805,16 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "to_version": int,
                 }
             ),
+        ),
+        TenantAuditAction.ANALYSIS_DATASET_READ: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({}),
+        ),
+        TenantAuditAction.ANALYSIS_DATASET_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({}),
         ),
         TenantAuditAction.ASSESSMENT_RUN_BATCH_CREATED: _TenantAuditActionPolicy(
             category=TenantAuditCategory.OPERATION,

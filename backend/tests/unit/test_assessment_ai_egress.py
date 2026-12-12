@@ -21,7 +21,7 @@ from app.modules.assessments.results_service import explain_metric_definition_st
 
 
 def test_assessment_record_summary_egress_strips_all_employee_identifiers() -> None:
-    """单条考核结果摘要外发白名单严格剥离工号、姓名、账号与手机号，仅保留匿名序号与指标计算信息。"""
+    """单条考核结果摘要外发白名单严格剥离工号、姓名、账号与手机号，只保留保护标志。"""
     raw = {
         "page_key": "assessments.result",
         "record_count": 1,
@@ -67,10 +67,7 @@ def test_assessment_record_summary_egress_strips_all_employee_identifiers() -> N
     projected = project_for_egress(AiScene.RECORD_SUMMARY, raw)
     dumped = json.dumps(projected, ensure_ascii=False)
 
-    assert "员工 #1" in dumped
-    assert "销售一部" in dumped
-    assert "88.5" in dumped
-    assert "销售额达成" in dumped
+    assert projected == {"suppressed": True}
     forbidden_tokens = (
         "EMP-SECRET-001",
         "EMP-NESTED",
@@ -165,9 +162,10 @@ def test_assessment_tool_return_egress_structurally_strips_employee_pii() -> Non
     assert isinstance(part, ToolReturnPart)
     dumped = json.dumps(part.content, ensure_ascii=False)
 
-    assert "员工 #1" in dumped
-    assert "销售一部" in dumped
-    assert "92.0" in dumped
+    assert "员工 #1" not in dumped
+    assert "销售一部" not in dumped
+    assert "92.0" not in dumped
+    assert "top_samples" not in dumped
     for leaked in ("emp-uuid-secret", "EMP-LEAK-001", "李泄露", "13700137001", "137****7001"):
         assert leaked not in dumped
 

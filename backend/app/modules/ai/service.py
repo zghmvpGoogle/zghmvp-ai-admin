@@ -1896,6 +1896,11 @@ async def run_ai_record_summary(
     )
     bundle = await spec.prepare(prep_deps, payload.target.list_query, payload.target.record_id)
 
+    if bundle.suppressed:
+        return AiRecordSummaryResponse(
+            summary_markdown="— 已启用小样本保护，单人考核结果不发送给模型。", record_count=0, suppressed=True
+        )
+
     def _validate_summary_output(raw: _RecordSummaryModelOutput) -> str:
         return scrub_pii_text(raw.summary_markdown)
 

@@ -2077,6 +2077,20 @@
                     ]
                   },
                   {
+                    "module": "analysis",
+                    "module_title": "数据分析",
+                    "permissions": [
+                      {
+                        "code": "analysis:dataset:manage",
+                        "title": "管理数据集"
+                      },
+                      {
+                        "code": "analysis:dataset:read",
+                        "title": "查看数据集"
+                      }
+                    ]
+                  },
+                  {
                     "module": "announcements",
                     "module_title": "公告管理",
                     "permissions": [
@@ -28870,6 +28884,221 @@
         "x-permission": "audit:log:read"
       }
     },
+    "/api/v1/tenant/analysis/datasets": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看可用数据集与字段结构",
+        "operationId": "listAnalysisDatasets",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetList"
+                },
+                "example": {
+                  "items": [],
+                  "can_manage": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "保存数据集与协作者",
+        "operationId": "saveAnalysisDataset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/datasets/{dataset_id}": {
+      "patch": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "编辑数据集名称",
+        "operationId": "renameAnalysisDataset",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetRename"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:read"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "删除数据集",
+        "operationId": "deleteAnalysisDataset",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
     "/api/v1/tenant/data-sources": {
       "get": {
         "tags": [
@@ -34080,6 +34309,11 @@
                   "$ref": "#/components/schemas/AssessmentDashboardResponse"
                 },
                 "example": {
+                  "suppressed": false,
+                  "protected_months": [],
+                  "protected_sections": [
+                    "distribution"
+                  ],
                   "has_data": true,
                   "scheme_id": "00000000-0000-4000-8000-000000000951",
                   "scheme_code": "sales_monthly",
@@ -34116,104 +34350,15 @@
                     "previous_min_score": 56.0,
                     "min_score_delta": 2.5
                   },
-                  "score_distribution": [
-                    {
-                      "key": "lt_10",
-                      "label": "10 分以下",
-                      "min_score": null,
-                      "max_score": 10.0,
-                      "count": 0,
-                      "ratio": 0.0
-                    },
-                    {
-                      "key": "10_19",
-                      "label": "10–19 分",
-                      "min_score": 10.0,
-                      "max_score": 20.0,
-                      "count": 0,
-                      "ratio": 0.0
-                    },
-                    {
-                      "key": "20_29",
-                      "label": "20–29 分",
-                      "min_score": 20.0,
-                      "max_score": 30.0,
-                      "count": 0,
-                      "ratio": 0.0
-                    },
-                    {
-                      "key": "30_39",
-                      "label": "30–39 分",
-                      "min_score": 30.0,
-                      "max_score": 40.0,
-                      "count": 0,
-                      "ratio": 0.0
-                    },
-                    {
-                      "key": "40_49",
-                      "label": "40–49 分",
-                      "min_score": 40.0,
-                      "max_score": 50.0,
-                      "count": 0,
-                      "ratio": 0.0
-                    },
-                    {
-                      "key": "50_59",
-                      "label": "50–59 分",
-                      "min_score": 50.0,
-                      "max_score": 60.0,
-                      "count": 1,
-                      "ratio": 0.0417
-                    },
-                    {
-                      "key": "60_69",
-                      "label": "60–69 分",
-                      "min_score": 60.0,
-                      "max_score": 70.0,
-                      "count": 2,
-                      "ratio": 0.0833
-                    },
-                    {
-                      "key": "70_79",
-                      "label": "70–79 分",
-                      "min_score": 70.0,
-                      "max_score": 80.0,
-                      "count": 4,
-                      "ratio": 0.1667
-                    },
-                    {
-                      "key": "80_89",
-                      "label": "80–89 分",
-                      "min_score": 80.0,
-                      "max_score": 90.0,
-                      "count": 9,
-                      "ratio": 0.375
-                    },
-                    {
-                      "key": "90_100",
-                      "label": "90–100 分",
-                      "min_score": 90.0,
-                      "max_score": 100.0,
-                      "count": 6,
-                      "ratio": 0.25
-                    },
-                    {
-                      "key": "gt_100",
-                      "label": "100 分以上",
-                      "min_score": 100.0,
-                      "max_score": null,
-                      "count": 2,
-                      "ratio": 0.0833
-                    }
-                  ],
+                  "score_distribution": [],
                   "department_averages": [
                     {
                       "department_id": "00000000-0000-4000-8000-000000000952",
                       "department_name": "销售一部",
-                      "participant_count": 12,
-                      "avg_score": 90.15,
+                      "participant_count": 24,
+                      "avg_score": 86.45,
                       "max_score": 109.0,
-                      "min_score": 72.0
+                      "min_score": 58.5
                     }
                   ],
                   "monthly_trend": [
@@ -36572,6 +36717,7 @@
                   "$ref": "#/components/schemas/AiRecordSummaryResponse"
                 },
                 "example": {
+                  "suppressed": false,
                   "summary_markdown": "### 概览\n当前筛选范围内共 3 名正常在职员工。",
                   "record_count": 3
                 }
@@ -38628,6 +38774,12 @@
       },
       "AiRecordSummaryResponse": {
         "properties": {
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed",
+            "description": "已启用小样本保护",
+            "default": false
+          },
           "summary_markdown": {
             "type": "string",
             "title": "Summary Markdown",
@@ -40875,10 +41027,17 @@
       "AssessmentDashboardKpiSummary": {
         "properties": {
           "participant_count": {
-            "type": "integer",
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Participant Count",
-            "description": "参评人数"
+            "description": "参评人数，小样本时隐藏"
           },
           "avg_score": {
             "anyOf": [
@@ -41156,6 +41315,34 @@
       },
       "AssessmentDashboardResponse": {
         "properties": {
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed",
+            "description": "当月总体受小样本保护",
+            "default": false
+          },
+          "protected_months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Protected Months",
+            "description": "趋势图中受小样本保护的月份"
+          },
+          "protected_sections": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "distribution",
+                "departments",
+                "trend",
+                "comparison"
+              ]
+            },
+            "type": "array",
+            "title": "Protected Sections",
+            "description": "已隐藏部分或全部统计的区域"
+          },
           "has_data": {
             "type": "boolean",
             "title": "Has Data",
@@ -44091,6 +44278,7 @@
           "retention",
           "users",
           "announcement",
+          "analysis",
           "ai",
           "display",
           "monitoring",
@@ -46470,6 +46658,243 @@
         ],
         "title": "DataSourceVersionRequest",
         "description": "数据源启停状态切换入参（携带乐观锁版本号）。"
+      },
+      "DatasetChange": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "DatasetChange"
+      },
+      "DatasetDefinition": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "results",
+              "metrics",
+              "employees",
+              "departments",
+              "external"
+            ],
+            "title": "Kind"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "DatasetDefinition"
+      },
+      "DatasetGrant": {
+        "properties": {
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "access_level": {
+            "$ref": "#/components/schemas/ObjectGrantAccessLevel"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id",
+          "access_level"
+        ],
+        "title": "DatasetGrant"
+      },
+      "DatasetItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "results",
+              "metrics",
+              "employees",
+              "departments",
+              "external"
+            ],
+            "title": "Kind"
+          },
+          "columns": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "dimension",
+                "measure"
+              ]
+            },
+            "type": "object",
+            "title": "Columns"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "management": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetSave"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "kind",
+          "columns",
+          "can_edit"
+        ],
+        "title": "DatasetItem"
+      },
+      "DatasetList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "can_manage": {
+            "type": "boolean",
+            "title": "Can Manage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "can_manage"
+        ],
+        "title": "DatasetList"
+      },
+      "DatasetRename": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "DatasetRename"
+      },
+      "DatasetSave": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DatasetDefinition"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetGrant"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Grants"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "definition"
+        ],
+        "title": "DatasetSave"
       },
       "DecideAccessReviewItemRequest": {
         "properties": {
@@ -49024,6 +49449,72 @@
         ],
         "title": "ExportTenantAuditEventsRequest",
         "description": "同步导出租户审计日志筛选参数。"
+      },
+      "ExternalBinding": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Id"
+          },
+          "table": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Table"
+          },
+          "department_id_column": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id Column"
+          },
+          "employee_no_column": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee No Column"
+          },
+          "person_related": {
+            "type": "boolean",
+            "title": "Person Related",
+            "default": true
+          },
+          "columns": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string",
+                "enum": [
+                  "dimension",
+                  "measure"
+                ]
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "minProperties": 1,
+            "title": "Columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "table",
+          "columns"
+        ],
+        "title": "ExternalBinding"
       },
       "FetchPreviewColumn": {
         "properties": {

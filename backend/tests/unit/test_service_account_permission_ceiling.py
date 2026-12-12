@@ -25,6 +25,7 @@ _SIGNED_FORBIDDEN_PREFIXES = frozenset(
         "system:service_account:",
         "approval:request:",
         "auth:access_review:",
+        "analysis:",
         "assessment:data_source:",
         "assessment:scheme:manage",
         "assessment:formula:",
@@ -37,6 +38,8 @@ _SIGNED_FORBIDDEN_PREFIXES = frozenset(
 _EXPECTED_FORBIDDEN_CODES = frozenset(
     {
         "approval:request:read",
+        "analysis:dataset:read",
+        "analysis:dataset:manage",
         "assessment:data_source:manage",
         "assessment:data_source:read",
         "assessment:formula:edit",

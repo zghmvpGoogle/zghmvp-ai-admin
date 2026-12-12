@@ -152,7 +152,7 @@ class PgTableExtractSpec(BaseModel):
         return self.alias or self.table_name
 
 
-class _ArrowStreamAdapter:
+class ArrowStreamAdapter:
     """将 Polars DataFrame 经 Arrow C Stream PyCapsule 零拷贝暴露给 DuckDB（无需 pyarrow）。"""
 
     __slots__ = ("_frame",)
@@ -488,7 +488,7 @@ def extract_and_aggregate(
     try:
         with open_sandboxed_duckdb() as con:
             for view_name, frame in registered_frames.items():
-                con.register(view_name, _ArrowStreamAdapter(frame))
+                con.register(view_name, ArrowStreamAdapter(frame))
             relation = con.sql(safe_sql, params=used_params) if used_params else con.sql(safe_sql)
             if relation is None:
                 raise DuckDBSourceError("聚合 SQL 未返回查询结果集")
@@ -635,7 +635,7 @@ def execute_readonly_fetch_preview(
             if safe_schema not in ("main", "temp") and registered_frames:
                 con.execute(f'CREATE SCHEMA IF NOT EXISTS "{safe_schema}"')
             for view_name, frame in registered_frames.items():
-                con.register(view_name, _ArrowStreamAdapter(frame))
+                con.register(view_name, ArrowStreamAdapter(frame))
                 if safe_schema not in ("main", "temp"):
                     con.execute(f'CREATE VIEW "{safe_schema}"."{view_name}" AS SELECT * FROM "{view_name}"')
 
@@ -748,7 +748,7 @@ def execute_readonly_fetch_full(
             if safe_schema not in ("main", "temp") and registered_frames:
                 con.execute(f'CREATE SCHEMA IF NOT EXISTS "{safe_schema}"')
             for view_name, frame in registered_frames.items():
-                con.register(view_name, _ArrowStreamAdapter(frame))
+                con.register(view_name, ArrowStreamAdapter(frame))
                 if safe_schema not in ("main", "temp"):
                     con.execute(f'CREATE VIEW "{safe_schema}"."{view_name}" AS SELECT * FROM "{view_name}"')
 
