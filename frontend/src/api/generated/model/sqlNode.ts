@@ -10,6 +10,7 @@ export interface SqlNode {
   id: string;
   type: 'sql';
   /**
+     * 从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。
      * @minLength 1
      * @maxLength 8192
      * @pattern ^[a-zA-Z0-9_"(),* \t\r\n]+$

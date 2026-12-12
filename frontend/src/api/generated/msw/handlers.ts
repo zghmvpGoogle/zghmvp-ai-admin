@@ -5281,6 +5281,713 @@ export const responseExamples = {
       "can_manage": true
     }
   },
+  "listAnalysisNodeTypes": {
+    "200": {
+      "items": [
+        {
+          "label": "读取数据集",
+          "category": "数据来源",
+          "description": "选择已获授权的数据集",
+          "icon": "database",
+          "privacy": "source",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "dataset",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "dataset_id": {
+                "format": "uuid",
+                "title": "数据集",
+                "type": "string",
+                "x-widget": "dataset"
+              }
+            },
+            "required": [
+              "dataset_id"
+            ],
+            "title": "DatasetNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "筛选",
+          "category": "整理数据",
+          "description": "按条件或配方参数保留行",
+          "icon": "funnel",
+          "privacy": "row_filter",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "filter",
+          "config_schema": {
+            "$defs": {
+              "Scalar": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "筛选列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "columns",
+                "x-widget": "column"
+              },
+              "op": {
+                "default": "eq",
+                "enum": [
+                  "eq",
+                  "ne",
+                  "gt",
+                  "ge",
+                  "lt",
+                  "le"
+                ],
+                "title": "比较方式",
+                "type": "string",
+                "x-labels": {
+                  "eq": "等于",
+                  "ge": "大于等于",
+                  "gt": "大于",
+                  "le": "小于等于",
+                  "lt": "小于",
+                  "ne": "不等于"
+                }
+              },
+              "parameter": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "参数名",
+                "x-column": "column",
+                "x-initial": "condition",
+                "x-literal": "value",
+                "x-port": "main",
+                "x-widget": "param"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Scalar"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "筛选值",
+                "x-visible-if": {
+                  "parameter": null
+                },
+                "x-widget": "number"
+              }
+            },
+            "required": [
+              "column"
+            ],
+            "title": "FilterNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "分组汇总",
+          "category": "统计计算",
+          "description": "分组计数、求和或求平均",
+          "icon": "sigma",
+          "privacy": "protect",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "aggregate",
+          "config_schema": {
+            "$defs": {
+              "Measure": {
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "count",
+                      "distinct_person",
+                      "sum",
+                      "avg"
+                    ],
+                    "title": "汇总方式",
+                    "type": "string",
+                    "x-initial": "count",
+                    "x-labels": {
+                      "avg": "平均值",
+                      "count": "计数",
+                      "distinct_person": "去重人数",
+                      "sum": "求和"
+                    },
+                    "x-personal": "distinct_person",
+                    "x-personal-only": [
+                      "distinct_person"
+                    ]
+                  },
+                  "column": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "度量列",
+                    "x-all-rows-if": {
+                      "op": "count"
+                    },
+                    "x-port": "main",
+                    "x-role": "measures",
+                    "x-visible-if": {
+                      "op": [
+                        "count",
+                        "sum",
+                        "avg"
+                      ]
+                    },
+                    "x-widget": "column"
+                  },
+                  "alias": {
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "title": "输出列名",
+                    "type": "string",
+                    "x-initial": "total"
+                  }
+                },
+                "required": [
+                  "op",
+                  "alias"
+                ],
+                "title": "Measure",
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "properties": {
+              "groups": {
+                "items": {
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "title": "分组维度（留空汇总全部）",
+                "type": "array",
+                "x-personal": [
+                  "department_name"
+                ],
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              },
+              "measures": {
+                "items": {
+                  "$ref": "#/$defs/Measure"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "度量",
+                "type": "array",
+                "x-widget": "table"
+              },
+              "display": {
+                "default": "table",
+                "enum": [
+                  "table",
+                  "chart",
+                  "pivot"
+                ],
+                "title": "默认展示",
+                "type": "string",
+                "x-labels": {
+                  "chart": "图表",
+                  "pivot": "透视表",
+                  "table": "表格"
+                },
+                "x-widget": "display"
+              }
+            },
+            "required": [
+              "measures"
+            ],
+            "title": "AggregateNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "计算比值",
+          "category": "统计计算",
+          "description": "计算两个汇总值的比值",
+          "icon": "divide",
+          "privacy": "post",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 2,
+          "requires_grouped": true,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "post_calc",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "numerator": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "分子",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "denominator": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "分母",
+                "type": "string",
+                "x-index": 1,
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "alias": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "比值列名",
+                "type": "string",
+                "x-initial": "ratio"
+              }
+            },
+            "required": [
+              "numerator",
+              "denominator",
+              "alias"
+            ],
+            "title": "RatioNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "选列与改名",
+          "category": "整理数据",
+          "description": "选择保留的列并命名",
+          "icon": "columns",
+          "privacy": "post",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "select_rename",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "maxProperties": 64,
+                "minProperties": 1,
+                "patternProperties": {
+                  "^[a-z][a-z0-9_]{0,62}$": {
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "type": "string"
+                  }
+                },
+                "title": "选择列",
+                "type": "object",
+                "x-port": "main",
+                "x-widget": "mapping"
+              }
+            },
+            "required": [
+              "columns"
+            ],
+            "title": "SelectNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "排序",
+          "category": "整理数据",
+          "description": "按一列升序或降序排列",
+          "icon": "order",
+          "privacy": "post",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "sort",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "排序列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "columns",
+                "x-widget": "column"
+              },
+              "descending": {
+                "default": false,
+                "title": "降序",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "column"
+            ],
+            "title": "SortNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "SQL",
+          "category": "代码",
+          "description": "编写受限聚合查询",
+          "icon": "query",
+          "privacy": "protect",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "sql",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "sql": {
+                "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
+                "maxLength": 8192,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
+                "title": "SQL 查询",
+                "type": "string",
+                "x-initial": "SELECT count(*) FROM dataset",
+                "x-language": "sql",
+                "x-personal": "SELECT department_name, count(*) FROM dataset GROUP BY department_name",
+                "x-port": "main",
+                "x-widget": "code"
+              }
+            },
+            "required": [
+              "sql"
+            ],
+            "title": "SqlNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "Python",
+          "category": "代码",
+          "description": "用受限表达式进行计算",
+          "icon": "braces",
+          "privacy": "protect",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 1,
+          "requires_grouped": false,
+          "author_only": true,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "python",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "description": "使用 compute(df) 返回逐行变换后的数据。",
+                "maxLength": 4096,
+                "minLength": 1,
+                "title": "Python 代码",
+                "type": "string",
+                "x-initial": "def compute(df):\n    return df.with_columns((pl.col(\"{measure}\") * 2).alias(\"twice\"))",
+                "x-language": "python",
+                "x-personal": "def compute(df):\n    return {\"average\": df[\"{measure}\"].mean()}",
+                "x-personal-description": "每组只返回一个数值字典，不能输出人员明细。",
+                "x-port": "main",
+                "x-widget": "code"
+              },
+              "code_source": {
+                "enum": [
+                  "user",
+                  "ai_draft"
+                ],
+                "readOnly": true,
+                "title": "代码来源",
+                "type": "string",
+                "x-initial": "user"
+              },
+              "groups": {
+                "items": {
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "title": "分组维度（留空汇总全部）",
+                "type": "array",
+                "x-only-personal": true,
+                "x-personal": [
+                  "department_name"
+                ],
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              }
+            },
+            "required": [
+              "code",
+              "code_source"
+            ],
+            "title": "PythonNode",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "输出",
+          "category": "展示",
+          "description": "选择表格、图表或透视表",
+          "icon": "chart",
+          "privacy": "display",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "output",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "display": {
+                "default": "table",
+                "enum": [
+                  "table",
+                  "chart",
+                  "pivot"
+                ],
+                "title": "默认展示",
+                "type": "string",
+                "x-labels": {
+                  "chart": "图表",
+                  "pivot": "透视表",
+                  "table": "表格"
+                },
+                "x-widget": "display"
+              }
+            },
+            "required": [],
+            "title": "OutputNode",
+            "type": "object"
+          },
+          "can_add": true
+        }
+      ]
+    }
+  },
   "listAnnouncements": {
     "200": {
       "items": [
@@ -12216,6 +12923,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/canvases", () => HttpResponse.json(responseExamples["saveAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["listAnalysisDatasets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["saveAnalysisDataset"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),

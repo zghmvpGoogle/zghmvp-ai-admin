@@ -90,6 +90,17 @@ async def delete_dataset(
     return await service.change(ctx, db, platform, dataset_id, version, None, clock)
 
 
+@router.get(
+    "/node-types",
+    operation_id="listAnalysisNodeTypes",
+    summary="查看分析节点目录与配置结构",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(service.NODE_TYPES_EXAMPLE),
+)
+async def list_node_types(ctx: TenantContextDep) -> dto.NodeTypes:
+    return service.node_types(ctx)
+
+
 _CANVAS_CHANGE = dto.CanvasChange(id=UUID(int=1), version=1)
 
 

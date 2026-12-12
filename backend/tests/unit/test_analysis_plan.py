@@ -9,22 +9,19 @@ import pytest
 
 from app.ai.egress import EGRESS_WHITELIST
 from app.db.ai_enums import AiScene
-from app.engine.analytics.plan import (
+from app.engine.analytics.nodes import (
     AggregateNode,
     DatasetNode,
-    Edge,
     FilterNode,
     Measure,
     OutputNode,
-    Plan,
     PythonNode,
     RatioNode,
     SelectNode,
     SortNode,
     SqlNode,
-    State,
-    step,
 )
+from app.engine.analytics.plan import Edge, Plan, State, step
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.sandbox import Limits, View
 

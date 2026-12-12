@@ -11,11 +11,12 @@ export interface PythonNode {
   id: string;
   type: 'python';
   /**
+     * 使用 compute(df) 返回逐行变换后的数据。
      * @minLength 1
      * @maxLength 4096
      */
   code: string;
-  code_source: PythonNodeCodeSource;
+  readonly code_source: PythonNodeCodeSource;
   /**
      * @maxItems 8
      * @items.pattern ^[a-z][a-z0-9_]{0,62}$

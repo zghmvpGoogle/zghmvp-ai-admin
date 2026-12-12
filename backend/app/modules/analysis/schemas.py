@@ -7,7 +7,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
-from app.engine.analytics.plan import Parameter, Plan, Scalar, Strict
+from app.engine.analytics.nodes import Scalar
+from app.engine.analytics.plan import Parameter, Plan
+from app.engine.analytics.registry import NodeSpec, Strict
+
+
+class NodeTypes(Strict):
+    items: list[NodeSpec]
+
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 Name = Annotated[str, Field(min_length=1, max_length=80)]

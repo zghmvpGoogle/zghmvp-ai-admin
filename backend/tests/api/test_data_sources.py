@@ -1159,6 +1159,14 @@ def _verify_canvas(
     api = "/api/v1/tenant/analysis"
     datasets = api + "/datasets"
     canvases = api + "/canvases"
+    for headers, can_author in ((admin, True), (runners[0], False)):
+        response = client.get(api + "/node-types", headers=headers)
+        assert response.status_code == 200, response.text
+        specs = {item["type"]: item for item in response.json()["items"]}
+        assert specs["python"]["can_add"] is can_author
+        assert specs["aggregate"]["can_add"] is True
+        assert specs["aggregate"]["config_schema"]["properties"]["groups"]["x-port"] == "main"
+        assert specs["dataset"]["inputs"] == []
     binding = {
         "source_id": ds_id,
         "table": "monthly_sales",

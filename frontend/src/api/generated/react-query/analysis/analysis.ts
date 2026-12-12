@@ -38,10 +38,38 @@ import type {
   DeleteAnalysisCanvasParams,
   DeleteAnalysisDatasetParams,
   ErrorResponse,
+  NodeTypes,
   Run
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
+
+// https://stackoverflow.com/questions/49579094/typescript-conditional-types-filter-out-readonly-properties-pick-only-requir/49579497#49579497
+type IfEquals<X, Y, A = X, B = never> = (<T>() => T extends X ? 1 : 2) extends <
+T,
+>() => T extends Y ? 1 : 2
+? A
+: B;
+
+type WritableKeys<T> = {
+[P in keyof T]-?: IfEquals<
+  { [Q in P]: T[P] },
+  { -readonly [Q in P]: T[P] },
+  P
+>;
+}[keyof T];
+
+type UnionToIntersection<U> =
+  (U extends any ? (k: U)=>void : never) extends ((k: infer I)=>void) ? I : never;
+type DistributeReadOnlyOverUnions<T> = T extends any ? NonReadonly<T> : never;
+
+type Writable<T> = Pick<T, WritableKeys<T>>;
+type NonReadonly<T> = [T] extends [UnionToIntersection<T>] ? {
+  [P in keyof Writable<T>]: T[P] extends object
+    ? NonReadonly<NonNullable<T[P]>>
+    : T[P];
+} : DistributeReadOnlyOverUnions<T>;
+
 
 export type HTTPStatusCode1xx = 100 | 101 | 102 | 103;
 export type HTTPStatusCode2xx = 200 | 201 | 202 | 203 | 204 | 205 | 206 | 207;
@@ -487,7 +515,126 @@ export const useDeleteAnalysisDataset = <TError = ErrorResponse,
       > => {
       return useMutation(getDeleteAnalysisDatasetMutationOptions(options), queryClient);
     }
-    export type listAnalysisCanvasesResponse200 = {
+    export type listAnalysisNodeTypesResponse200 = {
+  data: NodeTypes
+  status: 200
+}
+
+export type listAnalysisNodeTypesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisNodeTypesResponseSuccess = (listAnalysisNodeTypesResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisNodeTypesResponseError = (listAnalysisNodeTypesResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisNodeTypesResponse = (listAnalysisNodeTypesResponseSuccess | listAnalysisNodeTypesResponseError)
+
+export const getListAnalysisNodeTypesUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/node-types`
+}
+
+/**
+ * @summary 查看分析节点目录与配置结构
+ */
+export const listAnalysisNodeTypes = async ( options?: RequestInit): Promise<listAnalysisNodeTypesResponse> => {
+
+  return apiFetch<listAnalysisNodeTypesResponse>(getListAnalysisNodeTypesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisNodeTypesQueryKey = () => {
+    return [
+    `/api/v1/tenant/analysis/node-types`
+    ] as const;
+    }
+
+
+export const getListAnalysisNodeTypesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisNodeTypesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisNodeTypes>>> = ({ signal }) => listAnalysisNodeTypes({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisNodeTypesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisNodeTypes>>>
+export type ListAnalysisNodeTypesQueryError = ErrorResponse
+
+
+/** @summary 查看分析节点目录与配置结构 */
+export function useListAnalysisNodeTypes<TData = Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisNodeTypes>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisNodeTypes>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看分析节点目录与配置结构 */
+export function useListAnalysisNodeTypes<TData = Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisNodeTypes>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisNodeTypes>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看分析节点目录与配置结构 */
+export function useListAnalysisNodeTypes<TData = Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看分析节点目录与配置结构 */
+export function useListAnalysisNodeTypes<TData = Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeTypes>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisNodeTypesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAnalysisCanvasesResponse200 = {
   data: CanvasList
   status: 200
 }
@@ -636,7 +783,7 @@ export const getSaveAnalysisCanvasUrl = () => {
 /**
  * @summary 保存画布或配方
  */
-export const saveAnalysisCanvas = async (canvasSave: CanvasSave, options?: RequestInit): Promise<saveAnalysisCanvasResponse> => {
+export const saveAnalysisCanvas = async (canvasSave: NonReadonly<CanvasSave>, options?: RequestInit): Promise<saveAnalysisCanvasResponse> => {
 
   return apiFetch<saveAnalysisCanvasResponse>(getSaveAnalysisCanvasUrl(),
   {
@@ -681,9 +828,9 @@ const {mutation: mutationOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type SaveAnalysisCanvasMutationResult = NonNullable<Awaited<ReturnType<typeof saveAnalysisCanvas>>>
-    export type SaveAnalysisCanvasMutationBody = CanvasSave
+    export type SaveAnalysisCanvasMutationBody = NonReadonly<CanvasSave>
     export type SaveAnalysisCanvasMutationError = ErrorResponse
-    export type SaveAnalysisCanvasMutationVariables = {data: CanvasSave}
+    export type SaveAnalysisCanvasMutationVariables = {data: NonReadonly<CanvasSave>}
 
     /** @summary 保存画布或配方 */
 export const useSaveAnalysisCanvas = <TError = ErrorResponse,

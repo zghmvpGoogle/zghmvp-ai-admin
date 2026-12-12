@@ -17,7 +17,6 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import type { CanvasItem, Plan, Position } from '@/api/generated/model'
 import {
   canConnect,
-  labels,
   locate,
   needsConfirmation,
   protection,
@@ -27,16 +26,18 @@ import {
   type Step,
 } from './model'
 
+import { specFor, type Catalogue, type Spec } from './schema'
+
 export const icons = {
-  dataset: Database,
-  filter: ListFilter,
-  aggregate: Sigma,
-  post_calc: Divide,
-  select_rename: Columns3,
-  sort: ArrowDownWideNarrow,
-  output: ChartColumn,
-  sql: CodeXml,
-  python: Braces,
+  database: Database,
+  funnel: ListFilter,
+  sigma: Sigma,
+  divide: Divide,
+  columns: Columns3,
+  order: ArrowDownWideNarrow,
+  chart: ChartColumn,
+  query: CodeXml,
+  braces: Braces,
 }
 export async function layout(plan: Plan) {
   const { default: ELK } = await import('elkjs/lib/elk.bundled.js')
@@ -71,28 +72,17 @@ interface Props {
   edit: (draft: Draft) => void
   configure: (step: Step) => void
   dataset: string
+  specs: Catalogue
 }
-function summary(n: Step, name: string) {
-  switch (n.type) {
-    case 'dataset':
-      return name
-    case 'aggregate':
-      return n.groups?.join(' × ') || '全部汇总'
-    case 'post_calc':
-      return `${n.numerator} ÷ ${n.denominator}`
-    case 'sort':
-      return `${n.column} · ${n.descending ? '降序' : '升序'}`
-    case 'select_rename':
-      return Object.keys(n.columns).join('、')
-    case 'filter':
-      return n.column + ' · ' + (n.parameter ?? String(n.value))
-    case 'output':
-      return '展示分析结果'
-    case 'python':
-      return n.code_source === 'user' ? '自主编写' : 'AI 起草'
-    case 'sql':
-      return '受限聚合查询'
-  }
+function summary(n: Step, name: string, spec: Spec) {
+  if ('dataset_id' in n) return name
+  if ('measures' in n) return n.groups?.join(' × ') || '全部汇总'
+  if ('numerator' in n) return `${n.numerator} ÷ ${n.denominator}`
+  if ('descending' in n) return `${n.column} · ${n.descending ? '降序' : '升序'}`
+  if ('columns' in n) return Object.keys(n.columns).join('、')
+  if ('parameter' in n) return n.column + ' · ' + (n.parameter ?? String(n.value))
+  if ('code_source' in n) return n.code_source === 'user' ? '自主编写' : 'AI 起草'
+  return spec.description
 }
 const Flow = lazy(async () => {
   const [{ ReactFlow, Handle, Position, Background, useReactFlow, useViewportStore, MiniMap }] = await Promise.all([
@@ -102,14 +92,14 @@ const Flow = lazy(async () => {
   function Card({
     data,
   }: {
-    data: { node: Step; title: string; status: string; warning: boolean; active: boolean; select: () => void }
+    data: { spec: Spec; title: string; status: string; warning: boolean; active: boolean; select: () => void }
   }) {
-    const Icon = icons[data.node.type]
+    const Icon = icons[data.spec.icon]
     return (
       <div
         className={`flex h-24 w-[220px] flex-col gap-1 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
-        {data.node.type !== 'dataset' && (
+        {data.spec.privacy !== 'source' && (
           <Handle
             type="target"
             position={Position.Left}
@@ -118,7 +108,7 @@ const Flow = lazy(async () => {
         )}
         <Button size="sm" variant="ghost" onPress={data.select} className="justify-start gap-2 px-0 font-semibold">
           <Icon size={16} className="text-link" />
-          {labels[data.node.type]}
+          {data.spec.label}
         </Button>
         <span className="truncate text-xs" title={data.title}>
           {data.title}
@@ -170,7 +160,7 @@ const Flow = lazy(async () => {
       </div>
     )
   }
-  function Graph({ draft, fitRequest, saved, results, select, edit, disabled, configure, dataset }: Props) {
+  function Graph({ specs, draft, fitRequest, saved, results, select, edit, disabled, configure, dataset }: Props) {
     const { plan, selected } = draft
     const [moving, move] = useState<{ id: string; point: Position } | null>(null)
     const nodes = plan.nodes.map((node) => {
@@ -185,16 +175,19 @@ const Flow = lazy(async () => {
             : result
               ? '已运行'
               : '待运行'
+      const spec = specFor(specs, node.type)
+      const title = summary(node, dataset, spec)
       return {
         id: node.id,
-        ariaLabel: `${labels[node.type]}，${summary(node, dataset)}，${status}`,
+        ariaLabel: `${spec.label}，${title}，${status}`,
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
         width: 220,
         height: 96,
         data: {
           node,
-          title: summary(node, dataset),
+          spec,
+          title,
           status,
           warning: pending || result?.suppressed,
           active: selected === node.id,

@@ -60,6 +60,11 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(page.locator('tbody')).toContainText('员工分布')
     await go('分析画布')
     await expect(page.getByText('从一个数据集开始分析')).toBeVisible()
+    const search = library.getByRole('textbox', { name: '搜索节点' })
+    await search.fill('求平均')
+    await expect(library.getByRole('button', { name: '分组汇总' })).toBeVisible()
+    await expect(library.getByRole('button', { name: '排序' })).toHaveCount(0)
+    await search.clear()
     await shot('空白画布')
     await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '部门概况')
     await button('应用').click()
@@ -74,6 +79,21 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await add('筛选')
     await button('应用').click()
     await add('分组汇总')
+    await page.setViewportSize({ width: 320, height: 800 })
+    await expect
+      .poll(() =>
+        dialog.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return (
+            Math.abs(r.left + r.width / 2 - window.innerWidth / 2) +
+            Math.abs(r.top + r.height / 2 - window.innerHeight / 2)
+          )
+        }),
+      )
+      .toBeLessThan(3)
+    await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await shot('窄屏分组汇总')
+    await page.setViewportSize({ width: 1440, height: 900 })
     await dialog.getByText('name', { exact: true }).click()
     await button('应用').click()
     await button('撤销').click()
