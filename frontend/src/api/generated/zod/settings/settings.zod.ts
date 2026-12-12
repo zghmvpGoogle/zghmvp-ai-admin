@@ -17,7 +17,7 @@ export const getPlatformSettings200ResponseConfigVersionMin = 1;
 export const GetPlatformSettings200Response = zod.object({
   "config_version": zod.int().min(getPlatformSettings200ResponseConfigVersionMin).describe('平台配置版本号（保存时作为 expected_version 传回）'),
   "categories": zod.array(zod.object({
-  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
+  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
   "title": zod.string().describe('配置分类中文标题'),
   "order": zod.int().describe('配置分类展示顺序')
 })).describe('按顺序排列的参数分类列表'),
@@ -25,7 +25,7 @@ export const GetPlatformSettings200Response = zod.object({
   "key": zod.string().describe('配置项唯一键'),
   "title": zod.string().describe('配置项中文短标题'),
   "description": zod.string().describe('配置项中文说明'),
-  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
+  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
   "value_type": zod.enum(['int', 'bool', 'str', 'secret']).describe('值类型：int、bool、str 或 secret'),
   "unit": zod.union([zod.enum(['seconds', 'minutes', 'hours', 'days', 'rows', 'times', 'chars', 'entries', 'mb', 'percent']).describe('前端展示单位枚举。'),zod.null()]).optional().describe('展示单位'),
   "minimum": zod.union([zod.int(),zod.null()]).optional().describe('数值下限或字符串最小长度'),
@@ -79,7 +79,7 @@ export const updatePlatformSettings200ResponseConfigVersionMin = 1;
 export const UpdatePlatformSettings200Response = zod.object({
   "config_version": zod.int().min(updatePlatformSettings200ResponseConfigVersionMin).describe('平台配置版本号（保存时作为 expected_version 传回）'),
   "categories": zod.array(zod.object({
-  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
+  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
   "title": zod.string().describe('配置分类中文标题'),
   "order": zod.int().describe('配置分类展示顺序')
 })).describe('按顺序排列的参数分类列表'),
@@ -87,7 +87,7 @@ export const UpdatePlatformSettings200Response = zod.object({
   "key": zod.string().describe('配置项唯一键'),
   "title": zod.string().describe('配置项中文短标题'),
   "description": zod.string().describe('配置项中文说明'),
-  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
+  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
   "value_type": zod.enum(['int', 'bool', 'str', 'secret']).describe('值类型：int、bool、str 或 secret'),
   "unit": zod.union([zod.enum(['seconds', 'minutes', 'hours', 'days', 'rows', 'times', 'chars', 'entries', 'mb', 'percent']).describe('前端展示单位枚举。'),zod.null()]).optional().describe('展示单位'),
   "minimum": zod.union([zod.int(),zod.null()]).optional().describe('数值下限或字符串最小长度'),
@@ -136,7 +136,7 @@ export const getTenantSettings200ResponseConfigVersionMin = 1;
 export const GetTenantSettings200Response = zod.object({
   "config_version": zod.int().min(getTenantSettings200ResponseConfigVersionMin).describe('租户配置版本号（保存时作为 expected_version 传回）'),
   "categories": zod.array(zod.object({
-  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
+  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
   "title": zod.string().describe('配置分类中文标题'),
   "order": zod.int().describe('配置分类展示顺序')
 })).describe('包含允许租户覆盖项的参数分类列表'),
@@ -144,7 +144,7 @@ export const GetTenantSettings200Response = zod.object({
   "key": zod.string().describe('配置项唯一键'),
   "title": zod.string().describe('配置项中文短标题'),
   "description": zod.string().describe('配置项中文说明'),
-  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
+  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
   "value_type": zod.enum(['int', 'bool', 'str', 'secret']).describe('值类型：int、bool 或 str'),
   "unit": zod.union([zod.enum(['seconds', 'minutes', 'hours', 'days', 'rows', 'times', 'chars', 'entries', 'mb', 'percent']).describe('前端展示单位枚举。'),zod.null()]).optional().describe('展示单位'),
   "minimum": zod.union([zod.int(),zod.null()]).optional().describe('声明数值下限或最小长度'),
@@ -200,7 +200,7 @@ export const updateTenantSettings200ResponseConfigVersionMin = 1;
 export const UpdateTenantSettings200Response = zod.object({
   "config_version": zod.int().min(updateTenantSettings200ResponseConfigVersionMin).describe('租户配置版本号（保存时作为 expected_version 传回）'),
   "categories": zod.array(zod.object({
-  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
+  "key": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('配置分类键'),
   "title": zod.string().describe('配置分类中文标题'),
   "order": zod.int().describe('配置分类展示顺序')
 })).describe('包含允许租户覆盖项的参数分类列表'),
@@ -208,7 +208,7 @@ export const UpdateTenantSettings200Response = zod.object({
   "key": zod.string().describe('配置项唯一键'),
   "title": zod.string().describe('配置项中文短标题'),
   "description": zod.string().describe('配置项中文说明'),
-  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
+  "category": zod.enum(['security', 'session', 'pagination', 'export', 'upload', 'retention', 'users', 'announcement', 'analysis', 'ai', 'display', 'monitoring', 'system']).describe('所属分类'),
   "value_type": zod.enum(['int', 'bool', 'str', 'secret']).describe('值类型：int、bool 或 str'),
   "unit": zod.union([zod.enum(['seconds', 'minutes', 'hours', 'days', 'rows', 'times', 'chars', 'entries', 'mb', 'percent']).describe('前端展示单位枚举。'),zod.null()]).optional().describe('展示单位'),
   "minimum": zod.union([zod.int(),zod.null()]).optional().describe('声明数值下限或最小长度'),

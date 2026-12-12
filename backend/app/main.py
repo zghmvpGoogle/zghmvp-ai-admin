@@ -32,6 +32,7 @@ from app.core.settings import AUTO_ENV_FILE, Settings, load_settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.modules.access_reviews.router import router as access_reviews_router
 from app.modules.ai.router import router as ai_router
+from app.modules.analysis.router import router as analysis_router
 from app.modules.announcements.router import router as announcements_router
 from app.modules.approvals.router import router as approvals_router
 from app.modules.assessments.router import router as assessments_router
@@ -88,6 +89,7 @@ api_router.include_router(tasks_router)
 api_router.include_router(notifications_router)
 api_router.include_router(announcements_router)
 api_router.include_router(audit_router)
+api_router.include_router(analysis_router)
 api_router.include_router(data_sources_router)
 api_router.include_router(assessments_router)
 api_router.include_router(ai_router)

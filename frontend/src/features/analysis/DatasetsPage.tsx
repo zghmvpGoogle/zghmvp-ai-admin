@@ -1,0 +1,420 @@
+import { Button, Input, Modal } from '@heroui/react'
+import { useMutation } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import { useState } from 'react'
+import { useStore } from 'zustand'
+
+import type { DatasetGrant, DatasetItem, DatasetSave, ExternalBinding } from '@/api/generated/model'
+import {
+  deleteAnalysisDataset,
+  getListAnalysisDatasetsQueryKey,
+  renameAnalysisDataset,
+  saveAnalysisDataset,
+  useListAnalysisDatasets,
+} from '@/api/generated/react-query/analysis/analysis'
+import { hasPermission } from '@/components/common/Can'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ProTable } from '@/components/common/ProTable'
+import { useAssessmentEmployeeSearchQuery } from '@/features/assessments/hooks'
+import { useDataSourcesListQuery, useDataSourceTablesQuery } from '@/features/data-sources/hooks'
+import { useDepartmentTreeQuery } from '@/features/org/hooks'
+import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
+import { ApiError } from '@/lib/api-client'
+import { formatNumber } from '@/lib/format'
+import { withTenantQueryKey } from '@/lib/query-client'
+import { sessionManager } from '@/lib/session-manager'
+
+const labels = {
+  results: '考核结果',
+  metrics: '考核指标明细',
+  employees: '员工',
+  departments: '部门',
+  external: '外部只读表',
+}
+const blank: ExternalBinding = { source_id: '', table: '', columns: {}, person_related: true }
+type Dialog = { mode: '新建' | '编辑' | '删除' | '查看结构' | '重命名'; item?: DatasetItem }
+
+function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next: ExternalBinding) => void }) {
+  const sources = useDataSourcesListQuery({ page: 1, page_size: 100, status: 'enabled' })
+  const tables = useDataSourceTablesQuery(value.source_id)
+  const available = tables.data?.status === 200 ? (tables.data.data.tables ?? []).filter((t) => t.exists_in_schema) : []
+  const columns = available.find((t) => t.table_name === value.table)?.columns ?? []
+  const fields = columns.map((c) => ({ value: c.column_name, label: c.column_name }))
+  return (
+    <>
+      <ProSelect
+        label="只读数据源"
+        value={value.source_id}
+        options={
+          sources.data?.status === 200 ? sources.data.data.items.map((s) => ({ value: s.id, label: s.name })) : []
+        }
+        onChange={(source_id) => {
+          onChange({ ...blank, source_id })
+        }}
+      />
+      <ProSelect
+        label="白名单表"
+        value={value.table}
+        options={available.map((t) => ({ value: t.table_name, label: t.table_name }))}
+        onChange={(table) => {
+          onChange({ ...blank, source_id: value.source_id, table })
+        }}
+      />
+      {(tables.isError || sources.isError) && <p role="alert">无法加载数据源结构，请检查连接和读取权限。</p>}
+      {value.table && (
+        <>
+          <ProSelect
+            label="人员信息"
+            value={value.person_related ? 'yes' : 'no'}
+            options={[
+              { value: 'yes', label: '涉人，按工号去重' },
+              { value: 'no', label: '不涉人，按部门编号映射' },
+            ]}
+            onChange={(v) => {
+              onChange({ ...value, person_related: v === 'yes', employee_no_column: null })
+            }}
+          />
+          {value.person_related && (
+            <ProSelect
+              label="工号列"
+              value={value.employee_no_column ?? ''}
+              options={fields}
+              onChange={(employee_no_column) => {
+                onChange({ ...value, employee_no_column })
+              }}
+            />
+          )}
+          <ProSelect
+            label="部门编号列"
+            description="使用系统部门编号。涉人表留空时按工号匹配主部门。"
+            clearable
+            value={value.department_id_column ?? ''}
+            options={fields}
+            onChange={(v) => {
+              onChange({ ...value, department_id_column: v || null })
+            }}
+          />
+          <h3 className="font-medium">可用字段</h3>
+          <p className="text-xs text-muted">映射键仅用于校验。请勿开放姓名、联系方式等个人信息。</p>
+          {columns
+            .filter((c) => ![value.employee_no_column, value.department_id_column].includes(c.column_name))
+            .map(({ column_name: key, data_type }) => (
+              <ProSelect
+                key={key}
+                label={key + ' · ' + data_type}
+                value={typeof value.columns[key] === 'string' ? value.columns[key] : 'none'}
+                options={[
+                  { value: 'none', label: '不公开' },
+                  { value: 'dimension', label: '维度' },
+                  { value: 'measure', label: '度量' },
+                ]}
+                onChange={(v) => {
+                  const next = Object.fromEntries(Object.entries(value.columns).filter(([name]) => name !== key))
+                  if (v !== 'none') next[key] = v
+                  onChange({ ...value, columns: next })
+                }}
+              />
+            ))}
+        </>
+      )}
+    </>
+  )
+}
+
+function Grants({ items, change }: { items: DatasetGrant[]; change: (g: DatasetGrant[]) => void }) {
+  const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
+  const [type, setType] = useState<DatasetGrant['grantee_type']>('employee')
+  const [keyword, setKeyword] = useState('')
+  const people = useAssessmentEmployeeSearchQuery(
+    { page: 1, page_size: 20, ...(keyword.trim() ? { keyword: keyword.trim() } : {}) },
+    sessionManager,
+    { enabled: type === 'employee' && hasPermission(permissions, 'user:employee:read') },
+  )
+  const tree = useDepartmentTreeQuery(sessionManager, { enabled: hasPermission(permissions, 'org:department:read') })
+  const options =
+    type === 'employee'
+      ? people.data?.status === 200
+        ? people.data.data.items.map((e) => ({ value: e.employee_id, label: e.display_name + ' · ' + e.employee_no }))
+        : []
+      : tree.data?.status === 200
+        ? flattenDepartmentTree(tree.data.data.root).map((d) => ({
+            value: d.node.department_id,
+            label: d.pathNames.join(' / '),
+          }))
+        : []
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="font-medium">协作者</h3>
+      <p className="text-xs text-muted">仅共享定义。可编辑的协作者可以重命名数据集。</p>
+      <ProSelect
+        label="授权对象"
+        value={type}
+        options={[
+          { value: 'employee', label: '员工' },
+          { value: 'department', label: '部门' },
+        ]}
+        onChange={(v) => {
+          setType(v === 'employee' ? 'employee' : 'department')
+        }}
+      />
+      {type === 'employee' && (
+        <Input
+          aria-label="搜索员工"
+          placeholder="搜索姓名或工号"
+          value={keyword}
+          onChange={(e) => {
+            setKeyword(e.target.value)
+          }}
+        />
+      )}
+      <ProSelect
+        aria-label="添加协作者"
+        placeholder="选择协作者"
+        value=""
+        options={options.filter((o) => !items.some((i) => i.grantee_type === type && i.grantee_id === o.value))}
+        onChange={(id) => {
+          if (id) change([...items, { grantee_type: type, grantee_id: id, access_level: 'read' }])
+        }}
+      />
+      {items.map((g, i) => (
+        <div key={g.grantee_type + g.grantee_id} className="flex flex-wrap items-center gap-2">
+          <span className="flex-1 break-all">
+            {g.grantee_type === 'employee' ? '员工' : '部门'} ·{' '}
+            {(type === g.grantee_type && options.find((o) => o.value === g.grantee_id)?.label) || g.grantee_id}
+          </span>
+          <ProSelect
+            aria-label="协作权限"
+            value={g.access_level}
+            options={[
+              { value: 'read', label: '只读' },
+              { value: 'edit', label: '可编辑' },
+            ]}
+            onChange={(v) => {
+              change(items.map((x, j) => (i === j ? { ...x, access_level: v === 'edit' ? 'edit' : 'read' } : x)))
+            }}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              change(items.filter((_, j) => i !== j))
+            }}
+          >
+            移除
+          </Button>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; done: () => void }) {
+  const { mode, item } = dialog
+  const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
+  const [draft, setDraft] = useState<DatasetSave>(
+    item?.management ?? { name: item?.name ?? '', definition: { kind: 'results' } },
+  )
+  const edit = mode === '新建' || mode === '编辑'
+  const mutation = useMutation({
+    mutationFn: async () => {
+      if (mode === '删除' && item) await deleteAnalysisDataset(item.id, { version: item.version })
+      else if (mode === '重命名' && item)
+        await renameAnalysisDataset(item.id, { version: item.version, name: draft.name })
+      else await saveAnalysisDataset(draft)
+    },
+    onSuccess: done,
+  })
+  return (
+    <Modal.Backdrop
+      isOpen
+      onOpenChange={(open) => {
+        if (!open && !mutation.isPending) close()
+      }}
+    >
+      <Modal.Container placement="center">
+        <Modal.Dialog className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden">
+          <Modal.Header>
+            <Modal.Heading>{mode === '查看结构' ? (item?.name ?? '') + ' · 字段结构' : mode + '数据集'}</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body className="flex min-h-0 flex-col gap-4 overflow-y-auto text-sm">
+            {mode === '删除' ? (
+              <p>删除「{item?.name}」及其协作者授权？此操作无法撤销。</p>
+            ) : mode === '查看结构' ? (
+              Object.entries(item?.columns ?? {}).map(([key, kind]) => (
+                <div key={key} className="flex justify-between gap-2 border-b border-separator pb-2">
+                  <span className="font-mono break-all">{key}</span>
+                  <span className="shrink-0 text-muted">{kind === 'dimension' ? '维度' : '度量'}</span>
+                </div>
+              ))
+            ) : (
+              <label className="grid gap-1">
+                数据集名称
+                <Input
+                  maxLength={80}
+                  value={draft.name}
+                  onChange={(e) => {
+                    setDraft({ ...draft, name: e.target.value })
+                  }}
+                />
+              </label>
+            )}
+            {edit && (
+              <>
+                <ProSelect
+                  label="来源"
+                  value={draft.definition.kind}
+                  options={Object.entries(labels)
+                    .filter(
+                      ([key]) => key !== 'external' || hasPermission(permissions, 'assessment:data_source:manage'),
+                    )
+                    .map(([value, label]) => ({ value, label }))}
+                  onChange={(v) => {
+                    setDraft({
+                      ...draft,
+                      definition: { kind: v as DatasetItem['kind'], external: v === 'external' ? blank : null },
+                    })
+                  }}
+                />
+                {draft.definition.external && (
+                  <Binding
+                    value={draft.definition.external}
+                    onChange={(external) => {
+                      const columns = Object.fromEntries(
+                        Object.entries(external.columns).filter(
+                          ([name]) => ![external.department_id_column, external.employee_no_column].includes(name),
+                        ),
+                      )
+                      setDraft({ ...draft, definition: { kind: 'external', external: { ...external, columns } } })
+                    }}
+                  />
+                )}
+                <Grants
+                  items={draft.grants ?? []}
+                  change={(grants) => {
+                    setDraft({ ...draft, grants })
+                  }}
+                />
+              </>
+            )}
+            {mutation.isError && (
+              <p role="alert" className="text-danger">
+                {mutation.error instanceof ApiError ? mutation.error.message : '操作失败，请刷新后重试'}
+              </p>
+            )}
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="ghost" isDisabled={mutation.isPending} onPress={close}>
+              {mode === '查看结构' ? '关闭' : '取消'}
+            </Button>
+            {mode !== '查看结构' && (
+              <Button
+                variant={mode === '删除' ? 'danger' : 'primary'}
+                isDisabled={!draft.name.trim() || mutation.isPending}
+                onPress={() => {
+                  mutation.mutate()
+                }}
+              >
+                {mode === '删除' ? '确认删除' : '保存'}
+              </Button>
+            )}
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
+}
+
+export function DatasetsPage() {
+  const tenant = useStore(sessionManager.store, (s) => s.session?.tenant?.tenant_id ?? null)
+  const query = useListAnalysisDatasets({
+    query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant), enabled: !!tenant },
+  })
+  const [dialog, show] = useState<Dialog | null>(null)
+  const data = query.data?.status === 200 ? query.data.data : null
+  return (
+    <>
+      <ProTable<DatasetItem>
+        title="数据集"
+        ariaLabel="数据集列表"
+        description="查看可用字段和协作者。实际数据范围以执行时的权限为准。"
+        data={data?.items ?? []}
+        getRowId={(row) => row.id}
+        isLoading={query.isLoading}
+        isFetching={query.isFetching}
+        errorMessage={query.isError ? '数据集加载失败' : null}
+        onRefresh={() => void query.refetch()}
+        primaryActions={
+          data?.can_manage && (
+            <Button
+              size="sm"
+              onPress={() => {
+                show({ mode: '新建' })
+              }}
+            >
+              <Plus size={16} />
+              新建数据集
+            </Button>
+          )
+        }
+        columns={[
+          { id: 'name', header: '数据集名称', isRowHeader: true, cell: (r) => r.name },
+          { id: 'source', header: '来源', cell: (r) => labels[r.kind] },
+          { id: 'columns', header: '字段数', cell: (r) => formatNumber(Object.keys(r.columns).length) },
+          {
+            id: 'actions',
+            fixed: 'right',
+            header: '操作',
+            cell: (item) => (
+              <div className="flex flex-nowrap whitespace-nowrap">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
+                    show({ mode: '查看结构', item })
+                  }}
+                >
+                  结构
+                </Button>
+                {item.can_edit && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onPress={() => {
+                      show({ mode: item.management ? '编辑' : '重命名', item })
+                    }}
+                  >
+                    {item.management ? '编辑' : '重命名'}
+                  </Button>
+                )}
+                {item.management && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-danger"
+                    onPress={() => {
+                      show({ mode: '删除', item })
+                    }}
+                  >
+                    删除
+                  </Button>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+      {dialog && (
+        <Editor
+          dialog={dialog}
+          close={() => {
+            show(null)
+          }}
+          done={() => {
+            show(null)
+            void query.refetch()
+          }}
+        />
+      )}
+    </>
+  )
+}

@@ -188,6 +188,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
             ('E203', '2026-10', 50000, 100000)
         """,
         "INSERT INTO non_allowlisted_secret VALUES (1, 'top-secret')",
+        "ALTER TABLE monthly_sales ADD COLUMN mapped_no text DEFAULT 'R1'",
     ]
 
     with (
@@ -379,6 +380,40 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                 assert r_list_b.json()["total"] == 0
                 r_get_b = client.get(f"/api/v1/tenant/data-sources/{ds_id}", headers=_auth(tok_b))
                 assert r_get_b.status_code == 404
+
+                # 分析只取逐列授权字段，映射失败必须拒绝整表，成功后只有本租户能看到定义。
+                endpoint = "/api/v1/tenant/analysis/datasets"
+                binding = {
+                    "source_id": ds_id,
+                    "table": "monthly_sales",
+                    "employee_no_column": "employee_no",
+                    "columns": {"sales_actual": "measure"},
+                }
+                payload = {
+                    "name": "销售汇总",
+                    "definition": {"kind": "external", "external": binding},
+                    "grants": [
+                        {
+                            "grantee_type": "department",
+                            "grantee_id": str(next(iter(tenant_a.departments.values()))),
+                            "access_level": "read",
+                        }
+                    ],
+                }
+                bad = client.post(endpoint, headers=_auth(tok_a), json=payload)
+                assert bad.json()["code"] == "VALIDATION_FAILED", bad.text
+                binding["employee_no_column"] = "mapped_no"
+                ok = client.post(endpoint, headers=_auth(tok_a), json=payload)
+                assert ok.status_code == 200, ok.text
+                datasets = client.get(endpoint, headers=_auth(tok_a))
+                assert datasets.status_code == 200, datasets.text
+                item = datasets.json()["items"][0]
+                assert item["columns"] == {"sales_actual": "measure"}
+                assert item["management"]["grants"][0]["access_level"] == "read"
+                assert biz_pass not in datasets.text
+                assert client.get(endpoint, headers=_auth(tok_b)).json()["items"] == []
+                removed = client.delete(f"{endpoint}/{item['id']}?version=1", headers=_auth(tok_a))
+                assert removed.status_code == 200, removed.text
 
                 # --- 已保存数据源连接测试 + 审计不含密码明文 ---
                 r_test = client.post(f"/api/v1/tenant/data-sources/{ds_id}/test-connection", headers=_auth(tok_a))

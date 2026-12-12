@@ -2418,6 +2418,11 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "deleteAnalysisDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "deleteAnnouncementDraft": {
     "200": {
       "deleted_id": "00000000-0000-4000-8000-000000000801"
@@ -5960,6 +5965,12 @@ export const responseExamples = {
       "page_size": 20
     }
   },
+  "listAnalysisDatasets": {
+    "200": {
+      "items": [],
+      "can_manage": true
+    }
+  },
   "listAnnouncements": {
     "200": {
       "items": [
@@ -7229,6 +7240,20 @@ export const responseExamples = {
           {
             "code": "ai:usage:read",
             "title": "查看租户 AI 用量与额度"
+          }
+        ]
+      },
+      {
+        "module": "analysis",
+        "module_title": "数据分析",
+        "permissions": [
+          {
+            "code": "analysis:dataset:manage",
+            "title": "管理数据集"
+          },
+          {
+            "code": "analysis:dataset:read",
+            "title": "查看数据集"
           }
         ]
       },
@@ -9270,6 +9295,11 @@ export const responseExamples = {
     }
   },
   "removeUserGroupMember": {},
+  "renameAnalysisDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "reorderDictionaryItems": {
     "200": {
       "type_id": "11111111-1111-4111-8111-111111111111",
@@ -10185,6 +10215,11 @@ export const responseExamples = {
       "detail": {
         "reason": "batch_incomplete"
       }
+    }
+  },
+  "saveAnalysisDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
     }
   },
   "streamAiChat": {
@@ -13790,6 +13825,8 @@ export const handlers = [
   http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/scene-routes/:scene", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.get("*/api/v1/tenant/assessments/results/:result_id", () => HttpResponse.json(responseExamples["getAssessmentResultDetail"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/runs/:batch_id", () => HttpResponse.json(responseExamples["getAssessmentRun"]["200"], { status: 200 })),
@@ -13838,6 +13875,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/ai/settings", () => HttpResponse.json(responseExamples["getTenantAiSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/usage", () => HttpResponse.json(responseExamples["getTenantAiUsage"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["listAnalysisDatasets"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["saveAnalysisDataset"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/dashboard", () => HttpResponse.json(responseExamples["getAssessmentDashboard"]["200"], { status: 200 })),
