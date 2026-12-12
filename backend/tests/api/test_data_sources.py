@@ -1235,6 +1235,20 @@ def _verify_canvas(
             {"id": multi_id},
         ).scalar_one()
         assert audit["dataset_ids"] == ",".join(sorted([dataset, second]))
+    preview_multi = client.post(
+        api + "/draft/preview",
+        headers=runners[1],
+        json={
+            "definition": multi["definition"],
+            "parameters": multi["parameters"],
+            "dataset_versions": {dataset: 1, second: 1},
+            "values": run_multi["parameters"],
+            "node_id": "combined",
+            "port": "output",
+        },
+    )
+    assert preview_multi.status_code == 200, preview_multi.text
+    assert preview_multi.json()["nodes"] == response.json()["nodes"]
     revoke_other = {**data, "id": second, "version": 1, "grants": []}
     assert client.post(datasets, headers=admin, json=revoke_other).status_code == 200
     assert client.get(multi_url, headers=runners[1]).status_code == 404

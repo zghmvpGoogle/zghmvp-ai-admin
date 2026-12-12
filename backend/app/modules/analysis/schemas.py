@@ -234,7 +234,7 @@ class DraftContent(Strict):
         roots = {
             UUID(str(node.config["dataset_id"]))
             for node in self.definition.nodes
-            if node.type == "dataset" and node.config.get("dataset_id") is not None
+            if node.type == "dataset" and node.config.get("dataset_id") not in (None, "")
         }
         if roots != self.dataset_versions.keys():
             raise ValueError("草稿数据集版本必须与全部已选入口一致")

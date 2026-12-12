@@ -120,8 +120,11 @@ def test_reuse_depends_on_both_inputs_and_port_order(kind: str) -> None:
         edge.source = "b" if edge.source == "a" else "a"
     swapped = PlanGraph(reversed_edges.plan)
     assert execution.key(swapped, swapped.order[-1], "output") != first
-    execution.keys["b", "output"] = "changed"
-    assert execution.key(original, original.order[-1], "output") != first
+    for root in ("a", "b"):
+        original_key = execution.keys[root, "output"]
+        execution.keys[root, "output"] = "changed"
+        assert execution.key(original, original.order[-1], "output") != first
+        execution.keys[root, "output"] = original_key
 
 
 @pytest.mark.parametrize("how", ["left", "inner"])

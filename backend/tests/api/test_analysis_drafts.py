@@ -152,7 +152,13 @@ def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None
                         == 200
                     )
                 elif reason == "revoked":
-                    revoked = {**dataset, "name": "临时数据集", "id": identifier, "version": 1, "grants": []}
+                    renamed = {**dataset, "name": "第二入口", "id": identifier, "version": 1}
+                    assert client.post(API + "/datasets", headers=admin, json=renamed).status_code == 200
+                    assert client.get(DRAFT, headers=author).json()["conflict"]
+                    assert client.post(DRAFT + "/preview", headers=author, json=preview).status_code == 409
+                    updated = {**preview, "dataset_versions": {first: 1, identifier: 2}}
+                    assert client.post(DRAFT + "/preview", headers=author, json=updated).status_code == 200
+                    revoked = {**renamed, "version": 2, "grants": []}
                     assert client.post(API + "/datasets", headers=admin, json=revoked).status_code == 200
                     assert (
                         client.post(DRAFT + "/preview", headers=author, json={**preview, "node_id": "root"}).status_code
