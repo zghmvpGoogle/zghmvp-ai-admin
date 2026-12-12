@@ -19,4 +19,7 @@ export const NodeSpecIcon = {
   query: 'query',
   braces: 'braces',
   split: 'split',
+  join: 'join',
+  union: 'union',
+  lookup: 'lookup',
 } as const;

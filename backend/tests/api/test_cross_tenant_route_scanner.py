@@ -347,7 +347,7 @@ def _build_minimal_payload(
         return {
             "canvas_id": tenant_b_ids["canvas_id"],
             "version": 1,
-            "dataset_version": 1,
+            "dataset_versions": {tenant_b_ids["dataset_id"]: 1},
             "definition": custom["saveAnalysisCanvas"]["definition"],
             **({"node_id": "root", "port": "output"} if op_id == "previewAnalysisDraft" else {}),
         }

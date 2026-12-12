@@ -27,8 +27,8 @@ const dataset: DatasetItem = {
   filterable: [],
   can_edit: true,
 }
-const main = structure(draftOf().plan, '', dataset, {}, specs)
-const person = structure(draftOf().plan, '', { ...dataset, person_related: true }, {}, specs)
+const main = structure(draftOf().plan, '', [dataset], {}, specs)
+const person = structure(draftOf().plan, '', [{ ...dataset, person_related: true }], {}, specs)
 function Form({
   type,
   personal = false,

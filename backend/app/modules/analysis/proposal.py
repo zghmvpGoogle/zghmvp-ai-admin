@@ -13,6 +13,8 @@ from app.ai.proposal import (
     Configure,
     Connect,
     Disconnect,
+    Join,
+    Lookup,
     Output,
     ProposalBatch,
     Ratio,
@@ -21,6 +23,7 @@ from app.ai.proposal import (
     Sort,
     Source,
     Summary,
+    Union,
 )
 from app.engine.analytics.nodes import registry
 from app.engine.analytics.plan import Edge, Parameter, Plan, Position, digest
@@ -70,6 +73,12 @@ def _configure(op: Configure, base: ProposalBase, vocabulary: Vocabulary, identi
             if base.draft.definition.nodes:
                 raise ValueError("不能替换数据集")
             config = {"dataset_id": base.dataset_id}
+        case Join() | Lookup():
+            config = {"left_key": columns[op.config.left_key], "right_key": columns[op.config.right_key]}
+            if isinstance(op.config, Join):
+                config["how"] = op.config.how
+        case Union():
+            config = {}
         case Summary(groups=groups, operation=operation, column=column, display=display):
             config = {
                 "groups": [columns[g] for g in groups],

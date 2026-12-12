@@ -29469,6 +29469,199 @@
                       "can_add": true
                     },
                     {
+                      "label": "关联",
+                      "category": "组合数据",
+                      "description": "在同一部门内按等值匹配，右表键须唯一",
+                      "icon": "join",
+                      "privacy": "combine",
+                      "transform": "join",
+                      "inputs": [
+                        {
+                          "name": "left",
+                          "label": "左表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        },
+                        {
+                          "name": "right",
+                          "label": "右表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "join",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "left_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "左表匹配列",
+                            "type": "string",
+                            "x-port": "left",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "right_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "右表唯一键",
+                            "type": "string",
+                            "x-port": "right",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "how": {
+                            "default": "inner",
+                            "enum": [
+                              "inner",
+                              "left"
+                            ],
+                            "title": "关联方式",
+                            "type": "string",
+                            "x-labels": {
+                              "inner": "内连接",
+                              "left": "左连接"
+                            }
+                          }
+                        },
+                        "required": [
+                          "left_key",
+                          "right_key"
+                        ],
+                        "title": "JoinConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "追加合并",
+                      "category": "组合数据",
+                      "description": "按输入顺序追加全部行，列名、顺序、类型与分类须相同",
+                      "icon": "union",
+                      "privacy": "combine",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "追加表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": true
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "union",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "严格追加所有行，无可切换的集合运算。",
+                        "properties": {},
+                        "title": "UnionConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "查维",
+                      "category": "组合数据",
+                      "description": "涉人明细左查同部门的唯一维表键，仅引入度量，下一步须保护汇总",
+                      "icon": "lookup",
+                      "privacy": "lookup",
+                      "transform": "lookup",
+                      "inputs": [
+                        {
+                          "name": "left",
+                          "label": "左表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        },
+                        {
+                          "name": "right",
+                          "label": "右表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "lookup",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "left_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "左表匹配列",
+                            "type": "string",
+                            "x-port": "left",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "right_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "右表唯一键",
+                            "type": "string",
+                            "x-port": "right",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          }
+                        },
+                        "required": [
+                          "left_key",
+                          "right_key"
+                        ],
+                        "title": "LookupConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "分组汇总",
                       "category": "统计计算",
                       "description": "分组计数、求和或求平均",
@@ -43225,10 +43418,17 @@
             ],
             "title": "Version"
           },
-          "dataset_version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Dataset Version"
+          "dataset_versions": {
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Dataset Versions"
           },
           "definition": {
             "$ref": "#/components/schemas/DraftPlan"
@@ -43245,7 +43445,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "dataset_version",
+          "dataset_versions",
           "definition"
         ],
         "title": "DraftContent"
@@ -43352,10 +43552,17 @@
             ],
             "title": "Version"
           },
-          "dataset_version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Dataset Version"
+          "dataset_versions": {
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Dataset Versions"
           },
           "definition": {
             "$ref": "#/components/schemas/DraftPlan"
@@ -43397,7 +43604,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "dataset_version",
+          "dataset_versions",
           "definition",
           "node_id",
           "port"
@@ -43540,10 +43747,17 @@
             ],
             "title": "Version"
           },
-          "dataset_version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Dataset Version"
+          "dataset_versions": {
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Dataset Versions"
           },
           "definition": {
             "$ref": "#/components/schemas/DraftPlan"
@@ -43572,7 +43786,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "dataset_version",
+          "dataset_versions",
           "definition"
         ],
         "title": "DraftWrite"
@@ -45907,6 +46121,77 @@
         ],
         "title": "Issue"
       },
+      "JoinConfig": {
+        "properties": {
+          "left_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "左表匹配列",
+            "x-port": "left",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "right_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "右表唯一键",
+            "x-port": "right",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "how": {
+            "type": "string",
+            "enum": [
+              "inner",
+              "left"
+            ],
+            "title": "关联方式",
+            "default": "inner",
+            "x-labels": {
+              "inner": "内连接",
+              "left": "左连接"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_key",
+          "right_key"
+        ],
+        "title": "JoinConfig"
+      },
+      "JoinNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "join",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/JoinConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "JoinNode"
+      },
       "JsonValue": {},
       "LinkTarget": {
         "type": "string",
@@ -46099,6 +46384,64 @@
           "next_step"
         ],
         "title": "LoginResponse"
+      },
+      "LookupConfig": {
+        "properties": {
+          "left_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "左表匹配列",
+            "x-port": "left",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "right_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "右表唯一键",
+            "x-port": "right",
+            "x-role": "columns",
+            "x-widget": "column"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_key",
+          "right_key"
+        ],
+        "title": "LookupConfig"
+      },
+      "LookupNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "lookup",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/LookupConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "LookupNode"
       },
       "MarkNotificationsReadRequest": {
         "properties": {
@@ -47405,7 +47748,10 @@
               "chart",
               "query",
               "braces",
-              "split"
+              "split",
+              "join",
+              "union",
+              "lookup"
             ],
             "title": "Icon"
           },
@@ -47420,7 +47766,9 @@
               "ratio",
               "rename",
               "sql",
-              "python"
+              "python",
+              "join",
+              "lookup"
             ],
             "title": "Transform",
             "default": "identity"
@@ -48496,6 +48844,15 @@
                   "$ref": "#/components/schemas/SplitNode"
                 },
                 {
+                  "$ref": "#/components/schemas/JoinNode"
+                },
+                {
+                  "$ref": "#/components/schemas/UnionNode"
+                },
+                {
+                  "$ref": "#/components/schemas/LookupNode"
+                },
+                {
                   "$ref": "#/components/schemas/AggregateNode"
                 },
                 {
@@ -48527,13 +48884,16 @@
                   "chart": "#/components/schemas/ChartNode",
                   "dataset": "#/components/schemas/DatasetNode",
                   "filter": "#/components/schemas/FilterNode",
+                  "join": "#/components/schemas/JoinNode",
+                  "lookup": "#/components/schemas/LookupNode",
                   "output": "#/components/schemas/OutputNode",
                   "post_calc": "#/components/schemas/RatioNode",
                   "python": "#/components/schemas/PythonNode",
                   "select_rename": "#/components/schemas/SelectNode",
                   "sort": "#/components/schemas/SortNode",
                   "split": "#/components/schemas/SplitNode",
-                  "sql": "#/components/schemas/SqlNode"
+                  "sql": "#/components/schemas/SqlNode",
+                  "union": "#/components/schemas/UnionNode"
                 }
               }
             },
@@ -50315,7 +50675,9 @@
           "row_filter",
           "protect",
           "post",
-          "display"
+          "display",
+          "combine",
+          "lookup"
         ]
       },
       "ProfileAccountInfo": {
@@ -50595,6 +50957,19 @@
             "type": "string",
             "format": "uuid",
             "title": "Dataset Id"
+          },
+          "initial_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Version",
+            "description": "仅空画布预选数据集的版本"
           },
           "anchor": {
             "anyOf": [
@@ -55703,6 +56078,44 @@
         ],
         "title": "UnbanPlatformAccountRequest",
         "description": "解封平台账号请求体。"
+      },
+      "UnionConfig": {
+        "properties": {},
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UnionConfig",
+        "description": "严格追加所有行，无可切换的集合运算。"
+      },
+      "UnionNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "union",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/UnionConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "UnionNode"
       },
       "UpdateAnnouncementCollaboratorsRequest": {
         "properties": {

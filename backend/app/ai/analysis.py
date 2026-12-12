@@ -17,10 +17,36 @@ from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiScene
 
 type Intent = Literal[
-    "graph", "fields", "nodes", "facts", "summary", "bar", "line", "branch", "remove", "sort", "output"
+    "graph",
+    "fields",
+    "nodes",
+    "facts",
+    "summary",
+    "bar",
+    "line",
+    "branch",
+    "remove",
+    "sort",
+    "output",
+    "join",
+    "union",
+    "lookup",
 ]
 type NodeKind = Literal[
-    "dataset", "filter", "split", "aggregate", "post_calc", "select_rename", "sort", "output", "chart", "sql", "python"
+    "dataset",
+    "filter",
+    "split",
+    "join",
+    "union",
+    "lookup",
+    "aggregate",
+    "post_calc",
+    "select_rename",
+    "sort",
+    "output",
+    "chart",
+    "sql",
+    "python",
 ]
 type NodeCode = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
 
@@ -37,6 +63,7 @@ class Dataset(Fragment):
     code: Annotated[str, Field(pattern=r"^D[1-9][0-9]?$", max_length=3)]
     columns: dict[Annotated[str, Field(pattern=r"^F[1-9][0-9]?$", max_length=3)], Literal["dimension", "measure"]]
     protected: bool
+    roots: tuple[NodeCode, ...] = ()
 
 
 class Catalog(Fragment):
@@ -69,6 +96,9 @@ QUESTIONS: dict[Intent, str] = {
     "remove": "删除选中节点",
     "sort": "按汇总值降序排列",
     "output": "添加输出节点",
+    "join": "关联已选数据集",
+    "union": "追加合并已选数据集",
+    "lookup": "查维后按部门统计人数",
     "graph": "解释当前画布结构",
     "fields": "有哪些可用字段",
     "nodes": "支持哪些节点类型",
@@ -82,6 +112,9 @@ _PATTERNS: dict[Intent, str] = {
     "remove": r"删除选中节点",
     "sort": r"按汇总值降序排列",
     "output": r"添加输出节点",
+    "join": r"关联已选数据集",
+    "union": r"追加合并已选数据集",
+    "lookup": r"查维后按部门统计人数",
     "graph": r"(?:当前|这个)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的)?",
     "fields": (
         r"(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?"
@@ -113,7 +146,10 @@ READ_FACTS = "analysis_read_facts"
 PROPOSE = "analysis_propose"
 PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts"}
 DESCRIPTIONS = {
-    PROPOSE: "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集，M1 为汇总度量，不保存或执行。",
+    PROPOSE: (
+        "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集。"
+        "多源用 roots 找入口，列用 D1.F1、D2.F1 等代号，M1 为汇总度量，不保存或执行。"
+    ),
     DESCRIBE: "读取授权数据集、字段代号、节点类型与连接关系",
     READ_FACTS: "读取已运行节点的受保护汇总",
 }
@@ -226,6 +262,9 @@ class AnalysisTurn:
             "dataset": "读取数据集",
             "filter": "筛选",
             "split": "条件分流",
+            "join": "关联",
+            "union": "追加合并",
+            "lookup": "查维",
             "aggregate": "分组汇总",
             "post_calc": "计算比值",
             "select_rename": "选列改名",

@@ -5,14 +5,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DraftPlan } from './draftPlan';
+import type { DraftPreviewDatasetVersions } from './draftPreviewDatasetVersions';
 import type { DraftPreviewValues } from './draftPreviewValues';
 import type { Parameter } from './parameter';
 
 export interface DraftPreview {
   canvas_id?: string | null;
   version?: number | null;
-  /** @minimum 1 */
-  dataset_version: number;
+  dataset_versions: DraftPreviewDatasetVersions;
   definition: DraftPlan;
   /** @maxItems 32 */
   parameters?: Parameter[];

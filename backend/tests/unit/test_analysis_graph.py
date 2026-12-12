@@ -23,7 +23,7 @@ from app.engine.analytics.nodes import (
     registry,
 )
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, step
-from app.engine.analytics.sandbox import View
+from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 from tests.unit.test_analysis_plan import AGG, DOMAIN, LIMITS, PY, SQL, source
 
 ROOT = DatasetNode(id="root", type="dataset", config_version=1, config=DatasetConfig(dataset_id=uuid4()))
@@ -31,12 +31,13 @@ OUT = OutputNode(id="out", type="output", config_version=1, config=OutputConfig(
 SPLIT = SplitNode(id="split", type="split", config_version=1, config=ConditionConfig(column="score", op="gt", value=1))
 PUBLIC = View(
     "dataset",
-    pl.DataFrame({"score": [1, 2, None]}),
+    pl.DataFrame({"score": [1, 2, None], ROW_DEPARTMENT: ["dept"] * 3}),
     frozenset({"score"}),
     (),
     None,
     DOMAIN,
-    "dept",
+    ROW_DEPARTMENT,
+    frozenset({"dept"}),
 )
 
 
@@ -213,5 +214,5 @@ def test_combination_rules() -> None:
                 combination_rules(op, [left, right])
     with pytest.raises(ValueError, match="追加"):
         combination_rules(
-            "union", [dim, PortState.source(uuid4(), replace(PUBLIC, frame=PUBLIC.frame.cast(pl.Float64)))]
+            "union", [dim, PortState.source(uuid4(), replace(PUBLIC, frame=PUBLIC.frame.cast({"score": pl.Float64})))]
         )

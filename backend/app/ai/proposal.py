@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 type Ref = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
-type Column = Annotated[str, Field(pattern=r"^[FM][1-9][0-9]?$", max_length=3)]
+type Column = Annotated[str, Field(pattern=r"^(?:(?:D[1-9][0-9]?\.)?F|M)[1-9][0-9]?$", max_length=7)]
 
 
 class Closed(BaseModel):
@@ -15,6 +15,23 @@ class Closed(BaseModel):
 class Source(Closed):
     type: Literal["dataset"]
     dataset: Literal["D1"]
+
+
+class Join(Closed):
+    type: Literal["join"]
+    left_key: Column
+    right_key: Column
+    how: Literal["inner", "left"]
+
+
+class Lookup(Closed):
+    type: Literal["lookup"]
+    left_key: Column
+    right_key: Column
+
+
+class Union(Closed):
+    type: Literal["union"]
 
 
 class Summary(Closed):
@@ -65,7 +82,8 @@ class Configure(Closed):
     op: Literal["add_node", "update_node"]
     node: Ref = Field(description="已有节点或本批新节点代号")
     config: Annotated[
-        Source | Summary | Chart | Output | Sort | Select | Ratio | Condition, Field(discriminator="type")
+        Source | Join | Lookup | Union | Summary | Chart | Output | Sort | Select | Ratio | Condition,
+        Field(discriminator="type"),
     ]
 
 

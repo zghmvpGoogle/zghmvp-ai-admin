@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.tenant.base import TenantBase
 
@@ -55,7 +55,12 @@ class AnalysisCanvas(TenantBase):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(80))
     created_by: Mapped[UUID] = mapped_column(ForeignKey("employees.id", ondelete="RESTRICT"))
-    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("analysis_datasets.id", ondelete="RESTRICT"))
+    dependencies: Mapped[list[CanvasDataset]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+    @property
+    def dataset_ids(self) -> set[UUID]:
+        return {d.dataset_id for d in self.dependencies}
+
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
     is_recipe: Mapped[bool]
     parameters: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
@@ -64,3 +69,11 @@ class AnalysisCanvas(TenantBase):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     version: Mapped[int] = mapped_column(default=1)
+
+
+class CanvasDataset(TenantBase):
+    __tablename__ = "analysis_canvas_datasets"
+    canvas_id: Mapped[UUID] = mapped_column(ForeignKey("analysis_canvases.id", ondelete="CASCADE"), primary_key=True)
+    dataset_id: Mapped[UUID] = mapped_column(
+        ForeignKey("analysis_datasets.id", ondelete="RESTRICT"), primary_key=True, index=True
+    )

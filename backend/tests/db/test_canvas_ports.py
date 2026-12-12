@@ -58,8 +58,30 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
             "FROM analysis_canvases ORDER BY id"
         )
         before = db.exec_driver_sql(preserved).all()
+        command.upgrade(cfg, "a456789abcde")
+        db.exec_driver_sql("""
+            INSERT INTO analysis_drafts(revision,account_id,employee_id,canvas_id,content)
+            SELECT gen_random_uuid(),e.account_id,e.id,c.id,jsonb_build_object(
+                'canvas_id',c.id,'version',c.version,'definition',c.definition,'dataset_version',7
+            ) FROM analysis_canvases c JOIN employees e ON e.id=c.created_by
+        """)
+        drafts = db.exec_driver_sql("SELECT revision,content FROM analysis_drafts ORDER BY revision").all()
         command.upgrade(cfg, "head")
-        assert db.exec_driver_sql(preserved).all() == before
+        for revision, content in drafts:
+            identifier = content["definition"]["nodes"][0]["config"]["dataset_id"]
+            content["dataset_versions"] = {identifier: content.pop("dataset_version")}
+            assert (
+                db.exec_driver_sql("SELECT content FROM analysis_drafts WHERE revision=%s", (revision,)).scalar_one()
+                == content
+            )
+        assert (
+            db.exec_driver_sql(
+                preserved.replace(
+                    "FROM analysis_canvases", "FROM analysis_canvases JOIN analysis_canvas_datasets ON canvas_id=id"
+                )
+            ).all()
+            == before
+        )
         assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 3
         definitions = db.exec_driver_sql("SELECT definition FROM analysis_canvases").scalars().all()
         assert len(definitions) == 3

@@ -4,6 +4,9 @@ import {
   Eye,
   Database,
   Split,
+  Merge,
+  Rows3,
+  Search,
   ListFilter,
   Sigma,
   Divide,
@@ -43,6 +46,9 @@ const splitCardSize = { width: 220, height: 176 }
 export const icons = {
   database: Database,
   split: Split,
+  join: Merge,
+  union: Rows3,
+  lookup: Search,
   funnel: ListFilter,
   sigma: Sigma,
   divide: Divide,
@@ -87,7 +93,7 @@ interface Props {
   preview?: (id: string, port: string) => void
   edit: (draft: Draft) => void
   configure: (step: Step) => void
-  dataset?: DatasetItem
+  datasets: DatasetItem[]
   schema: Results
   issues: Issue[]
   drop: (spec: Spec, point: Position) => void
@@ -308,7 +314,7 @@ const Flow = lazy(async () => {
     edit,
     disabled,
     configure,
-    dataset,
+    datasets,
     schema,
     issues,
     drop,
@@ -318,8 +324,7 @@ const Flow = lazy(async () => {
     const reconnecting = useRef<string | undefined>(undefined)
     const [focused, focus] = useState<string>()
     const [flow, setFlow] = useState<{ screenToFlowPosition: (point: Position) => Position }>()
-    const valid = (link: Link, id?: string) =>
-      !!dataset && !disabled && canConnect(plan, link, { specs, dataset, schema }, id)
+    const valid = (link: Link, id?: string) => !disabled && canConnect(plan, link, { specs, datasets, schema }, id)
     const apply = (link: Link, id?: string) => {
       if (!valid(link, id)) return
       edit({ ...draft, selected: link.target, port: undefined, plan: connect(plan, link, id) })
@@ -349,7 +354,8 @@ const Flow = lazy(async () => {
                   : result
                     ? '已运行'
                     : '待运行'
-      const title = summary(node, dataset?.name ?? '数据集不可用', spec)
+      const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
+      const title = summary(node, source?.name ?? '数据集不可用', spec)
       const size = spec.outputs.length > 1 ? splitCardSize : cardSize
       return {
         id: node.id,

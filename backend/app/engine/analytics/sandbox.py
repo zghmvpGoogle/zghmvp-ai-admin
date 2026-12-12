@@ -14,6 +14,8 @@ import polars as pl
 from app.engine.analytics.arrow import ArrowStreamAdapter
 from app.engine.analytics.privacy import suppressed
 
+# 前导下划线不属于画布公开列名，避免与任意已获批的非涉人外表列冲突。
+ROW_DEPARTMENT = "_system_department"
 DEPARTMENT_KEY = "department_key"
 DEPARTMENT_NAME = "department_name"
 
@@ -26,9 +28,10 @@ class View:
     # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
     dimensions: tuple[str, ...]
     person_key: str | None
-    # 在取数服务核验逐行映射后写入。身份列可在取数投影时移除，不作为用户列。
+    # 在取数服务核验逐行映射后写入。授权域独立于实际出现的部门，空维表也能安全左查。
     department_domain: UUID | None = None
     department_identity: str | None = None
+    authorized_departments: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         if self.person_key is None:

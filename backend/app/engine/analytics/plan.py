@@ -5,6 +5,7 @@ import operator
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
+from uuid import UUID
 
 import polars as pl
 from pydantic import Field, model_validator
@@ -30,7 +31,14 @@ from app.engine.analytics.nodes import (
 )
 from app.engine.analytics.python_sandbox import compute, expressions
 from app.engine.analytics.registry import Strict
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View, aggregate_with_protection
+from app.engine.analytics.sandbox import (
+    DEPARTMENT_KEY,
+    DEPARTMENT_NAME,
+    ROW_DEPARTMENT,
+    Limits,
+    View,
+    aggregate_with_protection,
+)
 
 _OPS = {
     "eq": operator.eq,
@@ -95,11 +103,8 @@ class Plan(GraphFields):
     nodes: list[Node] = Field(min_length=1, max_length=64)
 
     @property
-    def root(self) -> DatasetNode:
-        roots = [n for n in self.nodes if isinstance(n, DatasetNode)]
-        if len(roots) != 1:
-            raise ValueError("只允许一个数据集入口")
-        return roots[0]
+    def dataset_ids(self) -> set[UUID]:
+        return {n.config.dataset_id for n in self.nodes if isinstance(n, DatasetNode)}
 
 
 def digest(code: str) -> str:
@@ -146,7 +151,7 @@ class State:
         return self.small_groups > 0
 
     def visible(self, schema_only: bool) -> pl.DataFrame:
-        frame = self.view.frame
+        frame = self.view.frame.drop(ROW_DEPARTMENT, strict=False)
         if self.view.person_key:
             public = set(self.view.dimensions) | self.view.measures
             return frame.clear().select([name for name in frame.columns if name in public])
@@ -198,7 +203,8 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool, run:
     measures = set(v.measures)
     names = expressions(node.code, measures, bool(v.person_key))
     small_groups = 0
-    source = v.frame
+    # 非涉人 Python 的输出不再证明逐行部门归属，内部编号也不能送入沙箱。
+    source = v.frame.drop(ROW_DEPARTMENT, strict=False)
     if v.person_key:
         partition = v.partition(groups)
         if set(names).intersection([*groups, *partition]) or any(source[k].null_count() for k in measures):
@@ -327,9 +333,24 @@ def step(
         if not columns.keys() <= set(frame.columns):
             raise ValueError("选列不存在")
         dimensions = tuple(columns[g] for g in v.dimensions if g in columns)
-        frame = frame.select([pl.col(k).alias(alias) for k, alias in columns.items()])
+        expressions = [pl.col(k).alias(alias) for k, alias in columns.items()]
+        if ROW_DEPARTMENT in frame.columns:
+            expressions.append(pl.col(ROW_DEPARTMENT))
+        frame = frame.select(expressions)
     elif isinstance(node, SortNode):
         frame = frame.sort(node.config.column, descending=node.config.descending)
     else:
         raise ValueError("节点没有受检算子")
+    if v.department_identity == ROW_DEPARTMENT:
+        if frame.width > 65 or "suppressed" in frame.columns:
+            raise ValueError("输出列无效")
+        return replace(
+            state,
+            view=replace(
+                v,
+                frame=frame,
+                dimensions=dimensions,
+                measures=frozenset(frame.columns) - set(dimensions) - {ROW_DEPARTMENT},
+            ),
+        )
     return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate)

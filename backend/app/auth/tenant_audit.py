@@ -332,7 +332,7 @@ _ANALYSIS_ACCESS: Final = _TenantAuditActionPolicy(
     allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
     detail_field_types=MappingProxyType(
         {
-            "dataset_id": str,
+            "dataset_ids": str,
             "node_id": str,
             "node_type": str,
             "run_id": str,
@@ -1723,7 +1723,7 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
         TenantAuditAction.ANALYSIS_CANVAS_WRITE: _TenantAuditActionPolicy(
             category=TenantAuditCategory.OPERATION,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType({"dataset_id": str, "node_id": str, "sha256": str, "version": int}),
+            detail_field_types=MappingProxyType({"dataset_ids": str, "node_id": str, "sha256": str, "version": int}),
         ),
         TenantAuditAction.ANALYSIS_CANVAS_EXECUTE: _ANALYSIS_ACCESS,
         TenantAuditAction.ANALYSIS_RECIPE_EXECUTE: _ANALYSIS_ACCESS,

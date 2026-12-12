@@ -126,7 +126,7 @@ export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, 
   )
 }
 export function createNode(spec: Spec, id: string, dataset: DatasetItem, s: Structure): Step {
-  const config = initialValues(spec, spec.form.properties, dataset, { main: s })
+  const config = initialValues(spec, spec.form.properties, dataset, { main: s, left: s, right: s })
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,
     id,
@@ -134,9 +134,14 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem, s: Stru
     config_version: spec.config_version,
   })
 }
-export function allowed(spec: Spec, s: Structure) {
+export function allowed(spec: Spec, s: Structure, port = spec.inputs[0]?.name) {
+  if (s.lookupPending && spec.privacy !== 'protect') return false
   if ((spec.requires_grouped && !s.grouped) || s.measures.length < (spec.min_measures ?? 0)) return false
   switch (spec.privacy) {
+    case 'combine':
+      return !s.personRelated && s.owned && s.columns.length > 0
+    case 'lookup':
+      return s.owned && (port === 'right' ? !s.personRelated : s.personal) && s.columns.length > 0
     case 'display':
       return true
     case 'row_filter':

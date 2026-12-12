@@ -390,7 +390,7 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "revoked_session_count": "撤销会话数",
         "role_code": "角色编码",
         "role_id": "角色编号",
-        "dataset_id": "数据集编号",
+        "dataset_ids": "依赖数据集编号",
         "duration_ms": "耗时（毫秒）",
         "node_id": "节点编号",
         "node_type": "节点类型",

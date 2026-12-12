@@ -223,7 +223,7 @@ class DraftPlan(GraphFields):
 class DraftContent(Strict):
     canvas_id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
-    dataset_version: int = Field(ge=1)
+    dataset_versions: dict[UUID, Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=64)
     definition: DraftPlan
     parameters: list[Parameter] = Field(default_factory=list, max_length=32)
 
@@ -231,6 +231,13 @@ class DraftContent(Strict):
     def check_base(self) -> Self:
         if (self.canvas_id is None) != (self.version is None):
             raise ValueError("画布和版本必须同时指定")
+        roots = {
+            UUID(str(node.config["dataset_id"]))
+            for node in self.definition.nodes
+            if node.type == "dataset" and node.config.get("dataset_id") is not None
+        }
+        if roots != self.dataset_versions.keys():
+            raise ValueError("草稿数据集版本必须与全部已选入口一致")
         return self
 
 
@@ -240,9 +247,25 @@ class ProposalBase(Strict):
     revision: UUID
     draft_revision: UUID | None = None
     dataset_id: UUID
+    initial_version: int | None = Field(default=None, ge=1, strict=True, description="仅空画布预选数据集的版本")
     anchor: Identifier | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
     draft: DraftContent
+
+    @model_validator(mode="after")
+    def check_source(self) -> Self:
+        if self.draft.definition.nodes:
+            if self.initial_version is not None or self.dataset_id not in self.draft.dataset_versions:
+                raise ValueError("提案须选择现有数据集入口")
+        elif self.initial_version is None:
+            raise ValueError("空画布须指定预选数据集版本")
+        return self
+
+    @property
+    def dataset_versions(self) -> dict[UUID, int]:
+        if self.initial_version is not None:
+            return {self.dataset_id: self.initial_version}
+        return self.draft.dataset_versions
 
 
 class ProposalRequest(Strict):

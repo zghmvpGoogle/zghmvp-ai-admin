@@ -6,7 +6,7 @@ from typing import Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-type Privacy = Literal["source", "row_filter", "protect", "post", "display"]
+type Privacy = Literal["source", "row_filter", "protect", "post", "display", "combine", "lookup"]
 
 
 class Strict(BaseModel):
@@ -30,9 +30,23 @@ class NodeInfo(Strict, frozen=True):
     label: str = Field(min_length=1)
     category: str = Field(min_length=1)
     description: str = Field(min_length=1)
-    icon: Literal["database", "funnel", "sigma", "divide", "columns", "order", "chart", "query", "braces", "split"]
+    icon: Literal[
+        "database",
+        "funnel",
+        "sigma",
+        "divide",
+        "columns",
+        "order",
+        "chart",
+        "query",
+        "braces",
+        "split",
+        "join",
+        "union",
+        "lookup",
+    ]
     privacy: Privacy
-    transform: Literal["identity", "aggregate", "ratio", "rename", "sql", "python"] = "identity"
+    transform: Literal["identity", "aggregate", "ratio", "rename", "sql", "python", "join", "lookup"] = "identity"
     inputs: tuple[Port, ...] = (Port(name="main", label="输入"),)
     outputs: tuple[Port, ...] = (Port(name="output", label="输出", required=False, multiple=True),)
     min_measures: int = Field(default=0, ge=0)

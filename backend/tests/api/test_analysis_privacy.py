@@ -239,7 +239,12 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 assert shared.status_code == 200, shared.text
 
                 formal = client.get(path, headers=owner).json()["definition"]
-                draft = {"canvas_id": created.json()["id"], "version": 2, "dataset_version": 1, "definition": formal}
+                draft = {
+                    "canvas_id": created.json()["id"],
+                    "version": 2,
+                    "dataset_versions": {dataset.json()["id"]: 1},
+                    "definition": formal,
+                }
                 preview = {**draft, "node_id": "agg", "port": "output"}
                 with (
                     patch("app.engine.analytics.plan.compute", side_effect=AssertionError("结构阶段执行了 Python")),
@@ -293,7 +298,9 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     )
                     assert (
                         client.post(
-                            API + "/draft/preview", headers=owner, json={**preview, "dataset_version": 2}
+                            API + "/draft/preview",
+                            headers=owner,
+                            json={**preview, "dataset_versions": {dataset.json()["id"]: 2}},
                         ).json()["code"]
                         == "OBJECT_VERSION_CONFLICT"
                     )
@@ -419,7 +426,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         assert draft_node["min_group_size"] == 6
                     agg = formal["nodes"][1]
                     unsaved = {
-                        "dataset_version": 1,
+                        "dataset_versions": {dataset.json()["id"]: 1},
                         "node_id": "agg",
                         "port": "output",
                         "definition": {**formal, "nodes": [root, agg], "edges": formal["edges"][:1]},
@@ -484,7 +491,9 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     assert client.post(path + "/execute", headers=limited, json={"version": 3}).status_code == 403
                     assert (
                         client.post(
-                            API + "/draft/preview", headers=limited, json={**unsaved, "dataset_version": 2}
+                            API + "/draft/preview",
+                            headers=limited,
+                            json={**unsaved, "dataset_versions": {dataset.json()["id"]: 2}},
                         ).status_code
                         == 403
                     )

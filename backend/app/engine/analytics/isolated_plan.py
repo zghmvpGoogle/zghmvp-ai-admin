@@ -7,10 +7,11 @@ from uuid import UUID
 import polars as pl
 from pydantic import Field
 
+from app.engine.analytics.combine import CombinationError, combine
 from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
 from app.engine.analytics.isolation import Job, Pipe
-from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, Scalar
+from app.engine.analytics.nodes import DatasetNode, JoinNode, LookupNode, Node, PythonNode, Scalar, UnionNode
 from app.engine.analytics.plan import Parameter, Plan, State, step
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.registry import Strict
@@ -24,6 +25,7 @@ class Source(Strict):
     person_key: str | None
     department_domain: UUID | None
     department_identity: str | None
+    authorized_departments: frozenset[str] | None
 
 
 class Checked(Strict):
@@ -43,9 +45,19 @@ def _ports(node: Node, target: str | None, selected: str | None) -> Iterator[str
             yield port.name
 
 
+# 结构错误在父进程定位。只有依赖实际行的失败需要跨进程传递，节点和字段均由父进程确定。
+_COMBINATION_ERRORS = {
+    b"duplicate_right_key": "right_key",
+    b"lookup_population": None,
+    b"union_limit": None,
+    b"join_cardinality": None,
+    b"missing_department": None,
+}
+
+
 def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCache) -> None:
     graph = PlanGraph(request.plan, request.target)
-    if graph.issues:
+    if graph.issues or request.plan.dataset_ids != views.keys():
         raise ValueError("受检计划无效")
     limits = request.limits
 
@@ -63,6 +75,15 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
             if key not in cache.states:
                 if isinstance(node, DatasetNode):
                     state = State(views[node.config.dataset_id])
+                elif isinstance(node, JoinNode | UnionNode | LookupNode):
+                    inputs = [cache.states[cache.keys[e.source, e.source_port]] for e in graph.inputs[node.id]]
+                    try:
+                        state = combine(node, inputs, limits)
+                    except CombinationError as exc:
+                        code = exc.code.encode()
+                        if code in _COMBINATION_ERRORS:
+                            pipe.send(code)
+                        raise
                 else:
                     (edge,) = graph.inputs[node.id]
                     upstream = cache.states[cache.keys[edge.source, edge.source_port]]
@@ -83,7 +104,7 @@ def worker(pipe: Pipe) -> None:
         # 结构请求只推导空表，不进入运行时算子、Python 沙箱或结果缓存。
         graph = PlanGraph(request.plan)
         graph.validate(views, declarations, None, request.limits)
-        if graph.issues:
+        if graph.issues or request.plan.dataset_ids != views.keys():
             raise ValueError("提案结构无效")
         for node in graph.order:
             pipe.send(node.id.encode())
@@ -199,6 +220,8 @@ def run(
                     continue
                 release = _release(checked, views, checks, limits)
                 event = pipe.receive()
+                if isinstance(node, JoinNode | UnionNode | LookupNode) and event in _COMBINATION_ERRORS:
+                    raise CombinationError(event.decode(), _COMBINATION_ERRORS[event], node_id=node.id)
                 if isinstance(node, PythonNode) and event == b"python":
                     (edge,) = graph.inputs[node.id]
                     _python(job, pipe, node, graph.states[edge.source, edge.source_port].shape, release)

@@ -15,4 +15,6 @@ export const NodeSpecTransform = {
   rename: 'rename',
   sql: 'sql',
   python: 'python',
+  join: 'join',
+  lookup: 'lookup',
 } as const;

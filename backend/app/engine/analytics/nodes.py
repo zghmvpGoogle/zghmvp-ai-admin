@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.engine.analytics.registry import BaseNode, NodeInfo, NodeRegistry, Port, Strict
+from app.engine.analytics.registry import PAIR_INPUTS, UNION_INPUTS, BaseNode, NodeInfo, NodeRegistry, Port, Strict
 from app.engine.analytics.sandbox import DEPARTMENT_NAME
 
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
@@ -44,6 +44,21 @@ Display = Annotated[
 
 class DatasetConfig(Strict):
     dataset_id: UUID = Field(title="数据集", json_schema_extra={"x-widget": "dataset"})
+
+
+class LookupConfig(Strict):
+    left_key: Key = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
+    right_key: Key = Field(title="右表唯一键", json_schema_extra=column(**{"x-port": "right"}))
+
+
+class JoinConfig(LookupConfig):
+    how: Literal["inner", "left"] = Field(
+        "inner", title="关联方式", json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接"}}
+    )
+
+
+class UnionConfig(Strict):
+    """严格追加所有行，无可切换的集合运算。"""
 
 
 class ConditionConfig(Strict):
@@ -212,6 +227,50 @@ class SplitNode(BaseNode):
 
 
 @registry.register
+class JoinNode(BaseNode):
+    info = NodeInfo(
+        label="关联",
+        category="组合数据",
+        description="在同一部门内按等值匹配，右表键须唯一",
+        icon="join",
+        privacy="combine",
+        transform="join",
+        inputs=PAIR_INPUTS,
+    )
+    type: Literal["join"]
+    config: JoinConfig
+
+
+@registry.register
+class UnionNode(BaseNode):
+    info = NodeInfo(
+        label="追加合并",
+        category="组合数据",
+        description="按输入顺序追加全部行，列名、顺序、类型与分类须相同",
+        icon="union",
+        privacy="combine",
+        inputs=UNION_INPUTS,
+    )
+    type: Literal["union"]
+    config: UnionConfig
+
+
+@registry.register
+class LookupNode(BaseNode):
+    info = NodeInfo(
+        label="查维",
+        category="组合数据",
+        description="涉人明细左查同部门的唯一维表键，仅引入度量，下一步须保护汇总",
+        icon="lookup",
+        privacy="lookup",
+        transform="lookup",
+        inputs=PAIR_INPUTS,
+    )
+    type: Literal["lookup"]
+    config: LookupConfig
+
+
+@registry.register
 class AggregateNode(BaseNode):
     info = NodeInfo(
         label="分组汇总",
@@ -316,6 +375,9 @@ if TYPE_CHECKING:
         DatasetNode
         | FilterNode
         | SplitNode
+        | JoinNode
+        | UnionNode
+        | LookupNode
         | AggregateNode
         | RatioNode
         | SelectNode

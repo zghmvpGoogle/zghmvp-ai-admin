@@ -84,7 +84,7 @@ export interface Link {
 }
 export interface Context {
   specs: Catalogue
-  dataset: DatasetItem
+  datasets: DatasetItem[]
   schema: Results
 }
 export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: string) {
@@ -110,16 +110,18 @@ export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: str
   const path = ancestors({ ...plan, edges }, source)
   if (path.some((n) => n.id === target) || !path.some((n) => specFor(ctx.specs, n.type).privacy === 'source'))
     return false
-  const upstream = structure(plan, source, ctx.dataset, ctx.schema, ctx.specs, sourceHandle)
-  if (!allowed(spec, upstream)) return false
+  const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
+  if (!allowed(spec, upstream, targetHandle)) return false
   const candidate = connect(plan, link, replacing)
   // 改接可能令整段下游失去保护汇总。只复用上游未变化的结构。
   for (const n of candidate.nodes) {
     if (n.id === target || !ancestors(candidate, n.id).some((a) => a.id === target)) continue
     for (const e of incoming(candidate, n.id)) {
-      const state = structure(candidate, e.source, ctx.dataset, {}, ctx.specs, e.source_port)
+      const state = structure(candidate, e.source, ctx.datasets, {}, ctx.specs, e.source_port)
       const next = specFor(ctx.specs, n.type)
       if (
+        ((next.privacy === 'combine' || next.privacy === 'lookup' || state.lookupPending) &&
+          !allowed(next, state, e.target_port)) ||
         (state.personRelated && next.privacy === 'row_filter') ||
         (state.personal && next.privacy === 'post') ||
         (state.personRelated && state.grouped && next.privacy === 'protect') ||
@@ -174,7 +176,7 @@ export function updateNode(draft: Draft, node: Step, parameter?: Parameter, conn
   const nodes = exists ? plan.nodes.map((n) => (n.id === node.id ? node : n)) : [...plan.nodes, node]
   const positions = { ...plan.positions }
   if (!exists) {
-    const parent = selected ? locate(plan, selected) : null
+    const parent = selected && node.type !== 'dataset' ? locate(plan, selected) : null
     const point = parent ? { x: parent.x + 280, y: parent.y } : { x: 0, y: 0 }
     const occupied = plan.nodes.map((n) => locate(plan, n.id))
     while (occupied.some((p) => Math.abs(p.x - point.x) < 232 && Math.abs(p.y - point.y) < 182)) point.y += 202
@@ -212,16 +214,23 @@ export function removeBranch({ plan, selected, parameters }: Draft): Draft {
   }
 }
 export function missingInputs(plan: Plan, specs: Catalogue): Issue[] {
-  return plan.nodes.flatMap((n) =>
-    specFor(specs, n.type)
-      .inputs.filter((p) => p.required && !plan.edges.some((e) => e.target === n.id && e.target_port === p.name))
-      .map((p) => ({ node_id: n.id, port: p.name, code: 'required_input' })),
-  )
+  return plan.nodes.flatMap((n) => {
+    const issues = specFor(specs, n.type).inputs.flatMap((p) => {
+      const count = incoming(plan, n.id).filter((e) => e.target_port === p.name).length
+      return p.required && count < (p.multiple ? 2 : 1)
+        ? [{ node_id: n.id, port: p.name, code: p.multiple ? 'union_inputs' : 'required_input' }]
+        : []
+    })
+    if (n.type === 'lookup' && !plan.edges.some((e) => e.source === n.id))
+      issues.push({ node_id: n.id, port: 'output', code: 'lookup_needs_protection' })
+    return issues
+  })
 }
 export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
   if (!SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: plan, parameters }).success)
     return '请检查必填项、代码长度与字段名。名称须以小写字母开头，仅含小写字母、数字和下划线，最多 63 位。'
-  if (specs && missingInputs(plan, specs).length) return '请连接标记的必填输入端口'
+  const issue = specs && missingInputs(plan, specs)[0]
+  if (issue) return issueMessage(issue)
   for (const n of plan.nodes) {
     if (n.type === 'select_rename') {
       const names = Object.values(n.config.columns)
@@ -273,69 +282,134 @@ const aggregation = z.object({
 })
 const rename = z.object({ columns: z.record(z.string(), z.string()) })
 const ratio = z.object({ alias: z.string() })
+const messages: Record<string, string> = {
+  required_input: '请连接标记的必填输入端口',
+  union_inputs: '追加合并至少需要两个输入',
+  union_schema: '追加的列名、顺序、类型与分类必须完全一致',
+  union_limit: '追加后的行数超出限额，请先筛选',
+  missing_department: '请选择保留部门归属的同域明细表',
+  person_sources: '一张画布只能有一个涉人入口',
+  person_combination: '涉人数据不能关联或追加，请在汇总前使用查维',
+  invalid_lookup: '左表须为涉人明细，右表须为非涉人部门表',
+  lookup_needs_protection: '查维的每条分支都须直接连接保护汇总',
+  lookup_population: '查维不能改变人员范围或部门分区',
+  partition_not_department: '涉人数据只能按主部门汇总',
+  join_key: '请选择对应输入表中的匹配列',
+  join_type: '左右匹配列类型须一致',
+  duplicate_right_key: '右表匹配列不能为空，且在同一部门内必须唯一',
+  join_cardinality: '匹配结果行数异常，请检查右表唯一键',
+  join_columns: '输出列过多或重名，请先选列或改名',
+  ordinal: '请检查输入顺序',
+}
+export function issueMessage(issue: Issue) {
+  return messages[issue.code] ?? '请检查端口或配置'
+}
+export interface Structure {
+  columns: string[]
+  dimensions: string[]
+  measures: string[]
+  personal: boolean
+  grouped: boolean
+  personRelated: boolean
+  lookupPending: boolean
+  owned: boolean
+  types?: NodeResult['columns']
+}
 export function structure(
   plan: Plan,
   id: string,
-  dataset: DatasetItem,
+  datasets: DatasetItem[],
   schema: Results,
   specs: Catalogue,
   port?: string,
-) {
-  const path = ancestors(plan, id)
-  let columns = Object.keys(dataset.columns),
-    dimensions = dataset.group_by
-  let grouped = false,
-    types: NodeResult['columns'] | undefined
-  for (const node of path) {
+): Structure {
+  const memo = new Map<string, Structure>()
+  function infer(key: string, channel?: string): Structure {
+    const node = plan.nodes.find((n) => n.id === key)
+    const dataset =
+      node?.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : !key ? datasets[0] : undefined
+    const person = !!dataset?.person_related
+    const empty: Structure = {
+      columns: Object.keys(dataset?.columns ?? {}),
+      dimensions: dataset?.group_by ?? [],
+      measures: [],
+      personal: person,
+      personRelated: person,
+      grouped: false,
+      lookupPending: false,
+      owned: !!dataset,
+    }
+    empty.measures = empty.columns.filter((k) => !empty.dimensions.includes(k))
+    if (!node) return empty
     const spec = specFor(specs, node.type)
-    const channel =
-      node.id === id
-        ? port
-        : plan.edges.find((e) => e.source === node.id && path.some((n) => n.id === e.target))?.source_port
-    const result = schema[address(node.id, channel ?? spec.primary)]
-    if (spec.privacy === 'protect') grouped = spec.transform !== 'python' || dataset.person_related
-    types = result?.columns
+    const addr = address(key, channel ?? spec.primary)
+    const cached = memo.get(addr)
+    if (cached) return cached
+    const edges = incoming(plan, key)
+    const inputs = edges.map((e) => infer(e.source, e.source_port))
+    const first = inputs[0] ?? empty
+    let { columns, dimensions } = first
+    const personRelated = first.personRelated || inputs.some((i) => i.personRelated)
+    const grouped = spec.privacy === 'protect' ? spec.transform !== 'python' || personRelated : first.grouped
+    const owned = first.owned && spec.privacy !== 'protect' && inputs.every((i) => i.owned)
+    const result = schema[addr]
     if (result) {
       columns = Object.keys(result.columns)
       dimensions = result.dimensions
-      continue
+    } else
+      switch (spec.transform) {
+        case 'join':
+        case 'lookup': {
+          const right = inputs[1]
+          if (right && (node.type === 'join' || node.type === 'lookup')) {
+            const extra = (node.type === 'lookup' ? right.measures : right.columns).filter(
+              (k) => k !== node.config.right_key,
+            )
+            const name = (k: string) => (first.columns.includes(k) ? `right_${k}` : k)
+            columns = [...columns, ...extra.map(name)]
+            dimensions = [...dimensions, ...extra.filter((k) => right.dimensions.includes(k)).map(name)]
+          }
+          break
+        }
+        case 'aggregate': {
+          const config = aggregation.safeParse(node.config)
+          dimensions = config.success ? config.data.groups : []
+          columns = config.success ? [...dimensions, ...config.data.measures.map((m) => m.alias)] : []
+          break
+        }
+        case 'ratio': {
+          const parsed = ratio.safeParse(node.config)
+          columns = parsed.success ? [...columns, parsed.data.alias] : []
+          break
+        }
+        case 'rename': {
+          const mapping = rename.safeParse(node.config).data?.columns ?? {}
+          dimensions = dimensions.flatMap((k) => (mapping[k] ? [mapping[k]] : []))
+          columns = Object.values(mapping)
+          break
+        }
+        case 'sql':
+        case 'python':
+          columns = []
+          dimensions = []
+          break
+      }
+    const state = {
+      columns,
+      dimensions,
+      measures: columns.filter((c) => !dimensions.includes(c)),
+      personal: personRelated && !grouped,
+      grouped,
+      personRelated,
+      lookupPending: spec.privacy === 'lookup',
+      owned,
+      types: result?.columns,
     }
-    switch (spec.transform) {
-      case 'aggregate': {
-        const config = aggregation.safeParse(node.config)
-        dimensions = config.success ? config.data.groups : []
-        columns = config.success ? [...dimensions, ...config.data.measures.map((m) => m.alias)] : []
-        break
-      }
-      case 'ratio': {
-        const parsed = ratio.safeParse(node.config)
-        columns = parsed.success ? [...columns, parsed.data.alias] : []
-        break
-      }
-      case 'rename': {
-        const mapping = rename.safeParse(node.config).data?.columns ?? {}
-        dimensions = dimensions.flatMap((k) => (mapping[k] ? [mapping[k]] : []))
-        columns = Object.values(mapping)
-        break
-      }
-      case 'sql':
-      case 'python':
-        columns = []
-        dimensions = []
-        break
-    }
+    memo.set(addr, state)
+    return state
   }
-  return {
-    columns,
-    dimensions,
-    measures: columns.filter((c) => !dimensions.includes(c)),
-    personal: dataset.person_related && !grouped,
-    grouped,
-    personRelated: dataset.person_related,
-    types,
-  }
+  return infer(id, port)
 }
-export type Structure = ReturnType<typeof structure>
 interface Workspace {
   workspaceId: string
   revision: string

@@ -210,6 +210,7 @@ class RunTracker:
             target_id=self.canvas,
             detail={
                 "run_id": str(self.status.run_id),
+                **({"dataset_ids": ",".join(map(str, sorted(self.graph.plan.dataset_ids)))} if self.graph else {}),
                 "status": state.state,
                 "error_code": state.error_code.value if state.error_code else "",
                 "node_id": node.id if node else "",

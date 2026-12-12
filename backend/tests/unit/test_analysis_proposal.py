@@ -28,7 +28,7 @@ def _base() -> ProposalBase:
         dataset_id=source,
         anchor="root",
         anchor_port="output",
-        draft=DraftContent(definition=graph, dataset_version=1),
+        draft=DraftContent(definition=graph, dataset_versions={source: 1}),
     )
 
 
