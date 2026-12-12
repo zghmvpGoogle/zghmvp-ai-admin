@@ -1,5 +1,6 @@
 import { Button } from '@heroui/react'
 import {
+  Eye,
   Database,
   Split,
   ListFilter,
@@ -14,7 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState, useRef } from 'react'
+import { lazy, Suspense, useEffect, useState, useRef, useMemo } from 'react'
 import { formatNumber } from '@/lib/format'
 import type { CanvasItem, DatasetItem, Plan, Position, Sentence } from '@/api/generated/model'
 import {
@@ -36,6 +37,7 @@ import { InsightButton } from './InsightButton'
 import { specFor, type Catalogue, type Spec } from './schema'
 
 const cardSize = { width: 220, height: 128 }
+const splitCardSize = { width: 220, height: 176 }
 
 export const icons = {
   database: Database,
@@ -59,7 +61,7 @@ export async function layout(plan: Plan) {
       'elk.layered.spacing.nodeNodeBetweenLayers': '56',
       'elk.spacing.nodeNode': '36',
     },
-    children: plan.nodes.map((n) => ({ id: n.id, ...cardSize })),
+    children: plan.nodes.map((n) => ({ id: n.id, ...(n.type === 'split' ? splitCardSize : cardSize) })),
     edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
   return {
@@ -78,7 +80,8 @@ interface Props {
   saved?: CanvasItem
   results: Results
   disabled: boolean
-  select: (id: string) => void
+  select: (id: string, port?: string) => void
+  preview?: (id: string, port: string) => void
   edit: (draft: Draft) => void
   configure: (step: Step) => void
   dataset?: DatasetItem
@@ -125,6 +128,8 @@ const Flow = lazy(async () => {
       active: boolean
       select: (id?: string) => void
       insight?: Sentence | null
+      columns: Record<string, string>
+      preview?: (port: string) => void
       issues: Issue[]
     }
   }) {
@@ -134,7 +139,7 @@ const Flow = lazy(async () => {
       const output = side === 'source'
       const list = output ? data.spec.outputs : data.spec.inputs
       return list.map((p, index) => {
-        const top = 90 + index * 22
+        const top = 88 + index * 46
         const error = data.issues.some((i) => i.port === p.name)
         return (
           <div key={p.name}>
@@ -145,6 +150,27 @@ const Flow = lazy(async () => {
               {p.label}
               {p.required ? ' *' : ''}
             </span>
+            {output && (
+              <div className="absolute inset-x-2 flex items-center gap-1" style={{ top: top + 8 }}>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={data.columns[p.name]}>
+                  {data.columns[p.name] || '结构待确定'}
+                </span>
+                <Button
+                  className="shrink-0"
+                  onPointerDown={(event) => {
+                    event.stopPropagation()
+                  }}
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  aria-label={`预览${data.spec.label}的${p.label}端口`}
+                  isDisabled={!data.preview}
+                  onPress={() => data.preview?.(p.name)}
+                >
+                  <Eye size={14} />
+                </Button>
+              </div>
+            )}
             <Handle
               id={p.name}
               type={side}
@@ -163,7 +189,8 @@ const Flow = lazy(async () => {
     }
     return (
       <div
-        className={`relative flex h-32 w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
+        style={data.spec.outputs.length > 1 ? splitCardSize : cardSize}
+        className={`relative flex w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
         {ports('target')}
         <Button
@@ -243,6 +270,7 @@ const Flow = lazy(async () => {
     saved,
     results,
     select,
+    preview,
     edit,
     disabled,
     configure,
@@ -267,7 +295,7 @@ const Flow = lazy(async () => {
       const problems = issues.filter(
         (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
       )
-      const result = results[address(node.id, spec.primary)],
+      const result = spec.outputs.map((p) => results[address(node.id, p.name)]).find(Boolean),
         pending = needsConfirmation(node, saved)
       const status = problems.some((i) => i.code === 'required_input')
         ? '请连接输入端口'
@@ -283,15 +311,29 @@ const Flow = lazy(async () => {
                   ? '已运行'
                   : '待运行'
       const title = summary(node, dataset?.name ?? '数据集不可用', spec)
+      const size = spec.outputs.length > 1 ? splitCardSize : cardSize
       return {
         id: node.id,
         ariaLabel: `${spec.label}，${result?.insight?.text ?? `${title}，${status}`}`,
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
-        ...cardSize,
+        ...size,
         // 卡片尺寸固定，更新洞察或选中项时保留 React Flow 已测量的端口位置。
-        measured: cardSize,
+        measured: size,
         data: {
+          columns: Object.fromEntries(
+            spec.outputs.map((p) => [
+              p.name,
+              Object.entries(schema[address(node.id, p.name)]?.columns ?? {})
+                .map(([key, type]) => `${key} · ${type}`)
+                .join('、'),
+            ]),
+          ),
+          preview: preview
+            ? (port: string) => {
+                preview(node.id, port)
+              }
+            : undefined,
           node,
           spec,
           title,
@@ -306,10 +348,10 @@ const Flow = lazy(async () => {
         },
       }
     })
-    return (
-      <ReactFlow
-        nodes={nodes}
-        edges={plan.edges.map((e) => {
+    // 结构或自动保存状态更新不应在拖动途中替换连线锚点。
+    const edges = useMemo(
+      () =>
+        plan.edges.map((e) => {
           const target = plan.nodes.find((n) => n.id === e.target)
           const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
           return {
@@ -327,7 +369,13 @@ const Flow = lazy(async () => {
               strokeWidth: focused === e.id ? 2.5 : 1.6,
             },
           }
-        })}
+        }),
+      [plan, specs, issues, focused],
+    )
+    return (
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
         onInit={(instance) => {
           setFlow(instance)
         }}

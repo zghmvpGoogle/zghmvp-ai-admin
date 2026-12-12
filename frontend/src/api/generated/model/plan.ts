@@ -21,11 +21,11 @@ import type { SqlNode } from './sqlNode';
 export interface Plan {
   positions?: PlanPositions;
   schema_version: 2;
+  /** @maxItems 128 */
+  edges: Edge[];
   /**
      * @minItems 1
      * @maxItems 64
      */
   nodes: (DatasetNode | FilterNode | SplitNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
-  /** @maxItems 128 */
-  edges: Edge[];
 }

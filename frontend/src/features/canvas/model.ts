@@ -57,15 +57,23 @@ export function ancestors(plan: Plan, id: string) {
   if (id) visit(id)
   return [...nodes.values()]
 }
+// 工作副本经 JSONB 往返后属性次序可能改变。端口、参数与选列顺序仍参与比较。
+function canonical(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || _key === 'columns') return value
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+}
 export function fingerprint(plan: Plan, id: string) {
-  return JSON.stringify(ancestors(plan, id).map((n) => [n, incoming(plan, n.id)]))
+  return JSON.stringify(
+    ancestors(plan, id).map((n) => [n, incoming(plan, n.id)]),
+    canonical,
+  )
 }
 export function locate(plan: Plan, id: string): Position {
   const saved = plan.positions?.[id]
   if (saved) return position.parse(saved)
   const depth = ancestors(plan, id).length
   const lane = plan.nodes.filter((n) => ancestors(plan, n.id).length === depth).findIndex((n) => n.id === id)
-  return { x: (depth - 1) * 280, y: lane * 150 }
+  return { x: (depth - 1) * 280, y: lane * 202 }
 }
 export interface Link {
   source: string
@@ -168,7 +176,7 @@ export function updateNode(draft: Draft, node: Step, parameter?: Parameter, conn
     const parent = selected ? locate(plan, selected) : null
     const point = parent ? { x: parent.x + 280, y: parent.y } : { x: 0, y: 0 }
     const occupied = plan.nodes.map((n) => locate(plan, n.id))
-    while (occupied.some((p) => Math.abs(p.x - point.x) < 232 && Math.abs(p.y - point.y) < 135)) point.y += 150
+    while (occupied.some((p) => Math.abs(p.x - point.x) < 232 && Math.abs(p.y - point.y) < 182)) point.y += 202
     positions[node.id] = point
   }
   const parameters = draft.parameters.filter((p) => p.name !== parameter?.name && usesParameter(nodes, p.name))
@@ -249,7 +257,10 @@ export function needsConfirmation(node: Step, item?: CanvasItem) {
     node.type === 'python' &&
     node.config.code_source === 'ai_draft' &&
     (!item?.confirmations[node.id] ||
-      JSON.stringify(item.definition.nodes.find((n) => n.id === node.id)) !== JSON.stringify(node))
+      JSON.stringify(
+        item.definition.nodes.find((n) => n.id === node.id),
+        canonical,
+      ) !== JSON.stringify(node, canonical))
   )
 }
 const aggregation = z.object({
@@ -278,7 +289,7 @@ export function structure(
         ? port
         : plan.edges.find((e) => e.source === node.id && path.some((n) => n.id === e.target))?.source_port
     const result = schema[address(node.id, channel ?? spec.primary)]
-    if (spec.privacy === 'protect' && (spec.transform !== 'python' || dataset.person_related)) grouped = true
+    if (spec.privacy === 'protect') grouped = spec.transform !== 'python' || dataset.person_related
     types = result?.columns
     if (result) {
       columns = Object.keys(result.columns)
@@ -287,16 +298,18 @@ export function structure(
     }
     switch (spec.transform) {
       case 'aggregate': {
-        const config = aggregation.parse(node.config)
-        dimensions = config.groups
-        columns = [...dimensions, ...config.measures.map((m) => m.alias)]
+        const config = aggregation.safeParse(node.config)
+        dimensions = config.success ? config.data.groups : []
+        columns = config.success ? [...dimensions, ...config.data.measures.map((m) => m.alias)] : []
         break
       }
-      case 'ratio':
-        columns = [...columns, ratio.parse(node.config).alias]
+      case 'ratio': {
+        const parsed = ratio.safeParse(node.config)
+        columns = parsed.success ? [...columns, parsed.data.alias] : []
         break
+      }
       case 'rename': {
-        const mapping = rename.parse(node.config).columns
+        const mapping = rename.safeParse(node.config).data?.columns ?? {}
         dimensions = dimensions.flatMap((k) => (mapping[k] ? [mapping[k]] : []))
         columns = Object.values(mapping)
         break
@@ -320,6 +333,11 @@ export function structure(
 }
 export type Structure = ReturnType<typeof structure>
 interface Workspace {
+  draftStatus: string
+  draftReady: boolean
+  draftError: string
+  conflict: boolean
+  validationError: string
   current: Draft
   past: Draft[]
   future: Draft[]
@@ -334,9 +352,26 @@ interface Workspace {
   open: (item?: CanvasItem, keepHistory?: boolean) => void
 }
 // 每次挂载独立持有。历史只含定义，不保存结果、运行参数值和确认凭据。
+function invalidate(s: Workspace, current: Draft) {
+  const schema = Object.fromEntries(
+    Object.entries(s.schema).filter(([, result]) => {
+      if (!result || JSON.stringify(current.parameters) !== JSON.stringify(s.current.parameters)) return false
+      const id = result.node_id
+      return (
+        current.plan.nodes.some((n) => n.id === id) && fingerprint(current.plan, id) === fingerprint(s.current.plan, id)
+      )
+    }),
+  )
+  return { current, schema, issues: [], results: {}, validationError: '' }
+}
 export function createWorkspace() {
   return createStore<Workspace>((set) => ({
     current: draftOf(),
+    draftStatus: '',
+    draftError: '',
+    validationError: '',
+    conflict: false,
+    draftReady: false,
     past: [],
     future: [],
     schema: {},
@@ -346,22 +381,18 @@ export function createWorkspace() {
       set((s) => ({ current: { ...s.current, selected: id, port } }))
     },
     edit: (current) => {
-      set((s) => ({ current, past: [...s.past.slice(-49), s.current], future: [], results: {}, issues: [] }))
+      set((s) => ({ ...invalidate(s, current), past: [...s.past.slice(-49), s.current], future: [] }))
     },
     undo: () => {
       set((s) => {
         const current = s.past.at(-1)
-        return current
-          ? { current, past: s.past.slice(0, -1), future: [s.current, ...s.future], results: {}, issues: [] }
-          : s
+        return current ? { ...invalidate(s, current), past: s.past.slice(0, -1), future: [s.current, ...s.future] } : s
       })
     },
     redo: () => {
       set((s) => {
         const current = s.future[0]
-        return current
-          ? { current, past: [...s.past, s.current], future: s.future.slice(1), results: {}, issues: [] }
-          : s
+        return current ? { ...invalidate(s, current), past: [...s.past, s.current], future: s.future.slice(1) } : s
       })
     },
     open: (saved, keepHistory = false) => {
@@ -371,7 +402,15 @@ export function createWorkspace() {
           current.selected = s.current.selected
           current.port = s.current.port
         }
-        return { saved, current, ...(keepHistory ? {} : { past: [], future: [] }), schema: {}, results: {}, issues: [] }
+        return {
+          saved,
+          current,
+          ...(keepHistory ? {} : { past: [], future: [] }),
+          schema: {},
+          results: {},
+          issues: [],
+          validationError: '',
+        }
       })
     },
   }))

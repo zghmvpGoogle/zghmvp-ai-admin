@@ -1,13 +1,13 @@
 import { Button } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
 import { FolderOpen, GitBranch, LayoutDashboard, Plus, Redo2, Save, Undo2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
-import type { AnalysisResult, CanvasItem, DatasetItem, RunParameters, Position } from '@/api/generated/model'
+import type { CanvasItem, DatasetItem, RunParameters, Position } from '@/api/generated/model'
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
-  deriveAnalysisSchema,
+  previewAnalysisDraft,
   executeAnalysisCanvas,
   getAnalysisCanvas,
   getListAnalysisDatasetsQueryKey,
@@ -25,6 +25,7 @@ import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 import { CanvasGraph, layout } from './CanvasGraph'
 import { Dialog } from './Dialogs'
+import { contentOf, indexResults, useDraftSession } from './drafts'
 import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
 import { NodeEditor } from './NodeEditor'
 import { NodeLibrary } from './NodeLibrary'
@@ -41,19 +42,15 @@ import {
   removeBranch,
   structure,
   validateDraft,
-  type Results,
   type Step,
 } from './model'
 
 type ModalState =
-  | { type: 'library' | 'save' | 'remove' | 'confirm' }
+  | { type: 'library' | 'save' | 'remove' | 'confirm' | 'discard' }
   | { type: 'edit'; node: Step; dataset: DatasetItem; point?: Position }
-  | { type: 'run'; target?: string }
+  | { type: 'run'; target?: string; port?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
   | { type: 'replace'; item?: CanvasItem; run: boolean }
-function indexResults(result: AnalysisResult): Results {
-  return Object.fromEntries(result.nodes.map((n) => [address(n.node_id, n.port), n]))
-}
 export function CanvasPage() {
   const session = useStore(sessionManager.store, (s) => s.session)
   const tenant = session?.tenant?.tenant_id ?? null
@@ -75,11 +72,28 @@ export function CanvasPage() {
       select: (response) => catalogue(response.status === 200 ? response.data.items : []),
     },
   })
-  const specs = types.data ?? {}
+  const specs = useMemo(() => types.data ?? {}, [types.data])
   const source = Object.values(specs).find((spec) => spec.privacy === 'source')
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
-  const { current, past, future, saved, schema, results, open, undo, redo, edit, select, issues } = useStore(store)
+  const {
+    current,
+    past,
+    future,
+    saved,
+    schema: known,
+    results,
+    undo,
+    redo,
+    edit,
+    select,
+    issues,
+    draftStatus,
+    draftError,
+    draftReady,
+    conflict,
+    validationError,
+  } = useStore(store)
   const { plan, selected, parameters } = current
   const node = plan.nodes.find((n) => n.id === selected)
   const root = plan.nodes.find((n) => n.type === 'dataset')
@@ -89,23 +103,32 @@ export function CanvasPage() {
       JSON.stringify(parameters) !== JSON.stringify(saved.parameters ?? [])
     : !!root
   const editable =
-    manage && (!saved || saved.can_edit) && (author || !saved?.definition.nodes.some((n) => n.type === 'python'))
+    manage &&
+    draftReady &&
+    !conflict &&
+    (!saved || saved.can_edit) &&
+    (author || !saved?.definition.nodes.some((n) => n.type === 'python'))
+  const originalRoot = saved?.definition.nodes.find((n) => n.type === 'dataset')
+  const baseVersion = root ? dataset?.version : datasets.find((d) => d.id === originalRoot?.config.dataset_id)?.version
+  const drafts = useDraftSession(store, manage, editable, baseVersion, dirty, execute)
   const pending = plan.nodes.filter((n) => needsConfirmation(n, saved))
-  const known = dirty
-    ? Object.fromEntries(
-        Object.entries(schema).filter(([, result]) => {
-          if (!saved || !result) return false
-          const id = result.node_id
-          return plan.nodes.some((n) => n.id === id) && fingerprint(plan, id) === fingerprint(saved.definition, id)
-        }),
-      )
-    : schema
+  const changedCode =
+    dirty &&
+    plan.nodes.some(
+      (n) =>
+        (n.type === 'sql' || n.type === 'python') &&
+        (!saved?.definition.nodes.some((old) => old.id === n.id) ||
+          fingerprint(plan, n.id) !== fingerprint(saved.definition, n.id)),
+    )
   const outputs = node ? specs[node.type]?.outputs : undefined
   const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
   const key = port ? address(selected, port) : ''
   const ready = plan.nodes.every((n) => specs[n.type])
   const info = dataset && ready ? structure(plan, selected, dataset, known, specs, port) : undefined
-  const problems = ready ? [...issues, ...missingInputs(plan, specs)] : issues
+  const problems = useMemo(
+    () => (ready ? [...issues, ...missingInputs(plan, specs)] : issues),
+    [ready, issues, plan, specs],
+  )
   const [modal, show] = useState<ModalState | null>(null)
   const action = useMutation({
     onError: (error) => {
@@ -118,7 +141,7 @@ export function CanvasPage() {
       await task()
     },
   })
-  const busy = action.isPending
+  const busy = action.isPending || (manage && !draftReady && !draftError)
   const error =
     action.error instanceof ApiError
       ? action.error.code === 'ANALYSIS_TIMEOUT'
@@ -130,50 +153,66 @@ export function CanvasPage() {
     action.reset()
   }
   const common = { close, busy, error }
-  const run = async (item: CanvasItem, values: RunParameters, target?: string) => {
-    if (item.definition.nodes.some((n) => needsConfirmation(n, item))) throw new Error('请先确认所有 Python 草稿')
+  const run = async (values: RunParameters, target?: string, output?: string) => {
+    const snapshot = store.getState()
+    const item = snapshot.saved
     store.setState({ results: {} })
-    const response = await executeAnalysisCanvas(item.id, {
-      version: item.version,
-      node_id: target,
-      parameters: values,
-    })
-    if (response.status !== 200) throw new Error('运行失败')
-    store.setState({ results: indexResults(response.data) })
+    if (snapshot.current.plan.nodes.some((n) => needsConfirmation(n, item))) throw new Error('请先确认所有 Python 草稿')
+    const candidate = dirty && target && output && dataset
+    if (!candidate && !item) throw new Error('请先选择要预览的端口')
+    const response =
+      candidate && target && output
+        ? await previewAnalysisDraft({
+            ...contentOf(snapshot.current, candidate.version, item),
+            node_id: target,
+            port: output,
+            values,
+          })
+        : item &&
+          (await executeAnalysisCanvas(item.id, {
+            version: item.version,
+            node_id: target,
+            port: output,
+            parameters: values,
+          }))
+    if (response?.status !== 200) throw new Error('运行失败')
+    if (snapshot.current.plan === store.getState().current.plan && snapshot.saved === store.getState().saved)
+      store.setState({ results: indexResults(response.data) })
     show(null)
   }
   const load = async (id: string, keep = false, start = false) => {
     const response = await getAnalysisCanvas(id)
     if (response.status !== 200) throw new Error('画布不可用')
     const item = response.data
-    open(item, keep)
+    await drafts.open(
+      item,
+      keep,
+      !start && !keep && item.can_edit && manage && (author || !item.definition.nodes.some((n) => n.type === 'python')),
+    )
     if (!keep) requestFit((n) => n + 1)
     show(null)
-    if (!execute) return
-    if (start && !item.parameters?.length) {
-      await run(item, {})
-      return
+    if (execute && start) {
+      if (item.parameters?.length) show({ type: 'run' })
+      else await run({})
     }
-    const shape = await deriveAnalysisSchema(id, { version: item.version })
-    if (shape.status !== 200) throw new Error('无法推导列结构')
-    store.setState({ schema: indexResults(shape.data) })
-    if (start) show({ type: 'run' })
   }
   const replace = (item?: CanvasItem, start = false) => {
-    if (item) action.mutate(() => load(item.id, false, start))
-    else {
-      open()
-      close()
-    }
+    action.mutate(async () => {
+      await drafts.flush()
+      if (item) return load(item.id, false, start)
+      await drafts.open()
+      show(null)
+    })
   }
   const requestOpen = (item?: CanvasItem, start = false) => {
     if (dirty) show({ type: 'replace', item, run: start })
     else replace(item, start)
   }
-  const preview = (target?: string) => {
-    if (!saved || dirty) return
-    if (parameters.length) show({ type: 'run', target })
-    else action.mutate(() => run(saved, {}, target))
+  const preview = (target?: string, output?: string) => {
+    store.setState({ results: {} })
+    if (target) select(target, output)
+    if (parameters.length) show({ type: 'run', target, port: output })
+    else action.mutate(() => run({}, target, output))
   }
   const configure = (step: Step) => {
     if (dataset) show({ type: 'edit', node: step, dataset })
@@ -185,8 +224,17 @@ export function CanvasPage() {
     while (plan.nodes.some((n) => n.id === `step_${String(i)}`)) i++
     show({ type: 'edit', node: createNode(spec, `step_${String(i)}`, dataset, info), dataset, point })
   }
-  const blocked = !execute || dirty || !saved || !!pending.length || busy
-  const result = results[key] ?? known[key]
+  const hint = !execute
+    ? '仅可查看结构，预览需要运行权限。'
+    : conflict
+      ? '请先处理版本冲突。'
+      : changedCode
+        ? '请先正式保存代码和上游配置，确认 Python 后再预览。'
+        : problems.length
+          ? '请先修正标记的节点、连线或配方参数。'
+          : undefined
+  const blocked = !!hint || !dataset || !!pending.length || busy || !!validationError || !!draftError
+  const result = dataset ? ((execute ? results[key] : undefined) ?? known[key]) : undefined
   if (types.isLoading) return <p role="status">正在加载节点库…</p>
   if (!source || types.isError || plan.nodes.some((n) => !specs[n.type]))
     return <p role="alert">节点目录不可用，请刷新后重试。</p>
@@ -198,7 +246,13 @@ export function CanvasPage() {
             {saved?.name ?? '分析画布'}
           </h1>
           <span className="shrink-0 text-xs whitespace-nowrap text-muted">
-            {dirty ? '未保存' : saved ? `版本 ${formatNumber(saved.version)}` : '新建'}
+            {dirty
+              ? draftError
+                ? '未同步'
+                : draftStatus || '未保存'
+              : saved
+                ? `版本 ${formatNumber(saved.version)}`
+                : '新建'}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1">
@@ -265,7 +319,7 @@ export function CanvasPage() {
               <Button
                 size="sm"
                 variant="outline"
-                isDisabled={!root || busy}
+                isDisabled={!root || busy || conflict || !!draftError}
                 onPress={() => {
                   show({ type: 'save' })
                 }}
@@ -278,7 +332,7 @@ export function CanvasPage() {
           {execute && (
             <Button
               size="sm"
-              isDisabled={blocked}
+              isDisabled={blocked || dirty || !saved}
               onPress={() => {
                 preview()
               }}
@@ -289,6 +343,52 @@ export function CanvasPage() {
         </div>
       </header>
       {busy && !modal && <p role="status">正在处理…</p>}
+      {(conflict || draftError || validationError) && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-md bg-warning-soft p-3 text-warning-soft-foreground"
+        >
+          {conflict ? '正式画布或数据集已更新。已保留原草稿，不能覆盖新版本。' : draftError || validationError}
+          {draftError && (
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={() => {
+                store.setState({ draftError: '' })
+              }}
+            >
+              重试同步
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            onPress={() => {
+              action.mutate(async () => {
+                if (saved) await load(saved.id)
+                else await drafts.open()
+              })
+            }}
+          >
+            重新打开
+          </Button>
+        </div>
+      )}
+      {(dirty || conflict) && draftReady && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span role="status">仅本人可见。正式保存后协作者才能查看更新。</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            isDisabled={busy}
+            onPress={() => {
+              show({ type: 'discard' })
+            }}
+          >
+            丢弃个人草稿
+          </Button>
+        </div>
+      )}
       {error && !modal && (
         <p role="alert" className="rounded-md bg-danger-soft p-2 text-danger-soft-foreground">
           {error}
@@ -417,12 +517,13 @@ export function CanvasPage() {
                     draft={current}
                     fitRequest={fitRequest}
                     saved={saved}
-                    results={results}
+                    results={execute && dataset ? results : {}}
                     disabled={busy || !editable}
                     edit={edit}
                     select={select}
                     dataset={dataset}
                     schema={known}
+                    preview={blocked ? undefined : preview}
                     issues={problems}
                     drop={add}
                     configure={configure}
@@ -466,8 +567,10 @@ export function CanvasPage() {
         personal={!!info?.personal}
         grouped={!!info?.grouped}
         disabled={blocked}
+        candidate={dirty && execute && !!dataset && !!results[key]}
+        hint={hint}
         run={() => {
-          preview(selected)
+          preview(selected, port)
         }}
       />
       {modal?.type === 'edit' && (
@@ -503,17 +606,32 @@ export function CanvasPage() {
           删除此节点和只依赖此分支的下游步骤？可通过撤销恢复。
         </Dialog>
       )}
+      {modal?.type === 'discard' && (
+        <Dialog
+          {...common}
+          title="丢弃个人草稿？"
+          action="丢弃草稿"
+          danger
+          submit={() => {
+            action.mutate(async () => {
+              await drafts.discard()
+              show(null)
+            })
+          }}
+        >
+          未正式保存的修改将被删除，无法撤销。
+        </Dialog>
+      )}
       {modal?.type === 'replace' && (
         <Dialog
           {...common}
-          title="放弃未保存的修改？"
-          danger
-          action="放弃修改"
+          title="切换画布？"
+          action="继续切换"
           submit={() => {
             replace(modal.item, modal.run)
           }}
         >
-          切换画布将清空本次编辑历史。
+          个人草稿会保留，切换后将清空本次撤销历史。
         </Dialog>
       )}
       {modal?.type === 'library' && (
@@ -540,7 +658,9 @@ export function CanvasPage() {
             action.mutate(async () => {
               const issue = validateDraft(current, specs)
               if (issue) throw new Error(issue)
+              const draft_revision = await drafts.flush()
               const response = await saveAnalysisCanvas({
+                draft_revision,
                 id: saved?.id,
                 version: saved?.version,
                 name,
@@ -554,12 +674,12 @@ export function CanvasPage() {
           }}
         />
       )}
-      {modal?.type === 'run' && saved && (
+      {modal?.type === 'run' && (
         <RunDialog
           {...common}
           parameters={parameters}
           submit={(values) => {
-            action.mutate(() => run(saved, values, modal.target))
+            action.mutate(() => run(values, modal.target, modal.port))
           }}
         />
       )}
@@ -591,7 +711,7 @@ export function CanvasPage() {
           submit={() => {
             action.mutate(async () => {
               await deleteAnalysisCanvas(modal.item.id, { version: modal.item.version })
-              if (saved?.id === modal.item.id) open()
+              if (saved?.id === modal.item.id) await drafts.open()
               show(null)
             })
           }}

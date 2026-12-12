@@ -147,6 +147,8 @@ export function ResultPanel({
   grouped,
   run,
   disabled,
+  candidate,
+  hint,
 }: {
   node?: Step
   label?: string
@@ -155,6 +157,8 @@ export function ResultPanel({
   grouped: boolean
   run: () => void
   disabled: boolean
+  candidate?: boolean
+  hint?: string
 }) {
   const chart = node?.type === 'chart' ? node.config : undefined
   const [requested, setDisplay] = useState<Display>(
@@ -188,6 +192,11 @@ export function ResultPanel({
               {display === 'chart' ? '查看数据表' : '返回图表'}
             </Button>
           )}
+        {candidate && (
+          <span role="status" className="rounded-sm bg-accent-soft px-2 py-1 text-xs text-accent-soft-foreground">
+            候选预览 · 尚未正式保存
+          </span>
+        )}
         {switchable && (
           <div className="flex flex-wrap gap-1">
             {(['table', 'chart', 'pivot'] as const).map((mode) => (
@@ -212,6 +221,11 @@ export function ResultPanel({
           </Button>
         )}
       </div>
+      {hint && (
+        <p role="status" className="mb-2 text-muted">
+          {hint}
+        </p>
+      )}
       {personal && <p className="mb-2 text-muted">涉人数据汇总前仅显示列名和类型。</p>}
       {issue && !result?.suppressed && (result?.schema_only || !!result?.rows.length) && (
         <p role="status" className="mb-2 text-muted">
@@ -222,7 +236,7 @@ export function ResultPanel({
         <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
       ) : (
         <p className="py-5 text-center text-muted">
-          {node ? '保存画布后，预览所选节点的结果。' : '选择一个节点查看列结构和运行结果。'}
+          {node ? '结构待确定，请检查节点配置和上游连线。' : '选择一个节点查看列结构和运行结果。'}
         </p>
       )}
     </section>

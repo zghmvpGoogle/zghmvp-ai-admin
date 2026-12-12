@@ -210,6 +210,8 @@ describe('端口图画布', () => {
     expect(
       structure(fork.plan, 'split', dataset, { [address('split', 'unmatched')]: result }, specs, 'matched').measures,
     ).toEqual(['score'])
+    const afterGroup = add(aggregate, python)
+    expect(structure(afterGroup.plan, python.id, dataset, {}, specs).grouped).toBe(false)
     const transformed = add(add(root, python), out)
     expect(structure(transformed.plan, 'out', dataset, {}, specs).grouped).toBe(false)
     expect(structure(transformed.plan, 'out', person, {}, specs)).toMatchObject({

@@ -260,6 +260,16 @@ export const ListAnalysisNodeTypesDefaultResponse = zod.object({
 export const listAnalysisCanvases200ResponseItemsItemNameMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemNameMax = 80;
 
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesMax = 128;
+
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -334,16 +344,6 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneCo
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax = 64;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalMin = 0;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalExclusiveMax = 128;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionEdgesMax = 128;
-
 export const listAnalysisCanvases200ResponseItemsItemIsRecipeDefault = false;
 export const listAnalysisCanvases200ResponseItemsItemParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemParametersMax = 32;
@@ -361,6 +361,14 @@ export const ListAnalysisCanvases200Response = zod.object({
 
 }).optional(),
   "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalMin).lt(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesMax),
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneIdRegExp),
@@ -459,15 +467,7 @@ export const ListAnalysisCanvases200Response = zod.object({
   "axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigAxisOneRegExp),zod.null()]).optional(),
   "measures": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigMeasuresMax)
 })
-})])).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax),
-  "edges": zod.array(zod.object({
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemIdRegExp),
-  "source": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourceRegExp),
-  "source_port": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemSourcePortRegExp),
-  "target": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetRegExp),
-  "target_port": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemTargetPortRegExp),
-  "ordinal": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalMin).lt(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesItemOrdinalExclusiveMax)
-})).max(listAnalysisCanvases200ResponseItemsItemDefinitionEdgesMax)
+})])).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax)
 }),
   "is_recipe": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemIsRecipeDefault),
   "parameters": zod.array(zod.object({
@@ -506,6 +506,16 @@ export const ListAnalysisCanvasesDefaultResponse = zod.object({
  */
 export const saveAnalysisCanvasBodyNameMin = 1;
 export const saveAnalysisCanvasBodyNameMax = 80;
+
+export const saveAnalysisCanvasBodyDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalMin = 0;
+export const saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const saveAnalysisCanvasBodyDefinitionEdgesMax = 128;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneConfigVersionMin = 1;
 
@@ -581,16 +591,6 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMax = 
 export const saveAnalysisCanvasBodyDefinitionNodesMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesMax = 64;
 
-export const saveAnalysisCanvasBodyDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalMin = 0;
-export const saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalExclusiveMax = 128;
-
-export const saveAnalysisCanvasBodyDefinitionEdgesMax = 128;
-
 export const saveAnalysisCanvasBodyIsRecipeDefault = false;
 export const saveAnalysisCanvasBodyParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyParametersMax = 32;
@@ -606,6 +606,14 @@ export const SaveAnalysisCanvasBody = zod.object({
 
 }).optional(),
   "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalMin).lt(saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(saveAnalysisCanvasBodyDefinitionEdgesMax),
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneIdRegExp),
@@ -704,21 +712,14 @@ export const SaveAnalysisCanvasBody = zod.object({
   "axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigAxisOneRegExp),zod.null()]).optional(),
   "measures": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigMeasuresMax)
 })
-})])).min(saveAnalysisCanvasBodyDefinitionNodesMin).max(saveAnalysisCanvasBodyDefinitionNodesMax),
-  "edges": zod.array(zod.object({
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemIdRegExp),
-  "source": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemSourceRegExp),
-  "source_port": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemSourcePortRegExp),
-  "target": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemTargetRegExp),
-  "target_port": zod.string().regex(saveAnalysisCanvasBodyDefinitionEdgesItemTargetPortRegExp),
-  "ordinal": zod.int().min(saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalMin).lt(saveAnalysisCanvasBodyDefinitionEdgesItemOrdinalExclusiveMax)
-})).max(saveAnalysisCanvasBodyDefinitionEdgesMax)
+})])).min(saveAnalysisCanvasBodyDefinitionNodesMin).max(saveAnalysisCanvasBodyDefinitionNodesMax)
 }),
   "is_recipe": zod.boolean().default(saveAnalysisCanvasBodyIsRecipeDefault),
   "parameters": zod.array(zod.object({
   "name": zod.string().regex(saveAnalysisCanvasBodyParametersItemNameRegExp),
   "kind": zod.enum(['department', 'dimension', 'number'])
 })).max(saveAnalysisCanvasBodyParametersMax).optional(),
+  "draft_revision": zod.union([zod.uuid(),zod.null()]).optional(),
   "id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(saveAnalysisCanvasBodyVersionOneMin),zod.null()]).optional()
 })
@@ -747,6 +748,16 @@ export const GetAnalysisCanvasParams = zod.object({
 
 export const getAnalysisCanvas200ResponseNameMin = 1;
 export const getAnalysisCanvas200ResponseNameMax = 80;
+
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const getAnalysisCanvas200ResponseDefinitionEdgesMax = 128;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneConfigVersionMin = 1;
 
@@ -822,16 +833,6 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasures
 export const getAnalysisCanvas200ResponseDefinitionNodesMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesMax = 64;
 
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalMin = 0;
-export const getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalExclusiveMax = 128;
-
-export const getAnalysisCanvas200ResponseDefinitionEdgesMax = 128;
-
 export const getAnalysisCanvas200ResponseIsRecipeDefault = false;
 export const getAnalysisCanvas200ResponseParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseParametersMax = 32;
@@ -848,6 +849,14 @@ export const GetAnalysisCanvas200Response = zod.object({
 
 }).optional(),
   "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalMin).lt(getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(getAnalysisCanvas200ResponseDefinitionEdgesMax),
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneIdRegExp),
@@ -946,15 +955,7 @@ export const GetAnalysisCanvas200Response = zod.object({
   "axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigAxisOneRegExp),zod.null()]).optional(),
   "measures": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigMeasuresMax)
 })
-})])).min(getAnalysisCanvas200ResponseDefinitionNodesMin).max(getAnalysisCanvas200ResponseDefinitionNodesMax),
-  "edges": zod.array(zod.object({
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemIdRegExp),
-  "source": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemSourceRegExp),
-  "source_port": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemSourcePortRegExp),
-  "target": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemTargetRegExp),
-  "target_port": zod.string().regex(getAnalysisCanvas200ResponseDefinitionEdgesItemTargetPortRegExp),
-  "ordinal": zod.int().min(getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalMin).lt(getAnalysisCanvas200ResponseDefinitionEdgesItemOrdinalExclusiveMax)
-})).max(getAnalysisCanvas200ResponseDefinitionEdgesMax)
+})])).min(getAnalysisCanvas200ResponseDefinitionNodesMin).max(getAnalysisCanvas200ResponseDefinitionNodesMax)
 }),
   "is_recipe": zod.boolean().default(getAnalysisCanvas200ResponseIsRecipeDefault),
   "parameters": zod.array(zod.object({
@@ -1094,6 +1095,459 @@ export const ConfirmAnalysisPythonDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 读取本人的工作副本
+ */
+export const GetAnalysisDraftQueryParams = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional()
+})
+
+export const getAnalysisDraft200ResponseDraftOneVersionOneMin = 1;
+
+export const getAnalysisDraft200ResponseDraftOneDatasetVersionMin = 1;
+
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalMin = 0;
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const getAnalysisDraft200ResponseDraftOneDefinitionEdgesMax = 128;
+
+export const getAnalysisDraft200ResponseDraftOneDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneDefinitionNodesItemConfigVersionMin = 1;
+
+export const getAnalysisDraft200ResponseDraftOneDefinitionNodesMax = 64;
+
+export const getAnalysisDraft200ResponseDraftOneParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisDraft200ResponseDraftOneParametersMax = 32;
+
+
+
+export const GetAnalysisDraft200Response = zod.object({
+  "draft": zod.union([zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(getAnalysisDraft200ResponseDraftOneVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(getAnalysisDraft200ResponseDraftOneDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalMin).lt(getAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(getAnalysisDraft200ResponseDraftOneDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(getAnalysisDraft200ResponseDraftOneDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(getAnalysisDraft200ResponseDraftOneDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(getAnalysisDraft200ResponseDraftOneDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(getAnalysisDraft200ResponseDraftOneParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(getAnalysisDraft200ResponseDraftOneParametersMax).optional()
+}),zod.null()]),
+  "revision": zod.union([zod.uuid(),zod.null()]),
+  "conflict": zod.boolean()
+})
+
+export const GetAnalysisDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 保存本人的工作副本
+ */
+export const saveAnalysisDraftBodyVersionOneMin = 1;
+
+export const saveAnalysisDraftBodyDatasetVersionMin = 1;
+
+export const saveAnalysisDraftBodyDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionEdgesItemOrdinalMin = 0;
+export const saveAnalysisDraftBodyDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const saveAnalysisDraftBodyDefinitionEdgesMax = 128;
+
+export const saveAnalysisDraftBodyDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyDefinitionNodesItemConfigVersionMin = 1;
+
+export const saveAnalysisDraftBodyDefinitionNodesMax = 64;
+
+export const saveAnalysisDraftBodyParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraftBodyParametersMax = 32;
+
+
+
+export const SaveAnalysisDraftBody = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(saveAnalysisDraftBodyVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(saveAnalysisDraftBodyDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(saveAnalysisDraftBodyDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(saveAnalysisDraftBodyDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(saveAnalysisDraftBodyDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(saveAnalysisDraftBodyDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(saveAnalysisDraftBodyDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(saveAnalysisDraftBodyDefinitionEdgesItemOrdinalMin).lt(saveAnalysisDraftBodyDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(saveAnalysisDraftBodyDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(saveAnalysisDraftBodyDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(saveAnalysisDraftBodyDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(saveAnalysisDraftBodyDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(saveAnalysisDraftBodyDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(saveAnalysisDraftBodyParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(saveAnalysisDraftBodyParametersMax).optional(),
+  "revision": zod.union([zod.uuid(),zod.null()]).optional()
+})
+
+export const saveAnalysisDraft200ResponseDraftOneVersionOneMin = 1;
+
+export const saveAnalysisDraft200ResponseDraftOneDatasetVersionMin = 1;
+
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalMin = 0;
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const saveAnalysisDraft200ResponseDraftOneDefinitionEdgesMax = 128;
+
+export const saveAnalysisDraft200ResponseDraftOneDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneDefinitionNodesItemConfigVersionMin = 1;
+
+export const saveAnalysisDraft200ResponseDraftOneDefinitionNodesMax = 64;
+
+export const saveAnalysisDraft200ResponseDraftOneParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisDraft200ResponseDraftOneParametersMax = 32;
+
+
+
+export const SaveAnalysisDraft200Response = zod.object({
+  "draft": zod.union([zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(saveAnalysisDraft200ResponseDraftOneVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(saveAnalysisDraft200ResponseDraftOneDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalMin).lt(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(saveAnalysisDraft200ResponseDraftOneDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(saveAnalysisDraft200ResponseDraftOneDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(saveAnalysisDraft200ResponseDraftOneDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(saveAnalysisDraft200ResponseDraftOneDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(saveAnalysisDraft200ResponseDraftOneParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(saveAnalysisDraft200ResponseDraftOneParametersMax).optional()
+}),zod.null()]),
+  "revision": zod.union([zod.uuid(),zod.null()]),
+  "conflict": zod.boolean()
+})
+
+export const SaveAnalysisDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 丢弃本人的指定工作副本
+ */
+export const DiscardAnalysisDraftQueryParams = zod.object({
+  "revision": zod.uuid(),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional()
+})
+
+export const discardAnalysisDraft200ResponseDraftOneVersionOneMin = 1;
+
+export const discardAnalysisDraft200ResponseDraftOneDatasetVersionMin = 1;
+
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalMin = 0;
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const discardAnalysisDraft200ResponseDraftOneDefinitionEdgesMax = 128;
+
+export const discardAnalysisDraft200ResponseDraftOneDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneDefinitionNodesItemConfigVersionMin = 1;
+
+export const discardAnalysisDraft200ResponseDraftOneDefinitionNodesMax = 64;
+
+export const discardAnalysisDraft200ResponseDraftOneParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const discardAnalysisDraft200ResponseDraftOneParametersMax = 32;
+
+
+
+export const DiscardAnalysisDraft200Response = zod.object({
+  "draft": zod.union([zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(discardAnalysisDraft200ResponseDraftOneVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(discardAnalysisDraft200ResponseDraftOneDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalMin).lt(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(discardAnalysisDraft200ResponseDraftOneDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(discardAnalysisDraft200ResponseDraftOneDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(discardAnalysisDraft200ResponseDraftOneDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(discardAnalysisDraft200ResponseDraftOneDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(discardAnalysisDraft200ResponseDraftOneParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(discardAnalysisDraft200ResponseDraftOneParametersMax).optional()
+}),zod.null()]),
+  "revision": zod.union([zod.uuid(),zod.null()]),
+  "conflict": zod.boolean()
+})
+
+export const DiscardAnalysisDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 校验候选并推导可确定的端口结构
+ */
+export const validateAnalysisDraftBodyVersionOneMin = 1;
+
+export const validateAnalysisDraftBodyDatasetVersionMin = 1;
+
+export const validateAnalysisDraftBodyDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionEdgesItemOrdinalMin = 0;
+export const validateAnalysisDraftBodyDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const validateAnalysisDraftBodyDefinitionEdgesMax = 128;
+
+export const validateAnalysisDraftBodyDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyDefinitionNodesItemConfigVersionMin = 1;
+
+export const validateAnalysisDraftBodyDefinitionNodesMax = 64;
+
+export const validateAnalysisDraftBodyParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const validateAnalysisDraftBodyParametersMax = 32;
+
+
+
+export const ValidateAnalysisDraftBody = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(validateAnalysisDraftBodyVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(validateAnalysisDraftBodyDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(validateAnalysisDraftBodyDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(validateAnalysisDraftBodyDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(validateAnalysisDraftBodyDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(validateAnalysisDraftBodyDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(validateAnalysisDraftBodyDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(validateAnalysisDraftBodyDefinitionEdgesItemOrdinalMin).lt(validateAnalysisDraftBodyDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(validateAnalysisDraftBodyDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(validateAnalysisDraftBodyDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(validateAnalysisDraftBodyDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(validateAnalysisDraftBodyDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(validateAnalysisDraftBodyDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(validateAnalysisDraftBodyParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(validateAnalysisDraftBodyParametersMax).optional()
+})
+
+export const ValidateAnalysisDraft200Response = zod.object({
+  "nodes": zod.array(zod.object({
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "columns": zod.record(zod.string(), zod.string()),
+  "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))),
+  "suppressed": zod.boolean(),
+  "small_groups": zod.int(),
+  "min_group_size": zod.int(),
+  "dimensions": zod.array(zod.string()),
+  "schema_only": zod.boolean(),
+  "protected_display": zod.union([zod.literal("—"),zod.null()]),
+  "insight": zod.union([zod.object({
+  "text": zod.string(),
+  "node_ids": zod.array(zod.string())
+}),zod.null()]).optional()
+})),
+  "issues": zod.array(zod.object({
+  "code": zod.string(),
+  "node_id": zod.union([zod.string(),zod.null()]).optional(),
+  "edge_id": zod.union([zod.string(),zod.null()]).optional(),
+  "port": zod.union([zod.string(),zod.null()]).optional(),
+  "field": zod.union([zod.string(),zod.null()]).optional(),
+  "source_node_id": zod.union([zod.string(),zod.null()]).optional()
+}))
+})
+
+export const ValidateAnalysisDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 按端口预览通过校验的结构化候选
+ */
+export const previewAnalysisDraftBodyVersionOneMin = 1;
+
+export const previewAnalysisDraftBodyDatasetVersionMin = 1;
+
+export const previewAnalysisDraftBodyDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionEdgesItemTargetRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionEdgesItemTargetPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionEdgesItemOrdinalMin = 0;
+export const previewAnalysisDraftBodyDefinitionEdgesItemOrdinalExclusiveMax = 128;
+
+export const previewAnalysisDraftBodyDefinitionEdgesMax = 128;
+
+export const previewAnalysisDraftBodyDefinitionNodesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyDefinitionNodesItemConfigVersionMin = 1;
+
+export const previewAnalysisDraftBodyDefinitionNodesMax = 64;
+
+export const previewAnalysisDraftBodyParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyParametersMax = 32;
+
+export const previewAnalysisDraftBodyNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const previewAnalysisDraftBodyPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+
+
+export const PreviewAnalysisDraftBody = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "version": zod.union([zod.int().min(previewAnalysisDraftBodyVersionOneMin),zod.null()]).optional(),
+  "dataset_version": zod.int().min(previewAnalysisDraftBodyDatasetVersionMin),
+  "definition": zod.object({
+  "positions": zod.looseObject({
+
+}).optional(),
+  "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
+  "edges": zod.array(zod.object({
+  "id": zod.string().regex(previewAnalysisDraftBodyDefinitionEdgesItemIdRegExp),
+  "source": zod.string().regex(previewAnalysisDraftBodyDefinitionEdgesItemSourceRegExp),
+  "source_port": zod.string().regex(previewAnalysisDraftBodyDefinitionEdgesItemSourcePortRegExp),
+  "target": zod.string().regex(previewAnalysisDraftBodyDefinitionEdgesItemTargetRegExp),
+  "target_port": zod.string().regex(previewAnalysisDraftBodyDefinitionEdgesItemTargetPortRegExp),
+  "ordinal": zod.int().min(previewAnalysisDraftBodyDefinitionEdgesItemOrdinalMin).lt(previewAnalysisDraftBodyDefinitionEdgesItemOrdinalExclusiveMax)
+})).max(previewAnalysisDraftBodyDefinitionEdgesMax),
+  "nodes": zod.array(zod.object({
+  "id": zod.string().regex(previewAnalysisDraftBodyDefinitionNodesItemIdRegExp),
+  "type": zod.string().regex(previewAnalysisDraftBodyDefinitionNodesItemTypeRegExp),
+  "config_version": zod.int().min(previewAnalysisDraftBodyDefinitionNodesItemConfigVersionMin),
+  "config": zod.record(zod.string(), zod.unknown())
+})).max(previewAnalysisDraftBodyDefinitionNodesMax)
+}),
+  "parameters": zod.array(zod.object({
+  "name": zod.string().regex(previewAnalysisDraftBodyParametersItemNameRegExp),
+  "kind": zod.enum(['department', 'dimension', 'number'])
+})).max(previewAnalysisDraftBodyParametersMax).optional(),
+  "node_id": zod.string().regex(previewAnalysisDraftBodyNodeIdRegExp),
+  "port": zod.string().regex(previewAnalysisDraftBodyPortRegExp),
+  "values": zod.looseObject({
+
+}).optional()
+})
+
+export const previewAnalysisDraft200ResponseCandidateDefault = true;
+
+export const PreviewAnalysisDraft200Response = zod.object({
+  "nodes": zod.array(zod.object({
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "columns": zod.record(zod.string(), zod.string()),
+  "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))),
+  "suppressed": zod.boolean(),
+  "small_groups": zod.int(),
+  "min_group_size": zod.int(),
+  "dimensions": zod.array(zod.string()),
+  "schema_only": zod.boolean(),
+  "protected_display": zod.union([zod.literal("—"),zod.null()]),
+  "insight": zod.union([zod.object({
+  "text": zod.string(),
+  "node_ids": zod.array(zod.string())
+}),zod.null()]).optional()
+})),
+  "candidate": zod.literal(true).default(previewAnalysisDraft200ResponseCandidateDefault).meta({ title: 'Candidate' })
+})
+
+export const PreviewAnalysisDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 推导节点列结构
  */
 export const DeriveAnalysisSchemaParams = zod.object({
@@ -1103,11 +1557,13 @@ export const DeriveAnalysisSchemaParams = zod.object({
 export const deriveAnalysisSchemaBodyVersionMin = 1;
 
 export const deriveAnalysisSchemaBodyNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const deriveAnalysisSchemaBodyPortOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 
 
 export const DeriveAnalysisSchemaBody = zod.object({
   "version": zod.int().min(deriveAnalysisSchemaBodyVersionMin),
   "node_id": zod.union([zod.string().regex(deriveAnalysisSchemaBodyNodeIdOneRegExp),zod.null()]).optional(),
+  "port": zod.union([zod.string().regex(deriveAnalysisSchemaBodyPortOneRegExp),zod.null()]).optional(),
   "parameters": zod.looseObject({
 
 }).optional()
@@ -1148,11 +1604,13 @@ export const ExecuteAnalysisCanvasParams = zod.object({
 export const executeAnalysisCanvasBodyVersionMin = 1;
 
 export const executeAnalysisCanvasBodyNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const executeAnalysisCanvasBodyPortOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 
 
 export const ExecuteAnalysisCanvasBody = zod.object({
   "version": zod.int().min(executeAnalysisCanvasBodyVersionMin),
   "node_id": zod.union([zod.string().regex(executeAnalysisCanvasBodyNodeIdOneRegExp),zod.null()]).optional(),
+  "port": zod.union([zod.string().regex(executeAnalysisCanvasBodyPortOneRegExp),zod.null()]).optional(),
   "parameters": zod.looseObject({
 
 }).optional()

@@ -4,7 +4,8 @@ import { startFullstackEnv } from './support/fullstack-harness'
 import { clickSidebarMenuLink, selectProOptionByText } from './support/ui-helpers'
 
 test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布局', async ({ browser }, testInfo) => {
-  test.setTimeout(210_000)
+  // 包含临时租户开通、刷新恢复草稿、两次候选预览与亮暗多视口验收。
+  test.setTimeout(420_000)
   const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_canvas', startWorker: true })
   const ctx = await browser.newContext({
     baseURL: env.baseURL,
@@ -81,10 +82,21 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const split = page.locator('.react-flow__node').filter({ hasText: '条件分流' })
     await expect(split.locator('[data-handleid="matched"]')).toHaveCount(1)
     await expect(split.locator('[data-handleid="unmatched"]')).toHaveCount(1)
+    await expect(split.getByText('name · String', { exact: true })).toHaveCount(2)
+    await expect(page.getByText('个人草稿已保存')).toBeVisible()
+    await page.reload()
+    await expect(split).toBeVisible({ timeout: 15000 })
+    await split.getByRole('button', { name: '预览条件分流的未匹配端口' }).click()
+    await dialog.getByRole('textbox').fill('测试部门')
+    await button('运行').click()
+    await expect(page.getByText('候选预览 · 尚未正式保存')).toBeVisible()
+    await expect(page.getByRole('region', { name: '节点结果' }).locator('tbody td').first()).toBeVisible()
+    await shot('个人草稿端口预览')
     await button('未匹配').click()
     await add('输出')
     await button('应用').click()
     await expect(page.locator('.react-flow__edge')).toHaveCount(2)
+    await expect(page.getByText('候选预览 · 尚未正式保存')).toHaveCount(0)
     await button('配置节点').click()
     await expect(dialog.getByRole('button', { name: /上游节点/ })).toContainText('未匹配')
     await selectProOptionByText(page, dialog.getByRole('button', { name: /上游节点/ }), '断开连线')
@@ -98,6 +110,8 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       .locator('[data-handleid="main"]')
     await split.locator('[data-handleid="matched"]').dragTo(input)
     await expect(page.locator('.react-flow__edge')).toHaveCount(2)
+    await expect(page.locator('.react-flow__node').filter({ has: button('输出') })).toContainText('name · String')
+    await expect(page.getByText('个人草稿已保存')).toBeVisible()
     await page
       .getByTestId('rf__edge-edge_2')
       .locator('.react-flow__edgeupdater-source')
@@ -287,6 +301,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('应用').click()
     await add('图表展示')
     await button('应用').click()
+    await button('预览节点').click()
+    await expect(panel).toContainText('候选预览')
+    await expect(panel).toContainText('个分组人数不足 5，已隐藏')
+    await expect(panel.locator('canvas,table')).toHaveCount(0)
     await button('保存画布').click()
     await dialog.getByLabel('画布名称').fill('小样本验证')
     await button('保存').click()
