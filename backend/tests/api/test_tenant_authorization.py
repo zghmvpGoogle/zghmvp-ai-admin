@@ -315,9 +315,9 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     {"key": "tenant.files", "title": "文件管理", "path": "/system/files"},
                     {"key": "tenant.audit", "title": "审计日志", "path": "/system/audit"},
                     {
-                        "key": "tenant.assessment.data_sources",
-                        "title": "数据源管理",
-                        "path": "/assessment/data-sources",
+                        "key": "tenant.analysis.data_sources",
+                        "title": "数据源",
+                        "path": "/analysis/data-sources",
                     },
                     {
                         "key": "tenant.assessment.schemes",

@@ -322,7 +322,7 @@ function FetchConfigFormBody({
 
               {canEditFetch && !canReadDataSources ? (
                 <Description className="text-xs text-muted">
-                  当前账号缺少业务数据源读取权限（assessment:data_source:read），仅可保留现有数据源。
+                  当前账号缺少业务数据源读取权限（data_source:read），仅可保留现有数据源。
                 </Description>
               ) : null}
             </div>

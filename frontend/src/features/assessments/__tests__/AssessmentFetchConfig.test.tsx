@@ -150,8 +150,8 @@ function makeTenantSession(permissions: string[]): CurrentSessionResponse {
   if (permissions.includes('assessment:scheme:read')) {
     menus.push({ key: 'tenant.assessment.schemes', title: '考核方案', path: '/assessment/schemes' })
   }
-  if (permissions.includes('assessment:data_source:read')) {
-    menus.push({ key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' })
+  if (permissions.includes('data_source:read')) {
+    menus.push({ key: 'tenant.analysis.data_sources', title: '数据源', path: '/analysis/data-sources' })
   }
   return {
     session_type: SessionType.tenant,
@@ -294,7 +294,7 @@ describe('考核方案取数配置与居中取数预览弹窗 (#212)', () => {
     renderFetchConfigRoute([
       'assessment:scheme:read',
       'assessment:scheme:manage',
-      'assessment:data_source:read',
+      'data_source:read',
       'org:department:read',
     ])
 
@@ -413,7 +413,7 @@ describe('考核方案取数配置与居中取数预览弹窗 (#212)', () => {
     renderFetchConfigRoute([
       'assessment:scheme:read',
       'assessment:scheme:manage',
-      'assessment:data_source:read',
+      'data_source:read',
       'org:department:read',
     ])
 

@@ -1,4 +1,4 @@
-"""租户只读业务数据源管理服务层（v2 Pack 4）。
+"""租户只读业务数据源管理服务层。
 
 不注册为 AI 工具：业务数据源配置涉及外部数据库连接凭据与白名单边界，严禁开放给 AI 智能体创建、修改或探测连接。
 """
@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, NoReturn
+from typing import TYPE_CHECKING, Any, Final, NoReturn
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
-from app.auth.permissions import ASSESSMENT_DATA_SOURCE_MANAGE
+from app.auth.permissions import DATA_SOURCE_MANAGE
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
@@ -40,12 +40,11 @@ from app.db.tenant.data_sources import (
     DataSourceStatus,
     TenantDataSource,
 )
-from app.engine.sources import (
+from app.engine.analytics.readonly_pg import (
     DuckDBQueryTimeoutError,
     DuckDBSourceError,
-    FetchPreviewExecutionResult,
-    execute_readonly_fetch_full,
-    execute_readonly_fetch_preview,
+    PgTableExtractSpec,
+    extract_tables_from_readonly_pg,
 )
 from app.modules.data_sources.connector import (
     BusinessPgTarget,
@@ -69,6 +68,9 @@ from app.modules.data_sources.schemas import (
     UpdateDataSourceRequest,
 )
 from app.tenancy import parse_platform_database_url
+
+if TYPE_CHECKING:
+    from app.engine.sources import FetchPreviewExecutionResult
 
 _DATA_SOURCE_NOT_FOUND_MESSAGE: Final[str] = "业务数据源不存在"
 _VERSION_CONFLICT_MESSAGE: Final[str] = "业务数据源已被他人修改，请刷新后重试"
@@ -285,7 +287,7 @@ async def create_data_source(
             ctx,
             platform_session,
             tenant_session,
-            required_permission=ASSESSMENT_DATA_SOURCE_MANAGE,
+            required_permission=DATA_SOURCE_MANAGE,
             clock=clock,
         )
         fresh_ctx = guard_res.ctx
@@ -398,7 +400,7 @@ async def update_data_source(
             ctx,
             platform_session,
             tenant_session,
-            required_permission=ASSESSMENT_DATA_SOURCE_MANAGE,
+            required_permission=DATA_SOURCE_MANAGE,
             clock=clock,
         )
         fresh_ctx = guard_res.ctx
@@ -512,7 +514,7 @@ async def _change_data_source_status(
             ctx,
             platform_session,
             tenant_session,
-            required_permission=ASSESSMENT_DATA_SOURCE_MANAGE,
+            required_permission=DATA_SOURCE_MANAGE,
             clock=clock,
         )
         fresh_ctx = guard_res.ctx
@@ -636,7 +638,7 @@ async def run_data_source_connection_test(
             ctx,
             platform_session,
             tenant_session,
-            required_permission=ASSESSMENT_DATA_SOURCE_MANAGE,
+            required_permission=DATA_SOURCE_MANAGE,
             clock=clock,
         )
         fresh_ctx = guard_res.ctx
@@ -1037,6 +1039,8 @@ async def execute_data_source_readonly_fetch_preview_internal(
     settings: Settings,
 ) -> FetchPreviewExecutionResult:
     """内部只读执行方案取数预览（解密目标数据源凭据、走反内部库/白名单表连接器并在沙箱 DuckDB 限时限行执行）。"""
+    from app.engine.sources import execute_readonly_fetch_preview
+
     fetch_ctx = await _prepare_readonly_fetch_context(
         tenant_session,
         tenant_id=tenant_id,
@@ -1079,6 +1083,8 @@ async def execute_data_source_readonly_fetch_full_internal(
     platform_database_url: str | None = None,
 ) -> pl.DataFrame:
     """内部全量只读执行考核方案取数 SQL（走反内部库/白名单表连接器与沙箱 DuckDB，返回完整 Polars DataFrame）。"""
+    from app.engine.sources import execute_readonly_fetch_full
+
     fetch_ctx = await _prepare_readonly_fetch_context(
         tenant_session,
         tenant_id=tenant_id,
@@ -1121,8 +1127,6 @@ async def extract_analysis_columns(
     schema_only: bool = False,
 ) -> pl.DataFrame:
     """仅供分析服务加载已分类列和映射键，涉及原始数据，不注册为 AI 工具。"""
-    from app.engine.sources.duckdb_source import PgTableExtractSpec, extract_tables_from_readonly_pg
-
     ctx = await _prepare_readonly_fetch_context(
         session,
         tenant_id=tenant_id,

@@ -7354,11 +7354,11 @@ export const responseExamples = {
         "module_title": "数据源管理",
         "permissions": [
           {
-            "code": "assessment:data_source:manage",
+            "code": "data_source:manage",
             "title": "管理业务数据源与测试连接"
           },
           {
-            "code": "assessment:data_source:read",
+            "code": "data_source:read",
             "title": "查看业务数据源与白名单表结构"
           }
         ]

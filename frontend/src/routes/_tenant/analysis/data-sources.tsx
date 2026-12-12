@@ -19,7 +19,7 @@ function DataSourcesRoutePage() {
   )
 }
 
-export const Route = createFileRoute('/_tenant/assessment/data-sources')({
+export const Route = createFileRoute('/_tenant/analysis/data-sources')({
   validateSearch: validateDataSourcesSearchParams,
   component: DataSourcesRoutePage,
 })

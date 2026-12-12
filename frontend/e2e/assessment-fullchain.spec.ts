@@ -873,7 +873,7 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       const authorErrors = trackBrowserErrors(authorPage)
 
       // 1. 导航至“考核方案”并新建方案
-      await clickSidebarMenuLink(authorPage, '租户工作区导航', '考核与分析', '考核方案')
+      await clickSidebarMenuLink(authorPage, '租户工作区导航', '考核', '考核方案')
       await expect(authorPage).toHaveURL(/\/assessment\/schemes/, { timeout: 15_000 })
       await authorPage.getByRole('button', { name: '新建方案' }).click()
 
@@ -1045,7 +1045,7 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await previewModal.getByRole('button', { name: '关闭' }).click()
 
       // 9. 发起第 1 月（2026-10）正式计算并等待批次完成
-      await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核与分析', '计算批次')
+      await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核', '计算批次')
       await expect(adminPage).toHaveURL(/\/assessment\/runs/, { timeout: 15_000 })
 
       const launchMonthAndWait = async (targetMonth: string) => {
@@ -1082,7 +1082,7 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await launchMonthAndWait(MONTH_2)
 
       // 10. 考核结果页：筛选 2026-11 查看双月迷你趋势 Sparkline + 得分下钻居中弹窗 + AI 单条受限摘要 + 零 PII 外发断言
-      await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核与分析', '考核结果')
+      await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核', '考核结果')
       await expect(adminPage).toHaveURL(/\/assessment\/results/, { timeout: 15_000 })
       await waitForPageSettled(adminPage)
 
@@ -1158,7 +1158,7 @@ test.describe.serial('v2 月度考核全链路、部门范围隔离与多视口�
       await expect(adminPage.locator('tbody tr', { hasText: 'R2' })).toHaveCount(0)
 
       // 13. 考核看板：验证 5 张 KPI、受保护的分组与正常趋势图
-      await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核与分析', '考核看板')
+      await clickSidebarMenuLink(adminPage, '租户工作区导航', '考核', '考核看板')
       await expect(adminPage).toHaveURL(/\/assessment\/dashboard/, { timeout: 15_000 })
       await waitForPageSettled(adminPage)
 

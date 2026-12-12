@@ -7,7 +7,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-IDENTIFIER_PATTERN: Final[str] = r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
+
 METRIC_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_]{0,62}$"
 EFFECTIVE_MONTH_PATTERN: Final[str] = r"^\d{4}-(0[1-9]|1[0-2])$"
 

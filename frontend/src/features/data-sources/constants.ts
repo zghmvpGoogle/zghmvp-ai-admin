@@ -3,8 +3,8 @@ import type { ProStatusTone } from '@/components/common/ProChip'
 import type { ProSelectOption } from '@/components/common/ProSelect'
 
 export const DATA_SOURCE_PERMISSIONS = {
-  read: 'assessment:data_source:read',
-  manage: 'assessment:data_source:manage',
+  read: 'data_source:read',
+  manage: 'data_source:manage',
 } as const
 
 export const DATA_SOURCE_DEFAULT_PAGE = 1

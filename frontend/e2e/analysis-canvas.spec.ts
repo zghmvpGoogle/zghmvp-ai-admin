@@ -45,7 +45,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       if (m.type() === 'error') errors.push(m.text())
     })
     const go = async (name: string) => {
-      await clickSidebarMenuLink(page, '租户工作区导航', '考核与分析', name)
+      await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', name)
     }
     await go('数据集')
     await button('新建数据集').click()

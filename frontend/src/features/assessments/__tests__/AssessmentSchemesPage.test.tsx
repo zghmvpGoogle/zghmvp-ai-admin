@@ -244,8 +244,8 @@ function makeSession(permissions: string[]): CurrentSessionResponse {
   if (permissions.includes('assessment:scheme:read')) {
     menus.push({ key: 'tenant.assessment.schemes', title: '考核方案', path: '/assessment/schemes' })
   }
-  if (permissions.includes('assessment:data_source:read')) {
-    menus.push({ key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' })
+  if (permissions.includes('data_source:read')) {
+    menus.push({ key: 'tenant.analysis.data_sources', title: '数据源', path: '/analysis/data-sources' })
   }
   return {
     session_type: SessionType.tenant,
@@ -325,7 +325,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
     server.close()
   })
 
-  test('菜单“考核与分析 → 考核方案”与操作按钮按 assessment:scheme:read / manage 及 can_edit 精确控制', async () => {
+  test('菜单“考核 → 考核方案”与操作按钮按 assessment:scheme:read / manage 及 can_edit 精确控制', async () => {
     const readOnlyScheme = makeScheme({
       id: SCHEME_READONLY_ID,
       code: 'east_readonly',
@@ -350,7 +350,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
     expect(await screen.findByText('销售部月度绩效考核方案')).toBeInTheDocument()
 
     const nav = screen.getByRole('navigation', { name: '租户工作区导航' })
-    expect(within(nav).getByRole('button', { name: '考核与分析' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(nav).getByRole('button', { name: '考核' })).toHaveAttribute('aria-expanded', 'true')
     expect(within(nav).getByRole('link', { name: '考核方案' })).toHaveAttribute('aria-current', 'page')
 
     expect(screen.queryByRole('button', { name: '新建方案' })).not.toBeInTheDocument()
@@ -368,7 +368,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
       'assessment:scheme:read',
       'assessment:scheme:manage',
       'org:department:read',
-      'assessment:data_source:read',
+      'data_source:read',
     ])
     expect(await screen.findByRole('button', { name: '新建方案' })).toBeInTheDocument()
 
@@ -502,7 +502,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
       'assessment:scheme:read',
       'assessment:scheme:manage',
       'org:department:read',
-      'assessment:data_source:read',
+      'data_source:read',
     ])
 
     expect(await screen.findByText('销售部月度绩效考核方案')).toBeInTheDocument()
@@ -590,7 +590,7 @@ describe('AssessmentSchemesPage 考核方案列表与详情工作台', () => {
     )
 
     renderAssessmentRoute(
-      ['assessment:scheme:read', 'assessment:scheme:manage', 'org:department:read', 'assessment:data_source:read'],
+      ['assessment:scheme:read', 'assessment:scheme:manage', 'org:department:read', 'data_source:read'],
       `/assessment/schemes/${SCHEME_SALES_ID}`,
     )
 

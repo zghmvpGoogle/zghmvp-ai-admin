@@ -8,7 +8,7 @@
 | `approval:request:` | 高危审批单 | 高危操作的第二审批人必须是人（ADR 0013、ADR 0014） |
 | `auth:access_review:` | 季度权限复核的查看、管理与决定 | 权限复核是对授权的人工确认，不能由被复核的一方自动完成 |
 | `analysis:` | 数据集、透视、查询和分析问答 | ADR 0018，禁止无人值守批量组合查询 |
-| `assessment:data_source:` | 业务数据源连接与凭据 | 涉及内网连接信息与数据库口令 |
+| `data_source:` | 业务数据源连接与凭据 | 涉及内网连接信息与数据库口令，按 ADR 0020 随权限码改名 |
 | `assessment:scheme:manage` | 考核方案管理 | 方案、协作者与取数配置决定考核口径 |
 | `assessment:formula:` | 公式编辑与发布申请 | 公式决定考核结果，发布需经人工审批 |
 | `assessment:run:` | 正式计算 | 正式计算会切换当前结果版本 |

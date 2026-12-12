@@ -10,7 +10,9 @@ const FULL_TENANT_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.assessment.runs', title: '计算批次', path: '/assessment/runs' },
   { key: 'tenant.assessment.results', title: '考核结果', path: '/assessment/results' },
   { key: 'tenant.assessment.dashboard', title: '考核看板', path: '/assessment/dashboard' },
-  { key: 'tenant.assessment.data_sources', title: '数据源管理', path: '/assessment/data-sources' },
+  { key: 'tenant.analysis.datasets', title: '数据集', path: '/analysis/datasets' },
+  { key: 'tenant.analysis.canvas', title: '分析画布', path: '/analysis/canvas' },
+  { key: 'tenant.analysis.data_sources', title: '数据源', path: '/analysis/data-sources' },
   { key: 'tenant.org.departments', title: '部门管理', path: '/system/departments' },
   { key: 'tenant.users.employees', title: '用户管理', path: '/system/users' },
   { key: 'tenant.groups', title: '用户组', path: '/system/groups' },
@@ -50,7 +52,7 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     window.localStorage.clear()
   })
 
-  test('租户工作区严格呈现 6 个一级分组，默认仅展开当前路由所在分组，支持切换展开并持久化到 localStorage', async () => {
+  test('租户工作区严格呈现 7 个一级分组，默认仅展开当前路由所在分组，支持切换展开并持久化到 localStorage', async () => {
     const user = userEvent.setup()
     const navigated: string[] = []
 
@@ -70,7 +72,8 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     const nav = screen.getByRole('navigation', { name: '租户工作区导航' })
     const groupButtons = within(nav).getAllByRole('button')
     expect(groupButtons.map((btn) => btn.textContent)).toEqual([
-      '考核与分析',
+      '数据分析',
+      '考核',
       '组织与人员',
       '权限与访问治理',
       '安全与审计',
@@ -83,6 +86,15 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     expect(within(nav).getByRole('button', { name: '组织与人员' })).toHaveAttribute('aria-expanded', 'false')
     expect(within(nav).getByRole('link', { name: '角色权限' })).toHaveAttribute('aria-current', 'page')
     expect(within(nav).queryByRole('link', { name: '用户管理' })).not.toBeInTheDocument()
+
+    await user.click(within(nav).getByRole('button', { name: '数据分析' }))
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .slice(0, 3)
+        .map((link) => link.textContent),
+    ).toEqual(['数据集', '分析画布', '数据源'])
+    expect(within(nav).queryByRole('link', { name: '考核方案' })).not.toBeInTheDocument()
 
     // 展开“系统与 AI 配置”并点击子菜单
     await user.click(within(nav).getByRole('button', { name: '系统与 AI 配置' }))

@@ -12,7 +12,6 @@ import type {
   ListAssessmentRunsParams,
   ListAssessmentSchemesParams,
   ListDataSourcesParams,
-  ListEmployeesParams,
 } from '@/api/generated/model'
 import { getListPendingAnnouncementsQueryKey } from '@/api/generated/react-query/announcements/announcements'
 import {
@@ -65,7 +64,6 @@ import {
 } from '@/api/generated/react-query/assessments/assessments'
 import { getListDataSourcesQueryKey, useListDataSources } from '@/api/generated/react-query/data-sources/data-sources'
 import { getListMyTasksQueryKey } from '@/api/generated/react-query/tasks/tasks'
-import { getListEmployeesQueryKey, useListEmployees } from '@/api/generated/react-query/users/users'
 import type { ExportDownloadPayload } from '@/components/common/ExportDialog'
 import { FORMULA_EXTRACT_TASK_KIND, FORMULA_EXTRACTION_POLL_INTERVAL_MS } from '@/features/assessments/constants'
 import { parseContentDispositionFileName } from '@/features/tasks/utils/task-helpers'
@@ -264,21 +262,6 @@ export function useAssessmentDataSourceOptionsQuery(
   return useListDataSources(params, {
     query: {
       queryKey: withTenantQueryKey(getListDataSourcesQueryKey(params), tenantId),
-      enabled: (options?.enabled ?? true) && tenantId !== null,
-      retry: false,
-    },
-  })
-}
-
-export function useAssessmentEmployeeSearchQuery(
-  params: ListEmployeesParams,
-  sessionManager: SessionManager = defaultSessionManager,
-  options?: { enabled?: boolean },
-) {
-  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
-  return useListEmployees(params, {
-    query: {
-      queryKey: withTenantQueryKey(getListEmployeesQueryKey(params), tenantId),
       enabled: (options?.enabled ?? true) && tenantId !== null,
       retry: false,
     },

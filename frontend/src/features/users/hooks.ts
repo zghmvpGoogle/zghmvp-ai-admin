@@ -45,12 +45,13 @@ function parseFileNameFromContentDisposition(headerValue: string | null): string
 export function useEmployeesListQuery(
   params: ListEmployeesParams,
   sessionManager: SessionManager = defaultSessionManager,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; retry?: false },
 ) {
   const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
   return useListEmployees(params, {
     query: {
       queryKey: withTenantQueryKey(getListEmployeesQueryKey(params), tenantId),
+      ...(options?.retry === false && { retry: false }),
       enabled: (options?.enabled ?? true) && tenantId !== null,
     },
   })

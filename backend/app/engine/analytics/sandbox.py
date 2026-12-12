@@ -10,8 +10,8 @@ from typing import Any
 import duckdb
 import polars as pl
 
+from app.engine.analytics.arrow import ArrowStreamAdapter
 from app.engine.analytics.privacy import suppressed
-from app.engine.sources.duckdb_source import ArrowStreamAdapter
 
 
 @dataclass(frozen=True)

@@ -2211,11 +2211,11 @@
                     "module_title": "数据源管理",
                     "permissions": [
                       {
-                        "code": "assessment:data_source:manage",
+                        "code": "data_source:manage",
                         "title": "管理业务数据源与测试连接"
                       },
                       {
-                        "code": "assessment:data_source:read",
+                        "code": "data_source:read",
                         "title": "查看业务数据源与白名单表结构"
                       }
                     ]
@@ -29742,7 +29742,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:read"
+        "x-permission": "data_source:read"
       },
       "post": {
         "tags": [
@@ -29830,7 +29830,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:manage"
+        "x-permission": "data_source:manage"
       }
     },
     "/api/v1/tenant/data-sources/preview-connection": {
@@ -29915,7 +29915,7 @@
           }
         ],
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:manage"
+        "x-permission": "data_source:manage"
       }
     },
     "/api/v1/tenant/data-sources/{data_source_id}": {
@@ -30009,7 +30009,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:read"
+        "x-permission": "data_source:read"
       },
       "patch": {
         "tags": [
@@ -30143,7 +30143,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:manage"
+        "x-permission": "data_source:manage"
       }
     },
     "/api/v1/tenant/data-sources/{data_source_id}/enable": {
@@ -30264,7 +30264,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:manage"
+        "x-permission": "data_source:manage"
       }
     },
     "/api/v1/tenant/data-sources/{data_source_id}/disable": {
@@ -30385,7 +30385,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:manage"
+        "x-permission": "data_source:manage"
       }
     },
     "/api/v1/tenant/data-sources/{data_source_id}/test-connection": {
@@ -30474,7 +30474,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:manage"
+        "x-permission": "data_source:manage"
       }
     },
     "/api/v1/tenant/data-sources/{data_source_id}/tables": {
@@ -30585,7 +30585,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "assessment:data_source:read"
+        "x-permission": "data_source:read"
       }
     },
     "/api/v1/tenant/assessments/schemes": {

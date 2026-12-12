@@ -23,7 +23,7 @@ export const ASSESSMENT_PERMISSIONS = {
   resultRead: 'assessment:result:read',
   resultExport: 'assessment:result:export',
   dashboardRead: 'assessment:dashboard:read',
-  dataSourceRead: 'assessment:data_source:read',
+  dataSourceRead: 'data_source:read',
   departmentRead: 'org:department:read',
   employeeRead: 'user:employee:read',
   approvalRead: 'approval:request:read',

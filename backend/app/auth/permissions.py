@@ -215,9 +215,9 @@ AUTH_ACCESS_REVIEW_READ: Final[str] = "auth:access_review:read"
 AUTH_ACCESS_REVIEW_MANAGE: Final[str] = "auth:access_review:manage"
 AUTH_ACCESS_REVIEW_DECIDE: Final[str] = "auth:access_review:decide"
 
-# 租户考核业务数据源管理模块权限码（v2 Pack 4）
-ASSESSMENT_DATA_SOURCE_READ: Final[str] = "assessment:data_source:read"
-ASSESSMENT_DATA_SOURCE_MANAGE: Final[str] = "assessment:data_source:manage"
+# 租户只读业务数据源（ADR 0020）
+DATA_SOURCE_READ: Final[str] = "data_source:read"
+DATA_SOURCE_MANAGE: Final[str] = "data_source:manage"
 
 # 租户考核方案与公式版本治理模块权限码（v2 Pack 5）
 ASSESSMENT_SCHEME_READ: Final[str] = "assessment:scheme:read"
@@ -1013,7 +1013,7 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="在所属部门范围内对他人权限复核条目做出保留或收回决定并生效",
     ),
     PermissionDescriptor(
-        code=ASSESSMENT_DATA_SOURCE_READ,
+        code=DATA_SOURCE_READ,
         scope=PermissionScope.TENANT,
         module="data_sources",
         module_title="数据源管理",
@@ -1021,7 +1021,7 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="查看本租户只读业务数据源配置元信息及白名单内表/列结构（不含明文密码）",
     ),
     PermissionDescriptor(
-        code=ASSESSMENT_DATA_SOURCE_MANAGE,
+        code=DATA_SOURCE_MANAGE,
         scope=PermissionScope.TENANT,
         module="data_sources",
         module_title="数据源管理",
@@ -1410,11 +1410,11 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         order=70,
     ),
     MenuDescriptor(
-        key="tenant.assessment.data_sources",
-        title="数据源管理",
-        path="/assessment/data-sources",
+        key="tenant.analysis.data_sources",
+        title="数据源",
+        path="/analysis/data-sources",
         session_type=SessionType.TENANT,
-        permission=ASSESSMENT_DATA_SOURCE_READ,
+        permission=DATA_SOURCE_READ,
         order=80,
     ),
     MenuDescriptor(
@@ -1656,8 +1656,6 @@ __all__ = [
     "ANNOUNCEMENT_ITEM_REVOKE",
     "APPROVAL_REQUEST_READ",
     "ASSESSMENT_DASHBOARD_READ",
-    "ASSESSMENT_DATA_SOURCE_MANAGE",
-    "ASSESSMENT_DATA_SOURCE_READ",
     "ASSESSMENT_FORMULA_EDIT",
     "ASSESSMENT_FORMULA_PUBLISH_REQUEST",
     "ASSESSMENT_RESULT_EXPORT",
@@ -1668,6 +1666,8 @@ __all__ = [
     "AUTH_ACCESS_REVIEW_DECIDE",
     "AUTH_ACCESS_REVIEW_MANAGE",
     "AUTH_ACCESS_REVIEW_READ",
+    "DATA_SOURCE_MANAGE",
+    "DATA_SOURCE_READ",
     "DICTIONARY_ITEM_UPDATE",
     "DICTIONARY_TYPE_CREATE",
     "DICTIONARY_TYPE_DELETE",

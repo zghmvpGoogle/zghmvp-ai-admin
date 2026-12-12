@@ -7,10 +7,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.tenant.data_sources import DataSourceDbKind, DataSourceSslMode, DataSourceStatus
+from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 from app.modules.data_sources.connector import validate_single_pg_host
 
 DATA_SOURCE_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_-]{1,31}$"
-SQL_IDENTIFIER_PATTERN: Final[str] = r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"
 MAX_ALLOWED_TABLES: Final[int] = 200
 
 
@@ -41,7 +41,7 @@ def _strip_optional(value: str | None, *, field_label: str, max_length: int) -> 
 def _validate_allowed_tables(tables: list[str]) -> list[str]:
     import re
 
-    pattern = re.compile(SQL_IDENTIFIER_PATTERN)
+    pattern = re.compile(IDENTIFIER_PATTERN)
     seen: set[str] = set()
     normalized: list[str] = []
     for raw in tables:
@@ -125,7 +125,7 @@ class CreateDataSourceRequest(BaseModel):
     database_name: str = Field(min_length=1, max_length=63, description="业务数据库名")
     schema_name: str = Field(
         default="public",
-        pattern=SQL_IDENTIFIER_PATTERN,
+        pattern=IDENTIFIER_PATTERN,
         description="默认 Schema 名称（默认 public）",
     )
     username: str = Field(min_length=1, max_length=63, description="只读数据库账号")
@@ -182,7 +182,7 @@ class UpdateDataSourceRequest(BaseModel):
     host: str = Field(min_length=1, max_length=255, description="数据库主机地址")
     port: int = Field(ge=1, le=65535, description="数据库端口号")
     database_name: str = Field(min_length=1, max_length=63, description="业务数据库名")
-    schema_name: str = Field(pattern=SQL_IDENTIFIER_PATTERN, description="默认 Schema 名称")
+    schema_name: str = Field(pattern=IDENTIFIER_PATTERN, description="默认 Schema 名称")
     username: str = Field(min_length=1, max_length=63, description="只读数据库账号")
     password: str | None = Field(
         default=None,
@@ -256,7 +256,7 @@ class PreviewDataSourceConnectionRequest(BaseModel):
     database_name: str = Field(min_length=1, max_length=63, description="业务数据库名")
     schema_name: str = Field(
         default="public",
-        pattern=SQL_IDENTIFIER_PATTERN,
+        pattern=IDENTIFIER_PATTERN,
         description="默认 Schema 名称",
     )
     username: str = Field(min_length=1, max_length=63, description="只读数据库账号")

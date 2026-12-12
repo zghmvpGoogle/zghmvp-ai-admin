@@ -254,7 +254,7 @@ async function assertMultiViewportAndTheme(page: Page, scopeLabel: string): Prom
   await page.setViewportSize({ width: 1440, height: 900 })
 }
 
-test.describe.serial('V2-Pack 4 租户只读业务数据源管理全栈 E2E 闭环', () => {
+test.describe.serial('租户只读业务数据源管理全栈 E2E 闭环', () => {
   let seed: OrgAuthGoldenSeedResult
   let bizDb: ExternalBizDbInfo | null = null
 
@@ -303,9 +303,9 @@ test.describe.serial('V2-Pack 4 租户只读业务数据源管理全栈 E2E 闭�
       await enterTenantFromWorkspaceSelect(page, TENANT_ALPHA_CODE)
       const { pageErrors, consoleErrors } = trackBrowserErrors(page)
 
-      // 1. 通过“考核与分析 -> 数据源管理”侧栏进入页面
-      await clickSidebarMenuLink(page, '租户工作区导航', '考核与分析', '数据源管理')
-      await expect(page).toHaveURL(/\/assessment\/data-sources/, { timeout: 15_000 })
+      // 1. 通过“数据分析 → 数据源”侧栏进入页面
+      await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '数据源')
+      await expect(page).toHaveURL(/\/analysis\/data-sources/, { timeout: 15_000 })
       await expect(page.getByRole('heading', { name: '业务数据源管理' })).toBeVisible()
 
       // 2. 打开居中新建弹窗，先预检连接再创建业务数据源
@@ -372,7 +372,7 @@ test.describe.serial('V2-Pack 4 租户只读业务数据源管理全栈 E2E 闭�
       // 6. 多视口与亮暗模式、AI 侧栏打开时布局自检
       await assertMultiViewportAndTheme(page, '数据源管理页')
 
-      await clickSidebarMenuLink(page, '租户工作区导航', '考核与分析', '数据集')
+      await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '数据集')
       await page.getByRole('button', { name: '新建数据集' }).click()
       const editor = page.getByRole('dialog')
       await editor.getByLabel('数据集名称').fill('月度绩效')

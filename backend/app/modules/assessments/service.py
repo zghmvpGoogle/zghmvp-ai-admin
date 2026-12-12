@@ -75,11 +75,11 @@ from app.db.tenant.object_grants import (
     ObjectGrantGranteeType,
     ObjectGrantObjectType,
 )
+from app.engine.analytics.readonly_pg import DuckDBSourceError
 from app.engine.formulas.models import FormulaDefinition, InputColumnType
 from app.engine.runner import AssessmentRunResult, run_assessment
 from app.engine.sources import (
     FETCH_MONTH_PLACEHOLDER,
-    DuckDBSourceError,
     validate_readonly_fetch_sql,
 )
 from app.engine.sources.snapshot import write_parquet_snapshot

@@ -36,9 +36,9 @@ import { Route as PlatformPlatformSupportAccessRouteImport } from './routes/_pla
 import { Route as PlatformPlatformTasksRouteImport } from './routes/_platform/platform/tasks'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
 import { Route as TenantAnalysisCanvasRouteImport } from './routes/_tenant/analysis/canvas'
+import { Route as TenantAnalysisDataSourcesRouteImport } from './routes/_tenant/analysis/data-sources'
 import { Route as TenantAnalysisDatasetsRouteImport } from './routes/_tenant/analysis/datasets'
 import { Route as TenantAssessmentDashboardRouteImport } from './routes/_tenant/assessment/dashboard'
-import { Route as TenantAssessmentDataSourcesRouteImport } from './routes/_tenant/assessment/data-sources'
 import { Route as TenantAssessmentResultsRouteImport } from './routes/_tenant/assessment/results'
 import { Route as TenantAssessmentRunsRouteImport } from './routes/_tenant/assessment/runs'
 import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
@@ -210,6 +210,12 @@ const TenantAnalysisCanvasRoute = TenantAnalysisCanvasRouteImport.update({
   path: '/analysis/canvas',
   getParentRoute: () => TenantRouteRoute,
 } as any)
+const TenantAnalysisDataSourcesRoute =
+  TenantAnalysisDataSourcesRouteImport.update({
+    id: '/analysis/data-sources',
+    path: '/analysis/data-sources',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 const TenantAnalysisDatasetsRoute = TenantAnalysisDatasetsRouteImport.update({
   id: '/analysis/datasets',
   path: '/analysis/datasets',
@@ -219,12 +225,6 @@ const TenantAssessmentDashboardRoute =
   TenantAssessmentDashboardRouteImport.update({
     id: '/assessment/dashboard',
     path: '/assessment/dashboard',
-    getParentRoute: () => TenantRouteRoute,
-  } as any)
-const TenantAssessmentDataSourcesRoute =
-  TenantAssessmentDataSourcesRouteImport.update({
-    id: '/assessment/data-sources',
-    path: '/assessment/data-sources',
     getParentRoute: () => TenantRouteRoute,
   } as any)
 const TenantAssessmentResultsRoute = TenantAssessmentResultsRouteImport.update({
@@ -431,9 +431,9 @@ export interface FileRoutesByFullPath {
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/analysis/canvas': typeof TenantAnalysisCanvasRoute
+  '/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/assessment/dashboard': typeof TenantAssessmentDashboardRoute
-  '/assessment/data-sources': typeof TenantAssessmentDataSourcesRoute
   '/assessment/results': typeof TenantAssessmentResultsRoute
   '/assessment/runs': typeof TenantAssessmentRunsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
@@ -492,9 +492,9 @@ export interface FileRoutesByTo {
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/analysis/canvas': typeof TenantAnalysisCanvasRoute
+  '/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/assessment/dashboard': typeof TenantAssessmentDashboardRoute
-  '/assessment/data-sources': typeof TenantAssessmentDataSourcesRoute
   '/assessment/results': typeof TenantAssessmentResultsRoute
   '/assessment/runs': typeof TenantAssessmentRunsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
@@ -557,9 +557,9 @@ export interface FileRoutesById {
   '/_platform/platform/tasks': typeof PlatformPlatformTasksRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
   '/_tenant/analysis/canvas': typeof TenantAnalysisCanvasRoute
+  '/_tenant/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/_tenant/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/_tenant/assessment/dashboard': typeof TenantAssessmentDashboardRoute
-  '/_tenant/assessment/data-sources': typeof TenantAssessmentDataSourcesRoute
   '/_tenant/assessment/results': typeof TenantAssessmentResultsRoute
   '/_tenant/assessment/runs': typeof TenantAssessmentRunsRoute
   '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
@@ -620,9 +620,9 @@ export interface FileRouteTypes {
     | '/platform/tasks'
     | '/platform/tenants'
     | '/analysis/canvas'
+    | '/analysis/data-sources'
     | '/analysis/datasets'
     | '/assessment/dashboard'
-    | '/assessment/data-sources'
     | '/assessment/results'
     | '/assessment/runs'
     | '/me/delegations'
@@ -681,9 +681,9 @@ export interface FileRouteTypes {
     | '/platform/tasks'
     | '/platform/tenants'
     | '/analysis/canvas'
+    | '/analysis/data-sources'
     | '/analysis/datasets'
     | '/assessment/dashboard'
-    | '/assessment/data-sources'
     | '/assessment/results'
     | '/assessment/runs'
     | '/me/delegations'
@@ -745,9 +745,9 @@ export interface FileRouteTypes {
     | '/_platform/platform/tasks'
     | '/_platform/platform/tenants'
     | '/_tenant/analysis/canvas'
+    | '/_tenant/analysis/data-sources'
     | '/_tenant/analysis/datasets'
     | '/_tenant/assessment/dashboard'
-    | '/_tenant/assessment/data-sources'
     | '/_tenant/assessment/results'
     | '/_tenant/assessment/runs'
     | '/_tenant/me/delegations'
@@ -980,6 +980,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TenantAnalysisCanvasRouteImport
       parentRoute: typeof TenantRouteRoute
     }
+    '/_tenant/analysis/data-sources': {
+      id: '/_tenant/analysis/data-sources'
+      path: '/analysis/data-sources'
+      fullPath: '/analysis/data-sources'
+      preLoaderRoute: typeof TenantAnalysisDataSourcesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/analysis/datasets': {
       id: '/_tenant/analysis/datasets'
       path: '/analysis/datasets'
@@ -992,13 +999,6 @@ declare module '@tanstack/react-router' {
       path: '/assessment/dashboard'
       fullPath: '/assessment/dashboard'
       preLoaderRoute: typeof TenantAssessmentDashboardRouteImport
-      parentRoute: typeof TenantRouteRoute
-    }
-    '/_tenant/assessment/data-sources': {
-      id: '/_tenant/assessment/data-sources'
-      path: '/assessment/data-sources'
-      fullPath: '/assessment/data-sources'
-      preLoaderRoute: typeof TenantAssessmentDataSourcesRouteImport
       parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/assessment/results': {
@@ -1303,9 +1303,9 @@ interface TenantRouteRouteChildren {
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
   TenantAnalysisCanvasRoute: typeof TenantAnalysisCanvasRoute
+  TenantAnalysisDataSourcesRoute: typeof TenantAnalysisDataSourcesRoute
   TenantAnalysisDatasetsRoute: typeof TenantAnalysisDatasetsRoute
   TenantAssessmentDashboardRoute: typeof TenantAssessmentDashboardRoute
-  TenantAssessmentDataSourcesRoute: typeof TenantAssessmentDataSourcesRoute
   TenantAssessmentResultsRoute: typeof TenantAssessmentResultsRoute
   TenantAssessmentRunsRoute: typeof TenantAssessmentRunsRoute
   TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
@@ -1342,9 +1342,9 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
   TenantAnalysisCanvasRoute: TenantAnalysisCanvasRoute,
+  TenantAnalysisDataSourcesRoute: TenantAnalysisDataSourcesRoute,
   TenantAnalysisDatasetsRoute: TenantAnalysisDatasetsRoute,
   TenantAssessmentDashboardRoute: TenantAssessmentDashboardRoute,
-  TenantAssessmentDataSourcesRoute: TenantAssessmentDataSourcesRoute,
   TenantAssessmentResultsRoute: TenantAssessmentResultsRoute,
   TenantAssessmentRunsRoute: TenantAssessmentRunsRoute,
   TenantMeDelegationsRoute: TenantMeDelegationsRoute,

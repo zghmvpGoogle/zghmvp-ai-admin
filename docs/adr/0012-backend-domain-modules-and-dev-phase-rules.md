@@ -1,5 +1,7 @@
 # 后端按领域模块内聚并与前端镜像，开发期一步到位不留兼容层
 
+> [ADR 0020](0020-remove-v2-assessments.md) 取消下文的公式版本豁免。权限码授权迁移和其余豁免继续有效。
+
 原方案后端按文件类型平铺 `api/`、`schemas/`、`services/`，AI 工具另放 `app/ai/tools/<模块>.py`：同一个业务功能散在四个目录，与前端按功能组织的 `src/features/<模块>/` 对不上，AI 改一个功能要跨目录拼上下文，模块之间互相引用内部文件也没有任何东西拦截。同时项目尚未上线、没有生产数据，AI 主力开发时又习惯“保留旧写法以防万一”，兼容层、废弃别名和双轨 fallback 会持续堆积。我们决定：
 
 1. **方案 A 目录**：保留横向底座 `app/core/`、`app/db/{platform,tenant}/`、`app/tenancy/`、`app/auth/`、`app/notifications/`、`app/tasks/`、`app/ai/`（v2 起另有纯计算的 `app/engine/`，v1 不建目录）；业务代码按领域放进 `app/modules/<领域>/`，每个模块内聚 `router.py`、`schemas.py`、`service.py`、`tools.py`（按需），领域名与前端 `src/features/<领域>/` 一一对应。前端 `features/{ai,notifications,tasks}` 与后端底座 `app/{ai,notifications,tasks}` 同名时：HTTP 路由与接口契约一律放在 `app/modules/{ai,notifications,tasks}/`（`router.py`、`schemas.py`、`service.py`），底层底座 `app/ai`、`app/notifications`、`app/tasks` 只提供被业务模块 `service` 调用的能力与查询函数（例如 `app/tasks` 暴露任务状态查询函数供 `app/modules/tasks/service.py` 调用，而 `app/tasks` 仍只调用业务模块 `service`/`schemas` 且 `procrastinate` 不外泄，不形成循环依赖）。依赖只能单向：`router → service → db / engine`；模块之间只能调用对方的 `service`（及其 `schemas`），不得导入对方的 `router`、`tools` 或其他内部文件；`router` 只由 `app/main.py` 挂载，`tools` 只由 `app/ai/tools/` 的注册表收集；底座不得反向导入业务模块（`app/tasks/` 只可调用模块的 `service`）。平台库、租户库各一套 Alembic 迁移树：`migrations/platform/`、`migrations/tenant/`。

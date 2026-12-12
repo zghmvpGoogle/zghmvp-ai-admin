@@ -28,8 +28,8 @@ from app.auth.permissions import (
     ANALYSIS_DATASET_MANAGE,
     ANALYSIS_DATASET_READ,
     ANALYSIS_PYTHON_AUTHOR,
-    ASSESSMENT_DATA_SOURCE_MANAGE,
     ASSESSMENT_RESULT_READ,
+    DATA_SOURCE_MANAGE,
     ORG_DEPARTMENT_READ,
     USER_EMPLOYEE_READ,
 )
@@ -185,7 +185,7 @@ async def list_datasets(ctx: TenantContext, db: AsyncSession, platform: AsyncSes
             continue
         binding = definition.external
         management = None
-        if manage and (not binding or _check(ctx, ASSESSMENT_DATA_SOURCE_MANAGE)):
+        if manage and (not binding or _check(ctx, DATA_SOURCE_MANAGE)):
             grants = await grant_names(ctx, db, _KIND, row.id)
             management = DatasetSave(
                 id=row.id,
@@ -381,7 +381,7 @@ async def save(
             raise AppError(ErrorCode.VALIDATION_FAILED, "新数据集不应指定版本")
         row = AnalysisDataset(id=uuid4(), owner_employee_id=ctx.employee_id)
     binding = definition.external
-    if (binding or row.source_id) and not _check(ctx, ASSESSMENT_DATA_SOURCE_MANAGE):
+    if (binding or row.source_id) and not _check(ctx, DATA_SOURCE_MANAGE):
         raise AppError(ErrorCode.PERMISSION_DENIED, "外表配置需要数据源管理权限")
     await _validate_grants(db, payload.grants)
     if binding:
@@ -421,7 +421,7 @@ async def change(
         row.name = rename.name
         row.version += 1
     else:
-        if row.source_id and not _check(ctx, ASSESSMENT_DATA_SOURCE_MANAGE):
+        if row.source_id and not _check(ctx, DATA_SOURCE_MANAGE):
             raise AppError(ErrorCode.PERMISSION_DENIED, "删除外表需要数据源管理权限")
         if await db.scalar(sa.select(AnalysisCanvas.id).where(AnalysisCanvas.dataset_id == dataset_id).limit(1)):
             raise AppError(ErrorCode.VALIDATION_FAILED, "请先解除画布对数据集的引用")

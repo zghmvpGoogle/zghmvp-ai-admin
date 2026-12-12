@@ -106,7 +106,8 @@ export function resolveLaunchRunError(error: unknown): ResolvedLaunchRunError | 
         return {
           reason,
           title: '业务数据源已停用',
-          description: '该方案绑定的只读业务数据源已被停用，请先在「数据源管理」中启用，或在「取数配置」中更换数据源。',
+          description:
+            '该方案绑定的只读业务数据源已被停用，请先在「数据分析 → 数据源」中启用，或在「取数配置」中更换数据源。',
         }
       }
       if (reason === 'data_source_not_found') {

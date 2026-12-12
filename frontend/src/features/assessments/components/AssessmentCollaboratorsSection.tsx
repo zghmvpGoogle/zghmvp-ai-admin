@@ -20,12 +20,12 @@ import {
 } from '@/features/assessments/constants'
 import {
   getListAssessmentSchemeCollaboratorsQueryKey,
-  useAssessmentEmployeeSearchQuery,
   useAssessmentSchemeCollaboratorsQuery,
   useUpdateAssessmentSchemeCollaborators,
 } from '@/features/assessments/hooks'
 import { resolveAssessmentActionError } from '@/features/assessments/utils/assessment-helpers'
 import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
+import { useEmployeesListQuery } from '@/features/users/hooks'
 import { EMPTY_DISPLAY, formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -107,7 +107,7 @@ function CollaboratorsEditorBody({
   const updateMutation = useUpdateAssessmentSchemeCollaborators()
 
   const trimmedKeyword = committedKeyword.trim()
-  const employeesQuery = useAssessmentEmployeeSearchQuery(
+  const employeesQuery = useEmployeesListQuery(
     {
       ...(trimmedKeyword ? { keyword: trimmedKeyword } : {}),
       page: 1,
@@ -116,6 +116,7 @@ function CollaboratorsEditorBody({
     sessionManager,
     {
       enabled: canManageCollaborators && canReadEmployees && granteeType === ObjectGrantGranteeType.employee,
+      retry: false,
     },
   )
 

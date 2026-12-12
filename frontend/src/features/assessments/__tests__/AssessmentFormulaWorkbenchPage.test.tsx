@@ -453,7 +453,7 @@ describe('考核方案工作台（二）：上传文档、AI 提取、原文对�
     )
 
     const { router } = renderWorkbenchRoute({
-      permissions: ['assessment:scheme:read', 'assessment:formula:edit', 'assessment:data_source:read'],
+      permissions: ['assessment:scheme:read', 'assessment:formula:edit', 'data_source:read'],
       initialEntry: `/assessment/schemes/${SCHEME_ID}`,
     })
 
