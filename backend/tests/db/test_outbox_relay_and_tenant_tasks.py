@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from procrastinate.jobs import Status
 from pydantic import SecretStr
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
@@ -170,6 +171,76 @@ async def _seed_tenant_row(
     await session.commit()
     await session.refresh(tenant)
     return tenant
+
+
+def test_tenant_plan_limits_parallel_claims_across_workers(platform_admin_url: str) -> None:
+    """两个 worker 同时领取时，甲租户导出占满配额，甲的计算继续排队且乙可先执行。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+
+        async def _exercise() -> None:
+            engine = create_platform_engine(url)
+            factory = create_platform_session_factory(engine)
+            a, b = uuid4(), uuid4()
+            try:
+                async with factory() as ps:
+                    for tenant_id in (a, b):
+                        tenant = await _seed_tenant_row(ps, tenant_id=tenant_id, code=_random_tenant_code("limit"))
+                        plan = await ps.get(Plan, tenant.plan_id)
+                        assert plan is not None
+                        plan.max_concurrent_tasks = 1
+                        await ps.commit()
+                    ids = []
+                    for tenant_id, task_name in (
+                        (a, "exports.generate"),
+                        (a, "assessments.run_monthly_calculation"),
+                        (b, "exports.generate"),
+                        (a, "exports.generate"),
+                    ):
+                        payload = {"payload_version": 1, "tenant_id": str(tenant_id)}
+                        if task_name == "exports.generate":
+                            payload["export_id"] = str(uuid4())
+                        else:
+                            payload.update(
+                                batch_id=str(uuid4()),
+                                scheme_id=str(uuid4()),
+                                assessment_month="2026-12",
+                                initiator_account_id=str(uuid4()),
+                                initiator_employee_id=str(uuid4()),
+                            )
+                        deferred = await defer_platform_task(
+                            ps, task_name, payload, tenant_id=tenant_id, business_op_id=uuid4(), meta=_TEST_TASK_META
+                        )
+                        ids.append(deferred.procrastinate_job_id)
+                    await ps.commit()
+                first, second = create_procrastinate_app(url), create_procrastinate_app(url)
+                async with first.open_async(), second.open_async():
+                    m1, m2 = first.job_manager, second.job_manager
+                    w1, w2 = await m1.register_worker(), await m2.register_worker()
+                    jobs = await asyncio.gather(m1.fetch_job(["default"], w1), m2.fetch_job(["default"], w2))
+                    assert {job.id for job in jobs if job} == {ids[0], ids[2]}
+                    assert await m1.fetch_job(["default"], w1) is None
+                    await m1.finish_job(next(job for job in jobs if job and job.id == ids[0]), Status.SUCCEEDED, False)
+                    next_job = await m2.fetch_job(["default"], w2)
+                    assert next_job is not None
+                    assert next_job.id == ids[1]
+                    assert next_job.attempts == 0
+                    assert await m1.fetch_job(["default"], w1) is None
+                    async with factory() as ps, ps.begin():
+                        await ps.execute(
+                            text(
+                                "UPDATE plans SET max_concurrent_tasks=2 "
+                                "WHERE id=(SELECT plan_id FROM tenants WHERE id=:a)"
+                            ),
+                            {"a": a},
+                        )
+                    last = await m1.fetch_job(["default"], w1)
+                    assert last is not None
+                    assert last.id == ids[3]
+                    assert last.attempts == 0
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_exercise())
 
 
 def test_crash_after_platform_commit_before_tenant_mark_deduplicates_and_executes_once(

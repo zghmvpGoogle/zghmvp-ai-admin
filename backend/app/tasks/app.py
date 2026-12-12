@@ -20,6 +20,7 @@ from app.tasks.registry import (
     PlatformRetryStrategy,
     RegisteredTask,
     TaskNonRetryableError,
+    TaskReconciliationRequired,
     TaskRegistry,
     UnregisteredPayloadVersionError,
 )
@@ -187,6 +188,12 @@ def _bind_single_task(procrastinate_app: procrastinate.App, registered: Register
             )
             await _sync_task_center_failed(job.id, error_message="任务参数校验未通过", retryable=False)
             raise
+        except TaskReconciliationRequired as exc:
+            logger.warning(
+                "任务执行异常，等待按业务记录核对终态",
+                extra={**base_extra, "exception_type": type(exc.__cause__).__name__},
+            )
+            raise
         except TaskNonRetryableError as exc:
             failure_reason = resolve_controlled_failure_reason(exc, will_retry=False)
             extra: dict[str, object] = {
@@ -293,5 +300,8 @@ def create_procrastinate_app(
             "concurrency": get_worker_concurrency(),
         },
     )
+    from app.tasks.scheduler import TenantJobManager
+
+    app.job_manager = TenantJobManager(app.connector)
     bind_tasks_to_app(app, registry)
     return app

@@ -25,8 +25,9 @@ from uuid import UUID, uuid4
 from fastapi.responses import Response
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
 
 from app.auth import (
     TenantAuditAction,
@@ -364,7 +365,7 @@ async def _generate_export_into_job[Q](
     async_max_rows: int,
     on_progress: Callable[[int, int | None, str], Awaitable[None]] | None = None,
     expected_total_rows: int | None = None,
-) -> Path | None:
+) -> None:
     """同步与异步共用的唯一导出生成函数：以 fresh_ctx 逐批取数、写逐行授权快照、生成水印 .xlsx 并记录哈希与过期时间。"""
     collected: list[ExportRowRecord] = []
     if scope is ExportScope.CURRENT_PAGE:
@@ -412,7 +413,7 @@ async def _generate_export_into_job[Q](
         job.row_count = 0
         job.finished_at = now
         await tenant_session.flush()
-        return None
+        return
 
     if on_progress is not None:
         await on_progress(actual_count, actual_count, "正在生成水印文件")
@@ -475,6 +476,17 @@ async def _generate_export_into_job[Q](
         now=now,
     )
 
+    # 文件刚落盘就绑定到生成事务。只在该事务确实回滚时删除，提交后的平台异常没有清理权。
+    owner_transaction = tenant_session.sync_session.get_transaction()
+
+    def _remove_rolled_back_file(session: Session) -> None:
+        if session.get_transaction() is owner_transaction and not session.in_nested_transaction():
+            try:
+                full_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("导出回滚文件清理失败", extra={"error_type": type(exc).__name__})
+
+    event.listen(tenant_session.sync_session, "after_rollback", _remove_rolled_back_file)
     job.status = ExportJobStatus.READY.value
     job.row_count = actual_count
     job.file_id = stored_file.id
@@ -503,7 +515,6 @@ async def _generate_export_into_job[Q](
             "mode": mode,
         },
     )
-    return full_path
 
 
 # 不注册为 AI 工具：正式导出会产生完整批量受限文件，签定表禁止开放给 AI 智能体。
@@ -520,7 +531,6 @@ async def create_export[Q](
 ) -> tuple[int, ExportJobResponse]:
     """创建正式导出任务：按实时资格过滤分流 empty(201) / 同步 ready(201) / 异步 queued(202) / 超限(422)。"""
     ctx.require_human_account_id("服务账号不支持发起或下载个人正式导出文件")
-    written_file: Path | None = None
     if scope is ExportScope.TENANT_ARCHIVE:
         raise AppError(
             ErrorCode.APPROVAL_REQUIRED,
@@ -634,7 +644,7 @@ async def create_export[Q](
                     "mode": "sync",
                 },
             )
-            written_file = await _generate_export_into_job(
+            await _generate_export_into_job(
                 source=source,
                 fresh_ctx=fresh_ctx,
                 tenant_session=tenant_session,
@@ -711,9 +721,6 @@ async def create_export[Q](
         await platform_session.rollback()
         return 202, resp
     except BaseException:
-        if written_file is not None:
-            with contextlib.suppress(OSError):
-                written_file.unlink()
         await _rollback_sessions(tenant_session, platform_session)
         raise
 
@@ -1150,6 +1157,60 @@ def get_export_data_source(source_key: str) -> ExportDataSource[Any]:
     return source
 
 
+async def reconcile_export_job(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    business_op_id: UUID,
+) -> bool | None:
+    """仅由 worker 回收失联或已终结的作业，不注册为 AI 工具。调用方已锁定平台派发记录。"""
+    job = await tenant_session.scalar(
+        select(ExportJob).where(ExportJob.business_op_id == business_op_id).with_for_update(skip_locked=True)
+    )
+    if job is None:
+        # 生成事务仍持锁时不能因心跳延迟而抢占或覆盖它。
+        return None
+    if job.status in (ExportJobStatus.READY.value, ExportJobStatus.EMPTY.value):
+        await mark_succeeded(
+            platform_session,
+            tenant_id=tenant_id,
+            business_op_id=business_op_id,
+            progress_done=job.row_count,
+            progress_total=job.row_count,
+            stage_label="导出已完成",
+            tenant_session=tenant_session,
+        )
+        return True
+
+    if job.status in (ExportJobStatus.RUNNING.value, ExportJobStatus.QUEUED.value):
+        job.status = ExportJobStatus.FAILED.value
+        job.error_message = SAFE_TECHNICAL_FAILURE_MESSAGE
+        job.finished_at = utc_now()
+        await write_tenant_audit(
+            tenant_session,
+            action=TenantAuditAction.EXPORT_FAILED,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=job.initiator_account_id,
+            actor_employee_id=job.initiator_employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="export_job",
+            target_id=job.id,
+            detail={"source_key": job.source_key, "scope": job.scope, "reason": "worker_interrupted"},
+        )
+    if job.status != ExportJobStatus.FAILED.value or not job.error_message:
+        raise RuntimeError("导出任务终态或失败原因无效")
+    await mark_failed(
+        platform_session,
+        tenant_id=tenant_id,
+        business_op_id=business_op_id,
+        error_message=job.error_message,
+        retryable=job.error_message == SAFE_TECHNICAL_FAILURE_MESSAGE,
+        tenant_session=tenant_session,
+    )
+    return False
+
+
 # 不注册为 AI 工具：供 Procrastinate 异步任务薄封装调用的后台导出执行函数。
 async def execute_export_generate_task(
     *,
@@ -1159,8 +1220,7 @@ async def execute_export_generate_task(
     engine_pool: TenantEnginePool | None = None,
     clock: UtcClock = utc_now,
 ) -> bool:
-    """执行 `exports.generate` 异步导出任务：非 queued 幂等跳过，实时重算发起人授权，超限或失权标 failed。"""
-    written_file: Path | None = None
+    """执行异步导出，重复消费只接续未完成的生成任务，实时重算发起人授权。"""
     async with (
         platform_session_factory() as platform_session,
         open_tenant_session(
@@ -1173,7 +1233,7 @@ async def execute_export_generate_task(
             await platform_session.rollback()
         await ensure_tenant_config_loaded(payload.tenant_id, tenant_session=tenant_session)
 
-        # 阶段 1：锁定导出任务行，已非 queued 则幂等安静结束；否则推进为 running 提交可见进度
+        # 阶段 1：首次领取提交可见进度。重复消费由阶段 2 的行锁和状态复查保证只生成一次。
         job = (
             await tenant_session.execute(
                 select(ExportJob)
@@ -1182,12 +1242,13 @@ async def execute_export_generate_task(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
-        if job is None or job.status != ExportJobStatus.QUEUED.value:
+        if job is None or job.status not in (ExportJobStatus.QUEUED.value, ExportJobStatus.RUNNING.value):
             await tenant_session.rollback()
             return False
 
-        job.status = ExportJobStatus.RUNNING.value
-        await tenant_session.commit()
+        if job.status == ExportJobStatus.QUEUED.value:
+            job.status = ExportJobStatus.RUNNING.value
+            await tenant_session.commit()
 
         # 阶段 2：在 fresh=True 下实时核对发起人当前账号、成员关系、套餐与导出资格并生成文件
         try:
@@ -1393,7 +1454,7 @@ async def execute_export_generate_task(
                     )
 
             try:
-                written_file = await _generate_export_into_job(
+                await _generate_export_into_job(
                     source=source,
                     fresh_ctx=fresh_ctx,
                     tenant_session=tenant_session,
@@ -1449,10 +1510,6 @@ async def execute_export_generate_task(
                 raise
             except Exception:
                 # 技术性故障（数据库/磁盘/未预期异常）：统一安全中文提示且允许手动重试（绝不外泄异常原文）
-                if written_file is not None:
-                    with contextlib.suppress(OSError):
-                        written_file.unlink()
-                    written_file = None
                 await _rollback_sessions(tenant_session, platform_session)
                 reloaded = await tenant_session.get(ExportJob, payload.export_id)
                 if reloaded is not None:
@@ -1486,7 +1543,7 @@ async def execute_export_generate_task(
                         )
                 return False
 
-            final_count = job.row_count or 0
+            final_count = job.row_count
             await tenant_session.commit()
             await platform_session.rollback()
             if business_op_id is not None:
@@ -1501,9 +1558,6 @@ async def execute_export_generate_task(
                     )
             return True
         except BaseException:
-            if written_file is not None:
-                with contextlib.suppress(OSError):
-                    written_file.unlink()
             await _rollback_sessions(tenant_session, platform_session)
             raise
 
@@ -1684,6 +1738,7 @@ __all__ = [
     "get_export_file_retention_days",
     "get_export_job",
     "get_export_sync_max_rows",
+    "reconcile_export_job",
     "register_export_data_source",
     "render_xlsx_bytes",
     "retry_export_job",
