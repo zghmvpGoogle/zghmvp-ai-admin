@@ -233,9 +233,15 @@ ASSESSMENT_RESULT_READ: Final[str] = "assessment:result:read"
 ASSESSMENT_RESULT_EXPORT: Final[str] = "assessment:result:export"
 
 # 租户月度考核看板权限码（v2 #217）
+ASSESSMENT_DASHBOARD_READ: Final[str] = "assessment:dashboard:read"
+
+# 分析平台（ADR 0019）
+ANALYSIS_CANVAS_EXECUTE: Final[str] = "analysis:canvas:execute"
+ANALYSIS_CANVAS_MANAGE: Final[str] = "analysis:canvas:manage"
+ANALYSIS_CANVAS_READ: Final[str] = "analysis:canvas:read"
+ANALYSIS_PYTHON_AUTHOR: Final[str] = "analysis:python:author"
 ANALYSIS_DATASET_READ: Final[str] = "analysis:dataset:read"
 ANALYSIS_DATASET_MANAGE: Final[str] = "analysis:dataset:manage"
-ASSESSMENT_DASHBOARD_READ: Final[str] = "assessment:dashboard:read"
 
 _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
     PermissionDescriptor(
@@ -1087,6 +1093,38 @@ _REGISTERED_PERMISSIONS: Final[tuple[PermissionDescriptor, ...]] = (
         description="按部门数据范围查看考核看板指标汇总、得分分布、部门平均分对比与近 12 个月趋势",
     ),
     PermissionDescriptor(
+        code=ANALYSIS_CANVAS_EXECUTE,
+        scope=PermissionScope.TENANT,
+        module="analysis",
+        module_title="数据分析",
+        name="运行分析画布",
+        description="运行分析画布与配方",
+    ),
+    PermissionDescriptor(
+        code=ANALYSIS_CANVAS_MANAGE,
+        scope=PermissionScope.TENANT,
+        module="analysis",
+        module_title="数据分析",
+        name="管理分析画布",
+        description="管理分析画布与配方",
+    ),
+    PermissionDescriptor(
+        code=ANALYSIS_CANVAS_READ,
+        scope=PermissionScope.TENANT,
+        module="analysis",
+        module_title="数据分析",
+        name="查看分析画布",
+        description="查看分析画布与配方",
+    ),
+    PermissionDescriptor(
+        code=ANALYSIS_PYTHON_AUTHOR,
+        scope=PermissionScope.TENANT,
+        module="analysis",
+        module_title="数据分析",
+        name="分析开发",
+        description="分析开发（编写与确认 Python 节点）",
+    ),
+    PermissionDescriptor(
         code=ANALYSIS_DATASET_READ,
         scope=PermissionScope.TENANT,
         module="analysis",
@@ -1594,8 +1632,12 @@ __all__ = [
     "AI_SETTING_EDIT",
     "AI_SETTING_READ",
     "AI_USAGE_READ",
+    "ANALYSIS_CANVAS_EXECUTE",
+    "ANALYSIS_CANVAS_MANAGE",
+    "ANALYSIS_CANVAS_READ",
     "ANALYSIS_DATASET_MANAGE",
     "ANALYSIS_DATASET_READ",
+    "ANALYSIS_PYTHON_AUTHOR",
     "ANNOUNCEMENT_DRAFT_EDIT",
     "ANNOUNCEMENT_ITEM_EXPORT",
     "ANNOUNCEMENT_ITEM_MANAGE",

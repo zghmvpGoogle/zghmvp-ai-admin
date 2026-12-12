@@ -412,6 +412,7 @@ def extract_tables_from_readonly_pg(
     schema_name: str,
     allowed_tables: Sequence[str],
     table_specs: Sequence[PgTableExtractSpec],
+    max_rows: int | None = None,
 ) -> dict[str, pl.DataFrame]:
     """从已验证的只读 PostgreSQL 连接提取白名单表的指定列，返回表名到 Polars DataFrame 的映射。"""
     _assert_readonly_external_pg_connection(pg_conn)
@@ -421,6 +422,8 @@ def extract_tables_from_readonly_pg(
     if not allowset:
         raise DuckDBSourceError("数据源未配置任何白名单表，已拒绝提取")
 
+    if max_rows is None:
+        max_rows = MAX_SOURCE_TABLE_ROWS
     extracted: dict[str, pl.DataFrame] = {}
     for spec in table_specs:
         table_name = _assert_safe_identifier(spec.table_name, label="提取表名")
@@ -432,14 +435,17 @@ def extract_tables_from_readonly_pg(
             schema=pg_sql.Identifier(safe_schema),
             table=pg_sql.Identifier(table_name),
         )
+        if not 1 <= max_rows <= MAX_SOURCE_TABLE_ROWS:
+            raise DuckDBSourceError("外表读取行数上限无效")
+        query += pg_sql.SQL(" LIMIT {}").format(pg_sql.Literal(max_rows + 1))
         with pg_conn.cursor() as cur:
             cur.execute(query)
             description = cur.description or ()
             col_oids = [int(description[idx].type_code) if idx < len(description) else None for idx in range(len(cols))]
-            raw_rows = cur.fetchmany(MAX_SOURCE_TABLE_ROWS + 1)
-        if len(raw_rows) > MAX_SOURCE_TABLE_ROWS:
+            raw_rows = cur.fetchmany(max_rows + 1)
+        if len(raw_rows) > max_rows:
             raise DuckDBSourceError(
-                f"业务库白名单表「{table_name}」超过单表读取上限 {MAX_SOURCE_TABLE_ROWS} 行，"
+                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，"
                 "请在业务库按月份归档历史数据或改用按月汇总表后再取数"
             )
 

@@ -584,6 +584,12 @@ export const responseExamples = {
       }
     }
   },
+  "confirmAnalysisPython": {
+    "200": {
+      "version": 1,
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "confirmAssessmentFormulaMetrics": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000954",
@@ -2418,6 +2424,12 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "deleteAnalysisCanvas": {
+    "200": {
+      "version": 1,
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "deleteAnalysisDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001"
@@ -2763,6 +2775,11 @@ export const responseExamples = {
     }
   },
   "deleteUserGroup": {},
+  "deriveAnalysisSchema": {
+    "200": {
+      "nodes": []
+    }
+  },
   "diffAssessmentFormulaVersion": {
     "200": {
       "formula_version_id": "00000000-0000-4000-8000-000000000954",
@@ -3485,6 +3502,11 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "executeAnalysisCanvas": {
+    "200": {
+      "nodes": []
+    }
+  },
   "exportAnnouncementVersionRecipients": {
     "200": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
     "401": {
@@ -3653,6 +3675,32 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "资源不存在",
       "detail": null
+    }
+  },
+  "getAnalysisCanvas": {
+    "200": {
+      "name": "部门分析",
+      "definition": {
+        "schema_version": 1,
+        "nodes": [
+          {
+            "id": "root",
+            "type": "dataset",
+            "dataset_id": "00000000-0000-0000-0000-000000000002",
+            "scheme_id": null
+          }
+        ],
+        "edges": []
+      },
+      "is_recipe": false,
+      "parameters": [],
+      "id": "00000000-0000-0000-0000-000000000001",
+      "version": 1,
+      "updated_at": "2026-12-12T00:00:00Z",
+      "confirmations": {},
+      "grants": [],
+      "can_edit": true,
+      "is_owner": true
     }
   },
   "getAnnouncement": {
@@ -5642,6 +5690,12 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "grantAnalysisCanvas": {
+    "200": {
+      "version": 1,
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
   "initMultipartUpload": {
     "201": {
       "session_id": "00000000-0000-4000-8000-000000000702",
@@ -5879,6 +5933,11 @@ export const responseExamples = {
       "total": 1,
       "page": 1,
       "page_size": 20
+    }
+  },
+  "listAnalysisCanvases": {
+    "200": {
+      "items": []
     }
   },
   "listAnalysisDatasets": {
@@ -7164,12 +7223,28 @@ export const responseExamples = {
         "module_title": "数据分析",
         "permissions": [
           {
+            "code": "analysis:canvas:execute",
+            "title": "运行分析画布"
+          },
+          {
+            "code": "analysis:canvas:manage",
+            "title": "管理分析画布"
+          },
+          {
+            "code": "analysis:canvas:read",
+            "title": "查看分析画布"
+          },
+          {
             "code": "analysis:dataset:manage",
             "title": "管理数据集"
           },
           {
             "code": "analysis:dataset:read",
             "title": "查看数据集"
+          },
+          {
+            "code": "analysis:python:author",
+            "title": "分析开发"
           }
         ]
       },
@@ -10132,6 +10207,12 @@ export const responseExamples = {
       "detail": {
         "reason": "batch_incomplete"
       }
+    }
+  },
+  "saveAnalysisCanvas": {
+    "200": {
+      "version": 1,
+      "id": "00000000-0000-0000-0000-000000000001"
     }
   },
   "saveAnalysisDataset": {
@@ -13694,6 +13775,7 @@ export const handlers = [
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/python-nodes/:node_id/confirm", () => HttpResponse.json(responseExamples["confirmAnalysisPython"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/confirm-metrics", () => HttpResponse.json(responseExamples["confirmAssessmentFormulaMetrics"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/diff", () => HttpResponse.json(responseExamples["diffAssessmentFormulaVersion"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/assessments/schemes/:scheme_id/versions/:version_id/extract", () => HttpResponse.json(responseExamples["triggerAssessmentFormulaExtraction"]["202"], { status: 202 })),
@@ -13710,6 +13792,9 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAiChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/schema", () => HttpResponse.json(responseExamples["deriveAnalysisSchema"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["listAssessmentSchemeCollaborators"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/assessments/schemes/:scheme_id/collaborators", () => HttpResponse.json(responseExamples["updateAssessmentSchemeCollaborators"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/assessments/schemes/:scheme_id/fetch-config", () => HttpResponse.json(responseExamples["getAssessmentSchemeFetchConfig"]["200"], { status: 200 })),
@@ -13742,6 +13827,8 @@ export const handlers = [
   http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/scene-routes/:scene", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["deleteAnalysisCanvas"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["getAnalysisCanvas"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
@@ -13792,6 +13879,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/ai/settings", () => HttpResponse.json(responseExamples["getTenantAiSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/usage", () => HttpResponse.json(responseExamples["getTenantAiUsage"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases", () => HttpResponse.json(responseExamples["listAnalysisCanvases"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases", () => HttpResponse.json(responseExamples["saveAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["listAnalysisDatasets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["saveAnalysisDataset"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),

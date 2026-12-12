@@ -1,5 +1,9 @@
 """数据集管理涉及授权及原始映射，不注册为 AI 工具。分析问答只可使用保护后的统计。"""
 
+import asyncio
+import re
+from dataclasses import replace
+from time import monotonic
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -10,6 +14,7 @@ from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
 from app.auth.object_access import (
+    ObjectAccessResult,
     ObjectGrantSpec,
     check_object_access,
     delete_object_grants,
@@ -17,8 +22,12 @@ from app.auth.object_access import (
     replace_object_grants,
 )
 from app.auth.permissions import (
+    ANALYSIS_CANVAS_EXECUTE,
+    ANALYSIS_CANVAS_MANAGE,
+    ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_MANAGE,
     ANALYSIS_DATASET_READ,
+    ANALYSIS_PYTHON_AUTHOR,
     ASSESSMENT_DATA_SOURCE_MANAGE,
     ASSESSMENT_RESULT_READ,
     ORG_DEPARTMENT_READ,
@@ -29,6 +38,7 @@ from app.core.config_registry import (
     ANALYSIS_MAX_ROWS_KEY,
     ANALYSIS_MEMORY_MB_KEY,
     ANALYSIS_MIN_GROUP_SIZE_KEY,
+    ANALYSIS_SOURCE_MAX_ROWS_KEY,
     ANALYSIS_THREADS_KEY,
     ANALYSIS_TIMEOUT_SECONDS_KEY,
 )
@@ -36,12 +46,14 @@ from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
-from app.db.tenant.analysis import AnalysisDataset
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset
 from app.db.tenant.assessments import AssessmentResult, AssessmentRunBatch, AssessmentRunBatchStatus
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
+from app.engine.analytics.plan import Node, Parameter, Plan, PythonNode, SqlNode, State, bind, digest, step
 from app.engine.analytics.sandbox import Limits, View
+from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
     Classification,
     DatasetChange,
@@ -95,6 +107,61 @@ async def _audit(ctx: TenantContext, db: AsyncSession, action: TenantAuditAction
     await db.commit()
 
 
+async def grant_names(
+    ctx: TenantContext, db: AsyncSession, kind: ObjectGrantObjectType, identifier: UUID
+) -> list[DatasetGrant]:
+    grants = await list_object_grants(db, object_type=kind, object_id=identifier)
+    ids = [g.grantee_id for g in grants]
+    employees = dict(
+        (
+            await db.execute(
+                sa.select(Employee.id, Employee.display_name).where(
+                    Employee.id.in_(ids),
+                    scope_filter_all(
+                        ctx,
+                        (USER_EMPLOYEE_READ,),
+                        domain_column=Employee.primary_department_id,
+                        owner_column=Employee.id,
+                    ),
+                )
+            )
+        ).all()
+    )
+    departments = dict(
+        (
+            await db.execute(
+                sa.select(Department.id, Department.name).where(
+                    Department.id.in_(ids),
+                    scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
+                )
+            )
+        ).all()
+    )
+    return [
+        DatasetGrant.model_validate(g).model_copy(
+            update={
+                "display_name": (employees if g.grantee_type == "employee" else departments).get(g.grantee_id, "不可见")
+            }
+        )
+        for g in grants
+    ]
+
+
+def _readable(ctx: TenantContext, definition: DatasetDefinition) -> bool:
+    if not _check(ctx, _READ[definition.kind]):
+        return False
+    if binding := definition.external:
+        if binding.employee_no_column and not _check(ctx, USER_EMPLOYEE_READ):
+            return False
+        if binding.department_id_column and not _check(ctx, ORG_DEPARTMENT_READ):
+            return False
+    return True
+
+
+def _dimensions(fields: dict[str, Classification], assessment: bool) -> list[str]:
+    return [k for k, v in fields.items() if v == "dimension" and not (assessment and k == "assessment_month")]
+
+
 async def list_datasets(ctx: TenantContext, db: AsyncSession, platform: AsyncSession) -> DatasetList:
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
@@ -114,26 +181,32 @@ async def list_datasets(ctx: TenantContext, db: AsyncSession, platform: AsyncSes
         if not access.can_read:
             continue
         definition = DatasetDefinition.model_validate(row.definition)
-        if not _check(ctx, _READ[definition.kind]):
+        if not _readable(ctx, definition):
             continue
         binding = definition.external
         management = None
         if manage and (not binding or _check(ctx, ASSESSMENT_DATA_SOURCE_MANAGE)):
-            grants = await list_object_grants(db, object_type=_KIND, object_id=row.id)
+            grants = await grant_names(ctx, db, _KIND, row.id)
             management = DatasetSave(
                 id=row.id,
                 name=row.name,
                 definition=definition,
                 version=row.version,
-                grants=[DatasetGrant.model_validate(g) for g in grants],
+                grants=grants,
             )
+        fields = binding.columns if binding else _FIELDS[definition.kind]
+        person = binding.person_related if binding else definition.kind != "departments"
+        assessment = definition.kind in ("metrics", "results")
         items.append(
             DatasetItem(
                 id=row.id,
                 version=row.version,
                 name=row.name,
                 kind=definition.kind,
-                columns=binding.columns if binding else _FIELDS[definition.kind],
+                columns=fields,
+                group_by=_dimensions(fields, assessment),
+                person_related=person,
+                filterable=["assessment_month"] if assessment else ([] if person else list(fields)),
                 can_edit=access.can_edit,
                 management=management,
             )
@@ -151,12 +224,16 @@ def _validate_keys(frame: pl.DataFrame, column: str, allowed: list[str]) -> None
         raise AppError(ErrorCode.VALIDATION_FAILED, "存在无法映射的部门或工号，请核对整张表")
 
 
+def _integer(ctx: TenantContext, key: str) -> int:
+    value = get_tenant_config_value(key, ctx.tenant_id)
+    if type(value) is not int:
+        raise RuntimeError(f"分析配置 {key} 无效")
+    return value
+
+
 def _limits(ctx: TenantContext) -> Limits:
     def integer(key: str) -> int:
-        value = get_tenant_config_value(key, ctx.tenant_id)
-        if type(value) is not int:
-            raise RuntimeError(f"分析配置 {key} 无效")
-        return value
+        return _integer(ctx, key)
 
     return Limits(
         threshold=integer(ANALYSIS_MIN_GROUP_SIZE_KEY),
@@ -168,7 +245,12 @@ def _limits(ctx: TenantContext) -> Limits:
 
 
 async def _external(
-    ctx: TenantContext, db: AsyncSession, binding: ExternalBinding, box: SecretBox, settings: Settings
+    ctx: TenantContext,
+    db: AsyncSession,
+    binding: ExternalBinding,
+    box: SecretBox,
+    settings: Settings,
+    execution_permissions: tuple[str, ...] = (),
 ) -> pl.DataFrame:
     """建集及执行共用整表核验，在同一份数据上完成范围裁剪，映射键不对外显示。"""
     dept = binding.department_id_column
@@ -183,6 +265,7 @@ async def _external(
         table=binding.table,
         columns=[*binding.columns, *(k for k in (dept, emp) if k)],
         timeout=timeout,
+        max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
     )
     for col, kind in binding.columns.items():
         if kind == "measure" and not frame.schema[col].is_numeric():
@@ -194,23 +277,33 @@ async def _external(
             Employee.primary_department_id.is_not(None),
         )
         _validate_keys(frame, emp, [str(n) for n in await db.scalars(members)])
-        if not dept:
-            permitted = members.where(
-                scope_filter_all(
-                    ctx,
-                    (ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ),
-                    domain_column=Employee.primary_department_id,
-                    owner_column=Employee.id,
-                )
+        if dept:
+            pairs = await db.execute(members.add_columns(sa.cast(Employee.primary_department_id, sa.String)))
+            mapping = dict(pairs.all())
+            expected = frame[emp].cast(pl.String).replace_strict(mapping, return_dtype=pl.String)
+            if not expected.eq_missing(frame[dept].cast(pl.String)).all():
+                raise AppError(ErrorCode.VALIDATION_FAILED, "工号对应的主部门与部门列不一致")
+        permitted = members.where(
+            scope_filter_all(
+                ctx,
+                (ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ, *execution_permissions),
+                domain_column=Employee.primary_department_id,
+                owner_column=Employee.id,
             )
-            return frame.filter(pl.col(emp).cast(pl.String).is_in(list(await db.scalars(permitted))))
+        )
+        frame = frame.filter(pl.col(emp).cast(pl.String).is_in(list(await db.scalars(permitted))))
+        if not dept:
+            return frame
     if not dept:
         raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射")
     departments = sa.select(sa.cast(Department.id, sa.String))
     _validate_keys(frame, dept, [str(n) for n in await db.scalars(departments)])
     visible = departments.where(
         scope_filter_all(
-            ctx, (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ), domain_column=Department.id, owner_column=sa.null()
+            ctx,
+            (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *execution_permissions),
+            domain_column=Department.id,
+            owner_column=sa.null(),
         )
     )
     return frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
@@ -230,7 +323,7 @@ async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> Ana
     )
     if not access.can_read:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
-    if not access.can_edit or not _check(ctx, _READ[DatasetDefinition.model_validate(row.definition).kind]):
+    if not access.can_edit or not _readable(ctx, DatasetDefinition.model_validate(row.definition)):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
     return row
 
@@ -272,7 +365,7 @@ async def save(
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_DATASET_MANAGE, clock=clock)
     ).ctx
     definition = payload.definition
-    if not _check(ctx, _READ[definition.kind]):
+    if not _readable(ctx, definition):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问底层业务视图")
     if payload.id:
         row = await _locked(db, payload.id, ctx)
@@ -297,7 +390,7 @@ async def save(
         db,
         object_type=_KIND,
         object_id=row.id,
-        grants=[ObjectGrantSpec(**g.model_dump()) for g in payload.grants],
+        grants=[ObjectGrantSpec(**g.model_dump(exclude={"display_name"})) for g in payload.grants],
         granted_by_employee_id=ctx.employee_id,
         now=read_clock(clock),
     )
@@ -325,6 +418,8 @@ async def change(
     else:
         if row.source_id and not _check(ctx, ASSESSMENT_DATA_SOURCE_MANAGE):
             raise AppError(ErrorCode.PERMISSION_DENIED, "删除外表需要数据源管理权限")
+        if await db.scalar(sa.select(AnalysisCanvas.id).where(AnalysisCanvas.dataset_id == dataset_id).limit(1)):
+            raise AppError(ErrorCode.VALIDATION_FAILED, "请先解除画布对数据集的引用")
         await delete_object_grants(db, object_type=_KIND, object_id=row.id)
         await db.delete(row)
     await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_WRITE, dataset_id)
@@ -332,19 +427,41 @@ async def change(
 
 
 def _input(
-    ctx: TenantContext, frame: pl.DataFrame, fields: dict[str, Classification], key: str | None
+    ctx: TenantContext,
+    frame: pl.DataFrame,
+    fields: dict[str, Classification],
+    key: str | None,
+    assessment: bool = False,
 ) -> tuple[View, Limits]:
     measures = frozenset(k for k, v in fields.items() if v == "measure")
     # 固定分区由定义决定，调用者无法用两套相邻的分区反推小组。
-    dimension = next((k for k in fields if k not in measures), None)
-    return View("dataset", frame, measures, dimension, key), _limits(ctx)
+    return View("dataset", frame, measures, tuple(_dimensions(fields, assessment)), key, assessment), _limits(ctx)
 
 
 async def load_authorized_view(
-    ctx: TenantContext, db: AsyncSession, platform: AsyncSession, dataset_id: UUID, box: SecretBox, settings: Settings
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    dataset_id: UUID,
+    box: SecretBox,
+    settings: Settings,
+    scheme_id: UUID | None = None,
+    execution_permissions: tuple[str, ...] = (),
 ) -> tuple[View, Limits]:
     """在本次只读快照内加载聚合输入及内部人员键。返回值禁止直接暴露给客户端或模型。"""
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    return await _load(ctx, db, dataset_id, box, settings, scheme_id, execution_permissions)
+
+
+async def _load(
+    ctx: TenantContext,
+    db: AsyncSession,
+    dataset_id: UUID,
+    box: SecretBox,
+    settings: Settings,
+    scheme_id: UUID | None,
+    execution_permissions: tuple[str, ...],
+) -> tuple[View, Limits]:
     row = await db.get(AnalysisDataset, dataset_id)
     if row is None or not _check(ctx, ANALYSIS_DATASET_READ):
         raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
@@ -358,16 +475,18 @@ async def load_authorized_view(
     )
     definition = DatasetDefinition.model_validate(row.definition)
     kind = definition.kind
-    if not access.can_read or not _check(ctx, _READ[kind]):
+    if not access.can_read or not _readable(ctx, definition):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
+    if scheme_id is not None and kind not in ("results", "metrics"):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "该视图不支持方案")
     if binding := definition.external:
-        frame = await _external(ctx, db, binding, box, settings)
+        frame = await _external(ctx, db, binding, box, settings, execution_permissions)
         fields = list(binding.columns)
         if binding.employee_no_column:
             fields.append(binding.employee_no_column)
         return _input(ctx, frame.select(fields), binding.columns, binding.employee_no_column)
 
-    permissions = (ANALYSIS_DATASET_READ, _READ[kind])
+    permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
     if kind == "departments":
         stmt = sa.select(Department.name).where(
             scope_filter_all(ctx, permissions, domain_column=Department.id, owner_column=sa.null())
@@ -400,6 +519,9 @@ async def load_authorized_view(
                 ),
             )
         )
+        if not scheme_id:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "必须选择考核方案")
+        stmt = stmt.where(AssessmentResult.scheme_id == scheme_id)
         if kind == "metrics":
             metric = sa.func.jsonb_array_elements(AssessmentResult.metric_details).table_valued("value").lateral()
             stmt = stmt.join(metric, sa.true()).add_columns(
@@ -410,4 +532,373 @@ async def load_authorized_view(
             stmt = stmt.add_columns(AssessmentResult.total_score)
     result = await db.execute(stmt)
     frame = pl.DataFrame(result.all(), schema=list(result.keys()), orient="row")
-    return _input(ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key")
+    if not frame.height:
+        frame = frame.cast({k: (pl.Float64 if _FIELDS[kind].get(k) == "measure" else pl.String) for k in frame.columns})
+    return _input(
+        ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key", kind in ("results", "metrics")
+    )
+
+
+# 画布定义含代码和协作者，不能作为通用助手工具注册。分析场景仅可使用结构化操作。
+_CANVAS = ObjectGrantObjectType.ANALYSIS_CANVAS
+
+
+def _require(ctx: TenantContext, permission: str) -> None:
+    if not _check(ctx, permission):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "缺少分析操作权限")
+
+
+async def _access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> ObjectAccessResult:
+    return await check_object_access(
+        db, ctx=ctx, object_type=_CANVAS, object_id=row.id, owner_employee_id=row.created_by
+    )
+
+
+async def _dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> bool:
+    dataset = await db.get(AnalysisDataset, identifier)
+    if not dataset or not _check(ctx, ANALYSIS_DATASET_READ):
+        return False
+    definition = DatasetDefinition.model_validate(dataset.definition)
+    return (
+        _readable(ctx, definition)
+        and (
+            await check_object_access(
+                db,
+                ctx=ctx,
+                object_type=_KIND,
+                object_id=identifier,
+                owner_employee_id=dataset.owner_employee_id,
+                manage_permission=ANALYSIS_DATASET_MANAGE,
+            )
+        ).can_read
+    )
+
+
+async def canvases(
+    ctx: TenantContext, db: AsyncSession, platform: AsyncSession, identifier: UUID | None = None
+) -> dto.CanvasList:
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    _require(ctx, ANALYSIS_CANVAS_READ)
+    stmt = sa.select(AnalysisCanvas).order_by(AnalysisCanvas.updated_at.desc())
+    if identifier:
+        stmt = stmt.where(AnalysisCanvas.id == identifier)
+    items = []
+    for row in await db.scalars(stmt):
+        access = await _access(ctx, db, row)
+        if not access.can_read or not await _dependency(ctx, db, row.dataset_id):
+            continue
+        items.append(
+            dto.CanvasItem.model_validate(
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "version": row.version,
+                    "definition": row.definition,
+                    "is_recipe": row.is_recipe,
+                    "parameters": row.parameters,
+                    "updated_at": row.updated_at,
+                    "confirmations": row.confirmations,
+                    "can_edit": access.can_edit and _check(ctx, ANALYSIS_CANVAS_MANAGE),
+                    "is_owner": access.is_owner,
+                    "grants": await grant_names(ctx, db, _CANVAS, row.id) if access.is_owner else [],
+                }
+            )
+        )
+    if identifier and not items:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    return dto.CanvasList(items=items)
+
+
+async def get_canvas(ctx: TenantContext, db: AsyncSession, platform: AsyncSession, identifier: UUID) -> dto.CanvasItem:
+    result = await canvases(ctx, db, platform, identifier)
+    return result.items[0]
+
+
+async def _canvas(
+    ctx: TenantContext,
+    db: AsyncSession,
+    identifier: UUID,
+    version: int | None,
+    *,
+    write: bool = False,
+    owner: bool = False,
+) -> AnalysisCanvas:
+    _require(ctx, ANALYSIS_CANVAS_READ)
+    row = await db.get(AnalysisCanvas, identifier, with_for_update=write)
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    access = await _access(ctx, db, row)
+    if not access.can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    if (write and not access.can_edit) or (owner and not access.is_owner):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改画布")
+    if row.version != version:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布已变更，请刷新后重试")
+    return row
+
+
+def _stamp(ctx: TenantContext, node: PythonNode, version: int, clock: UtcClock) -> dict[str, object]:
+    _require(ctx, ANALYSIS_PYTHON_AUTHOR)
+    return dto.Stamp(
+        version=version,
+        confirmed_code_sha256=digest(node.code),
+        confirmed_by=ctx.employee_id,
+        confirmed_at=read_clock(clock),
+    ).model_dump(mode="json")
+
+
+async def _finish(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> dto.CanvasChange:
+    change = dto.CanvasChange(id=row.id, version=row.version)
+    await db.flush()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_CANVAS_WRITE,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=ctx.require_human_account_id("画布仅供员工使用"),
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_canvas",
+        target_id=row.id,
+        detail={"dataset_id": str(row.dataset_id)},
+    )
+    await db.commit()
+    return change
+
+
+async def save_canvas(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    payload: dto.CanvasSave,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock,
+) -> dto.CanvasChange:
+    ctx = (
+        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
+    ).ctx
+    _require(ctx, ANALYSIS_CANVAS_READ)
+    plan = payload.definition
+    # 阻止将手机号、证件号或邮箱等常量夹带在可共享的标题、别名及代码中。
+    if re.search(r"[0-9]{7,}|@", payload.name) or re.search(
+        r"[0-9]{7,}|@", plan.model_dump_json(exclude={"nodes": {"__all__": {"dataset_id", "scheme_id"}}})
+    ):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
+    if payload.parameters and not payload.is_recipe:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "只有配方可声明参数")
+    old = {}
+    if payload.id:
+        row = await _canvas(ctx, db, payload.id, payload.version, write=True)
+        old = {n.id: n for n in Plan.model_validate(row.definition).nodes if isinstance(n, PythonNode)}
+        if not await _dependency(ctx, db, row.dataset_id):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "原数据集不可用")
+        row.version += 1
+    else:
+        if payload.version is not None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "新画布不应指定版本")
+        row = AnalysisCanvas(id=uuid4(), version=1, created_by=ctx.employee_id, confirmations={})
+    confirmations = {}
+    if old:
+        _require(ctx, ANALYSIS_PYTHON_AUTHOR)
+    for node in plan.nodes:
+        if isinstance(node, PythonNode):
+            _require(ctx, ANALYSIS_PYTHON_AUTHOR)
+            previous = old.get(node.id)
+            if previous and previous.code_source == "ai_draft" and node.code_source != "ai_draft":
+                raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
+            if node.code_source == "user":
+                confirmations[node.id] = _stamp(ctx, node, row.version, clock)
+            elif previous == node and node.id in row.confirmations:
+                confirmations[node.id] = row.confirmations[node.id]
+    view, limits = await _load(ctx, db, plan.root.dataset_id, box, settings, plan.root.scheme_id, ())
+    await _evaluate(plan, payload.parameters, None, view, limits, True, [])
+    row.name = payload.name
+    row.dataset_id = plan.root.dataset_id
+    row.definition = plan.model_dump(mode="json")
+    row.is_recipe = payload.is_recipe
+    row.parameters = [p.model_dump(mode="json") for p in payload.parameters]
+    row.confirmations = confirmations
+    db.add(row)
+    return await _finish(ctx, db, row)
+
+
+async def modify_canvas(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    identifier: UUID,
+    payload: dto.CanvasVersion,
+    clock: UtcClock,
+    node_id: str | None = None,
+) -> dto.CanvasChange:
+    permission = ANALYSIS_PYTHON_AUTHOR if isinstance(payload, dto.Confirmation) else ANALYSIS_CANVAS_MANAGE
+    ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=permission, clock=clock)).ctx
+    row = await _canvas(
+        ctx, db, identifier, payload.version, write=True, owner=not isinstance(payload, dto.Confirmation)
+    )
+    row.version += 1
+    if isinstance(payload, dto.Confirmation):
+        if not await _dependency(ctx, db, row.dataset_id):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "数据集不可用")
+        node = next((n for n in Plan.model_validate(row.definition).nodes if n.id == node_id), None)
+        if not isinstance(node, PythonNode) or digest(node.code) != payload.code_sha256:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
+        row.confirmations = {**row.confirmations, node.id: _stamp(ctx, node, row.version, clock)}
+    elif isinstance(payload, dto.CanvasGrantSave):
+        await _validate_grants(db, payload.grants)
+        await replace_object_grants(
+            db,
+            object_type=_CANVAS,
+            object_id=row.id,
+            grants=[ObjectGrantSpec(**g.model_dump(exclude={"display_name"})) for g in payload.grants],
+            granted_by_employee_id=ctx.employee_id,
+            now=read_clock(clock),
+        )
+    else:
+        await delete_object_grants(db, object_type=_CANVAS, object_id=row.id)
+        await db.delete(row)
+    return await _finish(ctx, db, row)
+
+
+type _Log = tuple[Node, int, int, bool, bool]
+
+
+async def _evaluate(
+    plan: Plan,
+    parameters: list[Parameter],
+    request: dto.Run | None,
+    view: View,
+    limits: Limits,
+    schema_only: bool,
+    logs: list[_Log],
+) -> dto.AnalysisResult:
+    target = request.node_id if request else None
+    try:
+        params = bind(plan, parameters, request.parameters if request and not schema_only else None)
+        states: dict[str, State] = {}
+        parents = {e.target: e.source for e in plan.edges}
+        results = []
+        deadline = monotonic() + limits.timeout_seconds
+        root = State(replace(view, frame=view.frame.clear()) if schema_only else view)
+        for node in plan.ordered(target):
+            start = monotonic()
+            parent = states[parents[node.id]] if node.id in parents else root
+            logs.append((node, 0, 0, False, False))
+            remaining = deadline - start
+            if remaining <= 0:
+                raise TimeoutError("画布超时")
+            state = await asyncio.to_thread(
+                step, node, parent, params, replace(limits, timeout_seconds=remaining), schema_only=schema_only
+            )
+            if monotonic() > deadline:
+                raise TimeoutError("画布超时")
+            states[node.id] = state
+            visible = state.visible(schema_only)
+            logs[-1] = (node, int((monotonic() - start) * 1000), visible.height, state.hidden, True)
+            if target and target != node.id:
+                continue
+            if visible.height > limits.max_rows:
+                raise ValueError("预览超过行数上限，请指定筛选后的节点")
+            results.append(
+                dto.NodeResult(
+                    node_id=node.id,
+                    columns={k: str(v) for k, v in visible.schema.items()},
+                    rows=visible.to_dicts(),
+                    suppressed=state.hidden and not schema_only,
+                    protected_display="—" if state.hidden and not schema_only else None,
+                )
+            )
+        return dto.AnalysisResult(nodes=results)
+    except (ValueError, TypeError, TimeoutError, pl.exceptions.PolarsError, OverflowError, KeyError) as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数、列结构或资源限制不符合要求") from exc
+
+
+async def run_canvas(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    identifier: UUID,
+    request: dto.Run,
+    box: SecretBox,
+    settings: Settings,
+    *,
+    schema_only: bool,
+) -> dto.AnalysisResult:
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    _require(ctx, ANALYSIS_CANVAS_EXECUTE)
+    row = await _canvas(ctx, db, identifier, request.version)
+    plan = Plan.model_validate(row.definition)
+    if not schema_only:
+        for node in plan.nodes:
+            if isinstance(node, PythonNode):
+                stamp = row.confirmations.get(node.id)
+                if not stamp or dto.Stamp.model_validate(stamp).confirmed_code_sha256 != digest(node.code):
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "Python 代码尚未确认")
+    dataset_id = row.dataset_id
+    recipe = row.is_recipe
+    parameters = [Parameter.model_validate(p) for p in row.parameters]
+    view, limits = await load_authorized_view(
+        ctx,
+        db,
+        platform,
+        dataset_id,
+        box,
+        settings,
+        plan.root.scheme_id,
+        (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+    )
+    await db.rollback()
+    logs: list[_Log] = []
+    start = monotonic()
+    success = False
+    try:
+        result = await _evaluate(plan, parameters, request, view, limits, schema_only, logs)
+        success = True
+        return result
+    finally:
+
+        async def audit(
+            action: TenantAuditAction, ok: bool, elapsed: int, count: int, hidden: bool, n: Node | None = None
+        ) -> None:
+            await write_tenant_audit(
+                db,
+                action=action,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=ctx.require_human_account_id("画布仅供员工使用"),
+                actor_employee_id=ctx.employee_id,
+                outcome=TenantAuditOutcome.ALLOWED if ok else TenantAuditOutcome.DENIED,
+                denied_reason=None if ok else "分析执行失败",
+                target_type="analysis_canvas",
+                target_id=identifier,
+                detail={
+                    "dataset_id": str(dataset_id),
+                    "node_id": n.id if n else "",
+                    "node_type": "schema" if schema_only else n.type if n else "canvas",
+                    "sha256": digest(n.code)
+                    if isinstance(n, PythonNode)
+                    else digest(n.sql)
+                    if isinstance(n, SqlNode)
+                    else "",
+                    "duration_ms": elapsed,
+                    "row_count": count,
+                    "suppressed": hidden,
+                },
+            )
+
+        for n, elapsed, count, hidden, ok in logs:
+            action = TenantAuditAction.ANALYSIS_NODE_EXECUTE
+            if not schema_only and isinstance(n, PythonNode):
+                action = TenantAuditAction.ANALYSIS_PYTHON_EXECUTE
+            if not schema_only and isinstance(n, SqlNode):
+                action = TenantAuditAction.ANALYSIS_SQL_EXECUTE
+            await audit(action, ok, elapsed, count, hidden, n)
+        await audit(
+            TenantAuditAction.ANALYSIS_RECIPE_EXECUTE if recipe else TenantAuditAction.ANALYSIS_CANVAS_EXECUTE,
+            success,
+            int((monotonic() - start) * 1000),
+            sum(log[2] for log in logs),
+            any(log[3] for log in logs),
+        )
+        await db.commit()

@@ -36,6 +36,7 @@ POLICY_CALIBRATION_INTERVAL_SECONDS_KEY: Final[str] = "auth.policy_calibration_i
 CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY: Final[str] = "config.calibration_interval_seconds"
 ANALYSIS_MIN_GROUP_SIZE_KEY: Final[str] = "analysis.min_group_size"
 ANALYSIS_TIMEOUT_SECONDS_KEY: Final[str] = "analysis.timeout_seconds"
+ANALYSIS_SOURCE_MAX_ROWS_KEY: Final[str] = "analysis.source_max_rows"
 ANALYSIS_MAX_ROWS_KEY: Final[str] = "analysis.max_rows"
 ANALYSIS_MEMORY_MB_KEY: Final[str] = "analysis.memory_mb"
 ANALYSIS_THREADS_KEY: Final[str] = "analysis.threads"
@@ -1305,6 +1306,20 @@ for _default_declaration in (
         unit=ConfigUnit.SECONDS,
         minimum=1,
         maximum=60,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_SOURCE_MAX_ROWS_KEY,
+        title="分析外表读取行数上限",
+        description="分析外表读取行数上限，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=100000,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.ROWS,
+        minimum=1,
+        maximum=500000,
     ),
     ConfigDeclaration(
         name=ANALYSIS_MAX_ROWS_KEY,

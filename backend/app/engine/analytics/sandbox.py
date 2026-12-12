@@ -20,8 +20,17 @@ class View:
     frame: pl.DataFrame
     measures: frozenset[str]
     # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
-    dimension: str | None
+    dimensions: tuple[str, ...]
     person_key: str | None
+    assessment: bool = False
+    month_selected: bool = False
+
+    def check_groups(self, groups: list[str]) -> None:
+        _require(len(groups) == len(set(groups)) and set(groups) <= set(self.dimensions))
+        if self.assessment:
+            _require(self.month_selected)
+            if "metric_code" in self.dimensions:
+                _require("metric_code" in groups)
 
 
 @dataclass(frozen=True)
@@ -64,11 +73,14 @@ def _compile(node: dict[str, Any], view: View) -> str:
     )
     _require(not any(node[k] for k in ("where_clause", "having", "sample", "qualify")))
     groups = [_column(item) for item in node["group_expressions"]]
-    _require(node["aggregate_handling"] == "STANDARD_HANDLING" and node["group_sets"] == ([[0]] if groups else []))
-    _require(not groups or groups == [view.dimension])
+    _require(
+        node["aggregate_handling"] == "STANDARD_HANDLING"
+        and node["group_sets"] == ([list(range(len(groups)))] if groups else [])
+    )
+    view.check_groups(groups)
     items = node["select_list"]
     _require([_column(x) for x in items[: len(groups)]] == groups and len(items) > len(groups))
-    parts = [f"{_quote(g)} AS dimension" for g in groups]
+    parts = [_quote(g) for g in groups]
     for index, item in enumerate(items[len(groups) :]):
         _require(
             item["class"] == "FUNCTION"
@@ -79,17 +91,30 @@ def _compile(node: dict[str, Any], view: View) -> str:
         )
         fn = item["function_name"]
         args = item["arguments"]
-        if fn == "count_star" and not args:
+        if fn == "count" and len(args) == 1:
+            col = _column(args[0]["expression"])
+            _require(col in view.measures and (not view.person_key or not view.frame[col].null_count()))
+            expression = f"count({_quote(col)})"
+        elif fn == "count_star" and not args:
             expression = f"count(distinct {_quote(view.person_key)})" if view.person_key else "count(*)"
         else:
             _require(fn in ("sum", "avg") and len(args) == 1)
             col = _column(args[0]["expression"])
-            _require(col in view.measures and view.frame[col].null_count() == 0 and view.frame.schema[col].is_numeric())
+            _require(
+                col in view.measures
+                and (not view.person_key or view.frame[col].null_count() == 0)
+                and view.frame.schema[col].is_numeric()
+            )
             expression = f"{fn}({_quote(col)})"
         parts.append(f"{expression} AS metric_{index}")
     if view.person_key:
         parts.append(f"count(distinct {_quote(view.person_key)}) AS persons")
-    return "SELECT " + ",".join(parts) + " FROM approved_data" + (" GROUP BY 1" if groups else "")
+    return (
+        "SELECT "
+        + ",".join(parts)
+        + " FROM approved_data"
+        + (" GROUP BY " + ",".join(_quote(g) for g in groups) if groups else "")
+    )
 
 
 def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
@@ -99,13 +124,12 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
     _quote(view.name)
     names = view.frame.columns
     _require(len({n.lower() for n in names}) == len(names))
-    if view.dimension is not None:
-        _require(view.dimension in names and view.dimension not in view.measures)
+    _require(set(view.dimensions) <= set(names) - view.measures)
     _require(view.measures.issubset(names))
     if view.person_key is not None:
         _require(view.person_key in names)
         _quote(view.person_key)
-        _require(view.person_key not in view.measures and view.person_key != view.dimension)
+        _require(view.person_key not in view.measures and view.person_key not in view.dimensions)
         key = view.frame[view.person_key]
         _require(not key.null_count() and not key.cast(pl.String).str.strip_chars().eq("").any())
     with duckdb.connect(
@@ -129,10 +153,10 @@ def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
                 raise TimeoutError("分析查询超时")
             con.register("approved_data", ArrowStreamAdapter(view.frame))
             smallest = None
-            if view.person_key and view.dimension:
+            if view.person_key and view.dimensions:
                 cell = con.execute(
                     f"SELECT min(n) FROM (SELECT count(distinct {_quote(view.person_key)}) n "
-                    f"FROM approved_data GROUP BY {_quote(view.dimension)})"
+                    f"FROM approved_data GROUP BY {','.join(_quote(d) for d in view.dimensions)})"
                 ).fetchall()[0]
                 smallest = cell[0]
             if monotonic() >= deadline:

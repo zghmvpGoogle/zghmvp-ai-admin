@@ -14,6 +14,9 @@ export interface DatasetItem {
   name: string;
   kind: DatasetItemKind;
   columns: DatasetItemColumns;
+  group_by: string[];
+  filterable: string[];
+  person_related: boolean;
   can_edit: boolean;
   management?: DatasetSave | null;
 }

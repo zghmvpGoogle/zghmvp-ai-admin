@@ -51,6 +51,7 @@ from app.tenancy import TenantEnginePool, open_tenant_session, tenant_identity_m
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
+    GoldenSample,
     build_golden_sample,
     cleanup_golden_sample,
 )
@@ -413,6 +414,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                 item = datasets.json()["items"][0]
                 assert item["columns"] == {"sales_actual": "measure"}
                 assert item["management"]["grants"][0]["access_level"] == "read"
+                assert item["management"]["grants"][0]["display_name"] not in ("不可见", None, "")
                 assert biz_pass not in datasets.text
                 assert client.get(endpoint, headers=_auth(tok_b)).json()["items"] == []
 
@@ -438,7 +440,13 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                 await ts.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                                 for source, identifier in identifiers.items():
                                     view, limits = await load_authorized_view(
-                                        ctx, ts, ps, identifier, app.state.secret_box, settings
+                                        ctx,
+                                        ts,
+                                        ps,
+                                        identifier,
+                                        app.state.secret_box,
+                                        settings,
+                                        scheme_id=uuid4() if source in ("metrics", "results") else None,
                                     )
                                     assert not {"employee_name", "phone", "employee_no"}.intersection(
                                         view.frame.columns
@@ -464,6 +472,7 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                     assert created_view.status_code == 200, created_view.text
                     ids[kind] = UUID(created_view.json()["id"])
                 asyncio.run(verify_views(ids))
+                _verify_canvas(client, p_url, biz_db_name, sample, ds_id, tok_a)
                 removed = client.delete(f"{endpoint}/{item['id']}?version=1", headers=_auth(tok_a))
                 assert removed.status_code == 200, removed.text
 
@@ -1016,6 +1025,14 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                         table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=["employee_no"])],
                     )
                 monkeypatch.setattr(duckdb_source_mod, "MAX_SOURCE_TABLE_ROWS", original_cap)
+                with pytest.raises(DuckDBSourceError, match="超过单表读取上限 3 行"):
+                    extract_tables_from_readonly_pg(
+                        ro_conn,
+                        schema_name="public",
+                        allowed_tables=["sparse_sales"],
+                        table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=["employee_no"])],
+                        max_rows=3,
+                    )
 
             # Blocker 4：非只读 pg_conn 直接传入 extract_tables_from_readonly_pg 必须被自检拦截
             with (
@@ -1174,3 +1191,140 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                 assert r_upgrade_ok.json()["ssl_mode"] == "require"
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def _verify_canvas(
+    client: TestClient, p_url: str, biz_db_name: str, sample: GoldenSample, ds_id: str, token: str
+) -> None:
+    """真实跨域运行、撤权与代码确认；只在本测试临时库内构造角色与业务映射。"""
+    from app.engine.analytics.plan import digest
+
+    tenant = sample.tenants["A"]
+    admin = _auth(token)
+    business = create_engine(make_url(p_url).set(database=biz_db_name), poolclass=NullPool)
+    with business.begin() as c:
+        c.execute(text("ALTER TABLE monthly_sales ADD COLUMN dept text"))
+        c.execute(
+            text("UPDATE monthly_sales SET dept=CASE WHEN employee_no LIKE 'E1%' THEN :a ELSE :b END"),
+            {"a": str(tenant.departments["sales_1"]), "b": str(tenant.departments["sales_2"])},
+        )
+    database = create_engine(make_url(p_url).set(database=tenant.database_name), poolclass=NullPool)
+    with database.begin() as c:
+        for role in ("dept_manager", "staff"):
+            for perm in (
+                "analysis:dataset:read",
+                "analysis:canvas:read",
+                "analysis:canvas:execute",
+                "analysis:canvas:manage",
+                "org:department:read",
+            ):
+                c.execute(
+                    text("INSERT INTO role_permissions(role_id,permission_code) VALUES (:role,:perm)"),
+                    {"role": tenant.roles[role], "perm": perm},
+                )
+    runners = [
+        _auth(_login_tenant(client, username=sample.accounts[n].username, tenant_id=tenant.tenant_id))
+        for n in ("李华", "赵磊")
+    ]
+    grants = [
+        {
+            "grantee_type": "employee",
+            "grantee_id": str(sample.accounts[n].employee_ids_by_tenant["A"]),
+            "access_level": "edit",
+        }
+        for n in ("李华", "赵磊")
+    ]
+    api = "/api/v1/tenant/analysis"
+    datasets = api + "/datasets"
+    canvases = api + "/canvases"
+    binding = {
+        "source_id": ds_id,
+        "table": "monthly_sales",
+        "department_id_column": "dept",
+        "employee_no_column": "mapped_no",
+        "columns": {"sales_actual": "measure"},
+    }
+    data = {"name": "部门销售", "definition": {"kind": "external", "external": binding}, "grants": grants}
+    conflict = client.post(datasets, headers=admin, json=data)
+    assert conflict.json()["code"] == "VALIDATION_FAILED", conflict.text
+    del binding["employee_no_column"]
+    binding["person_related"] = False
+    response = client.post(datasets, headers=admin, json=data)
+    assert response.status_code == 200, response.text
+    dataset = response.json()["id"]
+    root = {"type": "dataset", "id": "root", "dataset_id": dataset}
+    condition = {"type": "filter", "id": "filtered", "column": "sales_actual", "parameter": "minimum", "op": "ge"}
+    recipe = {
+        "name": "销售配方",
+        "definition": {"nodes": [root, condition], "edges": [{"source": "root", "target": "filtered"}]},
+        "is_recipe": True,
+        "parameters": [{"name": "minimum", "kind": "number"}],
+    }
+    unsafe = client.post(canvases, headers=admin, json={**recipe, "name": "客户 13800138000"})
+    assert unsafe.json()["code"] == "VALIDATION_FAILED"
+    created = client.post(canvases, headers=admin, json=recipe)
+    assert created.status_code == 200, created.text
+    url = canvases + "/" + created.json()["id"]
+    assert client.get(url, headers=runners[0]).status_code == 404
+    shared = client.put(url + "/grants", headers=admin, json={"version": 1, "grants": grants})
+    assert shared.status_code == 200, shared.text
+    assert client.get(url, headers=admin).json()["grants"][0]["display_name"] in ("李华", "赵磊")
+    request = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "filtered"}
+    invalid = client.post(url + "/execute", headers=runners[0], json={**request, "parameters": {"minimum": "错误"}})
+    assert invalid.json()["code"] == "VALIDATION_FAILED"
+    for runner, expected in zip(runners, [[90000, 125000, 145000], [125000]], strict=True):
+        result = client.post(url + "/execute", headers=runner, json=request)
+        assert result.status_code == 200, result.text
+        assert sorted(r["sales_actual"] for r in result.json()["nodes"][0]["rows"]) == expected
+    code = 'def compute(df): return df.with_columns((pl.col("sales_actual") * 2).alias("twice"))'
+    python = {"type": "python", "id": "py", "code": code, "code_source": "ai_draft"}
+    body = {
+        "id": created.json()["id"],
+        "version": 2,
+        "name": "计算",
+        "definition": {"nodes": [root, python], "edges": [{"source": "root", "target": "py"}]},
+    }
+    assert client.post(canvases, headers=runners[0], json=body).status_code == 403
+    saved = client.post(canvases, headers=admin, json=body)
+    assert saved.status_code == 200, saved.text
+    assert client.post(canvases, headers=admin, json=body).json()["code"] == "OBJECT_VERSION_CONFLICT"
+    assert client.post(url + "/execute", headers=admin, json={"version": 3}).status_code == 403
+    confirm = url + "/python-nodes/py/confirm"
+    stamp = {"version": 3, "code_sha256": digest(code)}
+    assert client.post(confirm, headers=runners[0], json=stamp).status_code == 403
+    assert (
+        client.post(confirm, headers=admin, json={**stamp, "code_sha256": "0" * 64}).json()["code"]
+        == "VALIDATION_FAILED"
+    )
+    accepted = client.post(confirm, headers=admin, json=stamp)
+    assert accepted.status_code == 200, accepted.text
+    run = client.post(url + "/execute", headers=runners[1], json={"version": 4, "node_id": "py"})
+    assert run.status_code == 200, run.text
+    assert sorted(r["twice"] for r in run.json()["nodes"][0]["rows"]) == [20000, 120000, 250000]
+    with database.begin() as c:
+        log = c.execute(
+            text("SELECT detail FROM tenant_audit_events WHERE action='analysis_python.execute'")
+        ).scalar_one()
+        assert log["sha256"] == digest(code)
+        assert "sales_actual" not in str(log)
+    revoke = {**data, "version": 1, "id": dataset, "grants": [grants[0]]}
+    assert client.post(datasets, headers=admin, json=revoke).status_code == 200
+    assert client.post(url + "/execute", headers=runners[1], json={"version": 4}).status_code == 403
+    assert client.get(url, headers=runners[1]).status_code == 404
+    python["code"] = code.replace("* 2", "* 3")
+    body["version"] = 4
+    assert client.post(canvases, headers=admin, json=body).status_code == 200
+    assert client.post(url + "/execute", headers=admin, json={"version": 5}).status_code == 403
+    assert client.put(url + "/grants", headers=admin, json={"version": 5, "grants": []}).status_code == 200
+    assert client.post(url + "/schema", headers=runners[0], json={"version": 6}).status_code == 404
+    assert client.delete(url + "?version=6", headers=admin).status_code == 200
+    python["code_source"] = "user"
+    direct = client.post(canvases, headers=admin, json={"name": "自主编写", "definition": body["definition"]})
+    assert direct.status_code == 200, direct.text
+    direct_url = canvases + "/" + direct.json()["id"]
+    item = client.get(direct_url, headers=admin).json()
+    assert item["confirmations"]["py"]["confirmed_code_sha256"] == digest(str(python["code"]))
+    assert item["confirmations"]["py"]["version"] == 1
+    assert client.post(direct_url + "/execute", headers=admin, json={"version": 1}).status_code == 200
+    assert client.delete(direct_url + "?version=1", headers=admin).status_code == 200
+    assert client.delete(datasets + "/" + dataset + "?version=2", headers=admin).status_code == 200

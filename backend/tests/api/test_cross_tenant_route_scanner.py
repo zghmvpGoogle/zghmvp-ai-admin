@@ -57,6 +57,8 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "conversation_id",
         "data_source_id",
         "dataset_id",
+        "canvas_id",
+        "node_id",
         "delegation_id",
         "department_id",
         "employee_id",
@@ -191,6 +193,19 @@ def _build_minimal_payload(
 
     custom: dict[str, dict[str, Any]] = {
         # 含对象引用的跨租户探测载荷
+        "saveAnalysisCanvas": {
+            "id": tenant_b_ids["canvas_id"],
+            "version": 1,
+            "name": "跨租户改写",
+            "definition": {
+                "nodes": [{"id": "root", "type": "dataset", "dataset_id": tenant_b_ids["dataset_id"]}],
+                "edges": [],
+            },
+        },
+        "grantAnalysisCanvas": {"version": 1, "grants": []},
+        "executeAnalysisCanvas": {"version": 1},
+        "deriveAnalysisSchema": {"version": 1},
+        "confirmAnalysisPython": {"version": 1, "code_sha256": "a" * 64},
         "renameAnalysisDataset": {"name": "跨租户改名", "version": 1},
         "saveAnalysisDataset": {
             "id": tenant_b_ids["dataset_id"],
@@ -639,7 +654,29 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert dataset.status_code == 200, dataset.text
                 tb_dataset_id = dataset.json()["id"]
+                canvas = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=tb_headers,
+                    json={
+                        "name": "乙方专属画布",
+                        "definition": {
+                            "nodes": [
+                                {
+                                    "id": "root",
+                                    "type": "dataset",
+                                    "dataset_id": tb_dataset_id,
+                                    "scheme_id": tb_scheme_id,
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert canvas.status_code == 200, canvas.text
+                tb_canvas_id = canvas.json()["id"]
                 tenant_b_ids: dict[str, str] = {
+                    "canvas_id": tb_canvas_id,
+                    "node_id": "root",
                     "dataset_id": tb_dataset_id,
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
@@ -688,6 +725,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_review,
                     canary_ds,
                     canary_scheme,
+                    tb_canvas_id,
+                    "乙方专属画布",
                     tb_dataset_id,
                     canary_dataset,
                     tb_scheme_id,
@@ -718,6 +757,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
 
                 required_query_params: dict[str, dict[str, str]] = {
                     "deleteAnalysisDataset": {"version": "1"},
+                    "deleteAnalysisCanvas": {"version": "1"},
                     "listAnnouncementTargetOptions": {"type": "department"},
                     "listTenantAuditEvents": {
                         "occurred_from": "2026-12-01T00:00:00Z",
@@ -769,7 +809,18 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                         scanned_ops.add(op_id)
                         body_text = resp.text
 
-                        if op_id in {"saveAnalysisDataset", "renameAnalysisDataset", "deleteAnalysisDataset"}:
+                        if op_id in {
+                            "saveAnalysisCanvas",
+                            "getAnalysisCanvas",
+                            "grantAnalysisCanvas",
+                            "deleteAnalysisCanvas",
+                            "deriveAnalysisSchema",
+                            "executeAnalysisCanvas",
+                            "confirmAnalysisPython",
+                            "saveAnalysisDataset",
+                            "renameAnalysisDataset",
+                            "deleteAnalysisDataset",
+                        }:
                             assert resp.status_code == 404, resp.text
                             assert resp.json()["code"] == ErrorCode.NOT_FOUND.value
                         # 断言 A：任何响应体中绝不可出现租户 B 的任何哨兵或对象编号

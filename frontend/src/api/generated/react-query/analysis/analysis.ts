@@ -24,12 +24,21 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AnalysisResult,
+  CanvasChange,
+  CanvasGrantSave,
+  CanvasItem,
+  CanvasList,
+  CanvasSave,
+  Confirmation,
   DatasetChange,
   DatasetList,
   DatasetRename,
   DatasetSave,
+  DeleteAnalysisCanvasParams,
   DeleteAnalysisDatasetParams,
-  ErrorResponse
+  ErrorResponse,
+  Run
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -477,4 +486,797 @@ export const useDeleteAnalysisDataset = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getDeleteAnalysisDatasetMutationOptions(options), queryClient);
+    }
+    export type listAnalysisCanvasesResponse200 = {
+  data: CanvasList
+  status: 200
+}
+
+export type listAnalysisCanvasesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisCanvasesResponseSuccess = (listAnalysisCanvasesResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisCanvasesResponseError = (listAnalysisCanvasesResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisCanvasesResponse = (listAnalysisCanvasesResponseSuccess | listAnalysisCanvasesResponseError)
+
+export const getListAnalysisCanvasesUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases`
+}
+
+/**
+ * @summary 查看画布与配方
+ */
+export const listAnalysisCanvases = async ( options?: RequestInit): Promise<listAnalysisCanvasesResponse> => {
+
+  return apiFetch<listAnalysisCanvasesResponse>(getListAnalysisCanvasesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisCanvasesQueryKey = () => {
+    return [
+    `/api/v1/tenant/analysis/canvases`
+    ] as const;
+    }
+
+
+export const getListAnalysisCanvasesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisCanvasesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisCanvases>>> = ({ signal }) => listAnalysisCanvases({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisCanvasesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisCanvases>>>
+export type ListAnalysisCanvasesQueryError = ErrorResponse
+
+
+/** @summary 查看画布与配方 */
+export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisCanvases>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisCanvases>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布与配方 */
+export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisCanvases>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisCanvases>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布与配方 */
+export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布与配方 */
+export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisCanvasesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type saveAnalysisCanvasResponse200 = {
+  data: CanvasChange
+  status: 200
+}
+
+export type saveAnalysisCanvasResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type saveAnalysisCanvasResponseSuccess = (saveAnalysisCanvasResponse200) & {
+  headers: Headers;
+};
+export type saveAnalysisCanvasResponseError = (saveAnalysisCanvasResponseDefault) & {
+  headers: Headers;
+};
+
+export type saveAnalysisCanvasResponse = (saveAnalysisCanvasResponseSuccess | saveAnalysisCanvasResponseError)
+
+export const getSaveAnalysisCanvasUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases`
+}
+
+/**
+ * @summary 保存画布或配方
+ */
+export const saveAnalysisCanvas = async (canvasSave: CanvasSave, options?: RequestInit): Promise<saveAnalysisCanvasResponse> => {
+
+  return apiFetch<saveAnalysisCanvasResponse>(getSaveAnalysisCanvasUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(canvasSave)
+  }
+);}
+
+
+
+
+
+export const getSaveAnalysisCanvasMutationKey = () => ['saveAnalysisCanvas'] as const;
+
+export const getSaveAnalysisCanvasMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAnalysisCanvas>>, TError,SaveAnalysisCanvasMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof saveAnalysisCanvas>>, TError,SaveAnalysisCanvasMutationVariables, TContext> => {
+
+const mutationKey = getSaveAnalysisCanvasMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveAnalysisCanvas>>, SaveAnalysisCanvasMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  saveAnalysisCanvas(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveAnalysisCanvasMutationResult = NonNullable<Awaited<ReturnType<typeof saveAnalysisCanvas>>>
+    export type SaveAnalysisCanvasMutationBody = CanvasSave
+    export type SaveAnalysisCanvasMutationError = ErrorResponse
+    export type SaveAnalysisCanvasMutationVariables = {data: CanvasSave}
+
+    /** @summary 保存画布或配方 */
+export const useSaveAnalysisCanvas = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAnalysisCanvas>>, TError,SaveAnalysisCanvasMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveAnalysisCanvas>>,
+        TError,
+        SaveAnalysisCanvasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveAnalysisCanvasMutationOptions(options), queryClient);
+    }
+    export type getAnalysisCanvasResponse200 = {
+  data: CanvasItem
+  status: 200
+}
+
+export type getAnalysisCanvasResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisCanvasResponseSuccess = (getAnalysisCanvasResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisCanvasResponseError = (getAnalysisCanvasResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisCanvasResponse = (getAnalysisCanvasResponseSuccess | getAnalysisCanvasResponseError)
+
+export const getGetAnalysisCanvasUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}`
+}
+
+/**
+ * @summary 查看画布定义和协作者
+ */
+export const getAnalysisCanvas = async (canvasId: string, options?: RequestInit): Promise<getAnalysisCanvasResponse> => {
+
+  return apiFetch<getAnalysisCanvasResponse>(getGetAnalysisCanvasUrl(canvasId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisCanvasQueryKey = (canvasId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/canvases/${canvasId}`
+    ] as const;
+    }
+
+
+export const getGetAnalysisCanvasQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisCanvas>>, TError = ErrorResponse>(canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisCanvas>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisCanvasQueryKey(canvasId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisCanvas>>> = ({ signal }) => getAnalysisCanvas(canvasId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: canvasId !== null && canvasId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisCanvas>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisCanvasQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisCanvas>>>
+export type GetAnalysisCanvasQueryError = ErrorResponse
+
+
+/** @summary 查看画布定义和协作者 */
+export function useGetAnalysisCanvas<TData = Awaited<ReturnType<typeof getAnalysisCanvas>>, TError = ErrorResponse>(
+ canvasId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisCanvas>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisCanvas>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisCanvas>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布定义和协作者 */
+export function useGetAnalysisCanvas<TData = Awaited<ReturnType<typeof getAnalysisCanvas>>, TError = ErrorResponse>(
+ canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisCanvas>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisCanvas>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisCanvas>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布定义和协作者 */
+export function useGetAnalysisCanvas<TData = Awaited<ReturnType<typeof getAnalysisCanvas>>, TError = ErrorResponse>(
+ canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisCanvas>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布定义和协作者 */
+export function useGetAnalysisCanvas<TData = Awaited<ReturnType<typeof getAnalysisCanvas>>, TError = ErrorResponse>(
+ canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisCanvas>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisCanvasQueryOptions(canvasId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type deleteAnalysisCanvasResponse200 = {
+  data: CanvasChange
+  status: 200
+}
+
+export type deleteAnalysisCanvasResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type deleteAnalysisCanvasResponseSuccess = (deleteAnalysisCanvasResponse200) & {
+  headers: Headers;
+};
+export type deleteAnalysisCanvasResponseError = (deleteAnalysisCanvasResponseDefault) & {
+  headers: Headers;
+};
+
+export type deleteAnalysisCanvasResponse = (deleteAnalysisCanvasResponseSuccess | deleteAnalysisCanvasResponseError)
+
+export const getDeleteAnalysisCanvasUrl = (canvasId: string,
+    params: DeleteAnalysisCanvasParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/canvases/${canvasId}?${stringifiedParams}` : `/api/v1/tenant/analysis/canvases/${canvasId}`
+}
+
+/**
+ * @summary 删除画布或配方
+ */
+export const deleteAnalysisCanvas = async (canvasId: string,
+    params: DeleteAnalysisCanvasParams, options?: RequestInit): Promise<deleteAnalysisCanvasResponse> => {
+
+  return apiFetch<deleteAnalysisCanvasResponse>(getDeleteAnalysisCanvasUrl(canvasId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAnalysisCanvasMutationKey = () => ['deleteAnalysisCanvas'] as const;
+
+export const getDeleteAnalysisCanvasMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisCanvas>>, TError,DeleteAnalysisCanvasMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisCanvas>>, TError,DeleteAnalysisCanvasMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAnalysisCanvasMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAnalysisCanvas>>, DeleteAnalysisCanvasMutationVariables> = (props) => {
+          const {canvasId,params} = props ?? {};
+
+          return  deleteAnalysisCanvas(canvasId,params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAnalysisCanvasMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAnalysisCanvas>>>
+
+    export type DeleteAnalysisCanvasMutationError = ErrorResponse
+    export type DeleteAnalysisCanvasMutationVariables = {canvasId: string;params: DeleteAnalysisCanvasParams}
+
+    /** @summary 删除画布或配方 */
+export const useDeleteAnalysisCanvas = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisCanvas>>, TError,DeleteAnalysisCanvasMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAnalysisCanvas>>,
+        TError,
+        DeleteAnalysisCanvasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAnalysisCanvasMutationOptions(options), queryClient);
+    }
+    export type grantAnalysisCanvasResponse200 = {
+  data: CanvasChange
+  status: 200
+}
+
+export type grantAnalysisCanvasResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type grantAnalysisCanvasResponseSuccess = (grantAnalysisCanvasResponse200) & {
+  headers: Headers;
+};
+export type grantAnalysisCanvasResponseError = (grantAnalysisCanvasResponseDefault) & {
+  headers: Headers;
+};
+
+export type grantAnalysisCanvasResponse = (grantAnalysisCanvasResponseSuccess | grantAnalysisCanvasResponseError)
+
+export const getGrantAnalysisCanvasUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/grants`
+}
+
+/**
+ * @summary 设置画布协作者
+ */
+export const grantAnalysisCanvas = async (canvasId: string,
+    canvasGrantSave: CanvasGrantSave, options?: RequestInit): Promise<grantAnalysisCanvasResponse> => {
+
+  return apiFetch<grantAnalysisCanvasResponse>(getGrantAnalysisCanvasUrl(canvasId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(canvasGrantSave)
+  }
+);}
+
+
+
+
+
+export const getGrantAnalysisCanvasMutationKey = () => ['grantAnalysisCanvas'] as const;
+
+export const getGrantAnalysisCanvasMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof grantAnalysisCanvas>>, TError,GrantAnalysisCanvasMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof grantAnalysisCanvas>>, TError,GrantAnalysisCanvasMutationVariables, TContext> => {
+
+const mutationKey = getGrantAnalysisCanvasMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof grantAnalysisCanvas>>, GrantAnalysisCanvasMutationVariables> = (props) => {
+          const {canvasId,data} = props ?? {};
+
+          return  grantAnalysisCanvas(canvasId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GrantAnalysisCanvasMutationResult = NonNullable<Awaited<ReturnType<typeof grantAnalysisCanvas>>>
+    export type GrantAnalysisCanvasMutationBody = CanvasGrantSave
+    export type GrantAnalysisCanvasMutationError = ErrorResponse
+    export type GrantAnalysisCanvasMutationVariables = {canvasId: string;data: CanvasGrantSave}
+
+    /** @summary 设置画布协作者 */
+export const useGrantAnalysisCanvas = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof grantAnalysisCanvas>>, TError,GrantAnalysisCanvasMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof grantAnalysisCanvas>>,
+        TError,
+        GrantAnalysisCanvasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGrantAnalysisCanvasMutationOptions(options), queryClient);
+    }
+    export type confirmAnalysisPythonResponse200 = {
+  data: CanvasChange
+  status: 200
+}
+
+export type confirmAnalysisPythonResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type confirmAnalysisPythonResponseSuccess = (confirmAnalysisPythonResponse200) & {
+  headers: Headers;
+};
+export type confirmAnalysisPythonResponseError = (confirmAnalysisPythonResponseDefault) & {
+  headers: Headers;
+};
+
+export type confirmAnalysisPythonResponse = (confirmAnalysisPythonResponseSuccess | confirmAnalysisPythonResponseError)
+
+export const getConfirmAnalysisPythonUrl = (canvasId: string,
+    nodeId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/python-nodes/${nodeId}/confirm`
+}
+
+/**
+ * @summary 确认画布代码摘要
+ */
+export const confirmAnalysisPython = async (canvasId: string,
+    nodeId: string,
+    confirmation: Confirmation, options?: RequestInit): Promise<confirmAnalysisPythonResponse> => {
+
+  return apiFetch<confirmAnalysisPythonResponse>(getConfirmAnalysisPythonUrl(canvasId,nodeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(confirmation)
+  }
+);}
+
+
+
+
+
+export const getConfirmAnalysisPythonMutationKey = () => ['confirmAnalysisPython'] as const;
+
+export const getConfirmAnalysisPythonMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmAnalysisPython>>, TError,ConfirmAnalysisPythonMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof confirmAnalysisPython>>, TError,ConfirmAnalysisPythonMutationVariables, TContext> => {
+
+const mutationKey = getConfirmAnalysisPythonMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmAnalysisPython>>, ConfirmAnalysisPythonMutationVariables> = (props) => {
+          const {canvasId,nodeId,data} = props ?? {};
+
+          return  confirmAnalysisPython(canvasId,nodeId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmAnalysisPythonMutationResult = NonNullable<Awaited<ReturnType<typeof confirmAnalysisPython>>>
+    export type ConfirmAnalysisPythonMutationBody = Confirmation
+    export type ConfirmAnalysisPythonMutationError = ErrorResponse
+    export type ConfirmAnalysisPythonMutationVariables = {canvasId: string;nodeId: string;data: Confirmation}
+
+    /** @summary 确认画布代码摘要 */
+export const useConfirmAnalysisPython = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmAnalysisPython>>, TError,ConfirmAnalysisPythonMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof confirmAnalysisPython>>,
+        TError,
+        ConfirmAnalysisPythonMutationVariables,
+        TContext
+      > => {
+      return useMutation(getConfirmAnalysisPythonMutationOptions(options), queryClient);
+    }
+    export type deriveAnalysisSchemaResponse200 = {
+  data: AnalysisResult
+  status: 200
+}
+
+export type deriveAnalysisSchemaResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type deriveAnalysisSchemaResponseSuccess = (deriveAnalysisSchemaResponse200) & {
+  headers: Headers;
+};
+export type deriveAnalysisSchemaResponseError = (deriveAnalysisSchemaResponseDefault) & {
+  headers: Headers;
+};
+
+export type deriveAnalysisSchemaResponse = (deriveAnalysisSchemaResponseSuccess | deriveAnalysisSchemaResponseError)
+
+export const getDeriveAnalysisSchemaUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/schema`
+}
+
+/**
+ * @summary 推导节点列结构
+ */
+export const deriveAnalysisSchema = async (canvasId: string,
+    run: Run, options?: RequestInit): Promise<deriveAnalysisSchemaResponse> => {
+
+  return apiFetch<deriveAnalysisSchemaResponse>(getDeriveAnalysisSchemaUrl(canvasId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(run)
+  }
+);}
+
+
+
+
+
+export const getDeriveAnalysisSchemaMutationKey = () => ['deriveAnalysisSchema'] as const;
+
+export const getDeriveAnalysisSchemaMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deriveAnalysisSchema>>, TError,DeriveAnalysisSchemaMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof deriveAnalysisSchema>>, TError,DeriveAnalysisSchemaMutationVariables, TContext> => {
+
+const mutationKey = getDeriveAnalysisSchemaMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deriveAnalysisSchema>>, DeriveAnalysisSchemaMutationVariables> = (props) => {
+          const {canvasId,data} = props ?? {};
+
+          return  deriveAnalysisSchema(canvasId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeriveAnalysisSchemaMutationResult = NonNullable<Awaited<ReturnType<typeof deriveAnalysisSchema>>>
+    export type DeriveAnalysisSchemaMutationBody = Run
+    export type DeriveAnalysisSchemaMutationError = ErrorResponse
+    export type DeriveAnalysisSchemaMutationVariables = {canvasId: string;data: Run}
+
+    /** @summary 推导节点列结构 */
+export const useDeriveAnalysisSchema = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deriveAnalysisSchema>>, TError,DeriveAnalysisSchemaMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deriveAnalysisSchema>>,
+        TError,
+        DeriveAnalysisSchemaMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeriveAnalysisSchemaMutationOptions(options), queryClient);
+    }
+    export type executeAnalysisCanvasResponse200 = {
+  data: AnalysisResult
+  status: 200
+}
+
+export type executeAnalysisCanvasResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type executeAnalysisCanvasResponseSuccess = (executeAnalysisCanvasResponse200) & {
+  headers: Headers;
+};
+export type executeAnalysisCanvasResponseError = (executeAnalysisCanvasResponseDefault) & {
+  headers: Headers;
+};
+
+export type executeAnalysisCanvasResponse = (executeAnalysisCanvasResponseSuccess | executeAnalysisCanvasResponseError)
+
+export const getExecuteAnalysisCanvasUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/execute`
+}
+
+/**
+ * @summary 运行画布或配方
+ */
+export const executeAnalysisCanvas = async (canvasId: string,
+    run: Run, options?: RequestInit): Promise<executeAnalysisCanvasResponse> => {
+
+  return apiFetch<executeAnalysisCanvasResponse>(getExecuteAnalysisCanvasUrl(canvasId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(run)
+  }
+);}
+
+
+
+
+
+export const getExecuteAnalysisCanvasMutationKey = () => ['executeAnalysisCanvas'] as const;
+
+export const getExecuteAnalysisCanvasMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof executeAnalysisCanvas>>, TError,ExecuteAnalysisCanvasMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof executeAnalysisCanvas>>, TError,ExecuteAnalysisCanvasMutationVariables, TContext> => {
+
+const mutationKey = getExecuteAnalysisCanvasMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof executeAnalysisCanvas>>, ExecuteAnalysisCanvasMutationVariables> = (props) => {
+          const {canvasId,data} = props ?? {};
+
+          return  executeAnalysisCanvas(canvasId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ExecuteAnalysisCanvasMutationResult = NonNullable<Awaited<ReturnType<typeof executeAnalysisCanvas>>>
+    export type ExecuteAnalysisCanvasMutationBody = Run
+    export type ExecuteAnalysisCanvasMutationError = ErrorResponse
+    export type ExecuteAnalysisCanvasMutationVariables = {canvasId: string;data: Run}
+
+    /** @summary 运行画布或配方 */
+export const useExecuteAnalysisCanvas = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof executeAnalysisCanvas>>, TError,ExecuteAnalysisCanvasMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof executeAnalysisCanvas>>,
+        TError,
+        ExecuteAnalysisCanvasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getExecuteAnalysisCanvasMutationOptions(options), queryClient);
     }

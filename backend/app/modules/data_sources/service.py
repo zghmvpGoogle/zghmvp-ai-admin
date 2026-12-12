@@ -1117,6 +1117,7 @@ async def extract_analysis_columns(
     table: str,
     columns: list[str],
     timeout: int,
+    max_rows: int,
 ) -> pl.DataFrame:
     """仅供分析服务加载已分类列和映射键，涉及原始数据，不注册为 AI 工具。"""
     from app.engine.sources.duckdb_source import PgTableExtractSpec, extract_tables_from_readonly_pg
@@ -1139,6 +1140,10 @@ async def extract_analysis_columns(
         timeout_seconds=timeout,
         include_field_errors=False,
         runner=lambda conn: extract_tables_from_readonly_pg(
-            conn, schema_name=ctx.target.schema_name, allowed_tables=ctx.allowed_tables, table_specs=[spec]
+            conn,
+            schema_name=ctx.target.schema_name,
+            allowed_tables=ctx.allowed_tables,
+            table_specs=[spec],
+            max_rows=max_rows,
         )[table],
     )
