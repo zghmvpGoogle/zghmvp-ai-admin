@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.engine.analytics.combine import CombinationError, check_cardinality
 from app.engine.analytics.execution import Execution, PortCache
 from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.isolation import Pipe
 from app.engine.analytics.plan import Plan
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 from app.modules.analysis.schemas import Run
@@ -229,6 +230,25 @@ def test_lookup_matches_department_name_before_display_suffix() -> None:
         ("乙 · 短码", 220),
         ("甲 · 短码", 110),
     ]
+
+
+@pytest.mark.parametrize(("size", "message"), [(4, "隐藏结果携带了数据"), (5, "输出与授权部门分区不一致")])
+def test_parent_checks_lookup_against_original_person_partition(
+    monkeypatch: pytest.MonkeyPatch, size: int, message: str
+) -> None:
+    # 只预览汇总端口。保持 IPC 列类型不变，模拟子进程回传含数值的占位行或错误的部门分区。
+    read = Pipe.read_frame
+
+    def altered(pipe: Pipe, rows: int) -> pl.DataFrame:
+        frame = read(pipe, rows)
+        if size == 4:
+            return frame.with_columns(pl.col("people").fill_null(1))
+        return frame.head(1)
+
+    monkeypatch.setattr(Pipe, "read_frame", altered)
+    with pytest.raises(AppError) as error:
+        execute(PlanGraph(graph("lookup").plan, "agg"), person(size))
+    assert str(error.value.__cause__) == message
 
 
 def test_lookup_preserves_partition_and_suppression() -> None:
