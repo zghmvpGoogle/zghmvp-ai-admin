@@ -1,12 +1,12 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Lock, LogOut, Moon, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sun } from 'lucide-react'
+import { Lock, LogOut, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
 import { ProChip } from '@/components/common/ProChip'
-import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
+import { useWorkspaceNavigation } from '@/components/common/useWorkspaceNavigation'
 import { NotificationBell } from '@/features/notifications/components/NotificationBell'
 import { ReminderHost } from '@/features/notifications/components/ReminderHost'
 import { BRAND_THEMES, type BrandTheme } from '@/features/platform/constants'
@@ -72,7 +72,6 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
   const router = useRouter()
   const pathname = useLocation({ select: (location) => location.pathname })
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [theme, setTheme] = useState<BrandTheme>(readDocumentTheme)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
@@ -94,6 +93,15 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
   }, [])
 
   const menus: readonly SessionMenuItem[] = session?.menus ?? []
+  const { navigationToggle, navigationSidebar } = useWorkspaceNavigation({
+    workspace: 'platform',
+    menus,
+    pathname,
+    ariaLabel: '平台管理导航',
+    onNavigate: (path) => {
+      void router.navigate({ href: path })
+    },
+  })
   const permissions: readonly string[] = session?.permissions ?? []
   const account = session?.account
   const displayName = account?.display_name ?? '平台管理员'
@@ -153,23 +161,9 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
       <PageWatermark sessionManager={sessionManager} />
       <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-separator bg-surface px-3 sm:gap-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            aria-label={sidebarCollapsed ? '展开侧边导航' : '收起侧边导航'}
-            onPress={() => {
-              setSidebarCollapsed((prev) => !prev)
-            }}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="size-4" aria-hidden="true" />
-            ) : (
-              <PanelLeftClose className="size-4" aria-hidden="true" />
-            )}
-          </Button>
+          {navigationToggle}
 
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <div className="hidden min-w-0 items-center gap-2.5 md:flex">
             <span
               aria-hidden="true"
               className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground"
@@ -183,7 +177,9 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
             <ProChip tone="accent">平台管理</ProChip>
           </div>
 
-          <WorkspaceSwitcher sessionManager={sessionManager} />
+          <div className="flex min-w-0">
+            <WorkspaceSwitcher sessionManager={sessionManager} />
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
@@ -226,6 +222,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
           <Button
             size="sm"
             variant="outline"
+            className="hidden sm:inline-flex"
             aria-label="退出登录"
             isPending={isLoggingOut}
             onPress={() => {
@@ -241,25 +238,13 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
       <ReminderHost workspace="platform" sessionManager={sessionManager} />
 
       <div className="flex min-h-0 flex-1">
-        <aside
-          aria-label="平台管理侧栏"
-          className={`shrink-0 border-r border-separator bg-surface transition-[width] duration-200 motion-reduce:transition-none ${
-            sidebarCollapsed ? 'w-[56px]' : 'w-[204px]'
-          }`}
-        >
-          <SidebarTreeMenu
-            workspace="platform"
-            menus={menus}
-            pathname={pathname}
-            collapsed={sidebarCollapsed}
-            ariaLabel="平台管理导航"
-            onNavigate={(path) => {
-              void router.navigate({ href: path })
-            }}
-          />
-        </aside>
+        {navigationSidebar}
 
-        <main id="main-content" tabIndex={-1} className="@container min-w-0 flex-1 bg-background p-4 outline-none">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="@container min-w-0 flex-1 bg-background p-3 outline-none sm:p-4"
+        >
           {logoutError !== null ? (
             <div className="mb-3">
               <Alert status="danger">

@@ -67,7 +67,7 @@ export function QueryFilter({
                 <label htmlFor={item.htmlFor} className="text-xs font-medium text-muted">
                   {item.label}
                 </label>
-                <div className="min-h-8">{item.content}</div>
+                <div className="min-h-8 [&>input]:w-full">{item.content}</div>
               </div>
             ))}
           </div>

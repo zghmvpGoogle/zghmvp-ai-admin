@@ -893,7 +893,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="flex size-8 items-center justify-center rounded-md bg-accent-soft text-accent-soft-foreground"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-soft-foreground"
           >
             <Sparkles className="size-4" />
           </span>

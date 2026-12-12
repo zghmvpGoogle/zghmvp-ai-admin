@@ -53,14 +53,14 @@ export function ProRowActions({ items }: { items: readonly ProRowActionItem[] })
   }
 
   return (
-    <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+    <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap @lg:gap-1.5">
       {items.map((item) => (
         <Button
           key={item.key}
           size="sm"
           variant="ghost"
           isDisabled={item.disabled}
-          className={`shrink-0 px-2 whitespace-nowrap ${item.tone === 'danger' ? 'text-danger' : 'text-link'}`}
+          className={`shrink-0 px-1 whitespace-nowrap @lg:px-2 ${item.tone === 'danger' ? 'text-danger' : 'text-link'}`}
           onPress={item.onPress}
         >
           {item.label}

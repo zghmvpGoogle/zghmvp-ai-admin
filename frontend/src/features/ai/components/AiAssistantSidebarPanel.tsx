@@ -23,6 +23,7 @@ import {
 } from '@/api/generated/model'
 import { getAiConversation, getStreamAiChatUrl, saveAiConfirmationDecision } from '@/api/generated/react-query/ai/ai'
 import { hasPermission } from '@/components/common/Can'
+import { AiAssistantFrame } from '@/features/ai/components/AiAssistantFrame'
 import { AiConfirmationCard } from '@/features/ai/components/AiConfirmationCard'
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { AiSender } from '@/features/ai/components/AiSender'
@@ -636,20 +637,10 @@ export function AiAssistantSidebarPanel({
 
   return (
     <>
-      {/* <1280px 抽屉模式遮罩 */}
-      <div
-        aria-hidden="true"
-        data-testid="ai-sidebar-backdrop"
-        onClick={() => {
+      <AiAssistantFrame
+        onClose={() => {
           contextStore.getState().setSidebarOpen(false)
         }}
-        className="fixed inset-0 z-30 bg-backdrop xl:hidden"
-      />
-
-      <aside
-        aria-label="全局 AI 助手"
-        data-testid="ai-assistant-sidebar"
-        className="fixed top-[52px] right-0 bottom-0 z-40 flex w-[328px] max-w-[92vw] shrink-0 flex-col border-l border-separator bg-surface shadow-overlay xl:sticky xl:top-[52px] xl:z-auto xl:h-[calc(100dvh-52px)] xl:max-w-none xl:shadow-none"
       >
         {/* 顶栏标题与会话操作 */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
@@ -1010,7 +1001,7 @@ export function AiAssistantSidebarPanel({
             hasPendingConfirmations ? '请先处理待确认操作' : hasStalledBatch ? '请先继续或放弃已保存的确认批次' : null
           }
         />
-      </aside>
+      </AiAssistantFrame>
 
       {/* 删除会话二次确认弹窗 */}
       <AlertDialog.Backdrop

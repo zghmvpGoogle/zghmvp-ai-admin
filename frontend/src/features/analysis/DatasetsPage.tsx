@@ -255,7 +255,7 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden">
+        <Modal.Dialog className="w-full max-w-[600px]">
           <Modal.Header>
             <Modal.Heading>{mode === '查看结构' ? (item?.name ?? '') + ' · 字段结构' : mode + '数据集'}</Modal.Heading>
           </Modal.Header>

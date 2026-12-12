@@ -39,11 +39,14 @@ interface ViewportCase {
   readonly openAiSidebar?: boolean
 }
 
+const PHONE = { label: '390x844', width: 390, height: 844 }
+
 const VIEWPORTS: readonly ViewportCase[] = [
   { label: '1440x900', width: 1440, height: 900 },
   { label: '1280x800+AI', width: 1280, height: 800, openAiSidebar: true },
   { label: '1024x768', width: 1024, height: 768 },
   { label: '768x900', width: 768, height: 900 },
+  PHONE,
 ]
 
 const MODAL_VIEWPORTS: readonly ViewportCase[] = [
@@ -51,6 +54,7 @@ const MODAL_VIEWPORTS: readonly ViewportCase[] = [
   { label: '1280x800', width: 1280, height: 800 },
   { label: '1024x768', width: 1024, height: 768 },
   { label: '768x900', width: 768, height: 900 },
+  PHONE,
 ]
 
 const PLATFORM_ROUTES: readonly string[] = [
@@ -90,6 +94,8 @@ const TENANT_ROUTES: readonly string[] = [
   '/system/settings',
   '/system/ai-settings',
   '/system/files',
+  '/analysis/datasets',
+  '/analysis/data-sources',
   '/system/audit',
   '/messages',
   '/tasks',
@@ -414,7 +420,9 @@ async function inspectPageLayoutGeometry(page: Page): Promise<LayoutGeometryRepo
       if (children.length >= 2) {
         const leftRect = children[0].getBoundingClientRect()
         const rightRect = children[children.length - 1].getBoundingClientRect()
-        if (leftRect.width > 0 && rightRect.width > 0 && leftRect.right > rightRect.left + 1) {
+        // 工作区选择页允许换行，只有两个方向都相交才属于遮挡。
+        const sameRow = Math.min(leftRect.bottom, rightRect.bottom) > Math.max(leftRect.top, rightRect.top)
+        if (sameRow && leftRect.width > 0 && rightRect.width > 0 && leftRect.right > rightRect.left + 1) {
           headerOverlap = `header children overlap: left.right=${String(Math.round(leftRect.right))} > right.left=${String(Math.round(rightRect.left))}`
         }
       }
@@ -448,7 +456,7 @@ async function inspectPageLayoutGeometry(page: Page): Promise<LayoutGeometryRepo
         )
       }
 
-      // 跳过表格内部横向滚动容器与侧边悬浮抽屉，仅检测主壳体与页面级按钮是否裁切出视口右侧
+      // 跳过表格内部横向滚动容器与单独检查的 AI 助手，检测页面级按钮是否被视口裁切。
       const insideTableScroll = btn.closest('table') !== null || btn.closest('[role="grid"]') !== null
       const insideFixedOverlay = btn.closest('[data-testid="ai-assistant-sidebar"]') !== null
       if (!insideTableScroll && !insideFixedOverlay && rect.right > innerWidth + 2) {
@@ -528,8 +536,8 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
   let adminUsername = ''
   let adminPasswordChanged = false
 
-  test('1. 公共页面与全站 15 个平台管理路由在 4 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
-    test.setTimeout(180_000)
+  test('1. 公共页面与全站 15 个平台管理路由在 5 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
+    test.setTimeout(360_000)
 
     const seed = await fullstack.seedOrgAuthGoldenSample({
       alphaCode: TENANT_ALPHA_CODE,
@@ -573,7 +581,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         await assertCleanLayout(page, '/select-tenant', vp.label)
       }
 
-      // 3) 进入平台工作区并遍历全部 14 个平台管理路由
+      // 3) 进入平台工作区并遍历全部 15 个平台管理路由
       await page.setViewportSize({ width: 1440, height: 900 })
       await page.getByRole('button', { name: /进入平台管理/ }).click()
       await expect(page).toHaveURL(/\/platform\//, { timeout: 15_000 })
@@ -604,7 +612,24 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         }
       }
 
-      // 4) 验证平台核心弹窗（开通租户、新建套餐、新增平台模型）在 4 档视口下均严格居中且受限高保护
+      await page.goto('/platform/announcements')
+      await page.setViewportSize({ width: 768, height: 900 })
+      await page.getByRole('button', { name: '收起侧边导航' }).click()
+      const keyword = page.getByRole('textbox', { name: '搜索公告标题' })
+      await expect(keyword).toBeVisible()
+      await expect
+        .poll(() =>
+          keyword.evaluate((input) => {
+            const search = input.closest('form')?.querySelector('button[type="submit"]')
+            if (!search) throw new Error('缺少查询按钮')
+            const field = input.getBoundingClientRect()
+            const button = search.getBoundingClientRect()
+            return field.right < button.left || field.bottom < button.top
+          }),
+        )
+        .toBe(true)
+
+      // 4) 验证平台核心弹窗（开通租户、新建套餐、新增平台模型）在 5 档视口下均严格居中且受限高保护
       await page.goto('/platform/tenants')
       await waitForPageSettled(page)
       for (const vp of MODAL_VIEWPORTS) {
@@ -652,11 +677,11 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
     }
   })
 
-  test('2. 租户工作区 21 个路由在 4 档视口（含 1280+AI 侧栏）零溢出且核心前抽屉/弹窗全部居中', async ({
+  test('2. 租户工作区 25 个路由在 5 档视口（含 1280+AI 侧栏）零溢出且核心前抽屉/弹窗全部居中', async ({
     browser,
     fullstack,
   }) => {
-    test.setTimeout(240_000)
+    test.setTimeout(540_000)
     expect(seeded).toBe(true)
 
     const ctx = await createContext(browser, fullstack.baseURL)
@@ -677,7 +702,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       await page.getByTestId(`tenant-card-${TENANT_ALPHA_CODE}`).click()
       await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15_000 })
 
-      // 1) 遍历全部 21 个租户路由 × 4 档视口（含 1280×800 打开 328px AI 侧栏）
+      // 1) 遍历 25 个租户路由 × 5 档视口（含 1280×800 打开 328px AI 侧栏）
       const aiToggle = page.getByTestId('ai-assistant-toggle-btn')
       const hasAiToggle = await aiToggle.isVisible().catch(() => false)
 
@@ -851,6 +876,27 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       })
       expect(hoverOpaque, '暗色模式悬停表行时操作列背景必须 100% 不透明').toBe(true)
 
+      await page.setViewportSize({ width: PHONE.width, height: PHONE.height })
+      await page.getByRole('button', { name: '展开侧边导航' }).click()
+      await assertDialogCenteredAndBounded(page, '租户导航', PHONE)
+      await closeTopDialog(page)
+      await aiToggle.click()
+      await expect(page.getByTestId('ai-assistant-sidebar')).toBeVisible()
+      await assertDialogCenteredAndBounded(page, '全局 AI 助手', PHONE)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('ai-assistant-sidebar')).toBeHidden()
+
+      await page.goto('/system/files')
+      await waitForPageSettled(page)
+      const empty = page.getByText('暂无文件记录', { exact: true })
+      await expect(empty).toBeInViewport({ ratio: 0.95 })
+      await page
+        .locator('[data-table-scroll="true"]')
+        .first()
+        .evaluate((el) => {
+          el.scrollLeft = el.scrollWidth
+        })
+      await expect(empty).toBeInViewport({ ratio: 0.95 })
       expect(runtimeErrors, '租户侧存在未捕获运行时异常').toEqual([])
     } finally {
       await ctx.close()

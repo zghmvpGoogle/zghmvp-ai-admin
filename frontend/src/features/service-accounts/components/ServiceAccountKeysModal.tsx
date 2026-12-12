@@ -508,7 +508,7 @@ export function ServiceAccountKeysModal(props: ServiceAccountKeysModalProps) {
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[820px] flex-col overflow-hidden rounded-lg">
+          <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[880px] flex-col overflow-hidden rounded-lg">
             {serviceAccountId !== null ? (
               <ServiceAccountKeysModalContent
                 key={serviceAccountId}
