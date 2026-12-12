@@ -1,4 +1,4 @@
-"""租户库只读业务数据源 ORM 模型（v2 Pack 4：连接凭据 AES-256-GCM 加密存储，严禁明文落库）。"""
+"""租户库只读业务数据源 ORM 模型（连接凭据 AES-256-GCM 加密存储，严禁明文落库）。"""
 
 from datetime import datetime
 from enum import StrEnum
@@ -25,7 +25,7 @@ from app.db.tenant.base import TenantBase
 
 
 class DataSourceDbKind(StrEnum):
-    """业务数据源数据库类型（v2 支持只读 PostgreSQL）。"""
+    """业务数据源数据库类型（支持只读 PostgreSQL）。"""
 
     POSTGRESQL = "postgresql"
 

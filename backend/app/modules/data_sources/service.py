@@ -9,14 +9,13 @@ import asyncio
 import contextlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, NoReturn
+from typing import Any, Final, NoReturn
 from uuid import UUID, uuid4
 
 import polars as pl
 import psycopg
 from psycopg import errors as psycopg_errors
 from sqlalchemy import func, or_, select
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,7 +40,6 @@ from app.db.tenant.data_sources import (
     TenantDataSource,
 )
 from app.engine.analytics.readonly_pg import (
-    DuckDBQueryTimeoutError,
     DuckDBSourceError,
     PgTableExtractSpec,
     extract_tables_from_readonly_pg,
@@ -68,9 +66,6 @@ from app.modules.data_sources.schemas import (
     UpdateDataSourceRequest,
 )
 from app.tenancy import parse_platform_database_url
-
-if TYPE_CHECKING:
-    from app.engine.sources import FetchPreviewExecutionResult
 
 _DATA_SOURCE_NOT_FOUND_MESSAGE: Final[str] = "业务数据源不存在"
 _VERSION_CONFLICT_MESSAGE: Final[str] = "业务数据源已被他人修改，请刷新后重试"
@@ -767,15 +762,17 @@ async def preview_data_source_connection(
 
 
 # 不注册为 AI 工具：表结构探测会解密数据源连接凭据并直连外部业务库，不直接暴露为 AI 工具。
-async def inspect_data_source_tables_internal(
+async def inspect_data_source_tables(
+    ctx: TenantContext,
     tenant_session: AsyncSession,
     *,
-    tenant_id: UUID,
-    data_source_id: UUID,
     secret_box: SecretBox,
     settings: Settings,
+    data_source_id: UUID,
 ) -> DataSourceTablesResponse:
-    """内部只读探测业务数据源白名单表/列结构（供考核方案 AI 提取任务复用，严禁读取行数据）。"""
+    """只读探测业务数据源的白名单表/列结构（严格受限于 schema_name 与 allowed_tables）。"""
+    ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
+    tenant_id = ctx.tenant_id
     row = (
         await tenant_session.execute(select(TenantDataSource).where(TenantDataSource.id == data_source_id))
     ).scalar_one_or_none()
@@ -831,52 +828,11 @@ async def inspect_data_source_tables_internal(
     )
 
 
-async def inspect_data_source_tables(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-    *,
-    secret_box: SecretBox,
-    settings: Settings,
-    data_source_id: UUID,
-) -> DataSourceTablesResponse:
-    """只读探测业务数据源的白名单表/列结构（严格受限于 schema_name 与 allowed_tables）。"""
-    ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
-    return await inspect_data_source_tables_internal(
-        tenant_session,
-        tenant_id=ctx.tenant_id,
-        data_source_id=data_source_id,
-        secret_box=secret_box,
-        settings=settings,
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class _PreparedReadonlyFetchContext:
     target: BusinessPgTarget
     allowed_tables: list[str]
     platform_db_name: str | None
-
-
-def _build_fetch_validation_detail(
-    *,
-    reason: str,
-    message: str,
-    include_field_errors: bool,
-    field_name: str,
-    extra: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    detail: dict[str, Any] = {"reason": reason}
-    if extra:
-        detail.update(extra)
-    if include_field_errors:
-        detail["fields"] = [
-            {
-                "loc": ["body", field_name],
-                "code": reason,
-                "message": message,
-            }
-        ]
-    return detail
 
 
 async def _prepare_readonly_fetch_context(
@@ -885,12 +841,7 @@ async def _prepare_readonly_fetch_context(
     tenant_id: UUID,
     data_source_id: UUID,
     secret_box: SecretBox,
-    settings: Settings | None = None,
-    platform_database_url: str | None = None,
-    include_field_errors: bool = False,
-    not_found_message: str,
-    disabled_message: str,
-    no_tables_message: str,
+    settings: Settings,
 ) -> _PreparedReadonlyFetchContext:
     row = (
         await tenant_session.execute(select(TenantDataSource).where(TenantDataSource.id == data_source_id))
@@ -898,37 +849,22 @@ async def _prepare_readonly_fetch_context(
     if row is None:
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
-            not_found_message,
-            detail=_build_fetch_validation_detail(
-                reason="data_source_not_found",
-                message=not_found_message,
-                include_field_errors=include_field_errors,
-                field_name="data_source_id",
-            ),
+            "数据源不存在",
+            detail={"reason": "data_source_not_found"},
         )
     if row.status != DataSourceStatus.ENABLED.value:
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
-            disabled_message,
-            detail=_build_fetch_validation_detail(
-                reason="data_source_disabled",
-                message=disabled_message,
-                include_field_errors=include_field_errors,
-                field_name="data_source_id",
-            ),
+            "数据源已停用",
+            detail={"reason": "data_source_disabled"},
         )
 
     allowed_tables = list(row.allowed_tables or [])
     if not allowed_tables:
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
-            no_tables_message,
-            detail=_build_fetch_validation_detail(
-                reason="data_source_no_allowed_tables",
-                message=no_tables_message,
-                include_field_errors=include_field_errors,
-                field_name="data_source_id",
-            ),
+            "未配置白名单表",
+            detail={"reason": "data_source_no_allowed_tables"},
         )
 
     plaintext_password = _decrypt_password(secret_box, tenant_id=tenant_id, row=row)
@@ -941,18 +877,10 @@ async def _prepare_readonly_fetch_context(
         password=plaintext_password,
         ssl_mode=row.ssl_mode,
     )
-    if settings is not None:
-        platform_db_name = _resolve_platform_database_name(settings)
-    elif platform_database_url is not None:
-        parsed_url = make_url(platform_database_url)
-        platform_db_name = (parsed_url.database or "").strip() or None
-    else:
-        platform_db_name = None
-
     return _PreparedReadonlyFetchContext(
         target=target,
         allowed_tables=allowed_tables,
-        platform_db_name=platform_db_name,
+        platform_db_name=_resolve_platform_database_name(settings),
     )
 
 
@@ -960,7 +888,6 @@ def _execute_readonly_fetch_sync[FetchResultT](
     fetch_ctx: _PreparedReadonlyFetchContext,
     *,
     timeout_seconds: float,
-    include_field_errors: bool,
     runner: Callable[[psycopg.Connection[Any]], FetchResultT],
 ) -> FetchResultT:
     timeout_ms = max(500, int(timeout_seconds * 1000))
@@ -973,144 +900,27 @@ def _execute_readonly_fetch_sync[FetchResultT](
             return runner(pg_conn)
     except AppError:
         raise
-    except DuckDBQueryTimeoutError as exc:
-        msg = str(exc)
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            msg,
-            detail=_build_fetch_validation_detail(
-                reason="fetch_query_timeout",
-                message=msg,
-                include_field_errors=include_field_errors,
-                field_name="fetch_sql",
-                extra={"timeout_seconds": timeout_seconds},
-            ),
-        ) from None
     except DuckDBSourceError as exc:
         msg = str(exc)
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
             msg,
-            detail=_build_fetch_validation_detail(
-                reason="fetch_query_failed",
-                message=msg,
-                include_field_errors=include_field_errors,
-                field_name="fetch_sql",
-            ),
+            detail={"reason": "fetch_query_failed"},
         ) from None
     except psycopg_errors.QueryCanceled as exc:
         msg = f"取数查询在业务库执行超时（超过 {timeout_seconds:g} 秒），请优化 SQL 或缩小数据范围"
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
             msg,
-            detail=_build_fetch_validation_detail(
-                reason="fetch_query_timeout",
-                message=msg,
-                include_field_errors=include_field_errors,
-                field_name="fetch_sql",
-                extra={"timeout_seconds": timeout_seconds},
-            ),
+            detail={"reason": "fetch_query_timeout", "timeout_seconds": timeout_seconds},
         ) from exc
     except (psycopg.Error, OSError) as exc:
         safe_msg = _format_safe_pg_error(exc, password=fetch_ctx.target.password)
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
             safe_msg,
-            detail=_build_fetch_validation_detail(
-                reason="fetch_query_failed",
-                message=safe_msg,
-                include_field_errors=include_field_errors,
-                field_name="data_source_id",
-            ),
+            detail={"reason": "fetch_query_failed"},
         ) from None
-
-
-# 不注册为 AI 工具：只读取数会解密外部业务数据源连接凭据并按方案 SQL 访问业务库数据，严禁直接开放给 AI 智能体。
-async def execute_data_source_readonly_fetch_preview_internal(
-    tenant_session: AsyncSession,
-    *,
-    tenant_id: UUID,
-    data_source_id: UUID,
-    fetch_sql: str,
-    effective_month: str,
-    limit: int,
-    timeout_seconds: float,
-    secret_box: SecretBox,
-    settings: Settings,
-) -> FetchPreviewExecutionResult:
-    """内部只读执行方案取数预览（解密目标数据源凭据、走反内部库/白名单表连接器并在沙箱 DuckDB 限时限行执行）。"""
-    from app.engine.sources import execute_readonly_fetch_preview
-
-    fetch_ctx = await _prepare_readonly_fetch_context(
-        tenant_session,
-        tenant_id=tenant_id,
-        data_source_id=data_source_id,
-        secret_box=secret_box,
-        settings=settings,
-        include_field_errors=True,
-        not_found_message="关联业务数据源不存在",
-        disabled_message="关联业务数据源已停用，请先启用后再执行取数预览",
-        no_tables_message="所选业务数据源未配置白名单表，请先在业务数据源管理中配置允许访问的表",
-    )
-    return await asyncio.to_thread(
-        _execute_readonly_fetch_sync,
-        fetch_ctx,
-        timeout_seconds=timeout_seconds,
-        include_field_errors=True,
-        runner=lambda pg_conn: execute_readonly_fetch_preview(
-            fetch_sql=fetch_sql,
-            effective_month=effective_month,
-            limit=limit,
-            timeout_seconds=timeout_seconds,
-            pg_conn=pg_conn,
-            schema_name=fetch_ctx.target.schema_name,
-            allowed_tables=fetch_ctx.allowed_tables,
-        ),
-    )
-
-
-# 不注册为 AI 工具：全量只读取数会解密外部业务库凭据并拉取全部员工绩效输入明细，仅供后台异步计算任务内部调用。
-async def execute_data_source_readonly_fetch_full_internal(
-    tenant_session: AsyncSession,
-    *,
-    tenant_id: UUID,
-    data_source_id: UUID,
-    fetch_sql: str,
-    effective_month: str,
-    timeout_seconds: float = 120.0,
-    secret_box: SecretBox,
-    settings: Settings | None = None,
-    platform_database_url: str | None = None,
-) -> pl.DataFrame:
-    """内部全量只读执行考核方案取数 SQL（走反内部库/白名单表连接器与沙箱 DuckDB，返回完整 Polars DataFrame）。"""
-    from app.engine.sources import execute_readonly_fetch_full
-
-    fetch_ctx = await _prepare_readonly_fetch_context(
-        tenant_session,
-        tenant_id=tenant_id,
-        data_source_id=data_source_id,
-        secret_box=secret_box,
-        settings=settings,
-        platform_database_url=platform_database_url,
-        include_field_errors=False,
-        not_found_message="取数配置关联的业务数据源不存在或已被移除",
-        disabled_message="取数配置关联的业务数据源已停用，无法执行正式取数",
-        no_tables_message="所选业务数据源未配置白名单表，无法执行正式取数",
-    )
-    return await asyncio.to_thread(
-        _execute_readonly_fetch_sync,
-        fetch_ctx,
-        timeout_seconds=timeout_seconds,
-        include_field_errors=False,
-        runner=lambda pg_conn: execute_readonly_fetch_full(
-            fetch_sql=fetch_sql,
-            effective_month=effective_month,
-            timeout_seconds=timeout_seconds,
-            pg_conn=pg_conn,
-            schema_name=fetch_ctx.target.schema_name,
-            allowed_tables=fetch_ctx.allowed_tables,
-        ),
-    )
 
 
 async def extract_analysis_columns(
@@ -1133,17 +943,12 @@ async def extract_analysis_columns(
         data_source_id=source_id,
         secret_box=secret_box,
         settings=settings,
-        include_field_errors=False,
-        not_found_message="数据源不存在",
-        disabled_message="数据源已停用",
-        no_tables_message="未配置白名单表",
     )
     spec = PgTableExtractSpec(table_name=table, columns=columns)
     return await asyncio.to_thread(
         _execute_readonly_fetch_sync,
         ctx,
         timeout_seconds=timeout,
-        include_field_errors=False,
         runner=lambda conn: extract_tables_from_readonly_pg(
             conn,
             schema_name=ctx.target.schema_name,

@@ -101,6 +101,23 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const viewport = page.locator('.react-flow__viewport')
     const transform = () => viewport.evaluate((el) => getComputedStyle(el).transform)
     await expect(button('配置节点')).toBeEnabled()
+    // 自动布局会在下一帧适配视口。先确认四个节点完整可见，再测量手动缩放。
+    await expect
+      .poll(() =>
+        page.locator('.react-flow').evaluate((graph) => {
+          const bounds = graph.getBoundingClientRect()
+          return [...graph.querySelectorAll('.react-flow__node')].filter((node) => {
+            const rect = node.getBoundingClientRect()
+            return (
+              rect.left >= bounds.left &&
+              rect.right <= bounds.right &&
+              rect.top >= bounds.top &&
+              rect.bottom <= bounds.bottom
+            )
+          }).length
+        }),
+      )
+      .toBe(4)
     const fitted = await transform()
     await button('放大').click()
     await expect.poll(transform).not.toBe(fitted)
@@ -176,7 +193,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工分布')
     await button('应用').click()
     await add('分组汇总')
-    await dialog.getByText('department_name', { exact: true }).click()
+    await expect(dialog.getByText('仅按部门汇总')).toBeVisible()
     await button('应用').click()
     await button('保存画布').click()
     await dialog.getByLabel('画布名称').fill('小样本验证')

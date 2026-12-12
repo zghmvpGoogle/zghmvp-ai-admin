@@ -142,7 +142,7 @@ def test_multipart_init_resume_complete_spoof_abort_quota_and_service_account_gu
                     headers=_auth(tok_admin),
                     json={
                         "category": "business_attachment",
-                        "original_name": "2026考核方案.pdf",
+                        "original_name": "2026经营计划.pdf",
                         "declared_mime_type": "application/pdf",
                         "total_size_bytes": len(pdf_bytes),
                         "part_size_bytes": part_size,

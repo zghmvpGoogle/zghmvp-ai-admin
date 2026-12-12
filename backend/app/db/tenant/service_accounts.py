@@ -1,4 +1,4 @@
-"""租户库服务账号与 API 密钥 ORM 模型（v2 尾批并入：程序对接主体，严禁明文存库）。"""
+"""租户库服务账号与 API 密钥 ORM 模型（程序对接主体，严禁明文存库）。"""
 
 from datetime import datetime
 from enum import StrEnum

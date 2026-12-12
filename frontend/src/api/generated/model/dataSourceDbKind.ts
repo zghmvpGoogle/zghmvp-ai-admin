@@ -6,7 +6,7 @@
  */
 
 /**
- * 业务数据源数据库类型（v2 支持只读 PostgreSQL）。
+ * 业务数据源数据库类型（支持只读 PostgreSQL）。
  */
 export type DataSourceDbKind = typeof DataSourceDbKind[keyof typeof DataSourceDbKind];
 

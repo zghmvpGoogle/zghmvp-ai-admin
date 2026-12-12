@@ -4,7 +4,7 @@
 
 ## 后端开发规则
 - 常用命令：uv sync / uv run pytest / uv run ruff check --fix / uv run ty check
-- 每次修改后必须通过 ruff、ty 和全部测试（v2 起含 tests/golden/）才算完成。
+- 每次修改后必须通过 ruff、ty 和全部测试才算完成。
 - 业务代码按领域放在 app/modules/<领域>/（router.py、schemas.py、service.py、tools.py）：router 只做校验和调用本模块 service，业务逻辑写在 service.py，计算写在 engine/；模块之间只调用对方的 service（及其 schemas），不得导入对方的 router、tools 或其他内部文件。
 - 数据处理用 Polars 表达式或 DuckDB SQL，禁止 Python 逐行循环和 map_elements。
 - 业务数据库只读；所有写入只能在应用数据库。
@@ -17,12 +17,10 @@
 - 发送通知一律调用 notify()，不得直接写通知表。
 - 日志和审计中不得记录口令、密钥、令牌和敏感字段明文。
 - 新增配置项必须在配置声明中登记，并能在后台页面修改；除首次部署必需的几项外，不得新增环境变量。
-- 已发布的公式版本不可修改，只能新建版本。
-- 不得修改 tests/golden/ 中的标准答案来让测试通过。
 - 错误提示、接口 message 使用简体中文。
 - 只有在 Polars/DuckDB 原生写法经性能测试仍不达标时，才允许新增 Rust 代码。
 - 不得引入本方案未列出的依赖；确需新增时按“可复现基线”中的批准路径处理。
-- 当前处于 v3 统一画布与 AI 分析平台开发阶段（ADR 0019）。单数据集树形分析计划支持分叉、SQL、受限 Python 和参数化配方，透视是汇总展示方式。
+- 当前处于 v3 统一画布与 AI 分析平台开发阶段（ADR 0019、0020）。员工和涉人外表只能按部门汇总，不允许筛选。单数据集树形分析计划支持分叉、SQL、受限 Python 和参数化配方，透视是汇总展示方式。
 
 ## 开发期补充（非方案原文，见 ADR 0012）
 

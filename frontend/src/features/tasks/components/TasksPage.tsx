@@ -264,7 +264,6 @@ export function TasksPage({
       try {
         const fileName = await downloadTaskExport({
           exportId,
-          kind: task.kind,
           fallbackName: `${task.title}.xlsx`,
         })
         setFeedback({

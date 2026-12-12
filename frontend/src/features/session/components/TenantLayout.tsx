@@ -25,10 +25,6 @@ const BRAND_DARK = 'brand-dark'
 type BrandTheme = typeof BRAND_LIGHT | typeof BRAND_DARK
 
 const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission: string }> = [
-  { prefix: '/assessment/schemes', permission: 'assessment:scheme:read' },
-  { prefix: '/assessment/runs', permission: 'assessment:run:execute' },
-  { prefix: '/assessment/results', permission: 'assessment:result:read' },
-  { prefix: '/assessment/dashboard', permission: 'assessment:dashboard:read' },
   { prefix: '/analysis/datasets', permission: 'analysis:dataset:read' },
   { prefix: '/analysis/canvas', permission: 'analysis:canvas:read' },
   { prefix: '/analysis/data-sources', permission: 'data_source:read' },

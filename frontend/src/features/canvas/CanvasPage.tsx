@@ -53,8 +53,7 @@ function indexResults(result: AnalysisResult): Results {
 const kinds: Kind[] = ['filter', 'aggregate', 'post_calc', 'select_rename', 'sort', 'output', 'sql', 'python']
 function allowed(kind: Kind, s: Structure) {
   if (kind === 'output') return true
-  if (s.personal && s.assessment && !s.month) return kind === 'filter'
-  if (kind === 'filter') return !s.personal && s.columns.length > 0
+  if (kind === 'filter') return !s.personRelated && s.columns.length > 0
   if (kind === 'post_calc') return s.grouped && s.measures.length >= 2
   if (kind === 'aggregate' || kind === 'sql' || kind === 'python')
     return !s.grouped && (kind !== 'python' || s.measures.length > 0)
@@ -356,9 +355,6 @@ export function CanvasPage() {
                 )
               })}
           </div>
-          {info?.personal && info.assessment && !info.month && (
-            <p className="text-xs text-muted">请先按考核月份筛选，再汇总。</p>
-          )}
         </aside>
         <section
           aria-label="分析计划"

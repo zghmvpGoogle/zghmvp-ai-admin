@@ -35,7 +35,6 @@ from app.modules.ai.router import router as ai_router
 from app.modules.analysis.router import router as analysis_router
 from app.modules.announcements.router import router as announcements_router
 from app.modules.approvals.router import router as approvals_router
-from app.modules.assessments.router import router as assessments_router
 from app.modules.audit.router import router as audit_router
 from app.modules.data_sources.router import router as data_sources_router
 from app.modules.dictionaries.router import router as dictionaries_router
@@ -91,7 +90,6 @@ api_router.include_router(announcements_router)
 api_router.include_router(audit_router)
 api_router.include_router(analysis_router)
 api_router.include_router(data_sources_router)
-api_router.include_router(assessments_router)
 api_router.include_router(ai_router)
 api_router.include_router(ops_router)
 

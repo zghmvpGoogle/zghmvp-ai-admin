@@ -112,7 +112,7 @@ class ExportRowRecord:
 class ExportObjectLiveState:
     """下载逐行对称复核时批量查询返回的业务对象当前存在性、所属部门域与归属员工编号。
 
-    owner_employee_id 必填：无“本人”归属语义的业务对象（如考核结果）显式传 None，使“仅本人”范围恒不命中。
+    owner_employee_id 必填：无“本人”归属语义的业务对象显式传 None，使“仅本人”范围恒不命中。
     """
 
     object_id: UUID

@@ -28,8 +28,7 @@ from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.sandbox import Limits, View
 
 LIMITS = Limits(5, 256, 1, 5, 100)
-GROUPS = ["department_name", "metric_code"]
-MONTH = FilterNode(type="filter", id="month", column="assessment_month", value="2026-12")
+GROUPS = ["department_name"]
 AGG = AggregateNode(
     type="aggregate",
     id="agg",
@@ -47,7 +46,7 @@ PY = PythonNode(
 SQL = SqlNode(
     type="sql",
     id="sql",
-    sql="select department_name, metric_code, avg(score) from dataset group by department_name, metric_code",
+    sql="select department_name, avg(score) from dataset group by department_name",
 )
 
 
@@ -55,19 +54,17 @@ def source(n: int) -> State:
     size = n + 5
     frame = pl.DataFrame(
         {
-            "person": list(range(size)) * 2 + [42],
-            "department_name": (["甲"] * n + ["乙"] * 5) * 2 + ["甲"],
-            "metric_code": ["m"] * (size * 2 + 1),
-            "assessment_month": ["2026-12"] * (size * 2) + ["2026-11"],
-            "score": [10] * size * 2 + [99],
+            "person": list(range(size)) * 2,
+            "department_name": (["甲"] * n + ["乙"] * 5) * 2,
+            "score": [10] * size * 2,
         }
     )
-    return State(View("dataset", frame, frozenset({"score"}), tuple(GROUPS), "person", True))
+    return State(View("dataset", frame, frozenset({"score"}), tuple(GROUPS), "person"))
 
 
 def test_count_small_partitions_without_disclosing_values() -> None:
     limits = Limits(6, 256, 1, 5, 100)
-    state = step(MONTH, source(4), {}, limits)
+    state = source(4)
     for node in (AGG, PY, SQL):
         protected = step(node, state, {}, limits)
         assert protected.small_groups == 2
@@ -77,34 +74,42 @@ def test_count_small_partitions_without_disclosing_values() -> None:
 
 def test_branch_and_schema() -> None:
     root = DatasetNode(type="dataset", id="root", dataset_id=uuid4())
-    nodes = [root, MONTH, AGG, PY, SQL]
-    edges = [Edge(source="root", target="month"), *[Edge(source="month", target=k) for k in ("agg", "sql", "python")]]
+    nodes = [root, AGG, PY, SQL]
+    edges = [Edge(source="root", target=k) for k in ("agg", "sql", "python")]
     plan = Plan(nodes=nodes, edges=edges)
-    assert plan.ordered("python") == [root, MONTH, PY]
+    assert plan.ordered("python") == [root, PY]
     assert plan.ordered(None) == nodes
     for bad in [
         edges[:-1],
         [*edges, Edge(source="sql", target="agg")],
-        [Edge(source="agg", target="month"), *edges[1:]],
+        [Edge(source="agg", target="agg"), *edges[1:]],
     ]:
         with pytest.raises(ValueError, match=r"孤立|环"):
             Plan(nodes=nodes, edges=bad)
     with pytest.raises(ValueError, match="入口"):
         Plan(nodes=[root, root.model_copy(update={"id": "other"})], edges=[Edge(source="root", target="other")])
-    before = step(MONTH, source(5), {}, LIMITS)
-    assert before.visible(False).columns == [*GROUPS, "assessment_month", "score"]
+    before = source(5)
+    assert before.visible(False).columns == [*GROUPS, "score"]
     assert before.visible(False).height == 0
     for node in (AGG, PY, SQL):
-        with pytest.raises(ValueError, match="分析"):
-            step(node, source(5), {}, LIMITS)
         assert step(node, before, {}, LIMITS, schema_only=True).visible(True).height == 0
-    with pytest.raises(ValueError, match="分析"):
-        step(AGG.model_copy(update={"groups": ["department_name"]}), before, {}, LIMITS)
+    for groups in ([], ["score"], ["department_name", "score"]):
+        for grouped_node in (AGG, PY):
+            with pytest.raises(ValueError, match="分析"):
+                step(grouped_node.model_copy(update={"groups": groups}), before, {}, LIMITS)
+    for stage in (before, step(AGG, before, {}, LIMITS)):
+        with pytest.raises(ValueError, match="不允许筛选"):
+            step(
+                FilterNode(id="filter", type="filter", column="department_name", parameter="dept"),
+                stage,
+                {"dept": "甲"},
+                LIMITS,
+            )
 
 
 @pytest.mark.parametrize("n", [4, 5])
 def test_protected_branch(n: int) -> None:
-    state = step(MONTH, source(n), {}, LIMITS)
+    state = source(n)
     for node in (AGG, PY, SQL):
         result = step(node, state, {}, LIMITS)
         assert result.hidden == (n < 5)
@@ -151,7 +156,7 @@ def test_reject_python_capabilities(expr: str) -> None:
     with pytest.raises(ValueError, match="Python"):
         step(
             PY.model_copy(update={"code": f"def compute(df): return {expr}"}),
-            step(MONTH, source(5), {}, LIMITS),
+            source(5),
             {},
             LIMITS,
         )
@@ -193,7 +198,7 @@ def test_numeric_dimension_preserved() -> None:
 
 
 def test_forbidden_constants_and_imports() -> None:
-    with pytest.raises(ValueError, match="单月"):
+    with pytest.raises(ValueError, match="不允许筛选"):
         step(FilterNode(id="name", type="filter", column="department_name", value="张三"), source(5), {}, LIMITS)
     for module in ("os", "socket", "pathlib", "ctypes", "builtins", "importlib", "io", "subprocess"):
         with pytest.raises(ValueError, match="Python"):

@@ -181,7 +181,7 @@ async def _snapshot_tenant_rbac_tables(t_sess: AsyncSession) -> _RbacSnapshot:
 
 
 def test_inv1_provisioning_catalog_sync_tenant_admin_and_idempotent_rerun(platform_admin_url: str) -> None:
-    """INV-1：开通后 14 项权限目录、内置 tenant_admin 与初始管理员分配就绪；重跑第 3/5 步及同步完全字节级幂等。"""
+    """INV-1：开通后的权限目录、内置 tenant_admin 与初始管理员分配就绪；重跑第 3/5 步及同步完全字节级幂等。"""
     suffix = uuid4().hex[:6]
     tenant_code = f"inv1_{suffix}"
     db_name = tenant_database_name(tenant_code)
@@ -258,7 +258,7 @@ def test_inv1_provisioning_catalog_sync_tenant_admin_and_idempotent_rerun(platfo
                 )
 
                 declared_14 = list_permission_codes(scope=PermissionScope.TENANT)
-                assert len(declared_14) == 78
+                assert len(declared_14) == 70
                 assert {
                     "analysis:canvas:read",
                     "analysis:canvas:manage",

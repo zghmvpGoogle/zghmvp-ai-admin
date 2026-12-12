@@ -190,23 +190,9 @@ def test_tenant_plan_limits_parallel_claims_across_workers(platform_admin_url: s
                         plan.max_concurrent_tasks = 1
                         await ps.commit()
                     ids = []
-                    for tenant_id, task_name in (
-                        (a, "exports.generate"),
-                        (a, "assessments.run_monthly_calculation"),
-                        (b, "exports.generate"),
-                        (a, "exports.generate"),
-                    ):
-                        payload = {"payload_version": 1, "tenant_id": str(tenant_id)}
-                        if task_name == "exports.generate":
-                            payload["export_id"] = str(uuid4())
-                        else:
-                            payload.update(
-                                batch_id=str(uuid4()),
-                                scheme_id=str(uuid4()),
-                                assessment_month="2026-12",
-                                initiator_account_id=str(uuid4()),
-                                initiator_employee_id=str(uuid4()),
-                            )
+                    for tenant_id in (a, a, b, a):
+                        task_name = "exports.generate"
+                        payload = {"payload_version": 1, "tenant_id": str(tenant_id), "export_id": str(uuid4())}
                         deferred = await defer_platform_task(
                             ps, task_name, payload, tenant_id=tenant_id, business_op_id=uuid4(), meta=_TEST_TASK_META
                         )

@@ -57,6 +57,8 @@ export const DEFAULT_BUNDLE_BUDGET: BundleBudgetConfig = {
     '@antv/s2',
     'monaco-editor',
     'src/features/canvas/',
+    'src/features/analysis/',
+    'src/features/data-sources/',
     'src/api/generated/zod/',
     'src/features/users/components/UsersPage.tsx',
     'src/features/announcements/components/AnnouncementEditorPage.tsx',

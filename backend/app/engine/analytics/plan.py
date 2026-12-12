@@ -2,7 +2,6 @@
 
 import hashlib
 import operator
-import re
 from dataclasses import dataclass, replace
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -15,7 +14,6 @@ from app.engine.analytics.sandbox import Limits, View, aggregate_with_protection
 
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 type Scalar = str | float | int | bool
-_MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 _OPS = {
     "eq": operator.eq,
     "ne": operator.ne,
@@ -37,7 +35,6 @@ class BaseNode(Strict):
 class DatasetNode(BaseNode):
     type: Literal["dataset"]
     dataset_id: UUID
-    scheme_id: UUID | None = None
 
 
 class FilterNode(BaseNode):
@@ -109,7 +106,7 @@ class Edge(Strict):
 
 class Parameter(Strict):
     name: Key
-    kind: Literal["month", "department", "dimension", "number"]
+    kind: Literal["department", "dimension", "number"]
 
 
 class Position(Strict):
@@ -179,30 +176,16 @@ def bind(plan: Plan, parameters: list[Parameter], values: dict[str, Scalar] | No
     used = {n.parameter for n in plan.nodes if isinstance(n, FilterNode) and n.parameter}
     if len(names) != len(parameters) or names != used or (values is not None and names != values.keys()):
         raise ValueError("配方参数缺失、重复或未使用")
-    for n in plan.nodes:
-        if (
-            isinstance(n, FilterNode)
-            and n.parameter
-            and n.column == "assessment_month"
-            and not any(p.name == n.parameter and p.kind == "month" for p in parameters)
-        ):
-            raise ValueError("考核月份须绑定月份参数")
     result = {}
     for p in parameters:
         value = (
-            values[p.name]
-            if values is not None
-            else {"month": "2000-01", "number": 0, "dimension": "样例", "department": "样例"}[p.kind]
+            values[p.name] if values is not None else {"number": 0, "dimension": "样例", "department": "样例"}[p.kind]
         )
         if p.kind == "number":
             if type(value) not in (float, int):
                 raise ValueError("参数应为数值")
-        elif (
-            not isinstance(value, str)
-            or not 1 <= len(value) <= 128
-            or (p.kind == "month" and not _MONTH.fullmatch(value))
-        ):
-            raise ValueError("参数类型或月份无效")
+        elif not isinstance(value, str) or not 1 <= len(value) <= 128:
+            raise ValueError("参数类型无效")
         result[p.name] = value
     return result
 
@@ -212,6 +195,7 @@ class State:
     view: View
     grouped: bool = False
     small_groups: int = 0
+    person_aggregate: bool = False
 
     @property
     def hidden(self) -> bool:
@@ -249,12 +233,14 @@ def _query(node: AggregateNode, view: View) -> str:
     )
 
 
-def _derived(frame: pl.DataFrame, grouped: bool, small_groups: int, dimensions: tuple[str, ...]) -> State:
+def _derived(
+    frame: pl.DataFrame, grouped: bool, small_groups: int, dimensions: tuple[str, ...], person_aggregate: bool
+) -> State:
     if "suppressed" in frame.columns or frame.width > 64:
         raise ValueError("输出列无效")
     # 分类来自上游授权；数值型部门编号等维度不能因为排序或改名变成度量。
     measures = frozenset(k for k, d in frame.schema.items() if k not in dimensions and d.is_numeric())
-    return State(View("dataset", frame, measures, dimensions, None), grouped, small_groups)
+    return State(View("dataset", frame, measures, dimensions, None), grouped, small_groups, person_aggregate)
 
 
 def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> State:
@@ -284,7 +270,9 @@ def _python(node: PythonNode, v: View, limits: Limits, schema_only: bool) -> Sta
             frame = frame.clear(1)
     else:
         frame = compute(node.code, source, groups, measures, bool(v.person_key), limits)
-    return _derived(frame, bool(v.person_key), small_groups, tuple(groups) if v.person_key else v.dimensions)
+    return _derived(
+        frame, bool(v.person_key), small_groups, tuple(groups) if v.person_key else v.dimensions, bool(v.person_key)
+    )
 
 
 def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *, schema_only: bool = False) -> State:
@@ -296,21 +284,14 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
         if (node.parameter is None) == (node.value is None) or node.column not in frame.columns:
             raise ValueError("筛选列或参数无效")
         value = params[node.parameter] if node.parameter else node.value
-        if v.person_key:
-            if (
-                not v.assessment
-                or v.month_selected
-                or node.column != "assessment_month"
-                or node.op != "eq"
-                or not _MONTH.fullmatch(str(value))
-            ):
-                raise ValueError("涉人数据仅允许按单月筛选")
-        elif not node.parameter and isinstance(value, int | float) and abs(value) >= 1000000000:
+        if v.person_key or state.person_aggregate:
+            raise ValueError("涉人数据不允许筛选")
+        if not node.parameter and isinstance(value, int | float) and abs(value) >= 1000000000:
             raise ValueError("长数字条件须使用运行时参数")
-        elif isinstance(value, str) and not node.parameter:
+        if isinstance(value, str) and not node.parameter:
             raise ValueError("文本条件须使用运行时参数")
         filtered = frame.lazy().filter(_OPS[node.op](pl.col(node.column), pl.lit(value))).collect()
-        return replace(state, view=replace(v, frame=filtered, month_selected=v.assessment))
+        return replace(state, view=replace(v, frame=filtered))
     if isinstance(node, SqlNode | AggregateNode | PythonNode):
         if state.grouped:
             raise ValueError("不能再次汇总已保护的统计")
@@ -322,7 +303,9 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
         frame = result.drop("suppressed")
         if isinstance(node, AggregateNode):
             frame = frame.rename({f"metric_{i}": m.alias for i, m in enumerate(node.measures)})
-        return _derived(frame, True, small_groups, tuple(g for g in v.dimensions if g in frame.columns))
+        return _derived(
+            frame, True, small_groups, tuple(g for g in v.dimensions if g in frame.columns), bool(v.person_key)
+        )
     if v.person_key:
         raise ValueError("涉人数据须先汇总")
     dimensions = v.dimensions
@@ -341,4 +324,4 @@ def step(node: Node, state: State, params: dict[str, Scalar], limits: Limits, *,
         frame = frame.select([pl.col(k).alias(alias) for k, alias in node.columns.items()])
     elif isinstance(node, SortNode):
         frame = frame.sort(node.column, descending=node.descending)
-    return _derived(frame, state.grouped, state.small_groups, dimensions)
+    return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate)

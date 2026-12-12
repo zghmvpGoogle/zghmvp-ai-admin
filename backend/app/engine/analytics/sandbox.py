@@ -22,15 +22,11 @@ class View:
     # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
     dimensions: tuple[str, ...]
     person_key: str | None
-    assessment: bool = False
-    month_selected: bool = False
 
     def check_groups(self, groups: list[str]) -> None:
         _require(len(groups) == len(set(groups)) and set(groups) <= set(self.dimensions))
-        if self.assessment:
-            _require(self.month_selected)
-            if "metric_code" in self.dimensions:
-                _require("metric_code" in groups)
+        if self.person_key:
+            _require(groups == ["department_name"])
 
 
 @dataclass(frozen=True)

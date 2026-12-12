@@ -87,7 +87,7 @@ describe('MultipartFileUploader 通用分片断点上传组件', () => {
           HttpResponse.json({
             session_id: SESSION_ID,
             category: MultipartUploadCategory.staged_upload,
-            original_name: 'scheme.txt',
+            original_name: 'report.txt',
             extension: 'txt',
             declared_mime_type: 'text/plain',
             total_size_bytes: CHUNK_SIZE + 10_000,
@@ -114,7 +114,7 @@ describe('MultipartFileUploader 通用分片断点上传组件', () => {
             file_id: RESULT_FILE_ID,
             category: FileCategory.staged_upload,
             status: FileStatus.staged,
-            original_name: 'scheme.txt',
+            original_name: 'report.txt',
             extension: 'txt',
             mime_type: 'text/plain',
             size_bytes: CHUNK_SIZE + 10_000,
@@ -128,7 +128,7 @@ describe('MultipartFileUploader 通用分片断点上传组件', () => {
     const { container } = render(<MultipartFileUploader partSizeBytes={CHUNK_SIZE} onCompleted={onCompleted} />)
 
     const fileContent = new Uint8Array(CHUNK_SIZE + 10_000).fill(65)
-    const testFile = new File([fileContent], 'scheme.txt', { type: 'text/plain' })
+    const testFile = new File([fileContent], 'report.txt', { type: 'text/plain' })
     const input = container.querySelector('input[type="file"]')
     if (!(input instanceof HTMLInputElement)) {
       throw new Error('未找到 FileTrigger 渲染的文件选择控件')

@@ -9,7 +9,6 @@ export * from './ai/ai';
 export * from './analysis/analysis';
 export * from './announcements/announcements';
 export * from './approvals/approvals';
-export * from './assessments/assessments';
 export * from './audit/audit';
 export * from './data-sources/data-sources';
 export * from './dictionaries/dictionaries';

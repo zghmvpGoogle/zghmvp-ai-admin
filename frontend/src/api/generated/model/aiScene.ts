@@ -6,7 +6,7 @@
  */
 
 /**
- * AI 业务场景代码（v1 五场景 + v2 考核方案提取）。
+ * AI 业务场景代码（五场景）。
  */
 export type AiScene = typeof AiScene[keyof typeof AiScene];
 
@@ -17,5 +17,4 @@ export const AiScene = {
   announcement_draft: 'announcement_draft',
   form_fill: 'form_fill',
   assistant_chat: 'assistant_chat',
-  assessment_extract: 'assessment_extract',
 } as const;

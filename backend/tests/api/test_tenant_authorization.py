@@ -319,26 +319,6 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                         "title": "数据源",
                         "path": "/analysis/data-sources",
                     },
-                    {
-                        "key": "tenant.assessment.schemes",
-                        "title": "考核方案",
-                        "path": "/assessment/schemes",
-                    },
-                    {
-                        "key": "tenant.assessment.runs",
-                        "title": "计算批次",
-                        "path": "/assessment/runs",
-                    },
-                    {
-                        "key": "tenant.assessment.results",
-                        "title": "考核结果",
-                        "path": "/assessment/results",
-                    },
-                    {
-                        "key": "tenant.assessment.dashboard",
-                        "title": "考核看板",
-                        "path": "/assessment/dashboard",
-                    },
                     {"key": "tenant.analysis.datasets", "title": "数据集", "path": "/analysis/datasets"},
                     {"key": "tenant.analysis.canvas", "title": "分析画布", "path": "/analysis/canvas"},
                 ]

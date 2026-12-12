@@ -9,8 +9,6 @@ export type DatasetDefinitionKind = typeof DatasetDefinitionKind[keyof typeof Da
 
 
 export const DatasetDefinitionKind = {
-  results: 'results',
-  metrics: 'metrics',
   employees: 'employees',
   departments: 'departments',
   external: 'external',

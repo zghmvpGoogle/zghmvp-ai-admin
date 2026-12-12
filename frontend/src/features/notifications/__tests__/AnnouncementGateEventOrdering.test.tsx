@@ -509,7 +509,7 @@ describe('任何请求来源都先经门禁闸门（#237 终审）', () => {
     expect(await screen.findByTestId('urgent-overlay-dialog')).toBeInTheDocument()
     await waitForNetworkSettled(queryClient)
 
-    // 模拟考核批次等页面的定时轮询：遮罩打开后每个周期仍会触发请求
+    // 模拟任务中心页面的定时轮询：遮罩打开后每个周期仍会触发请求
     for (let tick = 0; tick < 3; tick += 1) {
       expectLocalAckRequired(await sessionManager.apiFetch(EXPORT_STATUS_PATH).catch((error: unknown) => error))
     }

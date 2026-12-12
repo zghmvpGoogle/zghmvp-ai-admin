@@ -9,7 +9,6 @@ export type ParameterKind = typeof ParameterKind[keyof typeof ParameterKind];
 
 
 export const ParameterKind = {
-  month: 'month',
   department: 'department',
   dimension: 'dimension',
   number: 'number',

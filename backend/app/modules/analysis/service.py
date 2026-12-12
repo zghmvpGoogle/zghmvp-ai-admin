@@ -28,7 +28,6 @@ from app.auth.permissions import (
     ANALYSIS_DATASET_MANAGE,
     ANALYSIS_DATASET_READ,
     ANALYSIS_PYTHON_AUTHOR,
-    ASSESSMENT_RESULT_READ,
     DATA_SOURCE_MANAGE,
     ORG_DEPARTMENT_READ,
     USER_EMPLOYEE_READ,
@@ -47,7 +46,6 @@ from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset
-from app.db.tenant.assessments import AssessmentResult, AssessmentRunBatch, AssessmentRunBatchStatus
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
@@ -69,21 +67,12 @@ from app.modules.data_sources.service import extract_analysis_columns
 
 _KIND = ObjectGrantObjectType.ANALYSIS_DATASET
 _READ = {
-    "results": ASSESSMENT_RESULT_READ,
-    "metrics": ASSESSMENT_RESULT_READ,
     "employees": USER_EMPLOYEE_READ,
     "departments": ORG_DEPARTMENT_READ,
     "external": ANALYSIS_DATASET_READ,
 }
 # 人员键只用于去重，姓名、工号、联系方式等均不进入可选字段。
 _FIELDS: dict[str, dict[str, Classification]] = {
-    "results": {"department_name": "dimension", "assessment_month": "dimension", "total_score": "measure"},
-    "metrics": {
-        "department_name": "dimension",
-        "assessment_month": "dimension",
-        "metric_code": "dimension",
-        "final_metric_score": "measure",
-    },
     "employees": {"department_name": "dimension"},
     "departments": {"name": "dimension"},
 }
@@ -153,13 +142,20 @@ def _readable(ctx: TenantContext, definition: DatasetDefinition) -> bool:
     if binding := definition.external:
         if binding.employee_no_column and not _check(ctx, USER_EMPLOYEE_READ):
             return False
-        if binding.department_id_column and not _check(ctx, ORG_DEPARTMENT_READ):
+        if not _check(ctx, ORG_DEPARTMENT_READ):
             return False
     return True
 
 
-def _dimensions(fields: dict[str, Classification], assessment: bool) -> list[str]:
-    return [k for k, v in fields.items() if v == "dimension" and not (assessment and k == "assessment_month")]
+def _external_fields(binding: ExternalBinding) -> dict[str, Classification]:
+    if not binding.person_related:
+        return binding.columns
+    # 部门取自系统主部门，不信任外表自报的部门名称或其他维度。
+    return {**{k: v for k, v in binding.columns.items() if v == "measure"}, "department_name": "dimension"}
+
+
+def _dimensions(fields: dict[str, Classification]) -> list[str]:
+    return [k for k, v in fields.items() if v == "dimension"]
 
 
 async def list_datasets(ctx: TenantContext, db: AsyncSession, platform: AsyncSession) -> DatasetList:
@@ -194,9 +190,8 @@ async def list_datasets(ctx: TenantContext, db: AsyncSession, platform: AsyncSes
                 version=row.version,
                 grants=grants,
             )
-        fields = binding.columns if binding else _FIELDS[definition.kind]
+        fields = _external_fields(binding) if binding else _FIELDS[definition.kind]
         person = binding.person_related if binding else definition.kind != "departments"
-        assessment = definition.kind in ("metrics", "results")
         items.append(
             DatasetItem(
                 id=row.id,
@@ -204,9 +199,9 @@ async def list_datasets(ctx: TenantContext, db: AsyncSession, platform: AsyncSes
                 name=row.name,
                 kind=definition.kind,
                 columns=fields,
-                group_by=_dimensions(fields, assessment),
+                group_by=_dimensions(fields),
                 person_related=person,
-                filterable=["assessment_month"] if assessment else ([] if person else list(fields)),
+                filterable=[] if person else list(fields),
                 can_edit=access.can_edit,
                 management=management,
             )
@@ -273,8 +268,10 @@ async def _external(
     for col, kind in binding.columns.items():
         if kind == "measure" and not frame.schema[col].is_numeric():
             raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
+    if emp and (emp == "department_name" or binding.columns.get("department_name") == "measure"):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "涉人外表的 department_name 保留给系统部门")
     if structure_only:
-        return frame
+        return frame.with_columns(pl.lit(None, dtype=pl.String).alias("department_name")) if emp else frame
     if emp:
         members = sa.select(Employee.employee_no).where(
             Employee.employee_no.is_not(None),
@@ -288,17 +285,34 @@ async def _external(
             expected = frame[emp].cast(pl.String).replace_strict(mapping, return_dtype=pl.String)
             if not expected.eq_missing(frame[dept].cast(pl.String)).all():
                 raise AppError(ErrorCode.VALIDATION_FAILED, "工号对应的主部门与部门列不一致")
-        permitted = members.where(
-            scope_filter_all(
-                ctx,
-                (ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ, *execution_permissions),
-                domain_column=Employee.primary_department_id,
-                owner_column=Employee.id,
+        permitted = (
+            members.add_columns(Department.name)
+            .join(Department, Employee.primary_department_id == Department.id)
+            .where(
+                scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
+                scope_filter_all(
+                    ctx,
+                    (ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ, *execution_permissions),
+                    domain_column=Employee.primary_department_id,
+                    owner_column=Employee.id,
+                ),
             )
         )
-        frame = frame.filter(pl.col(emp).cast(pl.String).is_in(list(await db.scalars(permitted))))
-        if not dept:
-            return frame
+        names = dict((await db.execute(permitted)).all())
+        employee_no = pl.col(emp).cast(pl.String)
+        frame = frame.filter(employee_no.is_in(list(names)))
+        if dept:
+            # 部门列已与主部门逐行核对，沿用部门映射时的逐域交集。
+            visible = sa.select(sa.cast(Department.id, sa.String)).where(
+                scope_filter_all(
+                    ctx,
+                    (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *execution_permissions),
+                    domain_column=Department.id,
+                    owner_column=sa.null(),
+                )
+            )
+            frame = frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
+        return frame.with_columns(employee_no.replace_strict(names, return_dtype=pl.String).alias("department_name"))
     if not dept:
         raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射")
     departments = sa.select(sa.cast(Department.id, sa.String))
@@ -436,11 +450,10 @@ def _input(
     frame: pl.DataFrame,
     fields: dict[str, Classification],
     key: str | None,
-    assessment: bool = False,
 ) -> tuple[View, Limits]:
     measures = frozenset(k for k, v in fields.items() if v == "measure")
     # 固定分区由定义决定，调用者无法用两套相邻的分区反推小组。
-    return View("dataset", frame, measures, tuple(_dimensions(fields, assessment)), key, assessment), _limits(ctx)
+    return View("dataset", frame, measures, tuple(_dimensions(fields)), key), _limits(ctx)
 
 
 async def load_authorized_view(
@@ -450,12 +463,11 @@ async def load_authorized_view(
     dataset_id: UUID,
     box: SecretBox,
     settings: Settings,
-    scheme_id: UUID | None = None,
     execution_permissions: tuple[str, ...] = (),
 ) -> tuple[View, Limits]:
     """在本次只读快照内加载聚合输入及内部人员键。返回值禁止直接暴露给客户端或模型。"""
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
-    return await _load(ctx, db, dataset_id, box, settings, scheme_id, execution_permissions)
+    return await _load(ctx, db, dataset_id, box, settings, execution_permissions)
 
 
 async def _load(
@@ -464,7 +476,6 @@ async def _load(
     dataset_id: UUID,
     box: SecretBox,
     settings: Settings,
-    scheme_id: UUID | None,
     execution_permissions: tuple[str, ...],
     *,
     structure_only: bool = False,
@@ -484,31 +495,27 @@ async def _load(
     kind = definition.kind
     if not access.can_read or not _readable(ctx, definition):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
-    if scheme_id is not None and kind not in ("results", "metrics"):
-        raise AppError(ErrorCode.VALIDATION_FAILED, "该视图不支持方案")
     if binding := definition.external:
         frame = await _external(ctx, db, binding, box, settings, execution_permissions, structure_only=structure_only)
-        fields = list(binding.columns)
+        external_fields = _external_fields(binding)
+        fields = list(external_fields)
         if binding.employee_no_column:
             fields.append(binding.employee_no_column)
-        return _input(ctx, frame.select(fields), binding.columns, binding.employee_no_column)
+        return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column)
 
     if structure_only:
-        assessment = kind in ("results", "metrics")
-        if assessment and not scheme_id:
-            raise AppError(ErrorCode.VALIDATION_FAILED, "必须选择考核方案")
         schema = {k: pl.Float64 if v == "measure" else pl.String for k, v in _FIELDS[kind].items()}
         key = None if kind == "departments" else "person_key"
         if key:
             schema[key] = pl.String
-        return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key, assessment)
+        return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key)
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
     if kind == "departments":
         stmt = sa.select(Department.name).where(
             scope_filter_all(ctx, permissions, domain_column=Department.id, owner_column=sa.null())
         )
-    elif kind == "employees":
+    else:
         stmt = (
             sa.select(sa.cast(Employee.id, sa.String).label("person_key"), Department.name.label("department_name"))
             .join(Department, Employee.primary_department_id == Department.id)
@@ -520,40 +527,11 @@ async def _load(
                 scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
             )
         )
-    else:
-        stmt = (
-            sa.select(
-                sa.cast(AssessmentResult.employee_id, sa.String).label("person_key"),
-                AssessmentResult.department_name,
-                AssessmentResult.assessment_month,
-            )
-            .join(AssessmentRunBatch, AssessmentRunBatch.id == AssessmentResult.batch_id)
-            .where(
-                AssessmentRunBatch.status == AssessmentRunBatchStatus.SUCCEEDED.value,
-                AssessmentRunBatch.is_current.is_(True),
-                scope_filter_all(
-                    ctx, permissions, domain_column=AssessmentResult.department_id, owner_column=sa.null()
-                ),
-            )
-        )
-        if not scheme_id:
-            raise AppError(ErrorCode.VALIDATION_FAILED, "必须选择考核方案")
-        stmt = stmt.where(AssessmentResult.scheme_id == scheme_id)
-        if kind == "metrics":
-            metric = sa.func.jsonb_array_elements(AssessmentResult.metric_details).table_valued("value").lateral()
-            stmt = stmt.join(metric, sa.true()).add_columns(
-                metric.c.value.op("->>")("metric_code").label("metric_code"),
-                sa.cast(metric.c.value.op("->>")("final_metric_score"), sa.Float).label("final_metric_score"),
-            )
-        else:
-            stmt = stmt.add_columns(AssessmentResult.total_score)
     result = await db.execute(stmt)
     frame = pl.DataFrame(result.all(), schema=list(result.keys()), orient="row")
     if not frame.height:
         frame = frame.cast({k: (pl.Float64 if _FIELDS[kind].get(k) == "measure" else pl.String) for k in frame.columns})
-    return _input(
-        ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key", kind in ("results", "metrics")
-    )
+    return _input(ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key")
 
 
 # 画布定义含代码和协作者，不能作为通用助手工具注册。分析场景仅可使用结构化操作。
@@ -705,7 +683,7 @@ async def save_canvas(
     plan = payload.definition
     # 阻止将手机号、证件号或邮箱等常量夹带在可共享的标题、别名及代码中。
     if re.search(r"[0-9]{7,}|@", payload.name) or re.search(
-        r"[0-9]{7,}|@", plan.model_dump_json(exclude={"nodes": {"__all__": {"dataset_id", "scheme_id"}}})
+        r"[0-9]{7,}|@", plan.model_dump_json(exclude={"nodes": {"__all__": {"dataset_id"}}})
     ):
         raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
     if payload.parameters and not payload.is_recipe:
@@ -742,9 +720,7 @@ async def save_canvas(
                 confirmations[node.id] = _stamp(ctx, node, row.version, clock)
             elif previous == node and node.id in row.confirmations:
                 confirmations[node.id] = row.confirmations[node.id]
-    view, limits = await _load(
-        ctx, db, plan.root.dataset_id, box, settings, plan.root.scheme_id, (), structure_only=True
-    )
+    view, limits = await _load(ctx, db, plan.root.dataset_id, box, settings, (), structure_only=True)
     await _evaluate(plan, payload.parameters, None, view, limits, True, [])
     row.name = payload.name
     row.dataset_id = plan.root.dataset_id
@@ -886,7 +862,6 @@ async def run_canvas(
         dataset_id,
         box,
         settings,
-        plan.root.scheme_id,
         (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
     )
     await db.rollback()

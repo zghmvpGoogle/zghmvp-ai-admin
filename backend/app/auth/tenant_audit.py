@@ -176,18 +176,6 @@ class TenantAuditAction(StrEnum):
     DATA_SOURCE_UPDATED = "data_source.updated"
     DATA_SOURCE_STATUS_CHANGED = "data_source.status_changed"
     DATA_SOURCE_CONNECTION_TESTED = "data_source.connection_tested"
-    ASSESSMENT_SCHEME_CREATED = "assessment_scheme.created"
-    ASSESSMENT_SCHEME_UPDATED = "assessment_scheme.updated"
-    ASSESSMENT_SCHEME_FETCH_CONFIG_UPDATED = "assessment_scheme.fetch_config_updated"
-    ASSESSMENT_SCHEME_COLLABORATORS_UPDATED = "assessment_scheme.collaborators_updated"
-    ASSESSMENT_FORMULA_CREATED = "assessment_formula.created"
-    ASSESSMENT_FORMULA_EXTRACT_REQUESTED = "assessment_formula.extract_requested"
-    ASSESSMENT_FORMULA_EXTRACTED = "assessment_formula.extracted"
-    ASSESSMENT_FORMULA_UPDATED = "assessment_formula.updated"
-    ASSESSMENT_FORMULA_METRICS_CONFIRMED = "assessment_formula.metrics_confirmed"
-    ASSESSMENT_FORMULA_TRIAL_RUN = "assessment_formula.trial_run"
-    ASSESSMENT_FORMULA_PUBLISHED = "assessment_formula.published"
-    ASSESSMENT_FORMULA_REVISION_CREATED = "assessment_formula.revision_created"
     ANALYSIS_CANVAS_WRITE = "analysis_canvas.write"
     ANALYSIS_CANVAS_EXECUTE = "analysis_canvas.execute"
     ANALYSIS_RECIPE_EXECUTE = "analysis_recipe.execute"
@@ -196,9 +184,6 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_PYTHON_EXECUTE = "analysis_python.execute"
     ANALYSIS_DATASET_READ = "analysis_dataset.read"
     ANALYSIS_DATASET_WRITE = "analysis_dataset.write"
-    ASSESSMENT_RUN_BATCH_CREATED = "assessment_run.batch_created"
-    ASSESSMENT_RUN_BATCH_SUCCEEDED = "assessment_run.batch_succeeded"
-    ASSESSMENT_RUN_BATCH_FAILED = "assessment_run.batch_failed"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1681,153 +1666,6 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
-        TenantAuditAction.ASSESSMENT_SCHEME_CREATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "code": str,
-                    "name": str,
-                    "department_id": str,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_SCHEME_UPDATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "code": str,
-                    "name": str,
-                    "status": str,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_SCHEME_FETCH_CONFIG_UPDATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "code": str,
-                    "data_source_id": str,
-                    "data_source_code": str,
-                    "fetch_sql_sha256": str,
-                    "fetch_sql_length": int,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_SCHEME_COLLABORATORS_UPDATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.AUTHORIZATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "code": str,
-                    "grant_count": int,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_CREATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "has_source_file": bool,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_EXTRACT_REQUESTED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "source_file_id": str,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_EXTRACTED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT, TenantAuditActorType.SYSTEM}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "metric_count": int,
-                    "definition_hash": (str, type(None)),
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_UPDATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "definition_hash": str,
-                    "invalidated_confirmations": int,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_METRICS_CONFIRMED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "confirmed_count": int,
-                    "total_metrics": int,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_TRIAL_RUN: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "sample_count": int,
-                    "trial_passed": bool,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_PUBLISHED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.AUTHORIZATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "version_no": int,
-                    "definition_hash": str,
-                    "approval_id": str,
-                    "superseded_version_no": (int, type(None)),
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_FORMULA_REVISION_CREATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "effective_month": str,
-                    "from_version": int,
-                    "to_version": int,
-                }
-            ),
-        ),
         TenantAuditAction.ANALYSIS_CANVAS_WRITE: _TenantAuditActionPolicy(
             category=TenantAuditCategory.OPERATION,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
@@ -1847,46 +1685,6 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
             category=TenantAuditCategory.DATA_ACCESS,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
             detail_field_types=MappingProxyType({}),
-        ),
-        TenantAuditAction.ASSESSMENT_RUN_BATCH_CREATED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "assessment_month": str,
-                    "formula_version_id": str,
-                    "formula_version_no": int,
-                    "task_business_op_id": str,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_RUN_BATCH_SUCCEEDED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "assessment_month": str,
-                    "formula_version_id": str,
-                    "input_row_count": int,
-                    "input_snapshot_sha256": str,
-                    "total_ms": int,
-                }
-            ),
-        ),
-        TenantAuditAction.ASSESSMENT_RUN_BATCH_FAILED: _TenantAuditActionPolicy(
-            category=TenantAuditCategory.OPERATION,
-            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
-            detail_field_types=MappingProxyType(
-                {
-                    "scheme_id": str,
-                    "assessment_month": str,
-                    "formula_version_id": str,
-                    "failed_stage": str,
-                    "issue_count": int,
-                }
-            ),
         ),
     }
 )

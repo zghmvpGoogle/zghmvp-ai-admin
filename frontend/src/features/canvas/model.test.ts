@@ -20,23 +20,23 @@ const dataset: DatasetItem = {
   id: '42d8d8c6-f8ae-4130-91f9-0e41799841d4',
   name: '指标',
   person_related: true,
-  kind: 'metrics',
-  group_by: ['department_name', 'metric_code'],
-  columns: { assessment_month: 'dimension', department_name: 'dimension', metric_code: 'dimension', score: 'measure' },
+  kind: 'external',
+  group_by: ['department_name'],
+  columns: { department_name: 'dimension', score: 'measure' },
   version: 1,
-  filterable: ['assessment_month'],
+  filterable: [],
   can_edit: true,
 }
 const root = updateNode(draftOf(), { id: 'root', type: 'dataset', dataset_id: dataset.id })
 const filtered = updateNode(
   root,
-  { id: 'monthly', type: 'filter', column: 'assessment_month', parameter: 'month' },
-  { name: 'month', kind: 'month' },
+  { id: 'threshold', type: 'filter', column: 'score', parameter: 'minimum' },
+  { name: 'minimum', kind: 'number' },
 )
 const aggregate = updateNode(filtered, {
   id: 'total',
   type: 'aggregate',
-  groups: ['metric_code'],
+  groups: ['department_name'],
   measures: [
     { op: 'sum', column: 'score', alias: 'total' },
     { op: 'distinct_person', alias: 'people' },
@@ -47,9 +47,9 @@ const python: Step = {
   type: 'python',
   code_source: 'ai_draft',
   code: 'def compute(df): return {"avg":df["score"].mean()}',
-  groups: ['metric_code'],
+  groups: ['department_name'],
 }
-const fork = updateNode({ ...aggregate, selected: 'monthly' }, python)
+const fork = updateNode({ ...aggregate, selected: 'threshold' }, python)
 const item: CanvasItem = {
   id: dataset.id,
   name: '汇总',
@@ -67,15 +67,15 @@ const item: CanvasItem = {
 describe('单根分析画布', () => {
   it('任意节点分支、改接和删除保持树形约束，坐标不重叠', () => {
     expect(validateDraft(fork)).toBeUndefined()
-    expect(pathTo(fork.plan, 'script').map((n) => n.id)).toEqual(['root', 'monthly', 'script'])
+    expect(pathTo(fork.plan, 'script').map((n) => n.id)).toEqual(['root', 'threshold', 'script'])
     expect(locate(fork.plan, 'script')).not.toEqual(locate(fork.plan, 'total'))
-    expect(canConnect(fork.plan, 'script', 'monthly')).toBe(false)
-    expect(canConnect(fork.plan, 'monthly', 'script')).toBe(false)
+    expect(canConnect(fork.plan, 'script', 'threshold')).toBe(false)
+    expect(canConnect(fork.plan, 'threshold', 'script')).toBe(false)
     expect(canConnect(fork.plan, 'script', 'root')).toBe(false)
     const moved = reconnect(fork.plan, 'root', 'script')
     expect(moved.edges).toHaveLength(3)
     expect(pathTo(moved, 'script')).toHaveLength(2)
-    const removed = removeBranch({ ...fork, plan: moved, selected: 'monthly' })
+    const removed = removeBranch({ ...fork, plan: moved, selected: 'threshold' })
     expect(removed.plan.nodes.map((n) => n.id)).toEqual(['root', 'script'])
     expect(removed.parameters).toEqual([])
     expect(removed.selected).toBe('root')
@@ -101,21 +101,21 @@ describe('单根分析画布', () => {
   it('共享参数的最后一个引用移除时才清理声明', () => {
     const other = updateNode(
       { ...filtered, selected: 'root' },
-      { id: 'second', type: 'filter', column: 'assessment_month', parameter: 'month' },
-      { name: 'month', kind: 'month' },
+      { id: 'second', type: 'filter', column: 'score', parameter: 'minimum' },
+      { name: 'minimum', kind: 'number' },
     )
     expect(removeBranch(other).parameters).toEqual(filtered.parameters)
     expect(removeBranch(filtered).parameters).toEqual([])
   })
   it('按祖先链判断涉人状态，代码列必须以服务端推导为准', () => {
-    expect(structure(fork.plan, 'monthly', dataset, {}).personal).toBe(true)
+    expect(structure(fork.plan, 'threshold', dataset, {}).personal).toBe(true)
     expect(structure(fork.plan, 'total', dataset, {}).measures).toEqual(['total', 'people'])
     expect(structure(fork.plan, 'script', dataset, {}).columns).toEqual([])
     const result: NodeResult = {
       node_id: 'script',
       rows: [],
-      columns: { metric_code: 'String', avg: 'Float64' },
-      dimensions: ['metric_code'],
+      columns: { department_name: 'String', avg: 'Float64' },
+      dimensions: ['department_name'],
       schema_only: false,
       suppressed: true,
       protected_display: '—',

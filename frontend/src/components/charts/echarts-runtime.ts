@@ -25,7 +25,7 @@ import { CanvasRenderer, SVGRenderer } from 'echarts/renderers'
 
 export type ChartRenderer = 'canvas' | 'svg'
 
-// 只注册分析画布与考核看板共用的柱状图、折线图与坐标轴、提示框、图例、无障碍组件；新图表类型随用随加
+// 只注册分析画布使用的柱状图、折线图与坐标轴、提示框、图例、无障碍组件；新图表类型随用随加
 export type AppChartOption = ComposeOption<
   | BarSeriesOption
   | LineSeriesOption

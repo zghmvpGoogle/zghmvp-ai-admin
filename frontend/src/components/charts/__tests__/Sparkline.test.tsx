@@ -65,7 +65,7 @@ describe('<Sparkline> 纯 SVG 迷你图', () => {
     expect(container.querySelectorAll('rect')).toHaveLength(2)
     expect(container.querySelectorAll('line')).toHaveLength(1)
 
-    rerender(<Sparkline data={[70, 85]} ariaLabel="张三近 2 月考核得分趋势" />)
-    expect(screen.getByRole('img', { name: '张三近 2 月考核得分趋势' })).toBeInTheDocument()
+    rerender(<Sparkline data={[70, 85]} ariaLabel="近 2 月销售额趋势" />)
+    expect(screen.getByRole('img', { name: '近 2 月销售额趋势' })).toBeInTheDocument()
   })
 })

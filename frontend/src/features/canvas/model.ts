@@ -20,7 +20,7 @@ export const labels = {
   python: 'Python',
 } satisfies Record<Kind, string>
 export const modes = { table: '表格', chart: '图表', pivot: '透视表' }
-export const parameterLabels = { month: '月份', department: '部门', dimension: '维度文本', number: '数值' }
+export const parameterLabels = { department: '部门', dimension: '维度文本', number: '数值' }
 export const keyPattern = /^[a-z][a-z0-9_]{0,62}$/
 const position = z.object({ x: z.number().int(), y: z.number().int() })
 export interface Draft {
@@ -143,10 +143,8 @@ export function structure(plan: Plan, id: string, dataset: DatasetItem, schema: 
   let columns = Object.keys(dataset.columns),
     dimensions = dataset.group_by
   let grouped = false
-  let month = false
   for (const node of path) {
     const result = schema[node.id]
-    if (node.type === 'filter' && node.column === 'assessment_month') month = true
     if (node.type === 'aggregate' || node.type === 'sql' || (node.type === 'python' && dataset.person_related))
       grouped = true
     if (result) {
@@ -169,9 +167,16 @@ export function structure(plan: Plan, id: string, dataset: DatasetItem, schema: 
     }
   }
   const personal = dataset.person_related && !grouped
-  const assessment = ['metrics', 'results'].includes(dataset.kind)
-  const measures = columns.filter((c) => !dimensions.includes(c) && c !== 'assessment_month')
-  return { columns, dimensions, measures, personal, grouped, month, assessment, types: schema[id]?.columns }
+  const measures = columns.filter((c) => !dimensions.includes(c))
+  return {
+    columns,
+    dimensions,
+    measures,
+    personal,
+    grouped,
+    personRelated: dataset.person_related,
+    types: schema[id]?.columns,
+  }
 }
 export type Structure = ReturnType<typeof structure>
 

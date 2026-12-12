@@ -1,4 +1,4 @@
-"""ADR 0020：在两个真实旧库上校验数据源权限改名的授权闭环。"""
+"""ADR 0020：在两个真实旧库上校验权限改名、后续数据清理与共享记录保留。"""
 
 from alembic import command
 from alembic.config import Config
@@ -11,11 +11,12 @@ from tests.conftest import ALEMBIC_INI, temporary_platform_database, temporary_t
 def test_platform_data_source_codes_preserve_array_order_and_unrelated_plans(platform_admin_url: str) -> None:
     with (
         temporary_platform_database(platform_admin_url, use_template=False) as (_, url),
-        create_engine(url, poolclass=NullPool).begin() as conn,
+        create_engine(url, poolclass=NullPool).connect() as conn,
     ):
         cfg = Config(str(ALEMBIC_INI), ini_section="platform")
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "c3d4e5f6a708")
+        conn.commit()
         conn.exec_driver_sql("""
             INSERT INTO plans (code, name, permission_codes) VALUES
               ('basic', '基础',
@@ -42,16 +43,63 @@ def test_platform_data_source_codes_preserve_array_order_and_unrelated_plans(pla
             "user:employee:read",
             "data_source:read",
         ]
+        conn.exec_driver_sql("""
+            UPDATE support_access_grants
+                SET permission_codes = array_append(permission_codes, 'assessment:scheme:read');
+            INSERT INTO support_access_grants (tenant_id, platform_admin_account_id, grantor_account_id,
+                grantor_employee_id, permission_codes, max_field_level, reason, expires_at)
+                SELECT tenant_id, platform_admin_account_id, grantor_account_id, grantor_employee_id,
+                    ARRAY['assessment:scheme:read'], max_field_level, '旧权限', expires_at FROM support_access_grants;
+            INSERT INTO server_sessions (account_id, session_type, current_tenant_id, support_grant_id,
+                refresh_token_hash, idle_expires_at, absolute_expires_at)
+                SELECT platform_admin_account_id, 'tenant', tenant_id, id, repeat('a', 64),
+                    expires_at, expires_at FROM support_access_grants WHERE reason = '旧权限';
+            INSERT INTO ai_quota_months (tenant_id, month, reserved_tokens, used_tokens, call_count)
+                SELECT id, '2026-12-01', 45, 120, 4 FROM tenants;
+            INSERT INTO ai_quota_reservations (tenant_id, month, scene, account_id, run_id, estimated_tokens)
+                SELECT t.id, '2026-12-01', s::ai_scene, a.id, gen_random_uuid(), tokens
+                FROM tenants t CROSS JOIN platform_accounts a
+                CROSS JOIN (VALUES ('assessment_extract', 40), ('assistant_chat', 5)) x(s, tokens);
+            INSERT INTO ai_usage_daily (tenant_id, usage_date, provider_code, model_name, scene, key_source,
+                input_tokens, output_tokens, call_count)
+                SELECT id, '2026-12-05', 'deepseek', 'demo', 'assessment_extract', 'platform', 20, 5, 1 FROM tenants;
+            INSERT INTO procrastinate_jobs (queue_name, task_name) VALUES
+                ('default','app.tasks.assessments_run'), ('default','assessments.extract_formula'),
+                ('default','exports.generate'), ('default','exports.generate');
+            INSERT INTO task_dispatches (business_op_id, task_name, kind, title, procrastinate_job_id)
+                SELECT gen_random_uuid(), 'exports.generate', 'assessments.export_results', '导出', max(id)
+                FROM procrastinate_jobs
+        """)
+        command.upgrade(cfg, "head")
+        assert conn.exec_driver_sql("SELECT code, version, permission_codes FROM plans ORDER BY code").all() == [
+            ("basic", 3, ["data_source:read", "data_source:manage"]),
+            ("empty", 1, []),
+        ]
+        assert conn.exec_driver_sql("SELECT permission_codes FROM support_access_grants").scalar_one() == [
+            "user:employee:read",
+            "data_source:read",
+        ]
+        assert conn.exec_driver_sql("SELECT status, support_grant_id FROM server_sessions").one() == ("revoked", None)
+        assert conn.exec_driver_sql("SELECT task_name FROM procrastinate_jobs").scalar_one() == "exports.generate"
+        assert conn.exec_driver_sql("SELECT count(*) FROM task_dispatches").scalar_one() == 0
+        assert conn.exec_driver_sql("SELECT scene FROM ai_quota_reservations").scalar_one() == "assistant_chat"
+        assert conn.exec_driver_sql("SELECT reserved_tokens,used_tokens,call_count FROM ai_quota_months").one() == (
+            5,
+            95,
+            3,
+        )
+        assert conn.exec_driver_sql("SELECT count(*) FROM ai_usage_daily").scalar_one() == 0
 
 
 def test_tenant_data_source_codes_preserve_grants_denials_and_ordered_sod(platform_admin_url: str) -> None:
     with (
         temporary_tenant_database(platform_admin_url, use_template=False) as (_, url),
-        create_engine(url, poolclass=NullPool).begin() as conn,
+        create_engine(url, poolclass=NullPool).connect() as conn,
     ):
         cfg = Config(str(ALEMBIC_INI), ini_section="tenant")
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "c9d0e1f23456")
+        conn.commit()
         conn.exec_driver_sql("""
             INSERT INTO permission_catalog (code, module, name) VALUES
                 ('assessment:data_source:read', 'data_sources', '读'),
@@ -97,3 +145,90 @@ def test_tenant_data_source_codes_preserve_grants_denials_and_ordered_sod(platfo
             ("audit:log:read", "data_source:read"),
             ("data_source:manage", "data_source:read"),
         }
+        conn.exec_driver_sql("""
+            INSERT INTO permission_catalog (code, module, name) VALUES ('assessment:scheme:read','assessments','读');
+            INSERT INTO role_permissions (role_id, permission_code) SELECT id, 'assessment:scheme:read' FROM roles;
+            INSERT INTO delegation_permissions (delegation_id, permission_code)
+                SELECT id, 'assessment:scheme:read' FROM delegations;
+            INSERT INTO access_review_campaigns (id, title, trigger_mode, period_code, total_items)
+                VALUES (gen_random_uuid(), '复核', 'manual', '2026Q4', 2);
+            INSERT INTO access_review_items (id, campaign_id, subject_employee_id, department_id, grant_kind,
+                grant_ref_id, grant_summary)
+                SELECT gen_random_uuid(), c.id, e.id, e.primary_department_id, 'direct_grant', gen_random_uuid(),
+                    jsonb_build_object('permission_code', code, 'label', code)
+                FROM access_review_campaigns c CROSS JOIN employees e
+                CROSS JOIN (VALUES ('assessment:data_source:read'), ('assessment:scheme:read')) t(code)
+                WHERE e.employee_no = 'E1';
+            INSERT INTO analysis_datasets (id, name, owner_employee_id, definition, version)
+                SELECT gen_random_uuid(), kind, e.id, jsonb_build_object('kind',kind), 1 FROM employees e
+                CROSS JOIN (VALUES ('employees'),('results'),('metrics')) t(kind) WHERE e.employee_no = 'E1';
+            INSERT INTO analysis_canvases (id, name, created_by, dataset_id, definition, is_recipe,
+                parameters, confirmations, version)
+                SELECT gen_random_uuid(), d.name, d.owner_employee_id, d.id,
+                    jsonb_build_object('nodes', jsonb_build_array(jsonb_build_object('type','dataset','id','root',
+                        'dataset_id',d.id,'scheme_id',gen_random_uuid()),
+                        jsonb_build_object('id','code','type','python'))),
+                    true, '[]', '{"code":{"version":2}}', 2 FROM analysis_datasets d;
+            INSERT INTO object_grants (id, object_type, object_id, grantee_type, grantee_id, access_level,
+                granted_by_employee_id)
+                SELECT gen_random_uuid(), 'analysis_canvas', id, 'employee', created_by, 'read', created_by
+                FROM analysis_canvases;
+            INSERT INTO ai_runs (scene,run_type) VALUES ('assessment_extract','page'),('list_filter','page');
+            INSERT INTO export_jobs (id, source_key, scope, status, initiator_account_id, initiator_employee_id)
+                SELECT gen_random_uuid(), source, 'all_filtered','queued',account_id,id FROM employees
+                CROSS JOIN (VALUES ('assessments.results'),('users.employees')) t(source) WHERE employee_no = 'E1';
+            INSERT INTO tenant_outbox (business_op_id, task_name, payload)
+                SELECT gen_random_uuid(), 'exports.generate', jsonb_build_object('export_id',id) FROM export_jobs;
+            INSERT INTO tenant_config_overrides (key, value_json, updated_by_account_id, updated_by_employee_id)
+                SELECT 'retention.deleted_attachment_days', '10', account_id, id
+                FROM employees WHERE employee_no = 'E1';
+            INSERT INTO stored_files (id, category, owner_account_id, original_name, extension, mime_type,
+                size_bytes, sha256, storage_key, status, bound_object_type, bound_object_id)
+                SELECT gen_random_uuid(), 'export', initiator_account_id, '报表.xlsx', 'xlsx', 'application/zip',
+                    500, repeat('a', 64), 'tenants/' || gen_random_uuid() || '/export/2026/12/' || gen_random_uuid(),
+                    'bound', 'export_job', id::text FROM export_jobs;
+            INSERT INTO notifications (id, recipient_employee_id, recipient_account_id, level, template_code,
+                title, body, dedupe_key, link_target, link_params)
+                SELECT gen_random_uuid(), id, account_id, 'normal', template, title, '内容', title,
+                    target, '{}'::jsonb FROM employees CROSS JOIN (VALUES
+                    ('assessment_run.failed', '失败', 'assessment_runs.detail'),
+                    ('approval.decided','高危审批已通过：发布考核公式','approvals.detail'),
+                    ('approval.decided','高危审批已通过：授予租户管理员','approvals.detail')) t(template,title,target)
+                WHERE employee_no = 'E1'
+        """)
+        cfg.attributes["deleted_attachment_days"] = 8
+        command.upgrade(cfg, "head")
+        assert conn.exec_driver_sql("SELECT title FROM notifications").scalar_one() == "高危审批已通过：授予租户管理员"
+        assert conn.exec_driver_sql("SELECT used_bytes, file_count FROM tenant_storage_usage").one() == (1000, 2)
+        assert conn.exec_driver_sql("""
+            SELECT bound_object_type, bound_object_id, extract(day FROM purge_after - deleted_at)
+            FROM stored_files WHERE status = 'deleted'
+        """).one() == (None, None, 8)
+        assert (
+            conn.exec_driver_sql("""
+            SELECT source_key FROM stored_files f JOIN export_jobs j ON f.bound_object_id = j.id::text
+            WHERE f.status = 'bound'
+        """).scalar_one()
+            == "users.employees"
+        )
+        assert conn.exec_driver_sql("SELECT version FROM policy_version").scalar_one() == version + 2
+        assert conn.exec_driver_sql("SELECT grant_summary FROM access_review_items").scalar_one() == {
+            "permission_code": "data_source:read",
+            "label": "直接授权：读（data_source:read）",
+        }
+        assert conn.exec_driver_sql("SELECT total_items FROM access_review_campaigns").scalar_one() == 1
+        assert conn.exec_driver_sql("SELECT name FROM analysis_datasets").scalar_one() == "employees"
+        definition, confirmations, identifier = conn.exec_driver_sql(
+            "SELECT definition, confirmations, dataset_id FROM analysis_canvases"
+        ).one()
+        assert definition["nodes"] == [
+            {"type": "dataset", "id": "root", "dataset_id": str(identifier)},
+            {"type": "python", "id": "code"},
+        ]
+        assert confirmations == {"code": {"version": 2}}
+        assert conn.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 1
+        assert conn.exec_driver_sql("SELECT scene FROM ai_runs").scalar_one() == "list_filter"
+        assert conn.exec_driver_sql("SELECT source_key FROM export_jobs").scalar_one() == "users.employees"
+        assert conn.exec_driver_sql("SELECT count(*) FROM tenant_outbox").scalar_one() == 1
+        for table in ("role_permissions", "delegation_permissions"):
+            assert conn.exec_driver_sql(f"SELECT permission_code FROM {table}").scalar_one() == "data_source:read"

@@ -49,14 +49,11 @@ logger = logging.getLogger(__name__)
 TOOL_MODULES: Final[tuple[str, ...]] = (
     "app.modules.users.tools",
     "app.modules.announcements.tools",
-    "app.modules.assessments.tools",
 )
 
 # 签定的页面 AI 键恒等集合（受安全网测试保护，只随签定契约变更）
-SIGNED_LIST_FILTER_PAGE_KEYS: Final[frozenset[str]] = frozenset({"users.employees", "assessments.results"})
-SIGNED_RECORD_SUMMARY_PAGE_KEYS: Final[frozenset[str]] = frozenset(
-    {"users.employees", "users.employee", "assessments.result"}
-)
+SIGNED_LIST_FILTER_PAGE_KEYS: Final[frozenset[str]] = frozenset({"users.employees"})
+SIGNED_RECORD_SUMMARY_PAGE_KEYS: Final[frozenset[str]] = frozenset({"users.employees", "users.employee"})
 SIGNED_FORM_FILL_KEYS: Final[frozenset[str]] = frozenset({"announcements.edit"})
 SIGNED_WRITING_ASSIST_KEYS: Final[frozenset[str]] = frozenset({"announcements.edit"})
 
@@ -162,7 +159,6 @@ class RecordSummaryContextBundle:
 
     egress_payload: dict[str, Any]
     record_count: int
-    suppressed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

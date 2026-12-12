@@ -188,7 +188,7 @@ frontend/src/themes/brand/
 
 - 位于工作区最上方，采用 4 列等宽网格（`grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3`）；
 - 每张白卡使用 HeroUI `<Card>`（8px 圆角 + `1px border-separator`），内含指标名称（12px `text-muted`）、大号数值（22–24px `font-semibold tabular-nums text-foreground`）与环比趋势（语义绿/红文字）；
-- 核心考核与汇总口径由后端计算返回，前端仅格式化展示（`lib/format.ts`）。
+- 分析汇总结果由后端计算返回，前端仅格式化展示（`lib/format.ts`）。
 
 ### 6.2 独立 QueryFilter 筛选白卡
 

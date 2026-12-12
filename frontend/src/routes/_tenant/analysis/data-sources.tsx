@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { DataSourcesPage } from '@/features/data-sources/components/DataSourcesPage'
-import { validateDataSourcesSearchParams } from '@/features/data-sources/utils/search-params'
+import { validateDataSourcesSearchParams } from '@/lib/data-sources-search'
 
 function DataSourcesRoutePage() {
   const { sessionManager } = Route.useRouteContext()

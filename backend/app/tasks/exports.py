@@ -6,8 +6,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-# 导入员工与考核模块以触发 users.employees 与 assessments.results 导出数据源注册
-import app.modules.assessments.service as _assessments_service  # noqa: F401
+# 导入员工模块以触发 users.employees 导出数据源注册
 import app.modules.users.service as _users_service  # noqa: F401
 from app.core.errors import AppError
 from app.core.settings import load_settings

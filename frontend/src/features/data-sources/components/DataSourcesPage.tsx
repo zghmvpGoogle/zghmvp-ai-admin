@@ -30,7 +30,7 @@ import {
   useTestDataSourceConnection,
 } from '@/features/data-sources/hooks'
 import { resolveDataSourceActionError } from '@/features/data-sources/utils/data-source-helpers'
-import { toListDataSourcesApiParams, type DataSourcesSearchParams } from '@/features/data-sources/utils/search-params'
+import { toListDataSourcesApiParams, type DataSourcesSearchParams } from '@/lib/data-sources-search'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -440,7 +440,7 @@ export function DataSourcesPage({
 
       <ProTable
         title="业务数据源管理"
-        description="按租户维护只读外部 PostgreSQL 业务数据库凭据（AES-256-GCM 绑定加密）与白名单表清单，供考核计算引擎安全取数"
+        description="管理本租户的只读 PostgreSQL 连接与白名单表，供分析数据集取数。"
         ariaLabel="业务数据源列表"
         minTableWidthClassName="min-w-[1040px]"
         columns={columns}
@@ -625,8 +625,8 @@ export function DataSourcesPage({
                 <AlertDialog.Body>
                   <p className="text-sm text-muted">
                     {statusTarget.nextStatus === DataSourceStatus.disabled
-                      ? '停用后，该业务数据源将暂停被新的考核计算任务选用；已归档的历史输入快照不受影响。'
-                      : '启用后，考核配置与计算任务可重新通过只读会话从该数据源白名单表中提取业务数据。'}
+                      ? '停用后，引用此数据源的数据集将无法取数。'
+                      : '启用后，分析数据集可重新读取此数据源的白名单表。'}
                   </p>
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
