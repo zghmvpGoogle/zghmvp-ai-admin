@@ -46,7 +46,7 @@ from app.ai.agent import (
     deserialize_run_usage,
     load_agent_runtime_params,
 )
-from app.ai.analysis import QUESTIONS, AnalysisTurn, parse_intent
+from app.ai.analysis import PROPOSAL_INTENTS, QUESTIONS, AnalysisTurn, parse_intent
 from app.ai.egress import project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
 from app.ai.prompts import get_prompt_version
@@ -57,6 +57,7 @@ from app.ai.protocol import (
     AiContextSummaryPayload,
     AiErrorPayload,
     AnalysisAnswer,
+    AnalysisProposal,
     build_adapter_request_data,
     build_chat_stream_example,
     deserialize_model_messages,
@@ -90,7 +91,7 @@ from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.platform_listener import PlatformNotifyListener
 from app.core.secret_box import SecretBox
-from app.core.settings import AppEnv
+from app.core.settings import AppEnv, Settings
 from app.db.ai_enums import (
     AiConfirmationDecision,
     AiConfirmationOutcome,
@@ -101,6 +102,7 @@ from app.db.ai_enums import (
     AiScene,
 )
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
+from app.db.tenant.ai import AnalysisProposal as ProposalRow
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.admin_service import (
     SeedDevAiResult,
@@ -459,6 +461,8 @@ async def _purge_conversation_body_in_tx(
     """同一事务内物理清除会话正文与确认载荷，保留 ADR 0014 §5.3 全部计量与审计元数据。"""
     del_res = await tenant_session.execute(delete(AiMessage).where(AiMessage.conversation_id == conv.id))
     purged_messages = int(getattr(del_res, "rowcount", 0) or 0)
+    if conv.scene == AiScene.ANALYSIS_CHAT:
+        await analysis_service.proposals.purge_proposals(tenant_session, conv.id)
 
     void_reason = "conversation_deleted" if reason is AiConversationPurgeReason.USER_DELETED else "retention_purged"
     confs = list(
@@ -948,6 +952,7 @@ async def stream_ai_chat(
     session_version: int,
     conversation_id: UUID,
     payload: AiChatStreamRequest | AnalysisChatRequest,
+    settings: Settings | None = None,
     app_env: AppEnv,
     secret_box: SecretBox,
     engine_pool: TenantEnginePool | None = None,
@@ -987,6 +992,7 @@ async def stream_ai_chat(
     run_id = uuid4()
     runtime_params = load_agent_runtime_params(ctx.tenant_id, scene)
     turn: AnalysisTurn | None = None
+    base = None
     lease_until = now + timedelta(seconds=runtime_params.run_timeout_seconds + _CONVERSATION_LEASE_BUFFER_SECONDS)
 
     async with (
@@ -1007,9 +1013,28 @@ async def stream_ai_chat(
             fresh = await refresh_tenant_grants(ctx, t_sess, platform_session=p_sess, now=now)
             intent = parse_intent(analysis_request.question)
             token = analysis_request.evidence if intent == "facts" else None
-            catalog, facts = await analysis_service.analysis_snapshot(
-                fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
-            )
+            anchor = None
+            if intent in PROPOSAL_INTENTS:
+                base = analysis_request.proposal
+                if not base or not settings:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先选择提案数据集")
+                if await t_sess.scalar(
+                    select(ProposalRow.id).where(
+                        ProposalRow.conversation_id == conversation_id, ProposalRow.turn_id == base.turn_id
+                    )
+                ):
+                    raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
+                try:
+                    catalog, anchor, vocabulary = await analysis_service.proposals.proposal_input(
+                        fresh, t_sess, canvas_id, base
+                    )
+                except KeyError, ValueError:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+                facts = None
+            else:
+                catalog, facts = await analysis_service.analysis_snapshot(
+                    fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
+                )
             if intent == "facts":
                 if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
                     raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
@@ -1028,13 +1053,23 @@ async def stream_ai_chat(
                     ) as ts,
                 ):
                     current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=effective_clock())
+                    if base is not None:
+                        latest = await analysis_service.proposals.proposal_input(current, ts, canvas_id, base)
+                        if (
+                            latest != (catalog, anchor, vocabulary)
+                            or current.grants.policy_version != fresh.grants.policy_version
+                        ):
+                            raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
+                        return
                     snapshot = await analysis_service.analysis_snapshot(
                         current, ts, canvas_id, token=token, box=secret_box, clock=effective_clock
                     )
                     if snapshot != (catalog, facts):
                         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
 
-            turn = AnalysisTurn(intent, catalog, facts, recheck)
+            turn = AnalysisTurn(
+                intent, catalog, facts, recheck, anchor=anchor, anchor_port=base.anchor_port if base else None
+            )
         await t_sess.rollback()
 
         # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
@@ -1405,6 +1440,7 @@ async def stream_ai_chat(
         total_elapsed = elapsed_pre_pause_base_ms + int((time.monotonic() - run_started_mono) * 1000)
         emitted_cards: list[AiConfirmationCardPayload] = []
         answer = None
+        proposal_event = None
         if turn is not None:
             await turn.check()
             answer = AnalysisAnswer(
@@ -1418,13 +1454,23 @@ async def stream_ai_chat(
             open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
         ):
             await p_s.rollback()
-            await enter_tenant_write_guard(
+            guard = await enter_tenant_write_guard(
                 ctx,
                 p_s,
                 t_s,
                 required_permission=AI_ASSISTANT_USE,
                 clock=lambda: end_now,
             )
+            if base and turn and turn.batch and result.output == turn.intent and settings:
+                try:
+                    proposal_id = await analysis_service.proposals.publish_proposal(
+                        guard.ctx, t_s, conversation_id, run_id, base, turn, secret_box, settings, end_now
+                    )
+                except KeyError, ValueError:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
+                proposal_event = AnalysisProposal(
+                    proposal_id=proposal_id, turn_id=base.turn_id, base_version=base.draft.version
+                )
             # 1) 持久化本轮新增模型消息（含经适配器入参的本轮用户消息与助手回复）与 UI 消息
             if turn is not None and answer is not None:
                 # 不存储原问题、工具载荷、模型文本或旧数值。历史只回放受控意图和结构答复。
@@ -1486,6 +1532,8 @@ async def stream_ai_chat(
             await t_s.commit()
             await p_s.rollback()
 
+        if proposal_event is not None:
+            yield DataChunk(type="data-analysis-proposal", data=proposal_event.model_dump(mode="json"))
         if answer is not None:
             yield DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json"))
         for card in emitted_cards:
@@ -1650,6 +1698,10 @@ async def stream_ai_chat(
                 if isinstance(event, StartChunk):
                     yield StartChunk(message_id=str(run_id))
                     yield DataChunk(type="data-analysis-progress", data={"stage": "reading"})
+                elif isinstance(event, DataChunk) and event.type == "data-analysis-proposal":
+                    yield DataChunk(
+                        type=event.type, data=AnalysisProposal.model_validate(event.data).model_dump(mode="json")
+                    )
                 elif isinstance(event, DataChunk) and event.type == "data-analysis-answer":
                     checked = AnalysisAnswer.model_validate(event.data)
                     yield TextStartChunk(id=str(run_id))

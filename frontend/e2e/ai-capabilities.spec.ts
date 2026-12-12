@@ -17,7 +17,7 @@ import {
   type FullstackEnv,
   type OrgAuthGoldenSeedResult,
 } from './support/fullstack-harness'
-import { clickSidebarMenuLink, selectProOptionByValue } from './support/ui-helpers'
+import { clickSidebarMenuLink, selectProOptionByValue, selectProOptionByText } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -468,6 +468,68 @@ test.describe
       await panel.getByRole('button', { name: /分析会话历史/ }).click()
       await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
       await expect(panel.getByRole('log')).toContainText('分组汇总')
+
+      const created = await page.request.post(`${fullstack.backendURL}/api/v1/tenant/analysis/datasets`, {
+        headers: { Authorization: `Bearer ${adminAlphaToken}` },
+        data: { name: '员工提案样例', definition: { kind: 'employees' } },
+      })
+      expect(created.status()).toBe(200)
+      await page.reload()
+      await panel.getByRole('button', { name: /分析会话历史/ }).click()
+      await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
+      await expect(panel.getByRole('log')).toContainText('分组汇总')
+      const question = '按部门统计人数并画柱状图'
+      const card = panel.getByRole('region', { name: '画布改动提案' })
+      const graph = page.getByRole('region', { name: '分析计划' })
+      const baseline = readCaptureLines(capture).length
+      await expect(
+        page.getByRole('complementary', { name: '节点库' }).getByRole('button', { name: /读取数据集/ }),
+      ).toBeEnabled()
+      await panel.getByTestId('ai-sender-input').fill(question)
+      expect((await page.request.post(`${mockProviderUrl}/__mock/fail-next`, { data: { mode: '429' } })).ok()).toBe(
+        true,
+      )
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(card).toContainText('候选结构 · 3 个节点 · 2 条连线', { timeout: 20000 })
+      const proposalRequests = readCaptureLines(capture).slice(baseline)
+      expect(proposalRequests).toHaveLength(3)
+      expect(proposalRequests[0].replace('mock-chat', 'mock-backup')).toEqual(proposalRequests[1])
+      expect(proposalRequests.join('')).toContain('analysis_propose')
+      expect(proposalRequests.join('')).not.toMatch(
+        /员工提案样例|按部门统计人数|department_name|employee_no|dataset_id/,
+      )
+      await card.getByRole('button', { name: '查看差异' }).click()
+      await expect(graph.locator('.react-flow__node')).toHaveCount(3)
+      await expect(graph.locator('.react-flow__node').first()).toContainText('新增')
+      await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
+      for (const width of [1440, 1080]) {
+        await page.setViewportSize({ width, height: 900 })
+        if (width === 1080) await page.getByRole('button', { name: '切换至暗色模式' }).click()
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+          .toBe(true)
+        await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `proposal-${String(width)}.png`), fullPage: true })
+      }
+      await page.getByRole('button', { name: '切换至亮色模式' }).click()
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await card.getByRole('button', { name: '保留为分支' }).click()
+      await expect(graph).toContainText('分支对比')
+      await card.getByRole('button', { name: '应用到草稿' }).click()
+      await expect(panel).toContainText('已应用到草稿')
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect(graph).toContainText('从一个数据集开始分析')
+      await graph.getByRole('button', { name: '对比分支' }).click()
+      await expect(graph.locator('.react-flow__node')).toHaveCount(3)
+      await graph.getByRole('button', { name: '返回草稿' }).click()
+      await panel.getByTestId('ai-sender-input').fill(question)
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(card).toBeVisible({ timeout: 20000 })
+      const library = page.getByRole('complementary', { name: '节点库' })
+      await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工提案样例')
+      await page.getByRole('dialog').getByRole('button', { name: '应用', exact: true }).click()
+      await expect(panel).toContainText('旧提案无法应用')
+      await expect(panel.getByRole('button', { name: '应用到草稿' })).toHaveCount(0)
+      await expect(graph.locator('.react-flow__node')).toHaveCount(1)
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])

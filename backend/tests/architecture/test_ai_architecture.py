@@ -161,6 +161,7 @@ def test_c4_tool_registry_self_check_and_signed_page_ai_keys() -> None:
     assert tool_names == {
         "employee_search",
         "analysis_describe",
+        "analysis_propose",
         "analysis_read_facts",
         "employee_get",
         "announcement_list_drafts",

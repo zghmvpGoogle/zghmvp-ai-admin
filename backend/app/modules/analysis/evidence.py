@@ -63,6 +63,7 @@ def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: byt
         if not output.suppressed:
             if len(output.rows) * len(node.config.measures) > 50:
                 continue
+            result.facts.check_rows(output.node_id, output.port, output.rows)
             for group, row in enumerate(output.rows, 1):
                 for metric, measure in enumerate(node.config.measures, 1):
                     if row[measure.alias] is None:

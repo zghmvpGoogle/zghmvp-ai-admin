@@ -64,6 +64,7 @@ from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode,
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
 from app.modules.analysis import evidence, runs
+from app.modules.analysis import proposal_service as proposals
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
     Classification,
@@ -961,6 +962,8 @@ async def save_canvas(
     row.is_recipe = payload.is_recipe
     row.parameters = [p.model_dump(mode="json") for p in payload.parameters]
     row.confirmations = confirmations
+    if payload.proposal_id:
+        await proposals.link_save(ctx, db, payload, row)
     db.add(row)
     return await _finish(ctx, db, row)
 
@@ -1178,6 +1181,7 @@ async def _evaluate(
     execution: Execution | None = None,
     tracker: runs.RunTracker | None = None,
     issues: list[Issue] | None = None,
+    isolate_structure: bool = False,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
@@ -1195,7 +1199,22 @@ async def _evaluate(
             raise _invalid(graph.issues)
         facts = None if schema_only else RunFacts(graph.plan, limits.threshold)
         outputs: dict[tuple[str, str], State] = {}
-        if not schema_only:
+        if isolate_structure:
+            if not schema_only or request is not None:
+                raise RuntimeError("隔离结构推导不允许传入运行请求")
+            if issues:
+                return dto.AnalysisResult(nodes=[])
+            outputs = await asyncio.to_thread(
+                run,
+                Job(limits, deadline=deadline),
+                graph,
+                views,
+                digest(graph.plan.model_dump_json()),
+                None,
+                lambda *_: None,
+                structure_parameters=parameters,
+            )
+        elif not schema_only:
             if execution is None or request is None:
                 raise RuntimeError("运行缺少授权输入")
             job = Job(limits, deadline=deadline)
@@ -1221,7 +1240,7 @@ async def _evaluate(
                     raise TimeoutError("画布超时")
                 if target and target != node.id:
                     continue
-                state = graph.states[address].shape if schema_only else outputs[address]
+                state = graph.states[address].shape if schema_only and not isolate_structure else outputs[address]
                 if monotonic() > deadline:
                     raise TimeoutError("画布超时")
                 visible = state.visible(schema_only)
@@ -1279,6 +1298,8 @@ async def _candidate(
     payload: dto.DraftContent,
     box: SecretBox,
     settings: Settings,
+    *,
+    proposal: bool = False,
 ) -> tuple[AnalysisCanvas | None, Plan | None, dto.DraftValidation]:
     row = await _base(ctx, db, payload)
     issues = []
@@ -1315,9 +1336,16 @@ async def _candidate(
     )
     _check_constants(plan, payload.parameters)
     view, limits = await _load(ctx, db, dataset_id, box, settings, (), structure_only=True)
+    graph = PlanGraph(plan)
     result = await _evaluate(
-        PlanGraph(plan), payload.parameters, None, {dataset_id: view}, limits, True, [], issues=issues
+        graph, payload.parameters, None, {dataset_id: view}, limits, True, [], issues=issues, isolate_structure=proposal
     )
+    if proposal:
+        # 手工搭图可暂留仅有结构的涉人分支。提案不得把未汇总的涉人端口当作输出。
+        connected = {(edge.source, edge.source_port) for edge in plan.edges}
+        for address, state in graph.states.items():
+            if state.person_related and not state.protected and address not in connected:
+                issues.append(Issue(code="person_needs_aggregate", node_id=address[0], port=address[1]))
     return row, plan, dto.DraftValidation(nodes=result.nodes, issues=issues)
 
 

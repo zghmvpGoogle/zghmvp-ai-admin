@@ -6,16 +6,19 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 
 from app.ai.prompts import get_prompt_version
+from app.ai.proposal import ProposalBatch, Proposed
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiScene
 
-type Intent = Literal["graph", "fields", "nodes", "facts"]
+type Intent = Literal[
+    "graph", "fields", "nodes", "facts", "summary", "bar", "line", "branch", "remove", "sort", "output"
+]
 type NodeKind = Literal[
     "dataset", "filter", "split", "aggregate", "post_calc", "select_rename", "sort", "output", "chart", "sql", "python"
 ]
@@ -59,12 +62,26 @@ class Facts(Fragment):
 
 
 QUESTIONS: dict[Intent, str] = {
+    "summary": "按部门统计数量",
+    "bar": "按部门统计数量并画柱状图",
+    "line": "改为折线图",
+    "branch": "从选中节点分支添加输出",
+    "remove": "删除选中节点",
+    "sort": "按汇总值降序排列",
+    "output": "添加输出节点",
     "graph": "解释当前画布结构",
     "fields": "有哪些可用字段",
     "nodes": "支持哪些节点类型",
     "facts": "解读本次汇总结果",
 }
 _PATTERNS: dict[Intent, str] = {
+    "summary": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)",
+    "bar": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)(?:并|，)?(?:画|绘制|生成)(?:一张)?柱状图",
+    "line": r"(?:把选中图表)?改为折线图",
+    "branch": r"从选中节点分支添加输出",
+    "remove": r"删除选中节点",
+    "sort": r"按汇总值降序排列",
+    "output": r"添加输出节点",
     "graph": r"(?:当前|这个)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的)?",
     "fields": (
         r"(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?"
@@ -93,7 +110,13 @@ def parse_intent(question: str) -> Intent:
 
 DESCRIBE = "analysis_describe"
 READ_FACTS = "analysis_read_facts"
-DESCRIPTIONS = {DESCRIBE: "读取授权数据集、字段代号、节点类型与连接关系", READ_FACTS: "读取已运行节点的受保护汇总"}
+PROPOSE = "analysis_propose"
+PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts"}
+DESCRIPTIONS = {
+    PROPOSE: "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集，M1 为汇总度量，不保存或执行。",
+    DESCRIBE: "读取授权数据集、字段代号、节点类型与连接关系",
+    READ_FACTS: "读取已运行节点的受保护汇总",
+}
 
 
 @dataclass(slots=True)
@@ -102,31 +125,54 @@ class AnalysisTurn:
     catalog: Catalog
     facts: Facts | None
     check: Callable[[], Awaitable[None]]
+    anchor: NodeCode | None = None
+    anchor_port: Literal["output", "matched", "unmatched"] | None = None
+    batch: ProposalBatch | None = None
     returned: set[str] = field(default_factory=set)
     attempts: int = 0
     audit: dict[str, int] = field(default_factory=dict)
 
     def assemble(self, version: str) -> tuple[list[ModelMessage], ModelRequestParameters, int]:
         # 不转发 SDK 的历史、思考、工具调用参数、错误、动态描述、元数据或输出 Schema。
-        # 工具只有空参数，重建静态签名。后续轮次仅附上本轮已成功调用的服务端片段。
-        name = READ_FACTS if self.intent == "facts" else DESCRIBE
+        # 仅用静态签名。提案不回放工具参数或本地字段映射。
+        proposing = self.intent in PROPOSAL_INTENTS
+        name = PROPOSE if proposing else READ_FACTS if self.intent == "facts" else DESCRIBE
         if self.intent not in QUESTIONS:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析意图无效")
         fragments: list[dict[str, object]] = [{"source": "intent", "intent": self.intent}]
         tools: list[ToolDefinition] = []
+        if proposing:
+            fragments.append(Catalog.model_validate_json(self.catalog.model_dump_json()).model_dump(mode="json"))
+            if self.anchor is not None:
+                if self.anchor_port not in ("output", "matched", "unmatched"):
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请选择有效输出端口")
+                fragments.append(
+                    {
+                        "source": "anchor",
+                        "node": TypeAdapter(NodeCode).validate_python(self.anchor),
+                        "port": self.anchor_port,
+                    }
+                )
         if name in self.returned:
-            result = self.facts if name == READ_FACTS else self.catalog
+            result = Proposed() if proposing else self.facts if name == READ_FACTS else self.catalog
             if result is None or (isinstance(result, Facts) and result.suppressed and result.items):
                 raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少可用的汇总依据")
             fragments.append(type(result).model_validate_json(result.model_dump_json()).model_dump(mode="json"))
         else:
             tools.append(
                 ToolDefinition(
-                    name=name, description=DESCRIPTIONS[name], parameters_json_schema=NoArguments.model_json_schema()
+                    name=name,
+                    description=DESCRIPTIONS[name],
+                    parameters_json_schema=(ProposalBatch if proposing else NoArguments).model_json_schema(),
                 )
             )
             if self.attempts:
-                fragments.append({"source": "issue_code", "code": "工具参数无效，请使用空参数重试"})
+                fragments.append(
+                    {
+                        "source": "issue_code",
+                        "code": "invalid_operations" if proposing else "工具参数无效，请使用空参数重试",
+                    }
+                )
         instructions = get_prompt_version(AiScene.ANALYSIS_CHAT, version).instructions
         body = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
         if len(body) > 24000:
@@ -140,16 +186,22 @@ class AnalysisTurn:
             "request_no": self.attempts,
             "payload_bytes": len((instructions + body).encode())
             + sum(len((t.name + (t.description or "") + json.dumps(t.parameters_json_schema)).encode()) for t in tools),
-            "catalog_count": int(DESCRIBE in self.returned),
+            "catalog_count": int(proposing or DESCRIBE in self.returned),
             "fact_count": len(self.facts.items) if self.facts and READ_FACTS in self.returned else 0,
-            "issue_count": int(fragments[-1]["source"] == "issue_code"),
+            "issue_count": int(fragments[-1].get("source") == "issue_code"),
         }
         return messages, ModelRequestParameters(function_tools=tools), schema_chars
 
     def answer(self, output: object) -> str:
+        if self.intent in PROPOSAL_INTENTS and self.batch and PROPOSE in self.returned and output == self.intent:
+            return "提案已通过结构校验，请查看差异。"
         if output == "clarify":
             return "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
-        if output != self.intent or (READ_FACTS if self.intent == "facts" else DESCRIBE) not in self.returned:
+        if (
+            self.intent in PROPOSAL_INTENTS
+            or output != self.intent
+            or (READ_FACTS if self.intent == "facts" else DESCRIBE) not in self.returned
+        ):
             raise AppError(ErrorCode.AI_UNAVAILABLE, "未取得可验证的分析回答")
         if self.intent == "facts":
             if not self.facts:

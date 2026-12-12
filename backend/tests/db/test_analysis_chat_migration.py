@@ -41,8 +41,10 @@ def test_scene_upgrade_and_resume(platform_admin_url: str, section: str, previou
             conn.commit()
         command.upgrade(config, "head")
         conn.commit()
+        command.check(config)
         assert conn.exec_driver_sql(check).scalar_one() == "analysis_chat"
         if section == "tenant":
+            assert conn.exec_driver_sql("SELECT count(*) FROM analysis_proposals").scalar_one() == 0
             assert conn.exec_driver_sql("SELECT scene, canvas_id FROM ai_conversations").one() == (
                 "assistant_chat",
                 None,

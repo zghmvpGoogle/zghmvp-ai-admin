@@ -1,0 +1,102 @@
+"""操作前置条件、代码边界和分支约束。"""
+
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from app.ai.proposal import ProposalBatch
+from app.engine.analytics.plan import Edge
+from app.modules.analysis.proposal import Change, Vocabulary, normalize, replay
+from app.modules.analysis.schemas import DraftContent, DraftNode, DraftPlan, ProposalBase
+
+
+def _base() -> ProposalBase:
+    source = uuid4()
+    graph = DraftPlan(
+        schema_version=2,
+        nodes=[
+            DraftNode(id="root", type="dataset", config_version=1, config={"dataset_id": str(source)}),
+            DraftNode(id="result", type="output", config_version=1, config={"display": "table"}),
+        ],
+        edges=[Edge(id="link", source="root", target="result", source_port="output", target_port="main", ordinal=0)],
+    )
+    return ProposalBase(
+        turn_id=uuid4(),
+        workspace_id=uuid4(),
+        revision=uuid4(),
+        dataset_id=source,
+        anchor="root",
+        anchor_port="output",
+        draft=DraftContent(definition=graph, dataset_version=1),
+    )
+
+
+VOCABULARY = Vocabulary({"F1": "department_name"}, {}, True)
+
+
+def test_before_and_edges_checked_on_immutable_base() -> None:
+    base = _base()
+    graph = base.draft.definition
+    update = ProposalBatch.model_validate(
+        {"operations": [{"op": "update_node", "node": "N2", "config": {"type": "output", "display": "chart"}}]}
+    )
+    changes = normalize(base, update, VOCABULARY, branch=False)
+    assert replay(graph, changes).nodes[1].config["display"] == "chart"
+    assert graph.nodes[1].config == {"display": "table"}
+    for config in [{}, {"display": None}, {"display": "pivot"}]:
+        modified = graph.model_copy(deep=True)
+        modified.nodes[1].config = config
+        with pytest.raises(ValueError, match="前置条件"):
+            replay(modified, changes)
+    with pytest.raises(ValueError, match="分支"):
+        normalize(base, update, VOCABULARY, branch=True)
+    deletion = ProposalBatch.model_validate({"operations": [{"op": "remove_node", "node": "N2"}]})
+    cut = normalize(base, deletion, VOCABULARY, branch=False)
+    assert len(cut) == 2
+    assert replay(graph, cut).edges == []
+    graph.edges[0].ordinal = 1
+    with pytest.raises(ValueError, match="连线前置条件"):
+        replay(graph, cut)
+
+
+@pytest.mark.parametrize("kind", ["sql", "python"])
+def test_code_creation_replacement_removal_and_rewire_blocked(kind: str) -> None:
+    for action in ("add_node", "update_node"):
+        with pytest.raises(ValidationError):
+            ProposalBatch.model_validate(
+                {"operations": [{"op": action, "node": "N2", "config": {"type": kind, "code": "secret"}}]}
+            )
+    graph = _base().draft.definition
+    graph.nodes[1].type = kind
+    for change in (
+        Change(kind="node", before=graph.nodes[1], after=None),
+        Change(kind="edge", before=graph.edges[0], after=None),
+    ):
+        with pytest.raises(ValueError, match="前置条件"):
+            replay(graph, [change])
+
+
+def test_no_unregistered_join_or_hidden_code_or_constant() -> None:
+    for config in (
+        {"type": "join", "left": "D1", "right": "D1"},
+        {"type": "output", "display": "table", "sql": "secret"},
+        {"type": "filter", "column": "F1", "op": "eq", "value": "secret"},
+    ):
+        with pytest.raises(ValidationError):
+            ProposalBatch.model_validate({"operations": [{"op": "add_node", "node": "N3", "config": config}]})
+
+
+def test_anchored_branch_only_introduces_new_descendants() -> None:
+    base = _base()
+    operations = [
+        {"op": "add_node", "node": "N3", "config": {"type": "output", "display": "table"}},
+        {"op": "add_edge", "source": "N1", "target": "N3"},
+    ]
+    batch = ProposalBatch.model_validate({"operations": operations})
+    new = replay(base.draft.definition, normalize(base, batch, VOCABULARY, branch=True))
+    assert new.edges[:1] == base.draft.definition.edges
+    assert new.nodes[:2] == base.draft.definition.nodes
+    base.anchor = "result"
+    with pytest.raises(ValueError, match="分支"):
+        normalize(base, batch, VOCABULARY, branch=True)

@@ -9410,6 +9410,16 @@ export const responseExamples = {
       }
     }
   },
+  "reviewAnalysisProposal": {
+    "200": {
+      "proposal_id": "00000000-0000-0000-0000-000000000001",
+      "state": "expired",
+      "candidate": null,
+      "operation_count": 2,
+      "output_count": 0,
+      "column_count": 0
+    }
+  },
   "revokeAnnouncement": {
     "200": {
       "announcement_id": "00000000-0000-4000-8000-000000000801",
@@ -13281,6 +13291,7 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["getAnalysisCanvas"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/proposals/:conversation_id", () => HttpResponse.json(responseExamples["reviewAnalysisProposal"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/runs/:run_id", () => HttpResponse.json(responseExamples["getAnalysisRun"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),

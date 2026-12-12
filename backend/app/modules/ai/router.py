@@ -887,7 +887,7 @@ async def delete_analysis_conversation(
 @router.post(
     "/tenant/ai/analysis/conversations/{conversation_id}/chat",
     operation_id="streamAnalysisChat",
-    summary="分析画布只读问答流",
+    summary="分析画布问答与改动提案流",
     response_class=StreamingResponse,
     openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
     responses={
@@ -922,6 +922,7 @@ async def stream_analysis_chat(
     clock: ClockDep,
 ) -> StreamingResponse:
     return await service.stream_ai_chat(
+        settings=get_settings(request),
         platform_session_factory=_get_platform_session_factory(request),
         ctx=tenant_ctx,
         session_id=auth_session.session_id,

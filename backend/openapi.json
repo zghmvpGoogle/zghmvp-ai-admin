@@ -28862,6 +28862,74 @@
         "x-permission": "audit:log:read"
       }
     },
+    "/api/v1/tenant/analysis/proposals/{conversation_id}": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "核对本人画布提案并记录决定",
+        "operationId": "reviewAnalysisProposal",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalReview"
+                },
+                "example": {
+                  "proposal_id": "00000000-0000-0000-0000-000000000001",
+                  "state": "expired",
+                  "candidate": null,
+                  "operation_count": 2,
+                  "output_count": 0,
+                  "column_count": 0
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
     "/api/v1/tenant/analysis/datasets": {
       "get": {
         "tags": [
@@ -33832,7 +33900,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "分析画布只读问答流",
+        "summary": "分析画布问答与改动提案流",
         "operationId": "streamAnalysisChat",
         "security": [
           {
@@ -37094,6 +37162,16 @@
             "minLength": 1,
             "title": "Question"
           },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalBase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "anyOf": [
               {
@@ -39173,6 +39251,18 @@
             "type": "array",
             "maxItems": 32,
             "title": "Parameters"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
           },
           "draft_revision": {
             "anyOf": [
@@ -50472,6 +50562,186 @@
         ],
         "title": "ProfileWorkspaceTenantInfo"
       },
+      "ProposalBase": {
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Turn Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          },
+          "revision": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Revision"
+          },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision"
+          },
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "anchor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor"
+          },
+          "anchor_port": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "output",
+                  "matched",
+                  "unmatched"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Port"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/DraftContent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "turn_id",
+          "workspace_id",
+          "revision",
+          "dataset_id",
+          "draft"
+        ],
+        "title": "ProposalBase"
+      },
+      "ProposalRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "inspect",
+              "accept",
+              "applied_local",
+              "reject",
+              "cancel"
+            ],
+            "title": "Action"
+          },
+          "base": {
+            "$ref": "#/components/schemas/ProposalBase"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "base"
+        ],
+        "title": "ProposalRequest"
+      },
+      "ProposalReview": {
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Proposal Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "accepted",
+              "applied_local",
+              "rejected",
+              "conflict",
+              "expired",
+              "cancelled"
+            ],
+            "title": "State"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operation_count": {
+            "type": "integer",
+            "title": "Operation Count"
+          },
+          "output_count": {
+            "type": "integer",
+            "title": "Output Count",
+            "default": 0
+          },
+          "column_count": {
+            "type": "integer",
+            "title": "Column Count",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "state",
+          "operation_count"
+        ],
+        "title": "ProposalReview"
+      },
       "ProvisioningStepKey": {
         "type": "string",
         "enum": [
@@ -58234,14 +58504,27 @@
             "title": "Proposal Id",
             "type": "string"
           },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          },
           "base_version": {
-            "minimum": 1,
-            "title": "Base Version",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
           }
         },
         "required": [
           "proposal_id",
+          "turn_id",
           "base_version"
         ],
         "title": "AnalysisProposal",

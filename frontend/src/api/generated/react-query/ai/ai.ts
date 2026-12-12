@@ -2353,7 +2353,7 @@ export const getStreamAnalysisChatUrl = (conversationId: string,) => {
 }
 
 /**
- * @summary 分析画布只读问答流
+ * @summary 分析画布问答与改动提案流
  */
 export const streamAnalysisChat = async (conversationId: string,
     analysisChatRequest: AnalysisChatRequest, options?: RequestInit): Promise<streamAnalysisChatResponse> => {
@@ -2405,7 +2405,7 @@ const {mutation: mutationOptions} = options ?
     export type StreamAnalysisChatMutationError = ErrorResponse
     export type StreamAnalysisChatMutationVariables = {conversationId: string;data: AnalysisChatRequest}
 
-    /** @summary 分析画布只读问答流 */
+    /** @summary 分析画布问答与改动提案流 */
 export const useStreamAnalysisChat = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisChat>>, TError,StreamAnalysisChatMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<

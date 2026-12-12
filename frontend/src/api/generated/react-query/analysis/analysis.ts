@@ -47,6 +47,8 @@ import type {
   ErrorResponse,
   GetAnalysisDraftParams,
   NodeTypes,
+  ProposalRequest,
+  ProposalReview,
   Run,
   RunStatus
 } from '../../model';
@@ -98,7 +100,98 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export type listAnalysisDatasetsResponse200 = {
+export type reviewAnalysisProposalResponse200 = {
+  data: ProposalReview
+  status: 200
+}
+
+export type reviewAnalysisProposalResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type reviewAnalysisProposalResponseSuccess = (reviewAnalysisProposalResponse200) & {
+  headers: Headers;
+};
+export type reviewAnalysisProposalResponseError = (reviewAnalysisProposalResponseDefault) & {
+  headers: Headers;
+};
+
+export type reviewAnalysisProposalResponse = (reviewAnalysisProposalResponseSuccess | reviewAnalysisProposalResponseError)
+
+export const getReviewAnalysisProposalUrl = (conversationId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/proposals/${conversationId}`
+}
+
+/**
+ * @summary 核对本人画布提案并记录决定
+ */
+export const reviewAnalysisProposal = async (conversationId: string,
+    proposalRequest: ProposalRequest, options?: RequestInit): Promise<reviewAnalysisProposalResponse> => {
+
+  return apiFetch<reviewAnalysisProposalResponse>(getReviewAnalysisProposalUrl(conversationId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(proposalRequest)
+  }
+);}
+
+
+
+
+
+export const getReviewAnalysisProposalMutationKey = () => ['reviewAnalysisProposal'] as const;
+
+export const getReviewAnalysisProposalMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviewAnalysisProposal>>, TError,ReviewAnalysisProposalMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof reviewAnalysisProposal>>, TError,ReviewAnalysisProposalMutationVariables, TContext> => {
+
+const mutationKey = getReviewAnalysisProposalMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reviewAnalysisProposal>>, ReviewAnalysisProposalMutationVariables> = (props) => {
+          const {conversationId,data} = props ?? {};
+
+          return  reviewAnalysisProposal(conversationId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReviewAnalysisProposalMutationResult = NonNullable<Awaited<ReturnType<typeof reviewAnalysisProposal>>>
+    export type ReviewAnalysisProposalMutationBody = ProposalRequest
+    export type ReviewAnalysisProposalMutationError = ErrorResponse
+    export type ReviewAnalysisProposalMutationVariables = {conversationId: string;data: ProposalRequest}
+
+    /** @summary 核对本人画布提案并记录决定 */
+export const useReviewAnalysisProposal = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviewAnalysisProposal>>, TError,ReviewAnalysisProposalMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof reviewAnalysisProposal>>,
+        TError,
+        ReviewAnalysisProposalMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReviewAnalysisProposalMutationOptions(options), queryClient);
+    }
+    export type listAnalysisDatasetsResponse200 = {
   data: DatasetList
   status: 200
 }

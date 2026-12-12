@@ -1,5 +1,6 @@
 import { AlertDialog, Button } from '@heroui/react'
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   getListAnalysisConversationsQueryKey,
   useDeleteAnalysisConversation,
@@ -10,6 +11,7 @@ import { withTenantQueryKey } from '@/lib/query-client'
 
 // 撤销画布访问权后仍可清理自己的对话。这里不读取会话详情，也不复用画布列表的缓存。
 export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
+  const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [target, setTarget] = useState<{ id: string; label: string } | null>(null)
@@ -23,7 +25,7 @@ export function AnalysisHistoryCleanup({ tenant }: { tenant: string }) {
       onSuccess: () => {
         setTarget(null)
         if (page > 1 && data?.items.length === 1) setPage(page - 1)
-        else void history.refetch()
+        void client.invalidateQueries({ queryKey: getListAnalysisConversationsQueryKey() })
       },
     },
   })

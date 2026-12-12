@@ -3,6 +3,7 @@ import type { CanvasItem, DatasetItem, NodeResult, PythonNode } from '@/api/gene
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
 import { catalogue, specFor } from './schema'
+import { applyReviewed, captureBase, difference } from './proposal'
 import {
   address,
   ancestors,
@@ -108,6 +109,35 @@ const item: CanvasItem = {
 const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
 describe('端口图画布', () => {
+  it('提案差异不改图，整批只压栈一次，撤销恢复空白且重复事件不生效', async () => {
+    const store = createWorkspace()
+    store.setState({ draftReady: true })
+    const editor = { store, specs, datasets: [dataset], blocked: false, flush: () => Promise.resolve(null) }
+    const base = await captureBase(editor, dataset)
+    const empty = store.getState().current
+    const review = {
+      state: 'accepted',
+      proposal_id: 'proposal',
+      operation_count: 5,
+      candidate: aggregate.plan,
+    } as const
+    const diff = difference(empty.plan, aggregate.plan)
+    expect(diff.nodes.size).toBe(3)
+    expect(diff.edges.size).toBe(2)
+    expect(store.getState().past).toHaveLength(0)
+    expect(applyReviewed(editor, base, review)).toBe(true)
+    expect(store.getState().past).toEqual([empty])
+    expect(applyReviewed(editor, base, review)).toBe(false)
+    store.getState().undo()
+    expect(store.getState().current).toBe(empty)
+    expect(store.getState().proposalId).toBeUndefined()
+    expect(applyReviewed(editor, base, review)).toBe(false)
+    store.getState().edit(root)
+    const fromRoot = await captureBase(editor, dataset)
+    store.getState().edit(split)
+    expect(applyReviewed(editor, fromRoot, review)).toBe(false)
+    expect(store.getState().current).toBe(split)
+  })
   it('按声明连接，拒绝错误方向、缺失端口、占用、环与涉人分流', () => {
     expect(validateDraft(fork, specs)).toBeUndefined()
     expect(ancestors(fork.plan, 'script').map((n) => n.id)).toEqual(['root', 'split', 'script'])

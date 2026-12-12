@@ -1,0 +1,219 @@
+"""将本轮代号解析为受检操作。全程在副本上计算，不执行图或写入画布。"""
+
+import json
+import secrets
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from app.ai.proposal import (
+    Chart,
+    Condition,
+    Configure,
+    Connect,
+    Disconnect,
+    Output,
+    ProposalBatch,
+    Ratio,
+    Remove,
+    Select,
+    Sort,
+    Source,
+    Summary,
+)
+from app.engine.analytics.nodes import registry
+from app.engine.analytics.plan import Edge, Parameter, Plan, Position, digest
+from app.engine.analytics.registry import Strict
+from app.modules.analysis.schemas import DraftNode, DraftPlan, ProposalBase
+
+
+class Change(Strict):
+    kind: Literal["node", "edge"]
+    before: DraftNode | Edge | None
+    after: DraftNode | Edge | None
+
+
+@dataclass(frozen=True)
+class Vocabulary:
+    columns: dict[str, str]
+    parameters: dict[str, str]
+    protected: bool
+
+
+def fingerprint(value: object) -> str:
+    return digest(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False))
+
+
+def base_digest(base: ProposalBase) -> str:
+    return fingerprint(base.model_dump(mode="json"))
+
+
+def candidate_digest(plan: Plan, parameters: list[Parameter]) -> str:
+    return fingerprint([plan.model_dump(mode="json"), [p.model_dump() for p in parameters]])
+
+
+def _id() -> str:
+    # 仅用字母，避免把内部编号识别为长数字个人信息。
+    return "ai_" + secrets.token_hex(16).translate(str.maketrans("0123456789", "ghijklmnop"))
+
+
+def _configure(op: Configure, base: ProposalBase, vocabulary: Vocabulary, identifier: str) -> DraftNode:
+    spec = next(s for s in registry.specs(manage=True, author=False) if s.type == op.config.type)
+    if not spec.can_add:
+        raise ValueError("节点不可用")
+    columns = vocabulary.columns
+    config: dict[str, Any]
+    match op.config:
+        case Source():
+            if base.draft.definition.nodes:
+                raise ValueError("不能替换数据集")
+            config = {"dataset_id": base.dataset_id}
+        case Summary(groups=groups, operation=operation, column=column, display=display):
+            config = {
+                "groups": [columns[g] for g in groups],
+                "display": display,
+                "measures": [{"op": operation, "column": columns[column] if column else None, "alias": "total"}],
+            }
+        case Chart(chart_type=chart, axis=axis, measures=measures):
+            config = {
+                "chart_type": chart,
+                "axis": columns[axis] if axis else None,
+                "measures": [columns[m] for m in measures],
+            }
+        case Output(display=display):
+            config = {"display": display}
+        case Sort(column=field, descending=descending):
+            config = {"column": columns[field], "descending": descending}
+        case Select(columns=selected):
+            config = {"columns": {columns[k]: columns[k] for k in selected}}
+        case Ratio(numerator=a, denominator=b):
+            config = {"numerator": columns[a], "denominator": columns[b], "alias": "ratio"}
+        case Condition(column=field, op=comparison, parameter=param):
+            config = {"column": columns[field], "op": comparison, "parameter": vocabulary.parameters[param]}
+    parsed = registry.parse(spec.type, identifier, spec.config_version, config)
+    return DraftNode.model_validate(parsed.model_dump(mode="json"))
+
+
+def normalize(base: ProposalBase, batch: ProposalBatch, vocabulary: Vocabulary, *, branch: bool) -> list[Change]:
+    graph = base.draft.definition
+    nodes = {f"N{i}": n for i, n in enumerate(graph.nodes, 1)}
+    edges = {f"E{i}": e for i, e in enumerate(graph.edges, 1)}
+    refs = {code: n.id for code, n in nodes.items()}
+    changes: list[Change] = []
+    removed: set[str] = set()
+    cut: set[str] = set()
+    links: list[Connect] = []
+    for op in batch.operations:
+        if branch and op.op not in {"add_node", "add_edge"}:
+            raise ValueError("分支只能新增节点和连线")
+        if isinstance(op, Connect):
+            links.append(op)
+        elif isinstance(op, Disconnect):
+            if op.edge in cut or op.edge not in edges:
+                raise ValueError("待删除连线不存在或重复")
+            cut.add(op.edge)
+        elif isinstance(op, Remove):
+            old = nodes[op.node]
+            removed.add(old.id)
+            changes.append(Change(kind="node", before=old, after=None))
+        elif isinstance(op, Configure):
+            if op.op == "add_node":
+                if op.node in refs:
+                    raise ValueError("节点代号重复")
+                refs[op.node] = _id()
+                previous = None
+            else:
+                previous = nodes[op.node]
+            node = _configure(op, base, vocabulary, refs[op.node])
+            changes.append(Change(kind="node", before=previous, after=node))
+    for code, edge in edges.items():
+        if code in cut or edge.source in removed or edge.target in removed:
+            changes.append(Change(kind="edge", before=edge, after=None))
+    for link in links:
+        source, target = refs[link.source], refs[link.target]
+        if branch and (
+            link.target in nodes
+            or (link.source in nodes and (source != base.anchor or link.source_port != base.anchor_port))
+        ):
+            raise ValueError("分支必须从选中节点引出")
+        edge = Edge(
+            id=_id(),
+            source=source,
+            target=target,
+            source_port=link.source_port,
+            target_port=link.target_port,
+            ordinal=link.ordinal,
+        )
+        changes.append(Change(kind="edge", before=None, after=edge))
+    if len(changes) > 50:
+        raise ValueError("关联改动过多")
+    # 固定原值快照，不让调用方后续修改图对象同时改变前置条件。
+    return [change.model_copy(deep=True) for change in changes]
+
+
+def _same(a: BaseModel | None, b: BaseModel | None) -> bool:
+    return fingerprint(a.model_dump(mode="json") if a else None) == fingerprint(
+        b.model_dump(mode="json") if b else None
+    )
+
+
+def replay(graph: DraftPlan, changes: list[Change]) -> DraftPlan:
+    nodes = {n.id: n for n in graph.nodes}
+    edges = {e.id: e for e in graph.edges}
+    if len(nodes) != len(graph.nodes) or len(edges) != len(graph.edges) or not changes:
+        raise ValueError("提案基线无效")
+    locked = {n.id for n in graph.nodes if n.type in {"sql", "python"}}
+    while more := {e.source for e in graph.edges if e.target in locked} - locked:
+        locked.update(more)
+    touched: set[tuple[str, str]] = set()
+    for change in changes:
+        before, after = change.before, change.after
+        item = before or after
+        if item is None or (after and after.id != item.id) or (change.kind, item.id) in touched:
+            raise ValueError("操作冲突")
+        touched.add((change.kind, item.id))
+        if isinstance(item, Edge):
+            if (
+                change.kind != "edge"
+                or (before and after)
+                or not _same(edges.get(item.id), before)
+                or item.target in locked
+                or (item.source in nodes and nodes[item.source].type in {"sql", "python"})
+            ):
+                raise ValueError("连线前置条件不符")
+        elif (
+            change.kind != "node"
+            or not _same(nodes.get(item.id), before)
+            or item.id in locked
+            or item.type in {"sql", "python"}
+            or (before and item.type == "dataset")
+            or (
+                after
+                and (
+                    not isinstance(after, DraftNode)
+                    or item.type != after.type
+                    or item.config_version != after.config_version
+                )
+            )
+            or _same(before, after)
+        ):
+            raise ValueError("节点前置条件不符")
+    positions = graph.positions.copy()
+    for change in changes:
+        if isinstance(change.before, Edge):
+            del edges[change.before.id]
+    for change in changes:
+        if isinstance(change.before, DraftNode) and change.after is None:
+            del nodes[change.before.id]
+            positions.pop(change.before.id, None)
+    next_x = max((p.x for p in graph.positions.values()), default=-240) + 280
+    for change in changes:
+        if isinstance(change.after, DraftNode):
+            nodes[change.after.id] = change.after
+            if change.before is None:
+                positions[change.after.id] = Position(x=next_x, y=80)
+                next_x += 280
+        if isinstance(change.after, Edge):
+            edges[change.after.id] = change.after
+    return DraftPlan(schema_version=2, nodes=list(nodes.values()), edges=list(edges.values()), positions=positions)

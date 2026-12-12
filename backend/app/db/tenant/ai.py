@@ -231,6 +231,30 @@ class AiRun(TenantBase):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class AnalysisProposal(TenantBase):
+    __tablename__ = "analysis_proposals"
+    __table_args__ = (UniqueConstraint("conversation_id", "turn_id"),)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("ai_runs.id"), unique=True)
+    conversation_id: Mapped[UUID] = mapped_column(ForeignKey("ai_conversations.id"))
+    turn_id: Mapped[UUID]
+    account_id: Mapped[UUID]
+    employee_id: Mapped[UUID]
+    session_id: Mapped[UUID]
+    session_version: Mapped[int]
+    policy_version: Mapped[int]
+    canvas_id: Mapped[UUID | None]
+    base_version: Mapped[int | None]
+    base_digest: Mapped[str] = mapped_column(String(64))
+    candidate_digest: Mapped[str] = mapped_column(String(64))
+    operations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    state: Mapped[str] = mapped_column(String(20))
+    decision_id: Mapped[UUID | None]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    saved_canvas_id: Mapped[UUID | None]
+    saved_version: Mapped[int | None]
+
+
 class AiConfirmation(TenantBase):
     """ADR 0008 一次性写入确认凭证（决定仅可从 pending 写一次，状态单向前进）。"""
 
@@ -363,4 +387,5 @@ __all__ = [
     "AiRun",
     "AiTenantKey",
     "AiTenantSceneRoute",
+    "AnalysisProposal",
 ]

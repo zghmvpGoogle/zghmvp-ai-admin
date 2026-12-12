@@ -32,6 +32,7 @@ from app.db.ai_enums import (
     AiProviderCode,
     AiScene,
 )
+from app.modules.analysis.schemas import ProposalBase
 from app.tasks.dispatch import TaskPayload
 
 AI_RELEASE_STALE_RESERVATIONS_TASK_NAME: Final[str] = "ai.release_stale_reservations"
@@ -469,6 +470,7 @@ class AnalysisConversationRequest(BaseModel):
 class AnalysisChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     question: str = Field(min_length=1, max_length=500)
+    proposal: ProposalBase | None = None
     evidence: str | None = Field(default=None, min_length=1, max_length=8192)
 
 
