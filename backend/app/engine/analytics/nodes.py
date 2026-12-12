@@ -1,4 +1,4 @@
-"""分析节点目录。表单提示只控制编辑体验，数据释放始终由受检计划决定。"""
+"""节点模型和目录共用配置声明。提示仅用于表单，隐私由图校验器与执行器共同保证。"""
 
 import operator
 from functools import reduce
@@ -7,7 +7,8 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.engine.analytics.registry import BaseNode, NodeInfo, NodeRegistry, Strict
+from app.engine.analytics.registry import BaseNode, NodeInfo, NodeRegistry, Port, Strict
+from app.engine.analytics.sandbox import DEPARTMENT_NAME
 
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 type Scalar = str | float | int | bool
@@ -28,7 +29,7 @@ Groups = Annotated[
             "x-widget": "columns",
             "x-port": "main",
             "x-role": "dimensions",
-            "x-personal": ["department_name"],
+            "x-person-initial": [DEPARTMENT_NAME],
         },
     ),
 ]
@@ -41,26 +42,11 @@ Display = Annotated[
 ]
 
 
-@registry.register
-class DatasetNode(BaseNode):
-    info = NodeInfo(
-        label="读取数据集",
-        category="数据来源",
-        description="选择已获授权的数据集",
-        icon="database",
-        privacy="source",
-        inputs=(),
-    )
-    type: Literal["dataset"]
+class DatasetConfig(Strict):
     dataset_id: UUID = Field(title="数据集", json_schema_extra={"x-widget": "dataset"})
 
 
-@registry.register
-class FilterNode(BaseNode):
-    info = NodeInfo(
-        label="筛选", category="整理数据", description="按条件或配方参数保留行", icon="funnel", privacy="row_filter"
-    )
-    type: Literal["filter"]
+class ConditionConfig(Strict):
     column: Key = Field(title="筛选列", json_schema_extra=column())
     op: Literal["eq", "ne", "gt", "ge", "lt", "le"] = Field(
         "eq",
@@ -81,7 +67,7 @@ class FilterNode(BaseNode):
         },
     )
     value: Scalar | None = Field(
-        None, title="筛选值", json_schema_extra={"x-widget": "number", "x-visible-if": {"parameter": None}}
+        None, title="筛选值", json_schema_extra={"x-widget": "number", "x-visible-if": {"parameter": {"empty": True}}}
     )
 
 
@@ -90,8 +76,8 @@ class Measure(Strict):
         title="汇总方式",
         json_schema_extra={
             "x-initial": "count",
-            "x-personal": "distinct_person",
-            "x-personal-only": ["distinct_person"],
+            "x-person-initial": "distinct_person",
+            "x-person-options": ["distinct_person"],
             "x-labels": {"count": "计数", "distinct_person": "去重人数", "sum": "求和", "avg": "平均值"},
         },
     )
@@ -105,15 +91,123 @@ class Measure(Strict):
     alias: Key = Field(title="输出列名", json_schema_extra={"x-initial": "total"})
 
 
-@registry.register
-class AggregateNode(BaseNode):
-    info = NodeInfo(
-        label="分组汇总", category="统计计算", description="分组计数、求和或求平均", icon="sigma", privacy="protect"
-    )
-    type: Literal["aggregate"]
+class AggregateConfig(Strict):
     groups: Groups
     measures: list[Measure] = Field(min_length=1, max_length=32, title="度量", json_schema_extra={"x-widget": "table"})
     display: Display = "table"
+
+
+class RatioConfig(Strict):
+    numerator: Key = Field(title="分子", json_schema_extra=column("measures"))
+    denominator: Key = Field(title="分母", json_schema_extra=column("measures", **{"x-index": 1}))
+    alias: Key = Field(title="比值列名", json_schema_extra={"x-initial": "ratio"})
+
+
+class SelectConfig(Strict):
+    columns: dict[Key, Key] = Field(
+        min_length=1, max_length=64, title="选择列", json_schema_extra={"x-widget": "mapping", "x-port": "main"}
+    )
+
+
+class SortConfig(Strict):
+    column: Key = Field(title="排序列", json_schema_extra=column())
+    descending: bool = Field(False, title="降序")
+
+
+class SqlConfig(Strict):
+    sql: str = Field(
+        min_length=1,
+        max_length=8192,
+        pattern=r'^[a-zA-Z0-9_"(),* \t\r\n]+$',
+        title="SQL 查询",
+        description="从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
+        json_schema_extra={
+            "x-widget": "code",
+            "x-language": "sql",
+            "x-port": "main",
+            "x-initial": "SELECT count(*) FROM dataset",
+            "x-person-initial": f"SELECT {DEPARTMENT_NAME}, count(*) FROM dataset GROUP BY {DEPARTMENT_NAME}",
+        },
+    )
+
+
+class PythonConfig(Strict):
+    code: str = Field(
+        min_length=1,
+        max_length=4096,
+        title="Python 代码",
+        description="使用 compute(df) 返回逐行变换后的数据。",
+        json_schema_extra={
+            "x-widget": "code",
+            "x-language": "python",
+            "x-port": "main",
+            "x-person-description": "每组只返回一个数值字典，不能输出人员明细。",
+            "x-initial": 'def compute(df):\n    return df.with_columns((pl.col("{measure}") * 2).alias("twice"))',
+            "x-person-initial": 'def compute(df):\n    return {"average": df["{measure}"].mean()}',
+        },
+    )
+    code_source: Literal["user", "ai_draft"] = Field(
+        title="代码来源", json_schema_extra={"x-hidden": True, "x-initial": "user"}
+    )
+    groups: Groups = Field(json_schema_extra={"x-requires-person": True})
+
+
+class OutputConfig(Strict):
+    display: Display = "table"
+
+
+@registry.register
+class DatasetNode(BaseNode):
+    info = NodeInfo(
+        label="读取数据集",
+        category="数据来源",
+        description="选择已获授权的数据集",
+        icon="database",
+        privacy="source",
+        inputs=(),
+    )
+    type: Literal["dataset"]
+    config: DatasetConfig
+
+
+@registry.register
+class FilterNode(BaseNode):
+    info = NodeInfo(
+        label="筛选", category="整理数据", description="按条件或配方参数保留行", icon="funnel", privacy="row_filter"
+    )
+    type: Literal["filter"]
+    config: ConditionConfig
+
+
+@registry.register
+class SplitNode(BaseNode):
+    info = NodeInfo(
+        label="条件分流",
+        category="整理数据",
+        description="将行分到匹配与未匹配两个端口，空值归入未匹配",
+        icon="split",
+        privacy="row_filter",
+        outputs=(
+            Port(name="matched", label="匹配", required=False, multiple=True),
+            Port(name="unmatched", label="未匹配", required=False, multiple=True),
+        ),
+    )
+    type: Literal["split"]
+    config: ConditionConfig
+
+
+@registry.register
+class AggregateNode(BaseNode):
+    info = NodeInfo(
+        label="分组汇总",
+        category="统计计算",
+        description="分组计数、求和或求平均",
+        icon="sigma",
+        privacy="protect",
+        transform="aggregate",
+    )
+    type: Literal["aggregate"]
+    config: AggregateConfig
 
 
 @registry.register
@@ -126,50 +220,40 @@ class RatioNode(BaseNode):
         privacy="post",
         min_measures=2,
         requires_grouped=True,
+        transform="ratio",
     )
     type: Literal["post_calc"]
-    numerator: Key = Field(title="分子", json_schema_extra=column("measures"))
-    denominator: Key = Field(title="分母", json_schema_extra=column("measures", **{"x-index": 1}))
-    alias: Key = Field(title="比值列名", json_schema_extra={"x-initial": "ratio"})
+    config: RatioConfig
 
 
 @registry.register
 class SelectNode(BaseNode):
     info = NodeInfo(
-        label="选列与改名", category="整理数据", description="选择保留的列并命名", icon="columns", privacy="post"
+        label="选列与改名",
+        category="整理数据",
+        description="选择保留的列并命名",
+        icon="columns",
+        privacy="post",
+        transform="rename",
     )
     type: Literal["select_rename"]
-    columns: dict[Key, Key] = Field(
-        min_length=1, max_length=64, title="选择列", json_schema_extra={"x-widget": "mapping", "x-port": "main"}
-    )
+    config: SelectConfig
 
 
 @registry.register
 class SortNode(BaseNode):
     info = NodeInfo(label="排序", category="整理数据", description="按一列升序或降序排列", icon="order", privacy="post")
     type: Literal["sort"]
-    column: Key = Field(title="排序列", json_schema_extra=column())
-    descending: bool = Field(False, title="降序")
+    config: SortConfig
 
 
 @registry.register
 class SqlNode(BaseNode):
-    info = NodeInfo(label="SQL", category="代码", description="编写受限聚合查询", icon="query", privacy="protect")
-    type: Literal["sql"]
-    sql: str = Field(
-        min_length=1,
-        max_length=8192,
-        pattern=r'^[a-zA-Z0-9_"(),* \t\r\n]+$',
-        title="SQL 查询",
-        description="从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
-        json_schema_extra={
-            "x-widget": "code",
-            "x-language": "sql",
-            "x-port": "main",
-            "x-initial": "SELECT count(*) FROM dataset",
-            "x-personal": "SELECT department_name, count(*) FROM dataset GROUP BY department_name",
-        },
+    info = NodeInfo(
+        label="SQL", category="代码", description="编写受限聚合查询", icon="query", privacy="protect", transform="sql"
     )
+    type: Literal["sql"]
+    config: SqlConfig
 
 
 @registry.register
@@ -182,26 +266,10 @@ class PythonNode(BaseNode):
         privacy="protect",
         author_only=True,
         min_measures=1,
+        transform="python",
     )
     type: Literal["python"]
-    code: str = Field(
-        min_length=1,
-        max_length=4096,
-        title="Python 代码",
-        description="使用 compute(df) 返回逐行变换后的数据。",
-        json_schema_extra={
-            "x-widget": "code",
-            "x-language": "python",
-            "x-port": "main",
-            "x-personal-description": "每组只返回一个数值字典，不能输出人员明细。",
-            "x-initial": 'def compute(df):\n    return df.with_columns((pl.col("{measure}") * 2).alias("twice"))',
-            "x-personal": 'def compute(df):\n    return {"average": df["{measure}"].mean()}',
-        },
-    )
-    code_source: Literal["user", "ai_draft"] = Field(
-        title="代码来源", json_schema_extra={"readOnly": True, "x-initial": "user"}
-    )
-    groups: Groups = Field(json_schema_extra={"x-only-personal": True})
+    config: PythonConfig
 
 
 @registry.register
@@ -210,12 +278,21 @@ class OutputNode(BaseNode):
         label="输出", category="展示", description="选择表格、图表或透视表", icon="chart", privacy="display"
     )
     type: Literal["output"]
-    display: Display = "table"
+    config: OutputConfig
 
 
 if TYPE_CHECKING:
     Node = (
-        DatasetNode | FilterNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode
+        DatasetNode
+        | FilterNode
+        | SplitNode
+        | AggregateNode
+        | RatioNode
+        | SelectNode
+        | SortNode
+        | SqlNode
+        | PythonNode
+        | OutputNode
     )
 else:
     Node = Annotated[reduce(operator.or_, registry.models()), Field(discriminator="type")]

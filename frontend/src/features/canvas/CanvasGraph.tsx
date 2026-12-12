@@ -1,6 +1,7 @@
 import { Button } from '@heroui/react'
 import {
   Database,
+  Split,
   ListFilter,
   Sigma,
   Divide,
@@ -13,14 +14,19 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
-import type { CanvasItem, Plan, Position } from '@/api/generated/model'
+import { lazy, Suspense, useEffect, useState, useRef } from 'react'
+import { formatNumber } from '@/lib/format'
+import type { CanvasItem, DatasetItem, Plan, Position } from '@/api/generated/model'
 import {
   canConnect,
   locate,
   needsConfirmation,
   protection,
-  reconnect,
+  address,
+  connect,
+  disconnect,
+  type Issue,
+  type Link,
   type Draft,
   type Results,
   type Step,
@@ -30,6 +36,7 @@ import { specFor, type Catalogue, type Spec } from './schema'
 
 export const icons = {
   database: Database,
+  split: Split,
   funnel: ListFilter,
   sigma: Sigma,
   divide: Divide,
@@ -49,8 +56,8 @@ export async function layout(plan: Plan) {
       'elk.layered.spacing.nodeNodeBetweenLayers': '56',
       'elk.spacing.nodeNode': '36',
     },
-    children: plan.nodes.map((n) => ({ id: n.id, width: 220, height: 96 })),
-    edges: plan.edges.map((e) => ({ id: `edge-${e.target}`, sources: [e.source], targets: [e.target] })),
+    children: plan.nodes.map((n) => ({ id: n.id, width: 220, height: 128 })),
+    edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
   return {
     ...plan,
@@ -71,18 +78,33 @@ interface Props {
   select: (id: string) => void
   edit: (draft: Draft) => void
   configure: (step: Step) => void
-  dataset: string
+  dataset?: DatasetItem
+  schema: Results
+  issues: Issue[]
+  drop: (spec: Spec, point: Position) => void
   specs: Catalogue
 }
 function summary(n: Step, name: string, spec: Spec) {
-  if ('dataset_id' in n) return name
-  if ('measures' in n) return n.groups?.join(' × ') || '全部汇总'
-  if ('numerator' in n) return `${n.numerator} ÷ ${n.denominator}`
-  if ('descending' in n) return `${n.column} · ${n.descending ? '降序' : '升序'}`
-  if ('columns' in n) return Object.keys(n.columns).join('、')
-  if ('parameter' in n) return n.column + ' · ' + (n.parameter ?? String(n.value))
-  if ('code_source' in n) return n.code_source === 'user' ? '自主编写' : 'AI 起草'
-  return spec.description
+  if (spec.privacy === 'source') return name
+  const entries = Object.entries(spec.form.properties)
+  const config: Record<string, unknown> = { ...n.config }
+  const values = entries.flatMap(([key, field]) => {
+    const value = config[key]
+    switch (field['x-widget']) {
+      case 'columns':
+        return Array.isArray(value) && value.length ? [value.join(' × ')] : ['全部汇总']
+      case 'column':
+      case 'param':
+        return typeof value === 'string' ? [value] : []
+      case 'mapping':
+        return value && typeof value === 'object' ? [Object.keys(value).join('、')] : []
+      case 'display':
+        return typeof value === 'string' ? [field['x-labels']?.[value] ?? ''] : []
+      default:
+        return []
+    }
+  })
+  return values.join(' · ') || spec.description
 }
 const Flow = lazy(async () => {
   const [{ ReactFlow, Handle, Position, Background, useReactFlow, useViewportStore, MiniMap }] = await Promise.all([
@@ -92,20 +114,53 @@ const Flow = lazy(async () => {
   function Card({
     data,
   }: {
-    data: { spec: Spec; title: string; status: string; warning: boolean; active: boolean; select: () => void }
+    data: {
+      spec: Spec
+      title: string
+      status: string
+      warning: boolean
+      active: boolean
+      select: () => void
+      issues: Issue[]
+    }
   }) {
     const Icon = icons[data.spec.icon]
+    function ports(side: 'source' | 'target') {
+      const output = side === 'source'
+      const list = output ? data.spec.outputs : data.spec.inputs
+      return list.map((p, index) => {
+        const top = 90 + index * 22
+        const error = data.issues.some((i) => i.port === p.name)
+        return (
+          <div key={p.name}>
+            <span
+              style={{ top: top - 8 }}
+              className={`absolute text-xs ${output ? 'right-3' : 'left-3'} ${error ? 'font-medium text-danger' : 'text-muted'}`}
+            >
+              {p.label}
+              {p.required ? ' *' : ''}
+            </span>
+            <Handle
+              id={p.name}
+              type={side}
+              position={output ? Position.Right : Position.Left}
+              aria-label={`${data.spec.label} · ${p.label}`}
+              style={{
+                top,
+                background: error ? 'var(--danger)' : output ? 'var(--accent)' : 'var(--muted)',
+                width: 12,
+                height: 12,
+              }}
+            />
+          </div>
+        )
+      })
+    }
     return (
       <div
-        className={`flex h-24 w-[220px] flex-col gap-1 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
+        className={`relative flex h-32 w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
-        {data.spec.privacy !== 'source' && (
-          <Handle
-            type="target"
-            position={Position.Left}
-            style={{ background: 'var(--border)', width: 10, height: 10 }}
-          />
-        )}
+        {ports('target')}
         <Button size="sm" variant="ghost" onPress={data.select} className="justify-start gap-2 px-0 font-semibold">
           <Icon size={16} className="text-link" />
           {data.spec.label}
@@ -119,11 +174,7 @@ const Flow = lazy(async () => {
         >
           {data.status}
         </span>
-        <Handle
-          type="source"
-          position={Position.Right}
-          style={{ background: 'var(--accent)', width: 10, height: 10 }}
-        />
+        {ports('source')}
       </div>
     )
   }
@@ -160,36 +211,67 @@ const Flow = lazy(async () => {
       </div>
     )
   }
-  function Graph({ specs, draft, fitRequest, saved, results, select, edit, disabled, configure, dataset }: Props) {
+  function Graph({
+    specs,
+    draft,
+    fitRequest,
+    saved,
+    results,
+    select,
+    edit,
+    disabled,
+    configure,
+    dataset,
+    schema,
+    issues,
+    drop,
+  }: Props) {
     const { plan, selected } = draft
     const [moving, move] = useState<{ id: string; point: Position } | null>(null)
+    const reconnecting = useRef<string | undefined>(undefined)
+    const [focused, focus] = useState<string>()
+    const [flow, setFlow] = useState<{ screenToFlowPosition: (point: Position) => Position }>()
+    const valid = (link: Link, id?: string) =>
+      !!dataset && !disabled && canConnect(plan, link, { specs, dataset, schema }, id)
+    const apply = (link: Link, id?: string) => {
+      if (!valid(link, id)) return
+      edit({ ...draft, selected: link.target, port: undefined, plan: connect(plan, link, id) })
+    }
     const nodes = plan.nodes.map((node) => {
-      const result = results[node.id],
-        pending = needsConfirmation(node, saved)
-      const status = pending
-        ? 'Python 待确认'
-        : result?.suppressed
-          ? protection(result)
-          : result?.schema_only
-            ? '仅列结构'
-            : result
-              ? '已运行'
-              : '待运行'
       const spec = specFor(specs, node.type)
-      const title = summary(node, dataset, spec)
+      const problems = issues.filter(
+        (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
+      )
+      const result = results[address(node.id, spec.primary)],
+        pending = needsConfirmation(node, saved)
+      const status = problems.some((i) => i.code === 'required_input')
+        ? '请连接输入端口'
+        : problems.length
+          ? '请检查端口或配置'
+          : pending
+            ? 'Python 待确认'
+            : result?.suppressed
+              ? protection(result)
+              : result?.schema_only
+                ? '仅列结构'
+                : result
+                  ? '已运行'
+                  : '待运行'
+      const title = summary(node, dataset?.name ?? '数据集不可用', spec)
       return {
         id: node.id,
         ariaLabel: `${spec.label}，${title}，${status}`,
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
         width: 220,
-        height: 96,
+        height: 128,
         data: {
           node,
           spec,
           title,
           status,
-          warning: pending || result?.suppressed,
+          issues: problems,
+          warning: !!(pending || result?.suppressed || problems.length),
           active: selected === node.id,
           select: () => {
             select(node.id)
@@ -200,7 +282,45 @@ const Flow = lazy(async () => {
     return (
       <ReactFlow
         nodes={nodes}
-        edges={plan.edges.map((e) => ({ ...e, id: e.target, style: { stroke: 'var(--muted)', strokeWidth: 1.6 } }))}
+        edges={plan.edges.map((e) => {
+          const target = plan.nodes.find((n) => n.id === e.target)
+          const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
+          return {
+            ...e,
+            sourceHandle: e.source_port,
+            targetHandle: e.target_port,
+            selected: focused === e.id,
+            label: multiple ? formatNumber(e.ordinal + 1) : undefined,
+            style: {
+              stroke: issues.some((i) => i.edge_id === e.id)
+                ? 'var(--danger)'
+                : focused === e.id
+                  ? 'var(--accent)'
+                  : 'var(--muted)',
+              strokeWidth: focused === e.id ? 2.5 : 1.6,
+            },
+          }
+        })}
+        onInit={(instance) => {
+          setFlow(instance)
+        }}
+        onDragOver={(event) => {
+          if (!disabled && event.dataTransfer.types.includes('application/x-canvas-node')) event.preventDefault()
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          const type = event.dataTransfer.getData('application/x-canvas-node')
+          const spec = specs[type]
+          if (!disabled && flow && spec?.can_add)
+            drop(spec, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
+        }}
+        onEdgeClick={(_, edge) => {
+          focus(edge.id)
+        }}
+        onPaneClick={() => {
+          focus(undefined)
+        }}
+        edgesReconnectable={!disabled}
         nodeTypes={nodeTypes}
         nodesDraggable={!disabled}
         nodesConnectable={!disabled}
@@ -213,6 +333,7 @@ const Flow = lazy(async () => {
         maxZoom={2}
         fitView
         onNodeClick={(_, n) => {
+          focus(undefined)
           select(n.id)
         }}
         onNodeDoubleClick={(_, n) => {
@@ -226,19 +347,43 @@ const Flow = lazy(async () => {
           edit({
             ...draft,
             selected: n.id,
+            port: n.id === draft.selected ? draft.port : undefined,
             plan: {
               ...plan,
               positions: { ...plan.positions, [n.id]: { x: Math.round(n.position.x), y: Math.round(n.position.y) } },
             },
           })
         }}
-        isValidConnection={(e) => canConnect(plan, e.source, e.target)}
+        isValidConnection={(e) => valid(e, reconnecting.current)}
         onConnect={(e) => {
-          edit({ ...draft, selected: e.target, plan: reconnect(plan, e.source, e.target) })
+          apply(e)
+        }}
+        onReconnectStart={(_, e) => {
+          reconnecting.current = e.id
+        }}
+        onReconnect={(e, link) => {
+          apply(link, e.id)
+        }}
+        onReconnectEnd={() => {
+          reconnecting.current = undefined
         }}
       >
         <Background color="var(--border)" gap={20} size={1} />
         <Navigation fitRequest={fitRequest} />
+        {focused && !disabled && plan.edges.some((e) => e.id === focused) && (
+          <div className="absolute top-2 left-2 z-10">
+            <Button
+              size="sm"
+              variant="danger-soft"
+              onPress={() => {
+                edit({ ...draft, plan: disconnect(plan, focused) })
+                focus(undefined)
+              }}
+            >
+              删除连线
+            </Button>
+          </div>
+        )}
         {nodes.length > 4 && (
           <MiniMap
             style={{ width: 100, height: 64, background: 'var(--surface)' }}

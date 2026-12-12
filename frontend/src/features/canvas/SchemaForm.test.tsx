@@ -27,17 +27,26 @@ const dataset: DatasetItem = {
   filterable: [],
   can_edit: true,
 }
-const main = structure(draftOf().plan, '', dataset, {})
-const person = structure(draftOf().plan, '', { ...dataset, person_related: true }, {})
-function Form({ type, personal = false }: { type: string; personal?: boolean }) {
+const main = structure(draftOf().plan, '', dataset, {}, specs)
+const person = structure(draftOf().plan, '', { ...dataset, person_related: true }, {}, specs)
+function Form({
+  type,
+  personal = false,
+  invalidFields,
+}: {
+  type: string
+  personal?: boolean
+  invalidFields?: string[]
+}) {
   const spec = specFor(specs, type)
   const source = personal ? person : main
-  const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source) }))
+  const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source).config }))
   const [kind, setKind] = useState<Parameter['kind']>('dimension')
   return (
     <SchemaForm
       spec={spec}
       fields={spec.form.properties}
+      invalidFields={invalidFields}
       inputs={{ main: source }}
       dataset={dataset}
       kind={kind}
@@ -53,6 +62,7 @@ describe('按节点目录生成表单', () => {
   it.each([
     ['dataset', '部门概况 · 3 列'],
     ['filter', '参数名'],
+    ['split', '参数名'],
     ['sort', '降序'],
     ['output', '默认展示'],
     ['post_calc', '分母'],
@@ -63,6 +73,11 @@ describe('按节点目录生成表单', () => {
   ] as const)('渲染 %s 的配置控件', (type, text) => {
     render(<Form type={type} />)
     expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+  })
+  it('保存校验问题高亮对应字段，示例保留空条件规则', () => {
+    render(<Form type="split" invalidFields={['column']} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('请检查筛选列')
+    expect(specFor(specs, 'filter').form.properties.value?.['x-visible-if']).toEqual({ parameter: { empty: true } })
   })
   it('根据端口选择度量，配置错误直接报错', () => {
     const spec = specFor(specs, 'post_calc')

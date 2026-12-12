@@ -4,11 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { SelectNodeColumns } from './selectNodeColumns';
+import type { SelectConfig } from './selectConfig';
 
 export interface SelectNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'select_rename';
-  columns: SelectNodeColumns;
+  config: SelectConfig;
 }

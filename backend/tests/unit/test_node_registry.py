@@ -5,7 +5,7 @@ from typing import Any, Literal
 import pytest
 from pydantic import ConfigDict, ValidationError
 
-from app.engine.analytics.nodes import AggregateNode, SortNode, registry
+from app.engine.analytics.nodes import AggregateNode, SortConfig, SortNode, SplitNode, registry
 from app.engine.analytics.plan import Plan
 from app.engine.analytics.registry import BaseNode, NodeInfo, NodeRegistry
 
@@ -15,6 +15,7 @@ def test_privacy_and_contract() -> None:
     assert {s.type: s.privacy for s in specs} == {
         "dataset": "source",
         "filter": "row_filter",
+        "split": "row_filter",
         "aggregate": "protect",
         "sql": "protect",
         "python": "protect",
@@ -29,7 +30,7 @@ def test_privacy_and_contract() -> None:
         assert spec.can_add
         assert spec.config_version == 1
         assert [p.name for p in spec.inputs] == ([] if spec.privacy == "source" else ["main"])
-        assert [p.name for p in spec.outputs] == ["output"]
+        assert [p.name for p in spec.outputs] == (["matched", "unmatched"] if spec.type == "split" else ["output"])
         schema = spec.config_schema
         assert schema["additionalProperties"] is False
         assert not {"id", "type"}.intersection(schema["properties"])
@@ -69,7 +70,12 @@ def test_registry_rejects_invalid_metadata() -> None:
         NodeInfo.model_validate({**SortNode.info.model_dump(), "privacy": "unknown"})
     with pytest.raises(ValidationError, match="extra_forbidden"):
         AggregateNode.model_validate(
-            {"id": "a", "type": "aggregate", "measures": [{"op": "count", "alias": "n", "bad": 1}]}
+            {
+                "id": "a",
+                "type": "aggregate",
+                "config_version": 1,
+                "config": {"measures": [{"op": "count", "alias": "n", "bad": 1}]},
+            }
         )
 
 
@@ -83,7 +89,7 @@ def test_config_upgrade_and_deprecation() -> None:
         info = SortNode.info.model_copy(
             update={"config_version": 3, "deprecated": True, "deprecated_message": "请改用排序", "replaced_by": "sort"}
         )
-        column: str
+        config: SortConfig
 
         @classmethod
         def migrate_config(cls, version: int, config: dict[str, Any]) -> dict[str, Any]:
@@ -102,5 +108,14 @@ def test_config_upgrade_and_deprecation() -> None:
             local.parse("earlier", "a", version, {})
     with pytest.raises(ValidationError, match="extra_forbidden"):
         local.parse("sort", "a", 1, {"column": "x", "typo": 1})
-    with pytest.raises(ValueError, match="覆盖"):
+    with pytest.raises(ValueError, match="extra_forbidden"):
         local.parse("sort", "a", 1, {"type": "dataset"})
+
+    @local.register
+    class Incompatible(BaseNode):
+        type: Literal["other"]
+        info = Earlier.info.model_copy(update={"outputs": SplitNode.info.outputs, "config_version": 1})
+        config: SortConfig
+
+    with pytest.raises(ValueError, match="端口不兼容"):
+        local.models()

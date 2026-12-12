@@ -9,7 +9,6 @@ from uuid import UUID, uuid4
 import polars as pl
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
@@ -50,8 +49,9 @@ from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
-from app.engine.analytics.nodes import Node, PythonNode, SqlNode, registry
-from app.engine.analytics.plan import Parameter, Plan, State, bind, digest, step
+from app.engine.analytics.graph import Address, Issue, PlanGraph
+from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, SqlNode, registry
+from app.engine.analytics.plan import Parameter, Plan, State, digest, step
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_NAME, Limits, View
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.schemas import (
@@ -242,55 +242,17 @@ def _limits(ctx: TenantContext) -> Limits:
 
 
 async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: pl.DataFrame) -> pl.DataFrame:
-    """仅为已裁剪的主部门补展示名。重名判定覆盖整个租户，上级名须另有读取权。"""
+    """只查有权部门。一律附稳定短码，不以范围内外的重名情况决定标签。"""
     if frame.is_empty():
         return frame.with_columns(pl.lit(None, dtype=pl.String).alias(DEPARTMENT_NAME))
-    parent = aliased(Department)
-    can_read_parent = scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=parent.id, owner_column=sa.null())
-    # 先在租户内计算候选名称，再按可见部门取标签，避免同名部门随查看范围收缩而合并。
-    name = Department.name
-    duplicate = sa.func.count().over(partition_by=name) > 1
-    by_parent = name + "（" + parent.name + "）"
-    fallback = name + " · " + sa.cast(sa.func.row_number().over(partition_by=name, order_by=Department.id), sa.String)
-    labels = (
-        sa.select(
-            Department.id.label("id"),
-            sa.case((duplicate, sa.func.coalesce(by_parent, fallback)), else_=name).label("label"),
-            sa.case((sa.and_(duplicate, ~can_read_parent), fallback)).label("masked"),
-            scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()).label(
-                "visible"
-            ),
-        )
-        .outerjoin(parent, parent.id == Department.parent_id)
-        .subquery()
-    )
-    # 上级也可能重名，或候选名称恰好是另一个部门的原名。短编号与 UUID 无关。
-    label = labels.c.label
-    numbered = sa.select(
-        labels.c.id,
-        labels.c.visible,
-        sa.case(
-            (labels.c.masked.is_not(None), labels.c.masked),
-            (
-                sa.func.count().over(partition_by=label) > 1,
-                label + " · " + sa.cast(sa.func.row_number().over(partition_by=label, order_by=labels.c.id), sa.String),
-            ),
-            else_=label,
-        ).label(DEPARTMENT_NAME),
-    ).subquery()
+    key = sa.cast(Department.id, sa.String)
+    suffix = sa.func.left(sa.func.encode(sa.func.sha256(sa.cast(key, sa.LargeBinary)), "hex"), 12)
     rows = await db.execute(
-        sa.select(sa.cast(numbered.c.id, sa.String), numbered.c.department_name).where(numbered.c.visible)
+        sa.select(key, Department.name + " · " + suffix).where(
+            scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null())
+        )
     )
     lookup = pl.DataFrame(rows.all(), schema={DEPARTMENT_KEY: pl.String, DEPARTMENT_NAME: pl.String}, orient="row")
-    # 人工名称也可包含短编号；每次只延长仍冲突的标签，直到与所有名称区分。
-    while lookup[DEPARTMENT_NAME].is_duplicated().any():
-        current = pl.col(DEPARTMENT_NAME)
-        lookup = lookup.with_columns(
-            pl.when(current.is_duplicated())
-            .then(pl.concat_str(current, pl.lit(" · "), pl.col(DEPARTMENT_KEY).rank("ordinal").over(current)))
-            .otherwise(current)
-            .alias(DEPARTMENT_NAME)
-        )
     return frame.join(lookup, on=DEPARTMENT_KEY, how="left", validate="m:1")
 
 
@@ -308,7 +270,8 @@ async def _external(
     dept = binding.department_id_column
     emp = binding.employee_no_column
     if emp and (
-        DEPARTMENT_KEY in (*binding.columns, emp, dept)
+        DEPARTMENT_KEY in (emp, dept)
+        or binding.columns.get(DEPARTMENT_KEY) == "measure"
         or DEPARTMENT_NAME in (emp, dept)
         or binding.columns.get(DEPARTMENT_NAME) == "measure"
     ):
@@ -329,8 +292,8 @@ async def _external(
     for col, kind in binding.columns.items():
         if kind == "measure" and not frame.schema[col].is_numeric():
             raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
-    if emp and DEPARTMENT_NAME in frame.columns:
-        frame = frame.drop(DEPARTMENT_NAME)
+    if emp:
+        frame = frame.drop([k for k in (DEPARTMENT_KEY, DEPARTMENT_NAME) if k in frame.columns])
     if structure_only:
         return (
             frame.with_columns(pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME))
@@ -516,10 +479,22 @@ def _input(
     frame: pl.DataFrame,
     fields: dict[str, Classification],
     key: str | None,
+    department_identity: str | None,
 ) -> tuple[View, Limits]:
     measures = frozenset(k for k, v in fields.items() if v == "measure")
     # 固定分区由定义决定，调用者无法用两套相邻的分区反推小组。
-    return View("dataset", frame, measures, tuple(_dimensions(fields)), key), _limits(ctx)
+    try:
+        return View(
+            "dataset",
+            frame,
+            measures,
+            tuple(_dimensions(fields)),
+            key,
+            ctx.tenant_id,
+            DEPARTMENT_KEY if key else department_identity,
+        ), _limits(ctx)
+    except (ValueError, pl.exceptions.PolarsError) as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "数据集部门映射不一致") from exc
 
 
 async def load_authorized_view(
@@ -567,7 +542,9 @@ async def _load(
         fields = list(external_fields)
         if binding.employee_no_column:
             fields.extend([binding.employee_no_column, DEPARTMENT_KEY])
-        return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column)
+        return _input(
+            ctx, frame.select(fields), external_fields, binding.employee_no_column, binding.department_id_column
+        )
 
     if structure_only:
         schema = {k: pl.Float64 if v == "measure" else pl.String for k, v in _FIELDS[kind].items()}
@@ -575,7 +552,7 @@ async def _load(
         if key:
             schema[key] = pl.String
             schema[DEPARTMENT_KEY] = pl.String
-        return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key)
+        return _input(ctx, pl.DataFrame(schema=schema), _FIELDS[kind], key, Department.id.key)
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
     if kind == "departments":
@@ -603,7 +580,7 @@ async def _load(
         frame = frame.cast({k: (pl.Float64 if _FIELDS[kind].get(k) == "measure" else pl.String) for k in frame.columns})
     if kind == "employees":
         frame = await _with_department_labels(ctx, db, frame)
-    return _input(ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key")
+    return _input(ctx, frame, _FIELDS[kind], None if kind == "departments" else "person_key", Department.id.key)
 
 
 # 画布定义含代码和协作者，不能作为通用助手工具注册。分析场景仅可使用结构化操作。
@@ -672,7 +649,7 @@ async def canvases(
                     "id": row.id,
                     "name": row.name,
                     "version": row.version,
-                    "definition": row.definition,
+                    "definition": _stored(row),
                     "is_recipe": row.is_recipe,
                     "parameters": row.parameters,
                     "updated_at": row.updated_at,
@@ -716,11 +693,29 @@ async def _canvas(
     return row
 
 
+def _invalid(issues: list[Issue]) -> AppError:
+    return AppError(
+        ErrorCode.VALIDATION_FAILED,
+        "画布校验失败，请检查标记的节点、端口或字段",
+        detail={"issues": [i.model_dump(mode="json") for i in issues]},
+    )
+
+
+def _stored(row: AnalysisCanvas) -> Plan:
+    try:
+        plan = Plan.model_validate(row.definition)
+        if plan.root.config.dataset_id != row.dataset_id:
+            raise ValueError("数据集依赖不一致")
+        return plan
+    except ValueError as exc:
+        raise _invalid([Issue(code="invalid_definition")]) from exc
+
+
 def _stamp(ctx: TenantContext, node: PythonNode, version: int, clock: UtcClock) -> dict[str, object]:
     _require(ctx, ANALYSIS_PYTHON_AUTHOR)
     return dto.Stamp(
         version=version,
-        confirmed_code_sha256=digest(node.code),
+        confirmed_code_sha256=digest(node.config.code),
         confirmed_by=ctx.employee_id,
         confirmed_at=read_clock(clock),
     ).model_dump(mode="json")
@@ -743,7 +738,7 @@ async def _finish(
         detail={
             "dataset_id": str(row.dataset_id),
             "version": row.version,
-            **({"node_id": confirmed.id, "sha256": digest(confirmed.code)} if confirmed else {}),
+            **({"node_id": confirmed.id, "sha256": digest(confirmed.config.code)} if confirmed else {}),
         },
     )
     await db.commit()
@@ -764,9 +759,12 @@ async def save_canvas(
     ).ctx
     _require(ctx, ANALYSIS_CANVAS_READ)
     plan = payload.definition
+    graph = PlanGraph(plan)
+    if graph.issues:
+        raise _invalid(graph.issues)
     # 阻止将手机号、证件号或邮箱等常量夹带在可共享的标题、别名及代码中。
     if re.search(r"[0-9]{7,}|@", payload.name) or re.search(
-        r"[0-9]{7,}|@", plan.model_dump_json(exclude={"nodes": {"__all__": {"dataset_id"}}})
+        r"[0-9]{7,}|@", plan.model_dump_json(exclude={"nodes": {"__all__": {"config": {"dataset_id"}}}})
     ):
         raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
     if payload.parameters and not payload.is_recipe:
@@ -774,7 +772,7 @@ async def save_canvas(
     old = {}
     if payload.id:
         row = await _canvas(ctx, db, payload.id, payload.version, write=True)
-        old = {n.id: n for n in Plan.model_validate(row.definition).nodes if isinstance(n, PythonNode)}
+        old = {n.id: n for n in _stored(row).nodes if isinstance(n, PythonNode)}
         if not await _dependency(ctx, db, row.dataset_id):
             raise AppError(ErrorCode.PERMISSION_DENIED, "原数据集不可用")
         row.version += 1
@@ -785,28 +783,32 @@ async def save_canvas(
     confirmations = {}
     if old:
         _require(ctx, ANALYSIS_PYTHON_AUTHOR)
-    drafts = {digest(n.code) for n in old.values() if n.code_source == "ai_draft" and n.id not in row.confirmations}
+    drafts = {
+        digest(n.config.code)
+        for n in old.values()
+        if n.config.code_source == "ai_draft" and n.id not in row.confirmations
+    }
     drafts.update(
-        digest(n.code)
+        digest(n.config.code)
         for n in plan.nodes
-        if isinstance(n, PythonNode) and n.code_source == "ai_draft" and old.get(n.id) != n
+        if isinstance(n, PythonNode) and n.config.code_source == "ai_draft" and old.get(n.id) != n
     )
     for node in plan.nodes:
         if isinstance(node, PythonNode):
             _require(ctx, ANALYSIS_PYTHON_AUTHOR)
             previous = old.get(node.id)
-            if previous and previous.code_source == "ai_draft" and node.code_source != "ai_draft":
+            if previous and previous.config.code_source == "ai_draft" and node.config.code_source != "ai_draft":
                 raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
-            if node.code_source == "user":
-                if previous != node and digest(node.code) in drafts:
+            if node.config.code_source == "user":
+                if previous != node and digest(node.config.code) in drafts:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请先显式确认相同代码的 Python 草稿")
                 confirmations[node.id] = _stamp(ctx, node, row.version, clock)
             elif previous == node and node.id in row.confirmations:
                 confirmations[node.id] = row.confirmations[node.id]
-    view, limits = await _load(ctx, db, plan.root.dataset_id, box, settings, (), structure_only=True)
-    await _evaluate(plan, payload.parameters, None, view, limits, True, [])
+    view, limits = await _load(ctx, db, plan.root.config.dataset_id, box, settings, (), structure_only=True)
+    await _evaluate(graph, payload.parameters, None, view, limits, True, [])
     row.name = payload.name
-    row.dataset_id = plan.root.dataset_id
+    row.dataset_id = plan.root.config.dataset_id
     row.definition = plan.model_dump(mode="json")
     row.is_recipe = payload.is_recipe
     row.parameters = [p.model_dump(mode="json") for p in payload.parameters]
@@ -833,8 +835,8 @@ async def modify_canvas(
     if isinstance(payload, dto.Confirmation):
         if not await _dependency(ctx, db, row.dataset_id):
             raise AppError(ErrorCode.PERMISSION_DENIED, "数据集不可用")
-        node = next((n for n in Plan.model_validate(row.definition).nodes if n.id == node_id), None)
-        if not isinstance(node, PythonNode) or digest(node.code) != payload.code_sha256:
+        node = next((n for n in _stored(row).nodes if n.id == node_id), None)
+        if not isinstance(node, PythonNode) or digest(node.config.code) != payload.code_sha256:
             raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
         row.confirmations = {**row.confirmations, node.id: _stamp(ctx, node, row.version, clock)}
         return await _finish(ctx, db, row, node)
@@ -858,7 +860,7 @@ type _Log = tuple[Node, int, int, bool, bool]
 
 
 async def _evaluate(
-    plan: Plan,
+    graph: PlanGraph,
     parameters: list[Parameter],
     request: dto.Run | None,
     view: View,
@@ -868,44 +870,61 @@ async def _evaluate(
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
-        params = bind(plan, parameters, request.parameters if request and not schema_only else None)
-        states: dict[str, State] = {}
-        parents = {e.target: e.source for e in plan.edges}
-        results = []
         deadline = monotonic() + limits.timeout_seconds
-        root = State(replace(view, frame=view.frame.clear()) if schema_only else view)
-        for node in plan.ordered(target):
+        await asyncio.to_thread(
+            graph.validate,
+            {graph.plan.root.config.dataset_id: view},
+            parameters,
+            request.parameters if request and not schema_only else None,
+            limits,
+        )
+        if graph.issues:
+            raise _invalid(graph.issues)
+        states: dict[Address, State] = {}
+        results = []
+        for node in graph.order:
             start = monotonic()
-            parent = states[parents[node.id]] if node.id in parents else root
             logs.append((node, 0, 0, False, False))
-            remaining = deadline - start
-            if remaining <= 0:
-                raise TimeoutError("画布超时")
-            state = await asyncio.to_thread(
-                step, node, parent, params, replace(limits, timeout_seconds=remaining), schema_only=schema_only
-            )
-            if monotonic() > deadline:
-                raise TimeoutError("画布超时")
-            states[node.id] = state
-            visible = state.visible(schema_only)
-            logs[-1] = (node, int((monotonic() - start) * 1000), visible.height, state.hidden, True)
-            if target and target != node.id:
-                continue
-            if visible.height > limits.max_rows:
-                raise ValueError("预览超过行数上限，请指定筛选后的节点")
-            results.append(
-                dto.NodeResult(
-                    node_id=node.id,
-                    columns={k: str(v) for k, v in visible.schema.items()},
-                    rows=visible.to_dicts(),
-                    suppressed=state.hidden and not schema_only,
-                    small_groups=0 if schema_only else state.small_groups,
-                    min_group_size=limits.threshold,
-                    dimensions=list(state.view.dimensions),
-                    schema_only=schema_only or state.view.person_key is not None,
-                    protected_display="—" if state.hidden and not schema_only else None,
+            count = 0
+            for port in node.info.outputs:
+                address = (node.id, port.name)
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("画布超时")
+                if schema_only:
+                    state = graph.states[address].shape
+                elif isinstance(node, DatasetNode):
+                    state = State(view)
+                else:
+                    (edge,) = graph.inputs[node.id]
+                    upstream = states[edge.source, edge.source_port]
+                    state = await asyncio.to_thread(
+                        step, node, upstream, graph.params, replace(limits, timeout_seconds=remaining), port=port.name
+                    )
+                if monotonic() > deadline:
+                    raise TimeoutError("画布超时")
+                states[address] = state
+                visible = state.visible(schema_only)
+                count += visible.height
+                logs[-1] = (node, int((monotonic() - start) * 1000), count, state.hidden, True)
+                if target and target != node.id:
+                    continue
+                if visible.height > limits.max_rows:
+                    raise ValueError("预览超过行数上限，请指定筛选后的节点")
+                results.append(
+                    dto.NodeResult(
+                        node_id=node.id,
+                        port=port.name,
+                        columns={k: str(v) for k, v in visible.schema.items()},
+                        rows=visible.to_dicts(),
+                        suppressed=state.hidden and not schema_only,
+                        small_groups=0 if schema_only else state.small_groups,
+                        min_group_size=limits.threshold,
+                        dimensions=list(state.view.dimensions),
+                        schema_only=schema_only or state.view.person_key is not None,
+                        protected_display="—" if state.hidden and not schema_only else None,
+                    )
                 )
-            )
         return dto.AnalysisResult(nodes=results)
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
@@ -928,31 +947,34 @@ async def run_canvas(
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
     _require(ctx, ANALYSIS_CANVAS_EXECUTE)
     row = await _canvas(ctx, db, identifier, request.version)
-    plan = Plan.model_validate(row.definition)
+    plan = _stored(row)
+    graph = PlanGraph(plan, request.node_id)
+    if graph.issues:
+        raise _invalid(graph.issues)
     if not schema_only:
         for node in plan.nodes:
             if isinstance(node, PythonNode):
                 stamp = row.confirmations.get(node.id)
-                if not stamp or dto.Stamp.model_validate(stamp).confirmed_code_sha256 != digest(node.code):
+                if not stamp or dto.Stamp.model_validate(stamp).confirmed_code_sha256 != digest(node.config.code):
                     raise AppError(ErrorCode.PERMISSION_DENIED, "Python 代码尚未确认")
     dataset_id = row.dataset_id
     recipe = row.is_recipe
     parameters = [Parameter.model_validate(p) for p in row.parameters]
-    view, limits = await load_authorized_view(
+    view, limits = await _load(
         ctx,
         db,
-        platform,
         dataset_id,
         box,
         settings,
         (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+        structure_only=schema_only,
     )
     await db.rollback()
     logs: list[_Log] = []
     start = monotonic()
     success = False
     try:
-        result = await _evaluate(plan, parameters, request, view, limits, schema_only, logs)
+        result = await _evaluate(graph, parameters, request, view, limits, schema_only, logs)
         success = True
         return result
     finally:
@@ -974,9 +996,9 @@ async def run_canvas(
                     "dataset_id": str(dataset_id),
                     "node_id": n.id if n else "",
                     "node_type": "schema" if schema_only else n.type if n else "canvas",
-                    "sha256": digest(n.code)
+                    "sha256": digest(n.config.code)
                     if isinstance(n, PythonNode)
-                    else digest(n.sql)
+                    else digest(n.config.sql)
                     if isinstance(n, SqlNode)
                     else "",
                     "duration_ms": elapsed,

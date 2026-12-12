@@ -59,25 +59,33 @@ export function NodeLibrary({
               {items.map((spec) => {
                 const Icon = icons[spec.icon]
                 return (
-                  <Button
+                  <div
+                    className="grid min-w-0"
                     key={spec.type}
-                    aria-label={spec.label}
-                    aria-describedby={`desc-${spec.type}`}
-                    variant="ghost"
-                    className="grid h-auto min-w-0 justify-items-start gap-0.5 px-2 py-1 text-start whitespace-normal"
-                    isDisabled={disabled || !spec.can_add || !info || !allowed(spec, info)}
-                    onPress={() => {
-                      add(spec)
+                    draggable={!disabled && spec.can_add && !!info && allowed(spec, info)}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-canvas-node', spec.type)
                     }}
                   >
-                    <span className="flex items-center gap-2">
-                      <Icon size={15} className="text-link" />
-                      {spec.label}
-                    </span>
-                    <span id={`desc-${spec.type}`} className="text-xs font-normal text-muted">
-                      {spec.description}
-                    </span>
-                  </Button>
+                    <Button
+                      aria-label={spec.label}
+                      aria-describedby={`desc-${spec.type}`}
+                      variant="ghost"
+                      className="grid h-auto min-w-0 justify-items-start gap-0.5 px-2 py-1 text-start whitespace-normal"
+                      isDisabled={disabled || !spec.can_add || !info || !allowed(spec, info)}
+                      onPress={() => {
+                        add(spec)
+                      }}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon size={15} className="text-link" />
+                        {spec.label}
+                      </span>
+                      <span id={`desc-${spec.type}`} className="text-xs font-normal text-muted">
+                        {spec.description}
+                      </span>
+                    </Button>
+                  </div>
                 )
               })}
             </div>

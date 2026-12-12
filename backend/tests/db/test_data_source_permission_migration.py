@@ -269,8 +269,8 @@ def test_tenant_data_source_codes_preserve_grants_denials_and_ordered_sod(platfo
             "SELECT definition, confirmations, dataset_id FROM analysis_canvases"
         ).one()
         assert definition["nodes"] == [
-            {"type": "dataset", "id": "root", "dataset_id": str(identifier)},
-            {"type": "python", "id": "code"},
+            {"type": "dataset", "id": "root", "config_version": 1, "config": {"dataset_id": str(identifier)}},
+            {"type": "python", "id": "code", "config_version": 1, "config": {}},
         ]
         assert confirmations == {"code": {"version": 2}}
         assert conn.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 1

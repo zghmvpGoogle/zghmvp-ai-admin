@@ -1,25 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import type { CanvasItem, DatasetItem, NodeResult } from '@/api/generated/model'
+import type { CanvasItem, DatasetItem, NodeResult, PythonNode } from '@/api/generated/model'
+import { responseExamples } from '@/api/generated/msw/handlers'
+import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
+import { catalogue, specFor } from './schema'
 import {
+  address,
+  ancestors,
   canConnect,
+  connect,
   createWorkspace,
+  disconnect,
   draftOf,
+  fingerprint,
   locate,
+  missingInputs,
   needsConfirmation,
-  pathTo,
   protection,
-  reconnect,
   removeBranch,
   structure,
   updateNode,
   validateDraft,
+  type Draft,
   type Step,
 } from './model'
 
+const specs = catalogue(ListAnalysisNodeTypes200Response.parse(responseExamples.listAnalysisNodeTypes['200']).items)
 const dataset: DatasetItem = {
   id: '42d8d8c6-f8ae-4130-91f9-0e41799841d4',
   name: '指标',
-  person_related: true,
+  person_related: false,
   kind: 'external',
   group_by: ['department_name'],
   columns: { department_name: 'dimension', score: 'measure' },
@@ -27,29 +36,61 @@ const dataset: DatasetItem = {
   filterable: [],
   can_edit: true,
 }
-const root = updateNode(draftOf(), { id: 'root', type: 'dataset', dataset_id: dataset.id })
-const filtered = updateNode(
-  root,
-  { id: 'threshold', type: 'filter', column: 'score', parameter: 'minimum' },
-  { name: 'minimum', kind: 'number' },
-)
-const aggregate = updateNode(filtered, {
-  id: 'total',
-  type: 'aggregate',
-  groups: ['department_name'],
-  measures: [
-    { op: 'sum', column: 'score', alias: 'total' },
-    { op: 'distinct_person', alias: 'people' },
-  ],
+const person = { ...dataset, person_related: true }
+const ctx = { specs, dataset, schema: {} }
+const link = (source: string, target: string, sourceHandle = 'output') => ({
+  source,
+  target,
+  sourceHandle,
+  targetHandle: 'main',
 })
-const python: Step = {
+function add(draft: Draft, node: Step, port = 'output') {
+  return updateNode(
+    draft,
+    node,
+    'parameter' in node.config && node.config.parameter ? { name: node.config.parameter, kind: 'number' } : undefined,
+    link(draft.selected, node.id, port),
+  )
+}
+const root = updateNode(draftOf(), {
+  id: 'root',
+  type: 'dataset',
+  config_version: 1,
+  config: { dataset_id: dataset.id },
+})
+const split = add(root, {
+  id: 'split',
+  type: 'split',
+  config_version: 1,
+  config: { column: 'score', parameter: 'minimum' },
+})
+const aggregate = add(
+  split,
+  {
+    id: 'total',
+    type: 'aggregate',
+    config_version: 1,
+    config: {
+      groups: ['department_name'],
+      measures: [
+        { op: 'sum', column: 'score', alias: 'total' },
+        { op: 'count', alias: 'people' },
+      ],
+    },
+  },
+  'matched',
+)
+const python: PythonNode = {
   id: 'script',
   type: 'python',
-  code_source: 'ai_draft',
-  code: 'def compute(df): return {"avg":df["score"].mean()}',
-  groups: ['department_name'],
+  config_version: 1,
+  config: {
+    code_source: 'ai_draft',
+    code: 'def compute(df): return {"avg":df["score"].mean()}',
+    groups: ['department_name'],
+  },
 }
-const fork = updateNode({ ...aggregate, selected: 'threshold' }, python)
+const fork = add({ ...aggregate, selected: 'split' }, python, 'unmatched')
 const item: CanvasItem = {
   id: dataset.id,
   name: '汇总',
@@ -63,56 +104,96 @@ const item: CanvasItem = {
   confirmations: {},
   grants: [],
 }
+const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
-describe('单根分析画布', () => {
-  it('任意节点分支、改接和删除保持树形约束，坐标不重叠', () => {
-    expect(validateDraft(fork)).toBeUndefined()
-    expect(pathTo(fork.plan, 'script').map((n) => n.id)).toEqual(['root', 'threshold', 'script'])
+describe('端口图画布', () => {
+  it('按声明连接，拒绝错误方向、缺失端口、占用、环与涉人分流', () => {
+    expect(validateDraft(fork, specs)).toBeUndefined()
+    expect(ancestors(fork.plan, 'script').map((n) => n.id)).toEqual(['root', 'split', 'script'])
     expect(locate(fork.plan, 'script')).not.toEqual(locate(fork.plan, 'total'))
-    expect(canConnect(fork.plan, 'script', 'threshold')).toBe(false)
-    expect(canConnect(fork.plan, 'threshold', 'script')).toBe(false)
-    expect(canConnect(fork.plan, 'script', 'root')).toBe(false)
-    const moved = reconnect(fork.plan, 'root', 'script')
+    expect(canConnect(fork.plan, link('script', 'split'), ctx, 'edge_1')).toBe(false)
+    expect(canConnect(fork.plan, link('root', 'script'), ctx)).toBe(false)
+    expect(canConnect(fork.plan, link('split', 'script', 'main'), ctx, 'edge_3')).toBe(false)
+    expect(canConnect(fork.plan, link('split', 'root', 'matched'), ctx)).toBe(false)
+    expect(canConnect(fork.plan, link('root', 'split'), { ...ctx, dataset: person }, 'edge_1')).toBe(false)
+    expect(canConnect(fork.plan, link('root', 'script'), ctx, 'edge_3')).toBe(true)
+    const moved = connect(fork.plan, link('root', 'script'), 'edge_3')
     expect(moved.edges).toHaveLength(3)
-    expect(pathTo(moved, 'script')).toHaveLength(2)
-    const removed = removeBranch({ ...fork, plan: moved, selected: 'threshold' })
+    expect(ancestors(moved, 'script')).toHaveLength(2)
+    const removed = removeBranch({ ...fork, plan: moved, selected: 'split' })
     expect(removed.plan.nodes.map((n) => n.id)).toEqual(['root', 'script'])
     expect(removed.parameters).toEqual([])
     expect(removed.selected).toBe('root')
   })
-  it('历史只记录定义，撤销和切换画布清除结果，新编辑清空重做', () => {
+  it('改接透传节点也不能让涉人明细进入下游排序，或让受保护汇总再次汇总', () => {
+    const grouped = add(root, {
+      id: 'agg',
+      type: 'aggregate',
+      config_version: 1,
+      config: { groups: person.group_by, measures: [{ op: 'distinct_person', alias: 'people' }] },
+    })
+    const displayed = add(grouped, out)
+    const sorted = add(displayed, { id: 'sort', type: 'sort', config_version: 1, config: { column: 'people' } })
+    const secure = { ...ctx, dataset: person }
+    expect(canConnect(sorted.plan, link('root', 'out'), secure, 'edge_2')).toBe(false)
+    expect(canConnect(displayed.plan, link('root', 'out'), secure, 'edge_2')).toBe(true)
+    const target = add(grouped, {
+      id: 'second',
+      type: 'aggregate',
+      config_version: 1,
+      config: { measures: [{ op: 'count', alias: 'total' }] },
+    })
+    expect(canConnect(target.plan, link('agg', 'second'), secure, 'edge_2')).toBe(false)
+  })
+  it('重接同一节点的不同输出会使下游失效，断开和重接各可一步撤销', () => {
     const store = createWorkspace()
     const { edit, undo, redo, open } = store.getState()
-    edit(root)
-    edit(filtered)
-    edit(aggregate)
-    undo()
-    expect(store.getState().current).toBe(filtered)
-    redo()
-    expect(store.getState().current).toBe(aggregate)
-    undo()
-    edit(fork)
-    expect(store.getState().future).toHaveLength(0)
     open(item)
-    expect(store.getState().past).toHaveLength(0)
+    const moved = connect(fork.plan, link('split', 'script', 'matched'), 'edge_3')
+    expect(fingerprint(moved, 'script')).not.toEqual(fingerprint(fork.plan, 'script'))
+    expect(fingerprint(moved, 'total')).toEqual(fingerprint(fork.plan, 'total'))
+    edit({ ...fork, plan: moved })
+    const detached = disconnect(moved, 'edge_3')
+    edit({ ...fork, plan: detached })
+    expect(missingInputs(detached, specs)).toEqual([{ node_id: 'script', port: 'main', code: 'required_input' }])
+    undo()
+    expect(store.getState().current.plan).toBe(moved)
+    undo()
+    expect(store.getState().current.plan).toBe(item.definition)
+    redo()
+    expect(store.getState().current.plan).toBe(moved)
+    edit(root)
+    expect(store.getState().future).toHaveLength(0)
     open()
+    expect(store.getState().past).toHaveLength(0)
     expect(store.getState().current.plan.nodes).toHaveLength(0)
   })
-  it('共享参数的最后一个引用移除时才清理声明', () => {
-    const other = updateNode(
-      { ...filtered, selected: 'root' },
-      { id: 'second', type: 'filter', column: 'score', parameter: 'minimum' },
-      { name: 'minimum', kind: 'number' },
-    )
-    expect(removeBranch(other).parameters).toEqual(filtered.parameters)
-    expect(removeBranch(filtered).parameters).toEqual([])
+  it('多输入按端口独立编号，删除后重排，保留拥有其他上游的下游', () => {
+    const first = add(split, out, 'matched')
+    const second = link('root', 'out')
+    const target = specFor(specs, 'output')
+    const multi = { ...specs, output: { ...target, inputs: target.inputs.map((p) => ({ ...p, multiple: true })) } }
+    expect(canConnect(first.plan, second, { ...ctx, specs: multi })).toBe(true)
+    const plan = connect(first.plan, second)
+    expect(plan.edges.map((e) => e.ordinal)).toEqual([0, 0, 1])
+    const removed = removeBranch({ ...first, plan, selected: 'split' })
+    expect(removed.plan.edges.map((e) => e.ordinal)).toEqual([0])
+    expect(removed.plan.nodes.map((n) => n.id)).toEqual(['root', 'out'])
   })
-  it('按祖先链判断涉人状态，代码列必须以服务端推导为准', () => {
-    expect(structure(fork.plan, 'threshold', dataset, {}).personal).toBe(true)
-    expect(structure(fork.plan, 'total', dataset, {}).measures).toEqual(['total', 'people'])
-    expect(structure(fork.plan, 'script', dataset, {}).columns).toEqual([])
+  it('共享参数仅在最后一次引用移除时删除', () => {
+    const other = add(
+      { ...split, selected: 'root' },
+      { id: 'second', type: 'filter', config_version: 1, config: { column: 'score', parameter: 'minimum' } },
+    )
+    expect(removeBranch(other).parameters).toEqual(split.parameters)
+    expect(removeBranch(split).parameters).toEqual([])
+  })
+  it('按端口复用列结构，保留涉人来源，代码列由服务端推导', () => {
+    expect(structure(fork.plan, 'total', dataset, {}, specs).measures).toEqual(['total', 'people'])
+    expect(structure(fork.plan, 'script', dataset, {}, specs).columns).toEqual([])
     const result: NodeResult = {
       node_id: 'script',
+      port: 'output',
       rows: [],
       columns: { department_name: 'String', avg: 'Float64' },
       dimensions: ['department_name'],
@@ -122,19 +203,21 @@ describe('单根分析画布', () => {
       small_groups: 2,
       min_group_size: 8,
     }
-    expect(structure(fork.plan, 'script', dataset, { script: result }).measures).toEqual(['avg'])
+    expect(structure(fork.plan, 'script', dataset, { [address('script', 'output')]: result }, specs).measures).toEqual([
+      'avg',
+    ])
     expect(protection(result)).toBe('2 个分组人数不足 8，已隐藏')
-  })
-  it('输出只继承自身分支的汇总状态，非涉人 Python 逐行变换仍是明细', () => {
-    const source = { ...dataset, person_related: false }
-    const output = { id: 'out', type: 'output' } as const
-    const raw = updateNode({ ...fork, selected: 'root' }, output)
-    const transformed = updateNode(fork, output)
-    const grouped = updateNode(aggregate, output)
-    expect(structure(raw.plan, 'out', source, {}).grouped).toBe(false)
-    expect(structure(transformed.plan, 'out', source, {}).grouped).toBe(false)
-    expect(structure(grouped.plan, 'out', source, {}).grouped).toBe(true)
-    expect(structure(transformed.plan, 'out', dataset, {}).grouped).toBe(true)
+    expect(
+      structure(fork.plan, 'split', dataset, { [address('split', 'unmatched')]: result }, specs, 'matched').measures,
+    ).toEqual(['score'])
+    const transformed = add(add(root, python), out)
+    expect(structure(transformed.plan, 'out', dataset, {}, specs).grouped).toBe(false)
+    expect(structure(transformed.plan, 'out', person, {}, specs)).toMatchObject({
+      grouped: true,
+      personRelated: true,
+      personal: false,
+    })
+    expect(structure(add(root, out).plan, 'out', person, {}, specs).personal).toBe(true)
   })
   it('未确认草稿和改过代码的草稿不可执行', () => {
     expect(needsConfirmation(python, item)).toBe(true)
@@ -150,23 +233,28 @@ describe('单根分析画布', () => {
       },
     }
     expect(needsConfirmation(python, confirmed)).toBe(false)
-    expect(needsConfirmation({ ...python, code: python.code + ' ' }, confirmed)).toBe(true)
+    expect(
+      needsConfirmation({ ...python, config: { ...python.config, code: python.config.code + ' ' } }, confirmed),
+    ).toBe(true)
   })
   it('拒绝无效字段与重复别名', () => {
-    const invalid = updateNode(aggregate, {
-      type: 'select_rename',
-      id: 'names',
-      columns: { total: 'same', people: 'same' },
-    })
-    expect(validateDraft(invalid)).toContain('互不重复')
     expect(
       validateDraft(
-        updateNode(aggregate, {
+        add(aggregate, {
+          type: 'select_rename',
+          id: 'names',
+          config_version: 1,
+          config: { columns: { total: 'same', people: 'same' } },
+        }),
+      ),
+    ).toContain('互不重复')
+    expect(
+      validateDraft(
+        add(aggregate, {
           type: 'post_calc',
           id: 'divide',
-          alias: '非法',
-          numerator: 'total',
-          denominator: 'people',
+          config_version: 1,
+          config: { alias: '非法', numerator: 'total', denominator: 'people' },
         }),
       ),
     ).toContain('字段名')

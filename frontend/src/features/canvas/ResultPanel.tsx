@@ -119,7 +119,9 @@ export function ResultPanel({
   run: () => void
   disabled: boolean
 }) {
-  const [requested, setDisplay] = useState<Display>(node && 'display' in node ? (node.display ?? 'table') : 'table')
+  const [requested, setDisplay] = useState<Display>(
+    node && 'display' in node.config ? (node.config.display ?? 'table') : 'table',
+  )
   const switchable = (node?.type === 'aggregate' || node?.type === 'output') && !personal
   const issue = switchable && result ? pivotIssue(result, grouped) : undefined
   const display = requested === 'pivot' && (!result || issue) ? 'table' : requested

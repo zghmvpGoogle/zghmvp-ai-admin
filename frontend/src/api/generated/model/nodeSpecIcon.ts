@@ -18,4 +18,5 @@ export const NodeSpecIcon = {
   chart: 'chart',
   query: 'query',
   braces: 'braces',
+  split: 'split',
 } as const;

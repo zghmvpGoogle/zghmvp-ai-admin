@@ -14,16 +14,17 @@ import type { PythonNode } from './pythonNode';
 import type { RatioNode } from './ratioNode';
 import type { SelectNode } from './selectNode';
 import type { SortNode } from './sortNode';
+import type { SplitNode } from './splitNode';
 import type { SqlNode } from './sqlNode';
 
 export interface Plan {
   positions?: PlanPositions;
-  schema_version?: 1;
+  schema_version: 2;
   /**
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | FilterNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode)[];
-  /** @maxItems 63 */
+  nodes: (DatasetNode | FilterNode | SplitNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode)[];
+  /** @maxItems 128 */
   edges: Edge[];
 }

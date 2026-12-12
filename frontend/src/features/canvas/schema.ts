@@ -3,13 +3,13 @@ import type { DatasetItem, NodeSpec } from '@/api/generated/model'
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
 import type { Step, Structure } from './model'
 
-const condition = z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()]))
+const condition = z.record(z.string(), z.union([z.string(), z.array(z.string()), z.object({ empty: z.literal(true) })]))
 const field = z.object({
   title: z.string(),
   type: z.string().optional(),
   description: z.string().optional(),
   default: z.unknown().optional(),
-  readOnly: z.boolean().optional(),
+  'x-hidden': z.boolean().optional(),
   enum: z.array(z.string()).optional(),
   minItems: z.number().optional(),
   maxItems: z.number().optional(),
@@ -25,10 +25,10 @@ const field = z.object({
   'x-all-rows-if': condition.optional(),
   'x-initial': z.unknown().optional(),
   'x-index': z.number().optional(),
-  'x-personal': z.unknown().optional(),
-  'x-personal-only': z.array(z.string()).optional(),
-  'x-only-personal': z.boolean().optional(),
-  'x-personal-description': z.string().optional(),
+  'x-person-initial': z.unknown().optional(),
+  'x-person-options': z.array(z.string()).optional(),
+  'x-requires-person': z.boolean().optional(),
+  'x-person-description': z.string().optional(),
   'x-column': z.string().optional(),
   'x-literal': z.string().optional(),
 })
@@ -40,7 +40,8 @@ const schema = z.object({
 export type Field = z.infer<typeof field>
 export type Fields = Record<string, Field>
 export type Values = Record<string, unknown>
-export type Spec = NodeSpec & { form: z.infer<typeof schema> }
+export type Spec = Required<Pick<NodeSpec, 'inputs' | 'outputs' | 'config_version' | 'transform'>> &
+  NodeSpec & { form: z.infer<typeof schema>; primary: string }
 export type Catalogue = Record<string, Spec>
 export type Inputs = Record<string, Structure> & { main: Structure }
 
@@ -51,7 +52,24 @@ export function specFor(specs: Catalogue, kind: string): Spec {
 }
 
 export function catalogue(items: NodeSpec[]): Catalogue {
-  return Object.fromEntries(items.map((item) => [item.type, { ...item, form: schema.parse(item.config_schema) }]))
+  return Object.fromEntries(
+    items.map((item) => {
+      const { inputs, outputs, transform, config_version } = item
+      if (!inputs || !outputs?.[0] || !transform || !config_version) throw new Error('节点目录缺少端口或版本信息')
+      return [
+        item.type,
+        {
+          ...item,
+          inputs,
+          outputs,
+          primary: outputs[0].name,
+          transform,
+          config_version,
+          form: schema.parse(item.config_schema),
+        },
+      ]
+    }),
+  )
 }
 export function rowFields(spec: Spec, f: Field): Fields {
   const ref = f.items?.$ref
@@ -63,7 +81,11 @@ export function matches(rule: Field['x-visible-if'], values: Values) {
   return (
     !!rule &&
     Object.entries(rule).every(([key, expected]) =>
-      Array.isArray(expected) ? expected.includes(String(values[key])) : expected === (values[key] ?? null),
+      Array.isArray(expected)
+        ? expected.includes(String(values[key]))
+        : typeof expected === 'object'
+          ? values[key] == null
+          : expected === values[key],
     )
   )
 }
@@ -77,7 +99,7 @@ export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, 
   return Object.fromEntries(
     Object.entries(fields).map(([key, f]) => {
       const s = f['x-port'] ? input(f, inputs) : inputs.main
-      const initial = (s.personal ? f['x-personal'] : undefined) ?? f['x-initial'] ?? f.default
+      const initial = (s.personal ? f['x-person-initial'] : undefined) ?? f['x-initial'] ?? f.default
       switch (f['x-widget']) {
         case 'dataset':
           return [key, dataset.id]
@@ -105,7 +127,12 @@ export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, 
 }
 export function createNode(spec: Spec, id: string, dataset: DatasetItem, s: Structure): Step {
   const config = initialValues(spec, spec.form.properties, dataset, { main: s })
-  return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({ ...config, id, type: spec.type })
+  return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+    config,
+    id,
+    type: spec.type,
+    config_version: spec.config_version,
+  })
 }
 export function allowed(spec: Spec, s: Structure) {
   if ((spec.requires_grouped && !s.grouped) || s.measures.length < (spec.min_measures ?? 0)) return false
@@ -115,7 +142,7 @@ export function allowed(spec: Spec, s: Structure) {
     case 'row_filter':
       return !s.personRelated && s.columns.length > 0
     case 'protect':
-      return !s.grouped
+      return !s.personRelated || !s.grouped
     case 'post':
       return !s.personal && s.columns.length > 0
     case 'source':

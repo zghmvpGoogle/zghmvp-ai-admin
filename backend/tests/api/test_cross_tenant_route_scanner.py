@@ -195,7 +195,15 @@ def _build_minimal_payload(
             "version": 1,
             "name": "跨租户改写",
             "definition": {
-                "nodes": [{"id": "root", "type": "dataset", "dataset_id": tenant_b_ids["dataset_id"]}],
+                "schema_version": 2,
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "dataset",
+                        "config_version": 1,
+                        "config": {"dataset_id": tenant_b_ids["dataset_id"]},
+                    }
+                ],
                 "edges": [],
             },
         },
@@ -545,11 +553,13 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     json={
                         "name": "乙方专属画布",
                         "definition": {
+                            "schema_version": 2,
                             "nodes": [
                                 {
                                     "id": "root",
                                     "type": "dataset",
-                                    "dataset_id": tb_dataset_id,
+                                    "config_version": 1,
+                                    "config": {"dataset_id": tb_dataset_id},
                                 }
                             ],
                             "edges": [],

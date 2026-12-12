@@ -127,7 +127,13 @@ async def list_canvases(ctx: TenantContextDep, db: TenantWriteSession, platform:
                 "version": 1,
                 "name": "部门分析",
                 "updated_at": "2026-12-12T00:00:00Z",
-                "definition": {"nodes": [{"id": "root", "type": "dataset", "dataset_id": UUID(int=2)}], "edges": []},
+                "definition": {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "root", "type": "dataset", "config_version": 1, "config": {"dataset_id": UUID(int=2)}}
+                    ],
+                    "edges": [],
+                },
                 "grants": [],
                 "can_edit": True,
                 "is_owner": True,

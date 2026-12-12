@@ -1,12 +1,24 @@
 """数据集仅描述获批字段，不接受 SQL 或连接参数。"""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
+from app.core.errors import AppError, ErrorCode
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
+from app.engine.analytics.graph import Issue
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.plan import Parameter, Plan
 from app.engine.analytics.registry import NodeSpec, Strict
@@ -116,6 +128,44 @@ class CanvasSave(CanvasFields):
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
 
+    @field_validator("definition", mode="wrap")
+    @classmethod
+    def graph_errors(cls, value: object, handler: ValidatorFunctionWrapHandler) -> Plan:
+        """只返回受约束的定位信息。判别标签、额外键、配置值和校验器原文均不回显。"""
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            issues: list[JsonValue] = []
+            for error in exc.errors(include_input=False, include_context=False):
+                loc = error["loc"]
+                section = loc[0] if loc else None
+                items = value.get(section) if isinstance(value, dict) and section in ("nodes", "edges") else None
+                identifier = None
+                if isinstance(items, list) and len(loc) > 1 and isinstance(loc[1], int) and 0 <= loc[1] < len(items):
+                    item = items[loc[1]]
+                    key = item.get("id") if isinstance(item, dict) else None
+                    if isinstance(key, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,62}", key):
+                        identifier = key
+                field = None
+                if (
+                    error["type"] != "extra_forbidden"
+                    and len(loc) > 4
+                    and loc[3] == "config"
+                    and isinstance(loc[4], str)
+                ):
+                    field = loc[4]
+                issues.append(
+                    Issue(
+                        code="invalid_config" if section == "nodes" else "invalid_definition",
+                        node_id=identifier if section == "nodes" else None,
+                        edge_id=identifier if section == "edges" else None,
+                        field=field,
+                    ).model_dump(mode="json")
+                )
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED, "请检查画布版本、节点配置和连线", detail={"issues": issues}
+            ) from exc
+
 
 class CanvasVersion(Strict):
     version: int = Field(ge=1)
@@ -162,6 +212,7 @@ class Run(CanvasVersion):
 
 class NodeResult(BaseModel):
     node_id: str
+    port: str
     columns: dict[str, str]
     rows: list[dict[str, Scalar | None]]
     suppressed: bool

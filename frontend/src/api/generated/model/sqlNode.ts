@@ -4,16 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { SqlConfig } from './sqlConfig';
 
 export interface SqlNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'sql';
-  /**
-     * 从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。
-     * @minLength 1
-     * @maxLength 8192
-     * @pattern ^[a-zA-Z0-9_"(),* \t\r\n]+$
-     */
-  sql: string;
+  config: SqlConfig;
 }

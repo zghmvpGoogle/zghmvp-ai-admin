@@ -3601,15 +3601,33 @@ def test_setup_canvas_samples(platform_admin_url: str, tmp_path: Path) -> None:
                         "name": "部门人数",
                         "definition": {
                             "nodes": [
-                                {"type": "dataset", "id": "root", "dataset_id": dataset.json()["id"]},
+                                {
+                                    "type": "dataset",
+                                    "id": "root",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": dataset.json()["id"]},
+                                },
                                 {
                                     "type": "aggregate",
                                     "id": "agg",
-                                    "groups": ["department_name"],
-                                    "measures": [{"op": "distinct_person", "alias": "people"}],
+                                    "config_version": 1,
+                                    "config": {
+                                        "groups": ["department_name"],
+                                        "measures": [{"op": "distinct_person", "alias": "people"}],
+                                    },
                                 },
                             ],
-                            "edges": [{"source": "root", "target": "agg"}],
+                            "schema_version": 2,
+                            "edges": [
+                                {
+                                    "id": "edge",
+                                    "source": "root",
+                                    "target": "agg",
+                                    "source_port": "output",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
                         },
                     },
                 )
@@ -3623,10 +3641,9 @@ def test_setup_canvas_samples(platform_admin_url: str, tmp_path: Path) -> None:
                 result = response.json()["nodes"][0]
                 assert result["small_groups"] == small
                 if not small:
-                    assert {r["department_name"]: r["people"] for r in result["rows"]} == {
-                        "销售部（华东区）": 5,
-                        "销售部（华西区）": 5,
-                    }
+                    groups = {r["department_name"]: r["people"] for r in result["rows"]}
+                    assert len(groups) == 2
+                    assert all(label.startswith("销售部 · ") and count == 5 for label, count in groups.items())
 
 
 def test_setup_seeds_dictionaries_and_non_secret_overrides_idempotently(

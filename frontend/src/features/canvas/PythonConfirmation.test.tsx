@@ -11,8 +11,11 @@ vi.mock('./CodeEditor', () => ({ PythonEditor: editor }))
 const node: PythonNode = {
   id: 'script',
   type: 'python',
-  code: 'def compute(df): return {"avg": df["score"].mean()}',
-  code_source: 'ai_draft',
+  config_version: 1,
+  config: {
+    code: 'def compute(df): return {"avg": df["score"].mean()}',
+    code_source: 'ai_draft',
+  },
 }
 const item: CanvasItem = {
   id: 'example',
@@ -21,7 +24,7 @@ const item: CanvasItem = {
   updated_at: '2026-12-12',
   can_edit: true,
   is_owner: true,
-  definition: { nodes: [node], edges: [] },
+  definition: { schema_version: 2, nodes: [node], edges: [] },
   grants: [],
   confirmations: {},
 }
@@ -39,7 +42,7 @@ it('确认必须先显示当前已保存的只读代码，再显式操作', asyn
   const button = await screen.findByRole('button', { name: '确认代码' })
   expect(button).toBeDisabled()
   const shown = editor.mock.calls.at(-1)?.[0]
-  expect(shown).toMatchObject({ value: node.code, readOnly: true })
+  expect(shown).toMatchObject({ value: node.config.code, readOnly: true })
   act(() => {
     shown?.onReady()
   })
