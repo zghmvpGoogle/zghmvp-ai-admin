@@ -7,7 +7,8 @@ import inspect
 import json
 import secrets
 import threading
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,7 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, SecretStr
 from pydantic_ai.messages import (
@@ -27,8 +29,9 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.ai.agent import AiRunDeps
 from app.ai.protocol import AiConfirmationCardField
@@ -1264,11 +1267,18 @@ def test_b5_conversation_isolation_busy_delete_and_retention_sweep(tmp_path: Pat
             asyncio.run(cleanup_golden_sample(sample))
 
 
-def test_chat_setup_error_releases_lease_and_finishes_run(platform_db_url: str, tmp_path: Path) -> None:
-    sample = asyncio.run(build_golden_sample(platform_db_url))
+@pytest.fixture
+def chat_db_url(platform_admin_url: str) -> Iterator[str]:
+    # 每个故障场景独立播种平台模型，避免同一模块多次插入同名模型。
+    with temporary_platform_database(platform_admin_url) as (_, db_url):
+        yield db_url
+
+
+def test_chat_setup_error_releases_lease_and_finishes_run(chat_db_url: str, tmp_path: Path) -> None:
+    sample = asyncio.run(build_golden_sample(chat_db_url))
     try:
-        settings = _build_settings(platform_db_url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(platform_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
         tenant_id = sample.tenants["A"].tenant_id
         app = create_app(settings=settings)
 
@@ -1328,5 +1338,117 @@ def test_chat_setup_error_releases_lease_and_finishes_run(platform_db_url: str, 
             retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("再次提问")]})
             assert retry.status_code == 200, retry.text
             assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("fault", ["rollback", "cancel", "after_commit"])
+def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_path: Path, fault: str) -> None:
+    """子运行落库与凭证消费同一事务。未提交可再次续跑，已提交绝不重新执行。"""
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+        executed: list[dict[str, Any]] = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            if (
+                messages
+                and isinstance(messages[-1], ModelRequest)
+                and any(part.part_kind == "tool-return" for part in messages[-1].parts)
+            ):
+                return ModelResponse(parts=[TextPart(content="已执行")])
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="test_confirm_write_op", args={"op_key": "one", "note": "一次"}, tool_call_id="one"
+                    )
+                ]
+            )
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        app.state.ai_extra_tools = (_make_test_confirm_write_tool(executed),)
+        with TestClient(app) as client:
+            token = _login_tenant(
+                client,
+                username=tenant.initial_admin_username,
+                password=GOLDEN_ACCOUNT_PASSWORD,
+                tenant_id=tenant.tenant_id,
+            )
+            headers = _auth(token)
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            chat = client.post(path, headers=headers, json={"messages": [_ui_user_msg("单项写入")]})
+            assert chat.status_code == 200, chat.text
+            (card,) = [e["data"] for e in _parse_sse_events(chat.text) if e.get("type") == "data-ai-confirmation"]
+            confirm_id = UUID(card["confirmation_id"])
+            approved = client.post(
+                f"/api/v1/tenant/ai/confirmations/{confirm_id}/decision", headers=headers, json={"decision": "approve"}
+            )
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["batch_complete"]
+            resume = {"messages": [], "trigger": "resume-approval"}
+            triggered = False
+
+            def before_commit(session: Session) -> None:
+                nonlocal triggered
+                if any(isinstance(row, AiRun) and row.parent_run_id is not None for row in session.new):
+                    triggered = True
+                    if fault == "cancel":
+                        raise asyncio.CancelledError
+                    raise RuntimeError("子运行写入中断")
+
+            if fault == "after_commit":
+                with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("装配中断")):
+                    assert client.post(path, headers=headers, json=resume).status_code == 500
+            else:
+                event.listen(Session, "before_commit", before_commit)
+                try:
+                    if fault == "cancel":
+                        with pytest.raises(FutureCancelledError):
+                            client.post(path, headers=headers, json=resume)
+                    else:
+                        assert client.post(path, headers=headers, json=resume).status_code == 500
+                finally:
+                    event.remove(Session, "before_commit", before_commit)
+                assert triggered
+
+            async def check_persistence() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    conf = await ts.get(AiConfirmation, confirm_id)
+                    assert conf is not None
+                    runs = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).all()
+                    if fault == "after_commit":
+                        assert len(runs) == 2
+                        assert all(row.status is AiRunStatus.FAILED for row in runs)
+                        assert conf.state is AiConfirmationState.CONSUMED
+                    else:
+                        (parent,) = runs
+                        assert parent.status is AiRunStatus.RESUMING
+                        assert conf.state is AiConfirmationState.OPEN
+                        assert conf.outcome is None
+
+            assert client.portal is not None
+            client.portal.call(check_persistence)
+            assert not executed
+            again = client.post(path, headers=headers, json=resume)
+            if fault == "after_commit":
+                assert again.status_code == 409
+                assert not executed
+            else:
+                assert again.status_code == 200, again.text
+                assert [op["op_key"] for op in executed] == ["one"]
     finally:
         asyncio.run(cleanup_golden_sample(sample))

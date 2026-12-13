@@ -1252,11 +1252,14 @@ async def stream_ai_chat(
                 t_s.begin(),
             ):
                 run_row = await t_s.get(AiRun, run_id)
-                if run_row is not None:
-                    run_row.status = status
-                    run_row.elapsed_ms = total_elapsed
-                    run_row.finish_reason = finish_reason
-                    run_row.finished_at = end_now
+                # 续跑凭证和子运行在同一事务提交。子运行没有落库时，保留父运行供下次按凭证状态恢复。
+                # 上游已持久化完成、暂停或错误时，流关闭不得覆盖原终态。
+                if run_row is None or run_row.status is not AiRunStatus.RUNNING:
+                    return
+                run_row.status = status
+                run_row.elapsed_ms = total_elapsed
+                run_row.finish_reason = finish_reason
+                run_row.finished_at = end_now
                 if prepared_resume is not None:
                     parent = await t_s.get(AiRun, prepared_resume.paused_run_id)
                     if parent is not None and parent.status is AiRunStatus.RESUMING:
