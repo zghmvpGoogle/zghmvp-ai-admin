@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 from alembic.config import Config
 from psycopg import errors as psycopg_errors
 from pydantic import JsonValue
-from sqlalchemy import Connection, Engine, delete, func, or_, select, text
+from sqlalchemy import ColumnElement, Connection, Engine, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
@@ -2913,6 +2913,33 @@ async def abandon_tenant_provisioning(
         raise
 
 
+def _member_keyword_match(keyword: str) -> ColumnElement[bool]:
+    pattern = f"%{_escape_like_pattern(keyword.lower())}%"
+    return or_(
+        func.lower(PlatformAccount.username).like(pattern, escape="\\"),
+        func.lower(PlatformAccount.email).like(pattern, escape="\\"),
+    )
+
+
+# 不注册为 AI 工具：供员工列表和导出在同一次平台查询中取得两个筛选集合。
+async def load_member_filter_sets(
+    platform_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    status: TenantMembershipStatus,
+    keyword: str,
+) -> tuple[frozenset[UUID], frozenset[UUID]]:
+    """返回符合状态的全体成员和其中账号匹配者，保留由租户库工号或姓名命中的候选。"""
+    rows = (
+        await platform_session.execute(
+            select(TenantMembership.account_id, _member_keyword_match(keyword.strip()))
+            .outerjoin(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+            .where(TenantMembership.tenant_id == tenant_id, TenantMembership.status == status)
+        )
+    ).all()
+    return frozenset(row[0] for row in rows), frozenset(row[0] for row in rows if row[1])
+
+
 # 不注册为 AI 工具：供 users 模块跨库预筛本租户成员平台账号编号的内部只读服务函数。
 async def list_member_account_ids(
     platform_session: AsyncSession,
@@ -2928,12 +2955,8 @@ async def list_member_account_ids(
     if keyword is not None:
         clean_keyword = keyword.strip()
         if clean_keyword:
-            pattern = f"%{_escape_like_pattern(clean_keyword.lower())}%"
             stmt = stmt.join(PlatformAccount, PlatformAccount.id == TenantMembership.account_id).where(
-                or_(
-                    func.lower(PlatformAccount.username).like(pattern, escape="\\"),
-                    func.lower(PlatformAccount.email).like(pattern, escape="\\"),
-                )
+                _member_keyword_match(clean_keyword)
             )
     rows = (await platform_session.execute(stmt)).scalars().all()
     return frozenset(rows)
@@ -3379,6 +3402,7 @@ __all__ = [
     "list_tenant_admin_candidates",
     "list_tenants",
     "load_member_accounts",
+    "load_member_filter_sets",
     "lock_membership",
     "retry_tenant_provisioning",
     "set_membership_status",

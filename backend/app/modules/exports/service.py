@@ -24,8 +24,8 @@ from uuid import UUID, uuid4
 
 from fastapi.responses import Response
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from sqlalchemy import event, select
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, WriteOnlyCell
+from sqlalchemy import event, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
@@ -268,32 +268,43 @@ def render_xlsx_bytes(
     rows: Sequence[Sequence[str]],
 ) -> bytes:
     """生成带工作表页眉页脚与首行水印信息的标准 .xlsx 二进制内容（供正式导出与审计导出共用）。"""
-    wb = Workbook()
-    ws = wb.active
-    if ws is None:
-        ws = wb.create_sheet()
-    ws.title = _sanitize_excel_text(sheet_title)[:31] or "导出数据"
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet(title=_sanitize_excel_text(sheet_title)[:31] or "导出数据")
+    for mark in (ws.oddHeader, ws.oddFooter, ws.evenHeader, ws.evenFooter):
+        mark.center.text = watermark_text
 
-    # 每个工作表均写入页眉页脚水印与首行水印信息行
-    for sheet in wb.worksheets:
-        sheet.oddHeader.center.text = watermark_text
-        sheet.oddFooter.center.text = watermark_text
-        sheet.evenHeader.center.text = watermark_text
-        sheet.evenFooter.center.text = watermark_text
-
-    ws.cell(row=1, column=1, value=_sanitize_excel_text(watermark_text)).data_type = "s"
-    for col_idx, header in enumerate(headers, start=1):
-        ws.cell(row=2, column=col_idx, value=_sanitize_excel_text(header)).data_type = "s"
-
-    for row_offset, row_cells in enumerate(rows, start=3):
-        for col_idx, cell_val in enumerate(row_cells, start=1):
-            clean_val = _sanitize_excel_text(cell_val)
-            cell = ws.cell(row=row_offset, column=col_idx, value=clean_val)
+    def append_text(values: Sequence[str]) -> None:
+        cells = []
+        for value in values:
+            cell = WriteOnlyCell(ws, value=_sanitize_excel_text(value))
+            # 以等号开头的业务文本也必须按字面值保存。
             cell.data_type = "s"
+            cells.append(cell)
+        ws.append(cells)
 
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    try:
+        append_text((watermark_text,))
+        append_text(headers)
+        for row in rows:
+            append_text(row)
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+    except BaseException:
+        # openpyxl 只在压缩成功后清理只写工作表的临时文件。仅回收当前表，保留原始异常。
+        writer = getattr(ws, "_writer", None)
+        if writer is not None:
+            try:
+                if not ws.closed:
+                    ws.close()
+            except Exception as exc:
+                logger.warning("导出工作表关闭失败", extra={"error_type": type(exc).__name__})
+            try:
+                if Path(writer.out).exists():
+                    writer.cleanup()
+            except OSError as exc:
+                logger.warning("导出临时文件清理失败", extra={"error_type": type(exc).__name__})
+        raise
 
 
 def _to_export_job_response(job: ExportJob) -> ExportJobResponse:
@@ -367,47 +378,49 @@ async def _generate_export_into_job[Q](
     expected_total_rows: int | None = None,
 ) -> None:
     """同步与异步共用的唯一导出生成函数：以 fresh_ctx 逐批取数、写逐行授权快照、生成水印 .xlsx 并记录哈希与过期时间。"""
-    collected: list[ExportRowRecord] = []
-    if scope is ExportScope.CURRENT_PAGE:
-        collected = await source.fetch_eligible_rows_batch(
+    # 在生成事务内分批落快照，只保留输出所需的脱敏文本。失败或取消由调用方统一回滚。
+    rows: list[tuple[str, ...]] = []
+    current_page = scope is ExportScope.CURRENT_PAGE
+    while True:
+        offset = len(rows)
+        batch = await source.fetch_eligible_rows_batch(
             fresh_ctx,
             tenant_session,
             platform_session,
             query,
             scope=scope,
-            batch_offset=0,
+            batch_offset=offset,
             batch_limit=_EXPORT_BATCH_SIZE,
         )
-        if on_progress is not None:
-            await on_progress(len(collected), expected_total_rows or len(collected), "正在读取导出数据")
-    else:
-        offset = 0
-        while True:
-            batch = await source.fetch_eligible_rows_batch(
-                fresh_ctx,
-                tenant_session,
-                platform_session,
-                query,
-                scope=scope,
-                batch_offset=offset,
-                batch_limit=_EXPORT_BATCH_SIZE,
+        count = offset + len(batch)
+        if not current_page and count > async_max_rows:
+            raise AppError(
+                ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+                _EXPORT_ROW_LIMIT_REASON_CN,
+                detail={"row_count": count, "limit": async_max_rows},
             )
-            if not batch:
-                break
-            collected.extend(batch)
-            if len(collected) > async_max_rows:
-                raise AppError(
-                    ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
-                    _EXPORT_ROW_LIMIT_REASON_CN,
-                    detail={"row_count": len(collected), "limit": async_max_rows},
-                )
-            if on_progress is not None:
-                await on_progress(len(collected), expected_total_rows, "正在读取导出数据")
-            if len(batch) < _EXPORT_BATCH_SIZE:
-                break
-            offset += len(batch)
+        if batch:
+            await tenant_session.execute(
+                insert(ExportSnapshotRow),
+                [
+                    {
+                        "export_job_id": job.id,
+                        "row_index": idx,
+                        "object_id": rec.object_id,
+                        "domain_id": rec.domain_id,
+                        "field_levels": {key: level.value for key, level in rec.field_levels.items()},
+                    }
+                    for idx, rec in enumerate(batch, start=offset)
+                ],
+            )
+            rows.extend(rec.cells for rec in batch)
+        if on_progress is not None and (batch or current_page):
+            total = (expected_total_rows or count) if current_page else expected_total_rows
+            await on_progress(count, total, "正在读取导出数据")
+        if current_page or len(batch) < _EXPORT_BATCH_SIZE:
+            break
 
-    actual_count = len(collected)
+    actual_count = len(rows)
     if actual_count == 0:
         job.status = ExportJobStatus.EMPTY.value
         job.row_count = 0
@@ -431,23 +444,11 @@ async def _generate_export_into_job[Q](
         exported_at=now,
     )
 
-    for idx, rec in enumerate(collected):
-        tenant_session.add(
-            ExportSnapshotRow(
-                export_job_id=job.id,
-                row_index=idx,
-                object_id=rec.object_id,
-                domain_id=rec.domain_id,
-                field_levels={fkey: lvl.value for fkey, lvl in rec.field_levels.items()},
-            )
-        )
-    await tenant_session.flush()
-
     xlsx_bytes = render_xlsx_bytes(
         sheet_title=source.default_file_stem,
         watermark_text=watermark_text,
         headers=[col.header for col in source.columns],
-        rows=[rec.cells for rec in collected],
+        rows=rows,
     )
 
     token = _CURRENT_EXPORT_TENANT_ID.set(fresh_ctx.tenant_id)
@@ -995,17 +996,13 @@ async def download_export_file[Q](
             tenant_session,
             platform_session=platform_session,
         )
-        snapshot_rows = list(
-            (
-                await tenant_session.execute(
-                    select(ExportSnapshotRow)
-                    .where(ExportSnapshotRow.export_job_id == job.id)
-                    .order_by(ExportSnapshotRow.row_index.asc())
-                )
+        snapshot_rows = (
+            await tenant_session.execute(
+                select(ExportSnapshotRow.object_id, ExportSnapshotRow.field_levels)
+                .where(ExportSnapshotRow.export_job_id == job.id)
+                .order_by(ExportSnapshotRow.row_index.asc())
             )
-            .scalars()
-            .all()
-        )
+        ).all()
         object_ids = [snap.object_id for snap in snapshot_rows]
         live_objects = await source.load_live_objects_by_ids(tenant_session, object_ids) if object_ids else {}
 

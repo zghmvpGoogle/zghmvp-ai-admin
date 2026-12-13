@@ -380,18 +380,25 @@ async def _load_platform_filter_hits(
     status_ids: frozenset[UUID] | None = None
     keyword_ids: frozenset[UUID] | None = None
 
-    if query.member_status is not None:
+    keyword = (query.keyword or "").strip()
+    if query.member_status is not None and keyword:
+        status_ids, keyword_ids = await tenants_service.load_member_filter_sets(
+            platform_session,
+            tenant_id=tenant_id,
+            status=query.member_status,
+            keyword=keyword,
+        )
+    elif query.member_status is not None:
         status_ids = await tenants_service.list_member_account_ids(
             platform_session,
             tenant_id=tenant_id,
             status=query.member_status,
         )
-    if query.keyword is not None and query.keyword.strip():
+    elif keyword:
         keyword_ids = await tenants_service.list_member_account_ids(
             platform_session,
             tenant_id=tenant_id,
-            status=query.member_status,
-            keyword=query.keyword,
+            keyword=keyword,
         )
     return EmployeePlatformFilterHits(
         status_account_ids=status_ids,

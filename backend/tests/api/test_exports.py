@@ -1045,3 +1045,173 @@ def test_download_per_row_symmetric_reverification_tamper_isolation_and_audit_sa
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_export_text_round_trip_and_failed_workbook_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tempfile
+
+    from openpyxl import Workbook
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def render() -> bytes:
+        return exports_service.render_xlsx_bytes(
+            sheet_title="字面文本", watermark_text="=水印", headers=["=标题", "电话"], rows=[["=1+2\x01", "00123"]]
+        )
+
+    sheet = load_workbook(io.BytesIO(render()), data_only=False).active
+    assert sheet is not None
+    assert [sheet[pos].value for pos in ("A1", "A2", "A3", "B3")] == ["=水印", "=标题", "=1+2", "00123"]
+    assert all(sheet[pos].data_type == "s" for pos in ("A1", "A2", "A3", "B3"))
+    for mark in (sheet.oddHeader, sheet.evenHeader, sheet.oddFooter, sheet.evenFooter):
+        assert mark.center.text == "=水印"
+    assert not list(tmp_path.iterdir())
+
+    def fail_save(*_args: object) -> None:
+        raise OSError("模拟写出失败")
+
+    monkeypatch.setattr(Workbook, "save", fail_save)
+    with pytest.raises(OSError, match="模拟写出失败"):
+        render()
+    assert not list(tmp_path.iterdir())
+
+
+def test_export_partial_snapshot_rollback_and_retry(
+    platform_admin_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两行一批。第二批中断、超限或取消时已写的快照必须一并回滚，取消的任务可续跑。"""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.auth import TenantContext
+    from app.db.tenant.exports import ExportScope
+    from app.modules.users.schemas import ListEmployeesQuery
+    from app.modules.users.service import EmployeeExportDataSource
+
+    monkeypatch.setattr(exports_service, "get_export_sync_max_rows", lambda: 1)
+    monkeypatch.setattr(exports_service, "_EXPORT_BATCH_SIZE", 2)
+    with temporary_platform_database(platform_admin_url) as (_, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        tenant = sample.tenants["A"]
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
+            app_env=AppEnv.TEST,
+            file_storage_root=tmp_path,
+        )
+        try:
+            with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+                token = _login_tenant(
+                    client,
+                    username=sample.accounts["张明"].username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+
+                def enqueue() -> UUID:
+                    response = client.post(
+                        "/api/v1/tenant/users/exports",
+                        headers=_auth(token),
+                        json={"scope": "all_filtered", "query": {"member_status": "active", "keyword": "SUBJ_"}},
+                    )
+                    assert response.status_code == 202, response.text
+                    assert response.json()["row_count"] == 3
+                    return UUID(response.json()["export_id"])
+
+                ids = [enqueue() for _ in range(3)]
+
+                async def exercise() -> None:
+                    pool = TenantEnginePool()
+                    engine = create_platform_engine(p_url)
+                    factory = create_platform_session_factory(engine)
+                    original = EmployeeExportDataSource.fetch_eligible_rows_batch
+                    try:
+                        import_task_modules()
+                        assert (
+                            await relay_tenant_outbox(tenant.tenant_id, factory, engine_pool=pool)
+                        ).relayed_count == 3
+
+                        async def check_attempt(mode: str, job_id: UUID) -> None:
+                            seen = []
+                            stmt = (
+                                select(ExportSnapshotRow.row_index)
+                                .where(ExportSnapshotRow.export_job_id == job_id)
+                                .order_by(ExportSnapshotRow.row_index)
+                            )
+
+                            async def fetch(
+                                self: EmployeeExportDataSource,
+                                ctx: TenantContext,
+                                tenant_session: AsyncSession,
+                                platform_session: AsyncSession,
+                                query: ListEmployeesQuery,
+                                *,
+                                scope: ExportScope,
+                                batch_offset: int,
+                                batch_limit: int,
+                            ) -> list[exports_service.ExportRowRecord]:
+                                if batch_offset == 2:
+                                    seen.extend((await tenant_session.scalars(stmt)).all())
+                                    if mode == "error":
+                                        raise OSError("第二批读取失败")
+                                    if mode == "cancel":
+                                        raise asyncio.CancelledError
+                                return await original(
+                                    self,
+                                    ctx,
+                                    tenant_session,
+                                    platform_session,
+                                    query,
+                                    scope=scope,
+                                    batch_offset=batch_offset,
+                                    batch_limit=batch_limit,
+                                )
+
+                            async def execute() -> bool:
+                                return await exports_service.execute_export_generate_task(
+                                    platform_session_factory=factory,
+                                    payload=ExportGeneratePayload(
+                                        payload_version=1, tenant_id=tenant.tenant_id, export_id=job_id
+                                    ),
+                                    storage_root=tmp_path,
+                                    engine_pool=pool,
+                                )
+
+                            with monkeypatch.context() as patch:
+                                patch.setattr(EmployeeExportDataSource, "fetch_eligible_rows_batch", fetch)
+                                if mode == "limit":
+                                    # 估算后员工数增长，实际第二批突破上限。
+                                    patch.setattr(
+                                        EmployeeExportDataSource, "count_eligible_rows", AsyncMock(return_value=2)
+                                    )
+                                    patch.setattr(exports_service, "get_export_async_max_rows", lambda: 2)
+                                if mode == "cancel":
+                                    with pytest.raises(asyncio.CancelledError):
+                                        await execute()
+                                else:
+                                    assert await execute() is (mode == "retry")
+                            assert seen == [0, 1]
+                            async with (
+                                factory() as ps,
+                                open_tenant_session(tenant.tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                            ):
+                                job = await ts.get(ExportJob, job_id)
+                                assert job is not None
+                                assert job.status == {"cancel": "running", "retry": "ready"}.get(mode, "failed")
+                                assert list(await ts.scalars(stmt)) == ([0, 1, 2] if mode == "retry" else [])
+                                if mode == "limit":
+                                    assert job.error_message == "行数超过上限"
+                                if mode != "retry":
+                                    assert job.file_id is None
+                                    assert not any(path.is_file() for path in tmp_path.rglob("*"))
+
+                        for mode, job_id in zip(("error", "limit", "cancel", "retry"), [*ids, ids[-1]], strict=True):
+                            await check_attempt(mode, job_id)
+                    finally:
+                        await pool.dispose_all()
+                        await engine.dispose()
+
+                asyncio.run(exercise())
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
