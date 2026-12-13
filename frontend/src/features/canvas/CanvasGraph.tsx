@@ -243,7 +243,16 @@ const Flow = lazy(async () => {
             </Chip>
           )}
         </div>
-        {data.insight ? (
+        <span className="truncate text-xs" title={data.title}>
+          {data.title}
+        </span>
+        <span
+          className={`truncate text-xs tabular-nums ${data.warning ? 'text-warning-soft-foreground' : 'text-muted'}`}
+          title={data.status}
+        >
+          {data.status}
+        </span>
+        {data.insight && (
           <InsightButton
             insight={data.insight}
             warning={data.warning}
@@ -252,18 +261,6 @@ const Flow = lazy(async () => {
               void fitView({ nodes: [{ id }], padding: 18, maxZoom: 1 })
             }}
           />
-        ) : (
-          <>
-            <span className="truncate text-xs" title={data.title}>
-              {data.title}
-            </span>
-            <span
-              className={`truncate text-xs tabular-nums ${data.warning ? 'text-warning-soft-foreground' : 'text-muted'}`}
-              title={data.status}
-            >
-              {data.status}
-            </span>
-          </>
         )}
         {ports('source')}
       </div>
@@ -339,6 +336,7 @@ const Flow = lazy(async () => {
       const result = spec.outputs.map((p) => results[address(node.id, p.name)]).find(Boolean),
         pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
       const run = progress.find((n) => n.node_id === node.id)
+      const insight = !pending && !problems.length && !result?.schema_only ? result?.insight : null
       const status = problems.some((i) => i.code === 'required_input')
         ? '请连接输入端口'
         : problems.length
@@ -347,7 +345,7 @@ const Flow = lazy(async () => {
             ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
               ? 'AI 起草·待确认'
               : 'Python 待确认'
-            : result?.suppressed
+            : result?.suppressed && !insight
               ? protection(result)
               : result?.schema_only
                 ? '仅列结构'
@@ -366,14 +364,7 @@ const Flow = lazy(async () => {
         className: diff?.nodes.has(node.id)
           ? `rounded-lg ring-2 ${diff.nodes.get(node.id) === '新增' ? 'ring-success' : diff.nodes.get(node.id) === '删除' ? 'ring-danger' : 'ring-accent'}`
           : undefined,
-        ariaLabel: [
-          diff?.nodes.get(node.id),
-          spec.label,
-          title,
-          status,
-          run && stateLabels[run.state],
-          result?.insight?.text,
-        ]
+        ariaLabel: [diff?.nodes.get(node.id), spec.label, title, status, run && stateLabels[run.state], insight?.text]
           .filter(Boolean)
           .join('，'),
         type: 'step',
@@ -404,7 +395,7 @@ const Flow = lazy(async () => {
           issues: problems,
           warning: !!(pending || result?.suppressed || problems.length),
           active: selected === node.id,
-          insight: !pending && !problems.length && !result?.schema_only ? result?.insight : null,
+          insight,
           select: (id = node.id) => {
             select(id)
           },

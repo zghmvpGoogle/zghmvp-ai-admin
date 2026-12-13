@@ -24,6 +24,7 @@ from app.engine.analytics.sandbox import Limits
 from app.modules.analysis.schemas import NodeStatus, RunStatus
 
 _TTL = timedelta(minutes=5)
+_CRASH_GRACE = timedelta(minutes=3)
 _WRITE_INTERVAL = 0.4
 
 
@@ -63,7 +64,8 @@ class RunTracker:
         self.ctx, self.db, self.limits = ctx, db, limits
         self.canvas, self.candidate = canvas, candidate
         self.status = RunStatus(run_id=identifier, state="queued", nodes=[])
-        self.started = self.since = monotonic()
+        self.started = monotonic()
+        self.since: dict[str, float] = {}
         self.graph: PlanGraph | None = None
         self.recipe = False
         self.counts: dict[str, tuple[int, bool]] = {}
@@ -76,16 +78,16 @@ class RunTracker:
         account = self.ctx.require_human_account_id()
         # 租户独库，准入锁只覆盖清理、计数和登记，绝不持准入锁取数或计算。
         await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_runs', 0))"))
-        # 活跃行不参与常规清理。额外一小时未续期且取数事务已结束，才回收崩溃遗留的名额。
-        abandoned = sa.and_(
-            AnalysisRun.expires_at < sa.func.now() - timedelta(hours=1),
-            sa.func.pg_try_advisory_xact_lock(sa.func.hashtextextended(sa.cast(AnalysisRun.id, sa.Text), 1)),
+        # WHERE 不保证求值顺序。用 CASE 限定只有超过宽限期的活跃行才尝试获取取数锁。
+        reclaim = sa.case(
+            (~AnalysisRun.active, AnalysisRun.expires_at <= sa.func.now()),
+            (
+                AnalysisRun.expires_at < sa.func.now() - _CRASH_GRACE,
+                sa.func.pg_try_advisory_xact_lock(sa.func.hashtextextended(sa.cast(AnalysisRun.id, sa.Text), 1)),
+            ),
+            else_=False,
         )
-        await db.execute(
-            sa.delete(AnalysisRun).where(
-                AnalysisRun.expires_at <= sa.func.now(), sa.or_(~AnalysisRun.active, abandoned)
-            )
-        )
+        await db.execute(sa.delete(AnalysisRun).where(reclaim))
         total, personal = (
             await db.execute(
                 sa.select(sa.func.count(), sa.func.count().filter(AnalysisRun.account_id == account)).where(
@@ -124,7 +126,7 @@ class RunTracker:
         self.status.nodes = [NodeStatus(node_id=n.id, state="queued", duration_ms=0) for n in graph.order]
         self.current = self.status.nodes[0]
         self.current.state = self.status.state = "running"
-        self.since = monotonic()
+        self.since = {self.current.node_id: monotonic()}
 
     def _progress(self, identifier: str, done: bool, count: int, hidden: bool) -> None:
         self.events.put((identifier, done, count, hidden, monotonic()))
@@ -136,16 +138,20 @@ class RunTracker:
             changed = True
             node = next(n for n in self.status.nodes if n.node_id == identifier)
             if not done:
-                if self.current is not node:
-                    self.since = at
+                self.since.setdefault(identifier, at)
                 self.current = node
                 node.state = "running"
             else:
                 self.counts[identifier] = (count, hidden)
                 node.state = "succeeded"
-                node.duration_ms = int((at - self.since) * 1000)
-        if self.current and self.current.state == "running":
-            self.current.duration_ms = int((monotonic() - self.since) * 1000)
+                node.duration_ms = int((at - self.since.pop(identifier)) * 1000)
+        # 查维下游可同时等待复核，按各自的开始时间计时，避免把复核失败归到已完成的旁支。
+        if self.since:
+            now = monotonic()
+            for node in self.status.nodes:
+                if node.node_id in self.since:
+                    node.duration_ms = int((now - self.since[node.node_id]) * 1000)
+                    self.current = node
 
         return changed
 

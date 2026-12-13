@@ -445,6 +445,7 @@ test.describe
   let adminPlatformToken = ''
   let adminAlphaToken = ''
   let scenario2ConversationId = ''
+  const analysisConversationIds = new Set<string>()
 
   test('00a. 配置 6 场景默认路由，验证分析问答主备切换与历史', async ({ browser, fullstack }) => {
     test.setTimeout(360_000)
@@ -601,6 +602,11 @@ test.describe
       expect(adminAlphaToken).toBeTruthy()
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
       const panel = page.getByRole('complementary', { name: '分析对话' })
+      // 仅记录本页实际发送过消息的会话，供后续清理时逐条核对归属。
+      page.on('request', (request) => {
+        const match = request.url().match(/\/tenant\/ai\/analysis\/conversations\/([a-f0-9-]+)\/chat$/)
+        if (request.method() === 'POST' && match?.[1]) analysisConversationIds.add(match[1])
+      })
       await panel.getByRole('button', { name: '支持哪些节点类型' }).click()
       const capture = requireValue(fullstack.mockAiCapturePath, 'mockAiCapturePath')
       const before = readCaptureLines(capture).length
@@ -715,7 +721,10 @@ test.describe
       expect(persisted.savedProposals).toEqual([
         { proposal_id: decision.proposal_id, canvas_id: canvas.id, version: canvas.version },
       ])
+      expect(analysisConversationIds.size).toBe(1)
       await acceptCodeRecipe(page, browser, fullstack, seed, adminAlphaToken)
+      // SQL、公式和 Python 的节点助手各自创建独立会话。
+      expect(analysisConversationIds.size).toBe(4)
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])
@@ -1320,10 +1329,17 @@ test.describe
       await page.getByTestId('ai-history-toggle-btn').click()
       await page.getByRole('button', { name: '管理我的分析会话' }).click()
       const cleanup = page.getByRole('region', { name: '分析会话清理' })
-      await expect(cleanup.getByRole('button', { name: /删除分析会话/ })).toHaveCount(1)
+      await expect(cleanup.getByRole('button', { name: /删除分析会话/ })).toHaveCount(4)
       await expect(cleanup).not.toContainText('支持哪些节点类型')
-      await cleanup.getByRole('button', { name: /删除分析会话/ }).click()
-      await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
+      await expect(cleanup).not.toContainText(/按维度统计数量|将空值填零|将度量乘以二/)
+      for (const id of analysisConversationIds) {
+        const remove = cleanup.getByRole('button', { name: new RegExp(`删除分析会话 .*${id.slice(-8)}$`) })
+        await remove.click()
+        const confirm = page.getByRole('alertdialog')
+        await confirm.getByRole('button', { name: '确认删除' }).click()
+        await expect(confirm).toBeHidden()
+        await expect(remove).toHaveCount(0)
+      }
       await expect(cleanup).toContainText('暂无分析会话')
       await page.getByTestId(`ai-delete-conv-${scenario2ConversationId}`).click()
       await expect(page.getByText(/正文立即清除、保留计量与工具审计/)).toBeVisible()

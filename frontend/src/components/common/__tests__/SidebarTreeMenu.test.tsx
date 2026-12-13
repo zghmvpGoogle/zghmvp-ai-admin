@@ -49,6 +49,32 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     window.localStorage.clear()
   })
 
+  test('桌面折叠只更新展开状态，媒体查询保持订阅', async () => {
+    const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal('matchMedia', () => media)
+    function Workspace() {
+      return useWorkspaceNavigation({
+        workspace: 'platform',
+        menus: FULL_PLATFORM_MENUS,
+        pathname: '/platform/admins',
+        ariaLabel: '平台管理导航',
+        onNavigate: vi.fn(),
+      }).navigationToggle
+    }
+    try {
+      const { unmount } = render(<Workspace />)
+      const toggle = screen.getByRole('button', { name: '侧边导航', expanded: true })
+      await userEvent.setup().click(toggle)
+      expect(screen.getByRole('button', { name: '侧边导航', expanded: false })).toBe(toggle)
+      expect(media.addEventListener).toHaveBeenCalledTimes(1)
+      expect(media.removeEventListener).not.toHaveBeenCalled()
+      unmount()
+      expect(media.removeEventListener).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('小屏导航以弹窗打开，点击树形菜单后关闭并跳转', async () => {
     const user = userEvent.setup()
     const onNavigate = vi.fn()
@@ -72,7 +98,7 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     try {
       render(<Workspace />)
       expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: '展开侧边导航' }))
+      await user.click(screen.getByRole('button', { name: '打开导航菜单' }))
       const dialog = await screen.findByRole('dialog', { name: '平台管理导航' })
       await user.click(within(dialog).getByRole('link', { name: '租户管理' }))
       expect(onNavigate).toHaveBeenCalledWith('/platform/tenants')

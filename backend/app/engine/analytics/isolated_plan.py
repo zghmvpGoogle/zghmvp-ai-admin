@@ -288,6 +288,7 @@ def _run(
         raise ValueError("提案结构推导只允许完整计划、参数声明和零行输入")
     checks: dict[UUID, Release] = {}
     pending: dict[str, list[tuple[Release, State, pl.DataFrame]]] = {}
+    deferred: list[tuple[str, int, bool]] = []
     outputs: dict[Address, State] = {}
     with job.process("plan") as pipe:
         _send_plan(pipe, graph, views, limits, scope, selected, parameters=structure_parameters)
@@ -296,6 +297,7 @@ def _run(
                 raise ValueError("分析节点顺序无效")
             progress(node.id, False, 0, False)
             count, hidden = 0, False
+            needs_verification = False
             for port in _ports(node, graph.target, selected):
                 address = node.id, port
                 checked = graph.states[address]
@@ -329,14 +331,19 @@ def _run(
                     lookup = checked.lookup_node
                     if lookup and not release.small and any(k != DEPARTMENT_NAME for k in shape.label_sources):
                         pending.setdefault(lookup, []).append((release, shape, frame))
+                        needs_verification = True
                     else:
                         release.verify(shape, frame)
                 if not shape.view.person_key:
                     shape = replace(shape, view=replace(shape.view, frame=frame), small_groups=small)
                 outputs[address] = shape
                 if shape.grouped and not small:
-                    count += frame.height
-            progress(node.id, True, count, hidden)
+                    count += release.labels.len() if release else frame.height
+            # 任一端口待复核时，整个节点只报运行中，避免未核准的计数进入审计。
+            if needs_verification:
+                deferred.append((node.id, count, hidden))
+            else:
+                progress(node.id, True, count, hidden)
     # 主进程组已退出并回收。每个查维节点只重放一次右支，按整行核对所有下游标签。
     for lookup, results in pending.items():
         job.check()
@@ -346,4 +353,6 @@ def _run(
         for release, shape, frame in results:
             release.verify(shape, frame, table)
         job.check()
+    for identifier, count, hidden in deferred:
+        progress(identifier, True, count, hidden)
     return outputs

@@ -83,7 +83,8 @@ def source(n: int) -> State:
 def test_department_partitions(
     node: AggregateNode | SqlNode | PythonNode, a: int, b: int, threshold: int, small: int
 ) -> None:
-    # 每人两条明细，两组的度量不同，能检测 Python 是否真正拆分计算。
+    # 这里验证三种算子按编号分区、去重和隐藏。原名重名与范围裁剪由 API 的 test_same_name_departments 覆盖，
+    # 消歧后仍重名由 test_ambiguous_department_label_rejected 验证 View 拒绝。
     labels = ["销售部（华东区）", "销售部（华南区）"]
     frame = pl.DataFrame(
         {

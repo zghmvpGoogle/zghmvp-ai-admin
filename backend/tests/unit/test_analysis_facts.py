@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from decimal import Decimal
 from uuid import uuid4
 
 import polars as pl
@@ -24,6 +25,36 @@ CHART = ChartNode(
     config=ChartConfig(chart_type="pie", axis="department_name", measures=["people"]),
 )
 PLAN = Plan(schema_version=2, nodes=[ROOT, AGG, CHART], edges=[link("root", "agg"), link("agg", "chart")])
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (20.0, "20"),
+        (0.1 + 0.2, "0.3"),
+        (2 / 3, "0.666667"),
+        (1.2345665, "1.234567"),
+        (-1.2345665, "-1.234567"),
+        (0.0000005, "0.000001"),
+        (1.2345664999999997, "1.234566"),
+        (Decimal("1.23456649999999999"), "1.234567"),
+        (Decimal("-1200.1234565"), "-1,200.123457"),
+        (1000, "1,000"),
+    ],
+)
+def test_sentence_number_matches_table(value: int | float | Decimal, expected: str) -> None:
+    state = State(replace(PUBLIC, frame=pl.DataFrame({"score": [value]})), grouped=True)
+    facts = RunFacts(PlanGraph(PLAN), 5)
+    sentence = facts.capture(AGG, "output", state)
+    assert sentence
+    assert sentence.text == f"score为 {expected}"
+    assert facts.issued[0].value == value
+
+
+def test_record_sql_cannot_produce_summary() -> None:
+    projection = SQL.model_copy(update={"config": SQL.config.model_copy(update={"sql": "select score from dataset"})})
+    with pytest.raises(ValueError, match="固定分组聚合"):
+        step(projection, State(PUBLIC), {}, LIMITS)
 
 
 def test_records_do_not_issue_facts() -> None:

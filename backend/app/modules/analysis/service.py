@@ -60,7 +60,7 @@ from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
-from app.engine.analytics.isolation import ComputeError, IsolationError, Job, LimitExceeded
+from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
@@ -260,38 +260,36 @@ def _limits(ctx: TenantContext) -> Limits:
 
 
 async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: pl.DataFrame) -> pl.DataFrame:
-    """全租户判重，只有获授权的上级可参与显示。聚合始终使用部门编号。"""
+    """只在获授权的部门和上级间判重，短码只取决于部门编号，分区不依赖展示名。"""
     if frame.is_empty():
         return frame.with_columns(pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_NAME, DEPARTMENT_MATCH))
     visible = (
-        sa.select(Department.id)
+        sa.select(Department.id, Department.name, Department.parent_id)
         .where(scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()))
         .cte()
     )
-    parent = Department.__table__.alias("parent")
-    unique = sa.func.count().over(partition_by=Department.name) == 1
-    qualified = Department.name + "（" + parent.c.name + "）"
+    parent = visible.alias("parent")
+    unique = sa.func.count().over(partition_by=visible.c.name) == 1
+    qualified = visible.c.name + "（" + parent.c.name + "）"
     labels = (
         sa.select(
-            Department.id,
+            visible.c.id,
+            visible.c.name,
             unique.label("plain"),
-            Department.parent_id,
-            sa.case((unique, Department.name), else_=sa.func.coalesce(qualified, Department.name)).label("label"),
-            Department.name,
+            parent.c.id.is_not(None).label("parent_visible"),
+            sa.case((unique, visible.c.name), else_=sa.func.coalesce(qualified, visible.c.name)).label("label"),
         )
-        .outerjoin(parent, Department.parent_id == parent.c.id)
+        .outerjoin(parent, visible.c.parent_id == parent.c.id)
         .cte()
     )
     counted = sa.select(labels, sa.func.count().over(partition_by=labels.c.label).label("copies")).cte()
     key = sa.cast(counted.c.id, sa.String)
     suffix = sa.func.left(sa.func.encode(sa.func.sha256(sa.cast(key, sa.LargeBinary)), "hex"), 6)
-    parent_visible = counted.c.parent_id.in_(sa.select(visible.c.id))
     label = sa.case(
-        (counted.c.plain, counted.c.name),
-        (parent_visible & (counted.c.copies == 1), counted.c.label),
-        else_=sa.case((parent_visible, counted.c.label), else_=counted.c.name) + " · " + suffix,
+        (counted.c.plain | (counted.c.parent_visible & (counted.c.copies == 1)), counted.c.label),
+        else_=counted.c.label + " · " + suffix,
     )
-    rows = await db.execute(sa.select(key, label, counted.c.name).where(counted.c.id.in_(sa.select(visible.c.id))))
+    rows = await db.execute(sa.select(key, label, counted.c.name))
     lookup = pl.DataFrame(
         rows.all(), schema=dict.fromkeys((DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH), pl.String), orient="row"
     )
@@ -1400,7 +1398,7 @@ async def _evaluate(
         return result
     except CombinationError as exc:
         raise _invalid([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
-    except ComputeError as exc:
+    except WorkerCrashed as exc:
         raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
     except IsolationError as exc:
         raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc

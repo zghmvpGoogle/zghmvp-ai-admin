@@ -204,7 +204,8 @@ frontend/src/themes/brand/
 3. **表行与单元格**：标准行高 `44px`，行底 `1px border-separator`（使用 `border-separate border-spacing-0` 确保固定列边框无亚像素渗漏），普通行悬停 `bg-surface-secondary`（不覆盖选中行 `bg-accent-soft` 与拖放目标 `bg-accent-soft-hover` 状态底色）；状态列使用 **`6px` 实心圆点（`rounded-full`）+ 状态文案**；脱敏策略/角色/权限标签使用 **`4px` 微圆角 `<Chip variant="soft">`**；短字段（状态、时间、编码、数字、手机号、单行标签组）统一 `whitespace-nowrap`，长文本列（备注、原因、摘要、目标说明）设置合理 `min-w-[...]` + `max-w-[...]` + `truncate` 并提供 `title` 悬停完整值，避免单元格垂直挤压撑高表行。
 4. **操作列右侧固定与单行横排规范（Sticky-Right Actions）**：
    - 全站所有含「操作」列的数据表格（`ProTable` 及自定义表如 `DictionaryItemsTable`）一律将操作列固定在表格右侧（`ProTable` 支持 `fixed?: 'left' | 'right' | false`，`id === 'actions'` 默认 `fixed: 'right'`，业务列显式声明 `fixed: 'right'`）；
-   - 操作列内按钮容器严禁 `flex-wrap`，统一采用 `inline-flex flex-nowrap items-center whitespace-nowrap`。`ProRowActions` 在宽度小于 32rem 的表格容器内使用 `gap-1` 和按钮 `px-1`，其余使用 `gap-1.5` 和按钮 `px-2`，单个按钮使用 `shrink-0 whitespace-nowrap` 与 `text-link` / `text-danger`，确保 2–6 个操作按钮始终单行排布、不换行撑高表行；
+   - 操作列内按钮容器严禁 `flex-wrap`，统一采用 `inline-flex flex-nowrap items-center whitespace-nowrap`。`ProRowActions` 在宽度小于 32rem 的表格容器内使用 `gap-1` 和按钮 `px-1`，其余使用 `gap-1.5` 和按钮 `px-2`，单个按钮使用 `shrink-0 whitespace-nowrap` 与 `text-link` / `text-danger`，确保可见操作始终单行排布，不换行撑高表行。
+   - 窄屏下固定操作列遮挡数据时，沿用用户管理的「详情 + 更多」模式。视口宽度小于 `40rem` 且该行有三项及以上操作时，保留「详情」，其余已授权操作按原顺序收入 HeroUI `Dropdown` 的「更多」菜单。危险操作保留危险色和原有居中确认弹窗。只有一到两项时直接显示。固定列仍靠右且单行排布。
    - 固定列表头（`sticky right-0 z-20`）与固定列单元格（`sticky right-0 z-10`）在亮暗双模式下必须使用 **100% 不透明语义背景色**（表头 `bg-surface-secondary`，普通行 `bg-surface` + `group-hover/tr:bg-surface-secondary`，选中行 `bg-accent-soft`，危险行 `bg-danger-soft`，停用行 `bg-surface-tertiary`），严禁半透明背景防止底层滚动内容透出；
    - 操作列宽度按该表最多可同时出现的按钮数单行完整显示来设定，不得截断、省略或挤压按钮文字；
    - 表格空状态相对于横向滚动容器的可视区域居中，横向滚动时提示保持可见；

@@ -8,6 +8,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+import polars as pl
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -20,7 +21,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
-from app.engine.analytics.isolation import ComputeError, IsolationError, Job
+from app.engine.analytics.isolation import IsolationError, Job, Pipe, WorkerCrashed
 from app.engine.analytics.sandbox import Limits, View
 from app.main import create_app
 from app.modules.analysis.runs import RunTracker
@@ -28,6 +29,10 @@ from app.modules.analysis.runs import status as run_status
 from tests.api.test_data_sources import _auth, _login_tenant, _make_settings
 from tests.conftest import temporary_platform_database, temporary_tenant_database
 from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup_golden_sample
+from tests.unit.test_analysis_combine import TABLE, A, B, filtered_lookup, person
+from tests.unit.test_analysis_formula import _formula
+from tests.unit.test_analysis_graph import link
+from tests.unit.test_analysis_plan import LIMITS
 
 API = "/api/v1/tenant/analysis"
 
@@ -177,7 +182,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                 for error, code in (
                     (IsolationError, "ANALYSIS_ISOLATION"),
                     (TimeoutError, "ANALYSIS_TIMEOUT"),
-                    (ComputeError, "INTERNAL_ERROR"),
+                    (WorkerCrashed, "INTERNAL_ERROR"),
                 ):
                     with patch("app.modules.analysis.service.run", side_effect=error("绝不回传异常内容")):
                         failed = client.post(execute, headers=owner, json={"version": 1})
@@ -190,6 +195,82 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
         finally:
             local.dispose()
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_pending_nodes_keep_their_own_start_times() -> None:
+    tracker = RunTracker(Mock(spec=TenantContext), Mock(spec=AsyncSession), uuid4(), LIMITS, None, candidate=True)
+    with patch("app.modules.analysis.runs.monotonic", side_effect=[0, 0, 1, 2, 3, 4, 5, 6]):
+        tracker.prepare(PlanGraph(filtered_lookup()), recipe=False)
+        first, second, branch = tracker.status.nodes[:3]
+        for node in (first, second, branch):
+            tracker._progress(node.node_id, False, 0, False)
+        tracker._progress(branch.node_id, True, 0, False)
+        tracker._drain()
+        assert tracker.current is second
+        assert [n.duration_ms for n in (first, second, branch)] == [4000, 3000, 1000]
+        tracker._progress(first.node_id, True, 2, False)
+        tracker._progress(second.node_id, True, 2, False)
+        tracker._drain()
+        assert first.duration_ms == second.duration_ms == 5000
+
+
+def test_lookup_progress_and_audit_wait_for_label_verification(platform_admin_url: str) -> None:
+    plan = filtered_lookup()
+    plan.nodes.append(_formula("total / people"))
+    plan.edges.append(link("agg", "calc"))
+    graph = PlanGraph(plan)
+    views = {A: person(), B: TABLE}
+    graph.validate(views, [], None, LIMITS)
+    assert not graph.issues
+    read = Pipe.read_frame
+
+    def duplicate_group(pipe: Pipe, rows: int) -> pl.DataFrame:
+        frame = read(pipe, rows)
+        return frame.vstack(frame.head(1)) if "extra" in frame.columns else frame
+
+    async def execute(tracker: RunTracker) -> None:
+        async with tracker:
+            tracker.prepare(graph, recipe=False)
+            job = Job(LIMITS)
+            await tracker.supervise(job, lambda progress: run(job, graph, views, "0" * 64, None, progress))
+
+    async def exercise(url: str) -> None:
+        sample = await build_golden_sample(url)
+        account = sample.accounts["王芳"]
+        ctx = Mock(spec=TenantContext, employee_id=account.employee_ids_by_tenant["A"])
+        ctx.require_human_account_id.return_value = account.account_id
+        engine = create_async_engine(make_url(url).set(database=sample.tenants["A"].database_name), poolclass=NullPool)
+        try:
+            async with AsyncSession(engine) as db:
+                for tampered in (True, False):
+                    identifier = uuid4()
+                    tracker = RunTracker(ctx, db, identifier, LIMITS, None, candidate=True)
+                    if tampered:
+                        with (
+                            patch.object(Pipe, "read_frame", duplicate_group),
+                            pytest.raises(ValueError, match="授权部门分区"),
+                        ):
+                            await execute(tracker)
+                        assert tracker.counts.keys().isdisjoint({"agg", "calc"})
+                    else:
+                        await execute(tracker)
+                    status = await run_status(ctx, db, identifier, cancel=False)
+                    expected = "failed" if tampered else "succeeded"
+                    assert status.state == expected
+                    assert [n.state for n in status.nodes if n.node_id in ("agg", "calc")] == [expected, expected]
+                    records = await db.scalars(
+                        text("SELECT detail FROM tenant_audit_events WHERE detail->>'run_id'=:id"),
+                        {"id": str(identifier)},
+                    )
+                    audited = {r["node_id"]: (r["status"], r["row_count"]) for r in records}
+                    for node in ("agg", "calc", ""):
+                        assert audited[node] == (expected, 0 if tampered else 2 if node else 4)
+        finally:
+            await engine.dispose()
+            await cleanup_golden_sample(sample)
+
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        asyncio.run(exercise(url))
 
 
 def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
@@ -208,7 +289,7 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
                 async with tracker:
                     await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                     await tracker.protect_snapshot()
-                    await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '2 hours'"))
+                    await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
                     await other.commit()
                     with pytest.raises(AppError) as busy:
                         await RunTracker(ctx, other, uuid4(), limits, None, candidate=True).__aenter__()
@@ -234,6 +315,23 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
             assert result.state == "cancelled"
             assert result.error_code == ErrorCode.ANALYSIS_CANCELLED
             assert not await other.scalar(text("SELECT active FROM analysis_runs"))
+
+            # 模拟进程崩溃。宽限期内不回收，也不取得运行编号锁。
+            await other.execute(text("UPDATE analysis_runs SET active=true, expires_at=now()-interval '2 minutes'"))
+            await other.commit()
+            with pytest.raises(AppError) as busy:
+                await RunTracker(ctx, db, uuid4(), limits, None, candidate=True).__aenter__()
+            assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
+            assert await other.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(id::text, 1)) FROM analysis_runs")
+            )
+            await db.rollback()
+            await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
+            await other.commit()
+            async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True):
+                assert not await other.scalar(
+                    text("SELECT count(*) FROM analysis_runs WHERE id=:id"), {"id": identifier}
+                )
         await engine.dispose()
 
     with temporary_tenant_database(platform_admin_url) as (_, url):

@@ -1,42 +1,62 @@
 import { Modal } from '@heroui/react'
-import type { ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 
-/** 宽屏保留工作区侧栏，窄屏由弹窗管理焦点、遮罩和退出。 */
+/** 弹窗与侧栏共用挂载点，切换宽度时保留对话、输入和滚动位置。 */
 export function AiAssistantFrame({
   children,
+  open,
   onClose,
-  loading = false,
 }: {
   children: ReactNode
+  open: boolean
   onClose: () => void
-  loading?: boolean
 }) {
   const compact = useMediaQuery('(width < 80rem)')
+  const [host] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'flex min-h-0 flex-1 flex-col'
+    return element
+  })
+  const attach = useCallback(
+    (element: HTMLElement | null) => {
+      element?.append(host)
+    },
+    [host],
+  )
   const panel = (
     <aside
+      ref={attach}
       aria-label="全局 AI 助手"
-      data-testid={loading ? undefined : 'ai-assistant-sidebar'}
+      data-testid="ai-assistant-sidebar"
       className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-surface xl:sticky xl:top-[52px] xl:h-[calc(100dvh-52px)] xl:w-[328px] xl:flex-none xl:border-l xl:border-separator"
-    >
-      {children}
-    </aside>
+    />
   )
-  if (!compact) return panel
-
   return (
-    <Modal.Backdrop
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <Modal.Container placement="center" scroll="inside">
-        <Modal.Dialog aria-label="AI 助手" className="h-[min(85dvh,840px)] w-full max-w-[600px] p-0">
-          {panel}
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
+    <>
+      {open &&
+        (compact ? (
+          <Modal.Backdrop
+            isOpen
+            onOpenChange={(next) => {
+              if (!next) onClose()
+            }}
+          >
+            <Modal.Container placement="center" scroll="inside">
+              <Modal.Dialog
+                aria-label="AI 助手"
+                className="h-[min(85dvh,840px)] w-full max-w-[600px] rounded-lg bg-surface p-0"
+              >
+                {panel}
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        ) : (
+          panel
+        ))}
+      {createPortal(children, host)}
+    </>
   )
 }

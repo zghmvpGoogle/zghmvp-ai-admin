@@ -23,7 +23,6 @@ import {
 } from '@/api/generated/model'
 import { getAiConversation, getStreamAiChatUrl, saveAiConfirmationDecision } from '@/api/generated/react-query/ai/ai'
 import { hasPermission } from '@/components/common/Can'
-import { AiAssistantFrame } from '@/features/ai/components/AiAssistantFrame'
 import { AiConfirmationCard } from '@/features/ai/components/AiConfirmationCard'
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { AiSender } from '@/features/ai/components/AiSender'
@@ -638,11 +637,7 @@ export function AiAssistantSidebarPanel({
 
   return (
     <>
-      <AiAssistantFrame
-        onClose={() => {
-          contextStore.getState().setSidebarOpen(false)
-        }}
-      >
+      <div className="flex min-h-0 flex-1 flex-col">
         {/* 顶栏标题与会话操作 */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1003,7 +998,7 @@ export function AiAssistantSidebarPanel({
             hasPendingConfirmations ? '请先处理待确认操作' : hasStalledBatch ? '请先继续或放弃已保存的确认批次' : null
           }
         />
-      </AiAssistantFrame>
+      </div>
 
       {/* 删除会话二次确认弹窗 */}
       <AlertDialog.Backdrop

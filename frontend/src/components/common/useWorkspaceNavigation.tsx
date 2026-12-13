@@ -11,7 +11,7 @@ function MobileNavigation(props: NavigationProps) {
   const [open, setOpen] = useState(false)
   return (
     <Modal isOpen={open} onOpenChange={setOpen}>
-      <Button isIconOnly size="sm" variant="ghost" aria-label="展开侧边导航">
+      <Button isIconOnly size="sm" variant="ghost" aria-label="打开导航菜单">
         <PanelLeftOpen className="size-4" aria-hidden="true" />
       </Button>
       <Modal.Backdrop>
@@ -51,7 +51,7 @@ export function useWorkspaceNavigation(props: NavigationProps) {
         isIconOnly
         size="sm"
         variant="ghost"
-        aria-label={collapsed ? '展开侧边导航' : '收起侧边导航'}
+        aria-label="侧边导航"
         aria-expanded={!collapsed}
         onPress={() => {
           setCollapsed((prev) => !prev)

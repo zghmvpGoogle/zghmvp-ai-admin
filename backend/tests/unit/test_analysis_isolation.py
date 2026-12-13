@@ -2,6 +2,7 @@
 
 import io
 import os
+import resource
 import signal
 import subprocess
 import sys
@@ -18,11 +19,39 @@ from app.auth import TenantContext
 from app.core.config_registry import ANALYSIS_MEMORY_MB_KEY, get_config_declaration
 from app.core.errors import AppError, ErrorCode
 from app.engine.analytics.isolated_plan import Release, run
-from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe
+from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe, _reserve_thread_stack
 from app.engine.analytics.plan import step
 from app.modules.analysis.service import _input
 from tests.unit.test_analysis_graph import ROOT, check, link
 from tests.unit.test_analysis_plan import AGG, LIMITS, PY, source
+
+
+@pytest.mark.parametrize(
+    ("hard", "reserved", "cap"), [(resource.RLIM_INFINITY, 8, 8), (16 * 1024**2, 16, 8), (4 * 1024**2, 4, 4)]
+)
+def test_stack_reservation_matches_limit(hard: int, reserved: int, cap: int) -> None:
+    with patch.object(resource, "getrlimit", return_value=(hard, hard)), patch.object(resource, "setrlimit") as limit:
+        assert _reserve_thread_stack() == reserved * 1024**2
+        limit.assert_called_once_with(resource.RLIMIT_STACK, (cap * 1024**2, cap * 1024**2))
+
+
+def test_worker_reserves_inherited_large_stack() -> None:
+    original = resource.getrlimit(resource.RLIMIT_STACK)
+    inherited = 16 * 1024**2
+    if original[1] != resource.RLIM_INFINITY and original[1] < inherited:
+        pytest.skip("宿主栈硬限制不足 16 MiB")
+    try:
+        resource.setrlimit(resource.RLIMIT_STACK, (inherited, original[1]))
+        result = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "from app.engine.analytics.isolation import _reserve_thread_stack; print(_reserve_thread_stack())",
+            ]
+        )
+    finally:
+        resource.setrlimit(resource.RLIMIT_STACK, original)
+    assert int(result) == inherited
 
 
 def test_checked_plan_and_python_have_no_inherited_connections_or_secrets(monkeypatch: pytest.MonkeyPatch) -> None:

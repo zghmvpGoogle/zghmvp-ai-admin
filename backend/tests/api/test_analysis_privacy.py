@@ -369,8 +369,8 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 populate(5, 5)
                 labels = ("销售部（销售一部）", "销售部（销售二部）")
                 verify(viewer, labels=tuple(sorted(labels)))
-                verify(limited, labels=labels[:1])
-                # 某个原名与生成的标签相同，甚至短编号也已被占用。可见范围缩小时仍要区分。
+                # 范围外的重名不能改变唯一可见的名称。人工名称碰撞也只在授权范围内处理。
+                verify(limited, labels=("销售部",))
                 for name in (labels[0], labels[0] + " · 1", labels[0] + " · 2"):
                     department("sales_1", name)
                 collisions = client.post(path + "/execute", headers=viewer, json={"version": 2, "node_id": "agg"})
@@ -380,8 +380,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 suffixed = next(n for n in names if n != labels[1])
                 assert suffixed == labels[0] + " · " + sha256(a.encode()).hexdigest()[:6]
                 assert str(a) not in suffixed
-                verify(limited, labels=(suffixed,))
-                # 即使只看得到一个办事处，短编号仍须与同时看到两边的查看者一致。
+                verify(limited, labels=("销售部",))
                 for key, parent in ((a, "sales_1"), (b, "sales_2")):
                     branch = department(parent, "办事处")
                     moved = client.post(
@@ -392,7 +391,28 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     assert moved.status_code == 200, moved.text
                 labels = tuple("销售部（办事处） · " + sha256(key.encode()).hexdigest()[:6] for key in (a, b))
                 verify(viewer, labels=tuple(sorted(labels)))
-                verify(limited, labels=labels[:1])
+                verify(limited, labels=("销售部",))
+                # 只增加对 b 自身的授权。李华能看到 a 的上级，不能看到 b 的上级。
+                with local.begin() as c:
+                    c.execute(
+                        text(
+                            "INSERT INTO employee_role_assignments(id,employee_id,role_id,department_id) "
+                            "VALUES (gen_random_uuid(),:employee,:role,:dept)"
+                        ),
+                        {
+                            "employee": sample.accounts["李华"].employee_ids_by_tenant["A"],
+                            "role": tenant.roles["dept_manager"],
+                            "dept": b,
+                        },
+                    )
+                    c.execute(text("UPDATE policy_version SET version=version+1"))
+                hidden_parent = "销售部 · " + sha256(b.encode()).hexdigest()[:6]
+                verify(limited, labels=tuple(sorted(("销售部（办事处）", hidden_parent))))
+                # 两人可见的重名数量不同，但需要短码时同一部门的短码完全相同。
+                department("sales_1", "销售部")
+                department("sales_1", "销售部（办事处）")
+                verify(limited, labels=tuple(sorted((labels[0], hidden_parent))))
+                verify(viewer, labels=tuple(sorted(labels)))
                 update = client.put(
                     "/api/v1/tenant/settings",
                     headers=owner,
