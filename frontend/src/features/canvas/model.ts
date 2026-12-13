@@ -295,6 +295,7 @@ const messages: Record<string, string> = {
   lookup_key: '查维只能用左表的主部门匹配',
   lookup_needs_protection: '查维的每条分支都须直接连接保护汇总',
   partition_not_department: '涉人数据只能按主部门汇总',
+  person_reduction_forbidden: '涉人 Python 汇总仅支持 mean 和 sum，请移除 median、std 或 var 后重新校验',
   join_key: '请选择对应输入表中的匹配列',
   join_type: '左右匹配列类型须一致',
   duplicate_right_key: '右表匹配列不能为空，且在同一部门内必须唯一',

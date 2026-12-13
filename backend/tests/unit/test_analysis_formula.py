@@ -10,6 +10,7 @@ from typing import Literal
 import polars as pl
 import pytest
 
+from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.formula import derive, expression
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolated_plan import run
@@ -168,6 +169,27 @@ def test_formula_after_protection_reads_only_released_measures() -> None:
     for key in ("score", "person", "department_key", "length(department_name)", "total > 1"):
         with pytest.raises(ValueError, match="公式"):
             step(_formula(key), grouped, {}, LIMITS)
+
+
+@pytest.mark.parametrize(
+    ("size", "code", "expected"),
+    [
+        (7, "total * 2", "甲的extra最高，为 280"),
+        (0, "total * 2", "乙的extra为 200"),
+        (7, "total / 0", "甲的total最高，为 140"),
+    ],
+)
+def test_formula_insight_prefers_derived_measure_without_renumbering_facts(size: int, code: str, expected: str) -> None:
+    state = source(size)
+    node = _formula(code)
+    graph = check([ROOT, AGG, node], [link("root", "agg"), link("agg", "calc")], state.view)
+    facts = RunFacts(graph, LIMITS.threshold)
+    derived = step(node, step(AGG, state, {}, LIMITS), {}, LIMITS)
+    card = facts.capture(node, "output", derived)
+    assert card
+    assert card.text == expected
+    assert card.node_ids == [node.id]
+    assert facts.point(node.id, "output", "total", 0).metric_ref == "0"
 
 
 def test_formula_never_fills_hidden_or_secondarily_suppressed_rows() -> None:

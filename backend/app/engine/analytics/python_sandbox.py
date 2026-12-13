@@ -24,7 +24,13 @@ _OPS: dict[type[ast.operator], Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
     ast.Mult: operator.mul,
     ast.Div: operator.truediv,
 }
-_REDUCERS = {"mean": pl.Expr.mean, "sum": pl.Expr.sum, "median": pl.Expr.median, "std": pl.Expr.std, "var": pl.Expr.var}
+_PERSON_REDUCERS = {"mean": pl.Expr.mean, "sum": pl.Expr.sum}
+_REDUCERS = {**_PERSON_REDUCERS, "median": pl.Expr.median, "std": pl.Expr.std, "var": pl.Expr.var}
+
+
+class PersonReductionError(ValueError):
+    code = "person_reduction_forbidden"
+    message = "涉人 Python 汇总仅支持 mean 和 sum，请移除 median、std 或 var 后重新校验"
 
 
 def _identifier(value: object) -> str:
@@ -45,6 +51,8 @@ def _expression(node: ast.expr, arg: str, measures: set[str], person: bool) -> p
         case ast.UnaryOp(op=ast.USub(), operand=a):
             return -parse(a)
         case ast.Call(func=ast.Attribute(value=base, attr=fn), args=[], keywords=[]) if fn in _REDUCERS:
+            if person and fn not in _PERSON_REDUCERS:
+                raise PersonReductionError(PersonReductionError.message)
             return _REDUCERS[fn](_column(base, arg, measures))
         case ast.Call(func=ast.Attribute(value=base, attr=fn), args=[], keywords=[]) if fn in ("abs", "sqrt"):
             return parse(base).abs() if fn == "abs" else parse(base).sqrt()

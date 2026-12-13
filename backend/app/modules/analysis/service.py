@@ -63,6 +63,7 @@ from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
+from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
 from app.modules.analysis import evidence, runs
 from app.modules.analysis import proposal_service as proposals
@@ -890,7 +891,9 @@ async def _canvas(
 def _invalid(issues: list[Issue]) -> AppError:
     return AppError(
         ErrorCode.VALIDATION_FAILED,
-        "画布校验失败，请检查标记的节点、端口或字段",
+        PersonReductionError.message
+        if any(issue.code == PersonReductionError.code for issue in issues)
+        else "画布校验失败，请检查标记的节点、端口或字段",
         detail={"issues": [i.model_dump(mode="json") for i in issues]},
     )
 

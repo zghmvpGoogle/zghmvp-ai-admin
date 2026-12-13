@@ -13,6 +13,7 @@ import {
   disconnect,
   draftOf,
   fingerprint,
+  issueMessage,
   locate,
   missingInputs,
   needsConfirmation,
@@ -110,6 +111,12 @@ const item: CanvasItem = {
 const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
 describe('端口图画布', () => {
+  it('旧画布的涉人 Python 归约报错说明可用函数和修改方法', () => {
+    expect(issueMessage({ code: 'person_reduction_forbidden', field: 'code' })).toBe(
+      '涉人 Python 汇总仅支持 mean 和 sum，请移除 median、std 或 var 后重新校验',
+    )
+  })
+
   it('提案随第二入口升版或失权失效，不能压入历史', async () => {
     const store = createWorkspace()
     const second = { ...dataset, id: '00000000-0000-4000-b000-000000000002', version: 7 }
