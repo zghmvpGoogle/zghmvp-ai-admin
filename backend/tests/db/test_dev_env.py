@@ -18,9 +18,10 @@ import threading
 import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, suppress
+from functools import cached_property
 from pathlib import Path
 from urllib.parse import quote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -31,6 +32,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import URL, make_url
 
 import scripts.dev_env as dev_env
+from app.auth import PolicyChangePublisher
 from app.auth.permissions import PermissionScope, list_permission_codes
 from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password, validate_password_policy, verify_password
@@ -511,8 +513,29 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
     platform_admin_url: str,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wt_dir, git_dir = _make_test_worktree(tmp_path, "wt-alpha")
+    started: list[tuple[UUID, int]] = []
+    delivered: list[tuple[UUID, int]] = []
+
+    class DelayedPublisher(PolicyChangePublisher):
+        # 让通知跨过种子写入的提交点，检查每个事件循环退出前都已排空通知。
+        async def _notify(self, tenant_id: UUID, version: int) -> None:
+            started.append((tenant_id, version))
+            await self.drain.wait()
+            await super()._notify(tenant_id, version)
+            delivered.append((tenant_id, version))
+
+        async def aclose(self) -> None:
+            self.drain.set()
+            await super().aclose()
+
+        @cached_property
+        def drain(self) -> asyncio.Event:
+            return asyncio.Event()
+
+    monkeypatch.setattr(dev_env, "PolicyChangePublisher", DelayedPublisher)
 
     with _managed_temp_db_name(platform_admin_url) as (db_name, db_url):
         env = _base_dev_env(_explicit_pg_url(platform_admin_url), db_url)
@@ -534,6 +557,9 @@ def test_setup_first_run_creates_owned_db_migrates_seeds_and_allows_real_login(
         err_text = stderr.getvalue()
         assert code == 0, err_text
         assert err_text == ""
+
+        assert started
+        assert sorted(delivered) == sorted(started)
 
         # 1. 验证数据库已创建且写入绑定生命周期 UUID 与库名的归属标记
         exists, comment = _read_database_comment(platform_admin_url, db_name)
