@@ -1080,6 +1080,7 @@ def test_export_partial_snapshot_rollback_and_retry(
     platform_admin_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """两行一批。第二批中断、超限或取消时已写的快照必须一并回滚，取消的任务可续跑。"""
+    import tempfile
     from collections.abc import Mapping
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -1090,6 +1091,9 @@ def test_export_partial_snapshot_rollback_and_retry(
 
     monkeypatch.setattr(exports_service, "get_export_sync_max_rows", lambda: 1)
     monkeypatch.setattr(exports_service, "_EXPORT_BATCH_SIZE", 2)
+    scratch = tmp_path / "workbooks"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     with temporary_platform_database(platform_admin_url) as (_, p_url):
         sample = asyncio.run(build_golden_sample(p_url))
         tenant = sample.tenants["A"]
@@ -1134,6 +1138,7 @@ def test_export_partial_snapshot_rollback_and_retry(
 
                         async def check_attempt(mode: str, job_id: UUID) -> None:
                             seen = []
+                            unfinished = []
                             calls = 0
                             stmt = (
                                 select(ExportSnapshotRow.row_index)
@@ -1154,6 +1159,7 @@ def test_export_partial_snapshot_rollback_and_retry(
                                 calls += 1
                                 if calls == 2:
                                     seen.extend((await tenant_session.scalars(stmt)).all())
+                                    unfinished.extend(scratch.iterdir())
                                     if mode == "error":
                                         raise OSError("第二批读取失败")
                                     if mode == "cancel":
@@ -1191,6 +1197,8 @@ def test_export_partial_snapshot_rollback_and_retry(
                                 else:
                                     assert await execute() is (mode == "retry")
                             assert seen == [0, 1]
+                            assert len(unfinished) == 1
+                            assert not list(scratch.iterdir())
                             async with (
                                 factory() as ps,
                                 open_tenant_session(tenant.tenant_id, platform_session=ps, engine_pool=pool) as ts,

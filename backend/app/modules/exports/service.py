@@ -14,7 +14,7 @@ import contextlib
 import io
 import json
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -259,14 +259,21 @@ def build_watermark_text(
     return f"导出人：{exporter_display_name}（{exporter_username}） 租户：{tenant_name} 导出时间：{ts}"
 
 
-def render_xlsx_bytes(
-    *,
-    sheet_title: str,
-    watermark_text: str,
-    headers: Sequence[str],
-    rows: Sequence[Sequence[str]],
-) -> bytes:
-    """生成带工作表页眉页脚与首行水印信息的标准 .xlsx 二进制内容（供正式导出与审计导出共用）。"""
+@dataclass(frozen=True, slots=True)
+class _XlsxWriter:
+    append: Callable[[Sequence[str]], None]
+    workbook: Workbook
+    watermark_text: str
+
+    def finish(self) -> bytes:
+        buf = io.BytesIO()
+        self.workbook.save(buf)
+        return buf.getvalue()
+
+
+@contextlib.contextmanager
+def _watermarked_workbook(*, sheet_title: str, watermark_text: str, headers: Sequence[str]) -> Generator[_XlsxWriter]:
+    """正式导出与审计共用。工作表临时文件的生命周期覆盖取数、追加与压缩。"""
     wb = Workbook(write_only=True)
     ws = wb.create_sheet(title=_sanitize_excel_text(sheet_title)[:31] or "导出数据")
     for mark in (ws.oddHeader, ws.oddFooter, ws.evenHeader, ws.evenFooter):
@@ -284,11 +291,7 @@ def render_xlsx_bytes(
     try:
         append_text((watermark_text,))
         append_text(headers)
-        for row in rows:
-            append_text(row)
-        buf = io.BytesIO()
-        wb.save(buf)
-        return buf.getvalue()
+        yield _XlsxWriter(append_text, wb, watermark_text)
     except BaseException:
         # openpyxl 只在压缩成功后清理只写工作表的临时文件。仅回收当前表，保留原始异常。
         writer = getattr(ws, "_writer", None)
@@ -304,6 +307,20 @@ def render_xlsx_bytes(
             except OSError as exc:
                 logger.warning("导出临时文件清理失败", extra={"error_type": type(exc).__name__})
         raise
+
+
+def render_xlsx_bytes(
+    *,
+    sheet_title: str,
+    watermark_text: str,
+    headers: Sequence[str],
+    rows: Sequence[Sequence[str]],
+) -> bytes:
+    """生成带工作表页眉页脚与首行水印信息的标准 .xlsx 二进制内容（供正式导出与审计导出共用）。"""
+    with _watermarked_workbook(sheet_title=sheet_title, watermark_text=watermark_text, headers=headers) as writer:
+        for row in rows:
+            writer.append(row)
+        return writer.finish()
 
 
 def _to_export_job_response(job: ExportJob) -> ExportJobResponse:
@@ -332,31 +349,54 @@ async def _rollback_sessions(
             await platform_session.rollback()
 
 
-async def _load_exporter_identity(
+async def _job_watermark(
     tenant_session: AsyncSession,
     platform_session: AsyncSession,
     *,
-    account_id: UUID,
-    employee_id: UUID,
-) -> tuple[str, str]:
+    job: ExportJob,
+    tenant_name: str,
+    now: datetime,
+) -> str:
     emp_name = (
         await tenant_session.execute(
             select(Employee.display_name).where(
-                Employee.id == employee_id,
+                Employee.id == job.initiator_employee_id,
                 Employee.employee_type == EmployeeType.MEMBER.value,
             )
         )
     ).scalar_one_or_none()
     acc_row = (
         await platform_session.execute(
-            select(PlatformAccount.username, PlatformAccount.display_name).where(PlatformAccount.id == account_id)
+            select(PlatformAccount.username, PlatformAccount.display_name).where(
+                PlatformAccount.id == job.initiator_account_id
+            )
         )
     ).one_or_none()
     if emp_name is None or acc_row is None:
         raise RuntimeError("导出发起人账号或员工资料不存在")
     username = str(acc_row[0])
     display_name = str(emp_name) if str(emp_name).strip() else str(acc_row[1])
-    return display_name, username
+    return build_watermark_text(
+        exporter_display_name=display_name, exporter_username=username, tenant_name=tenant_name, exported_at=now
+    )
+
+
+async def _write_snapshot_batch(
+    tenant_session: AsyncSession, job_id: UUID, batch: Sequence[ExportRowRecord], *, offset: int
+) -> None:
+    await tenant_session.execute(
+        insert(ExportSnapshotRow),
+        [
+            {
+                "export_job_id": job_id,
+                "row_index": idx,
+                "object_id": rec.object_id,
+                "domain_id": rec.domain_id,
+                "field_levels": {key: level.value for key, level in rec.field_levels.items()},
+            }
+            for idx, rec in enumerate(batch, start=offset)
+        ],
+    )
 
 
 async def _generate_export_into_job[Q](
@@ -377,72 +417,55 @@ async def _generate_export_into_job[Q](
     expected_total_rows: int | None = None,
 ) -> None:
     """同步与异步共用的唯一导出生成函数：以 fresh_ctx 逐批取数、写逐行授权快照、生成水印 .xlsx 并记录哈希与过期时间。"""
-    # 在生成事务内分批落快照，只保留输出所需的脱敏文本。失败或取消由调用方统一回滚。
-    rows: list[tuple[str, ...]] = []
+    actual_count = 0
+    writer = None
     current_page = scope is ExportScope.CURRENT_PAGE
     batches = source.iter_eligible_batches(
         fresh_ctx, tenant_session, platform_session, query, scope=scope, batch_size=_EXPORT_BATCH_SIZE
     )
     # 批次由候选集推进。复核后即使整批为空，后续候选仍须正常读取。
-    async with contextlib.aclosing(batches):
-        async for batch in batches:
-            offset = len(rows)
-            count = offset + len(batch)
-            if not current_page and count > async_max_rows:
-                raise AppError(
-                    ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
-                    _EXPORT_ROW_LIMIT_REASON_CN,
-                    detail={"row_count": count, "limit": async_max_rows},
-                )
-            if batch:
-                await tenant_session.execute(
-                    insert(ExportSnapshotRow),
-                    [
-                        {
-                            "export_job_id": job.id,
-                            "row_index": idx,
-                            "object_id": rec.object_id,
-                            "domain_id": rec.domain_id,
-                            "field_levels": {key: level.value for key, level in rec.field_levels.items()},
-                        }
-                        for idx, rec in enumerate(batch, start=offset)
-                    ],
-                )
-                rows.extend(rec.cells for rec in batch)
-            if on_progress is not None and (batch or current_page):
-                total = (expected_total_rows or count) if current_page else expected_total_rows
-                await on_progress(count, total, "正在读取导出数据")
+    with contextlib.ExitStack() as files:
+        async with contextlib.aclosing(batches):
+            async for batch in batches:
+                offset = actual_count
+                count = offset + len(batch)
+                if not current_page and count > async_max_rows:
+                    raise AppError(
+                        ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+                        _EXPORT_ROW_LIMIT_REASON_CN,
+                        detail={"row_count": count, "limit": async_max_rows},
+                    )
+                if batch:
+                    await _write_snapshot_batch(tenant_session, job.id, batch, offset=offset)
+                    if writer is None:
+                        watermark_text = await _job_watermark(
+                            tenant_session, platform_session, job=job, tenant_name=fresh_ctx.tenant_name, now=now
+                        )
+                        writer = files.enter_context(
+                            _watermarked_workbook(
+                                sheet_title=source.default_file_stem,
+                                watermark_text=watermark_text,
+                                headers=[col.header for col in source.columns],
+                            )
+                        )
+                    for record in batch:
+                        writer.append(record.cells)
+                    actual_count = count
+                if on_progress is not None and (batch or current_page):
+                    total = (expected_total_rows or count) if current_page else expected_total_rows
+                    await on_progress(count, total, "正在读取导出数据")
 
-    actual_count = len(rows)
-    if actual_count == 0:
-        job.status = ExportJobStatus.EMPTY.value
-        job.row_count = 0
-        job.finished_at = now
-        await tenant_session.flush()
-        return
+        if writer is None:
+            job.status = ExportJobStatus.EMPTY.value
+            job.row_count = 0
+            job.finished_at = now
+            await tenant_session.flush()
+            return
 
-    if on_progress is not None:
-        await on_progress(actual_count, actual_count, "正在生成水印文件")
+        if on_progress is not None:
+            await on_progress(actual_count, actual_count, "正在生成水印文件")
 
-    exporter_display_name, exporter_username = await _load_exporter_identity(
-        tenant_session,
-        platform_session,
-        account_id=job.initiator_account_id,
-        employee_id=job.initiator_employee_id,
-    )
-    watermark_text = build_watermark_text(
-        exporter_display_name=exporter_display_name,
-        exporter_username=exporter_username,
-        tenant_name=fresh_ctx.tenant_name,
-        exported_at=now,
-    )
-
-    xlsx_bytes = render_xlsx_bytes(
-        sheet_title=source.default_file_stem,
-        watermark_text=watermark_text,
-        headers=[col.header for col in source.columns],
-        rows=rows,
-    )
+        xlsx_bytes = writer.finish()
 
     token = _CURRENT_EXPORT_TENANT_ID.set(fresh_ctx.tenant_id)
     try:
@@ -485,7 +508,7 @@ async def _generate_export_into_job[Q](
     job.row_count = actual_count
     job.file_id = stored_file.id
     job.file_name = display_name
-    job.watermark_text = watermark_text
+    job.watermark_text = writer.watermark_text
     job.finished_at = now
     job.expires_at = expires_at
     job.error_message = None
