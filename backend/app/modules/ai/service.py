@@ -948,15 +948,20 @@ async def _pump_chat_chunks(
     stream: AsyncIterator[BaseChunk], queue: asyncio.Queue[BaseChunk | BaseException | None]
 ) -> None:
     """消费者关闭时直接退出，避免向无人读取的满队列写入取消异常。"""
+    task = asyncio.current_task()
     try:
         async for chunk in stream:
+            if task is not None and task.cancelling():
+                raise asyncio.CancelledError
             await queue.put(chunk)
     except BaseException as exc:
-        task = asyncio.current_task()
         if task is not None and task.cancelling():
             raise
         await queue.put(exc)
     else:
+        # 上游可能捕获取消后正常结束，此时已经没有消费者读取结束标记。
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
         await queue.put(None)
 
 
@@ -1010,7 +1015,50 @@ async def stream_ai_chat(
     base = None
     lease_until = now + timedelta(seconds=runtime_params.run_timeout_seconds + _CONVERSATION_LEASE_BUFFER_SECONDS)
 
+    # 封装租约释放函数，保证流前异常或流结束后必定释放
+    async def _release_lease() -> None:
+        release_now = effective_clock().astimezone(UTC)
+        try:
+            async with (
+                platform_session_factory() as p_s,
+                open_tenant_session(
+                    ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=release_now
+                ) as t_s,
+                t_s.begin(),
+            ):
+                await t_s.execute(
+                    update(AiConversation)
+                    .where(
+                        AiConversation.id == conversation_id,
+                        AiConversation.scene == scene,
+                        AiConversation.employee_id == employee_id,
+                        AiConversation.account_id == actor_account_id,
+                        AiConversation.active_run_id == run_id,
+                    )
+                    .values(active_run_id=None, active_run_lease_until=None)
+                )
+        except Exception as exc:
+            logger.warning(
+                "释放 AI 会话租约失败，将随租约到期自动失效",
+                extra={"conversation_id": str(conversation_id), "error_type": type(exc).__qualname__},
+            )
+
+    extra_tools_by_name = {t.name: t for t in extra_tools}
+
+    claimed_conv: UUID | None = None
+
+    @contextlib.asynccontextmanager
+    async def _guard_lease_claim() -> AsyncGenerator[None]:
+        # 提交与会话退出之间仍可抛错。先让原事务完成收尾，再用独立会话按运行号释放。
+        try:
+            yield
+        except BaseException:
+            if claimed_conv is not None:
+                await _release_lease()
+            raise
+
     async with (
+        _guard_lease_claim(),
         platform_session_factory() as p_sess,
         open_tenant_session(ctx.tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
     ):
@@ -1183,36 +1231,6 @@ async def stream_ai_chat(
         await p_sess.rollback()
         if claimed_conv is None:
             raise AppError(ErrorCode.AI_CONVERSATION_BUSY, "该会话已有回复正在进行中，请稍候")
-
-    # 封装租约释放函数，保证流前异常或流结束后必定释放
-    async def _release_lease() -> None:
-        release_now = effective_clock().astimezone(UTC)
-        try:
-            async with (
-                platform_session_factory() as p_s,
-                open_tenant_session(
-                    ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=release_now
-                ) as t_s,
-                t_s.begin(),
-            ):
-                await t_s.execute(
-                    update(AiConversation)
-                    .where(
-                        AiConversation.id == conversation_id,
-                        AiConversation.scene == scene,
-                        AiConversation.employee_id == employee_id,
-                        AiConversation.account_id == actor_account_id,
-                        AiConversation.active_run_id == run_id,
-                    )
-                    .values(active_run_id=None, active_run_lease_until=None)
-                )
-        except Exception as exc:
-            logger.warning(
-                "释放 AI 会话租约失败，将随租约到期自动失效",
-                extra={"conversation_id": str(conversation_id), "error_type": type(exc).__qualname__},
-            )
-
-    extra_tools_by_name = {t.name: t for t in extra_tools}
 
     def _tool_lookup(name: str) -> RegisteredAiTool | None:
         if name in extra_tools_by_name:

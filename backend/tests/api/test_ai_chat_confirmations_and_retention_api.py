@@ -7,8 +7,9 @@ import inspect
 import json
 import secrets
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -27,6 +28,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.agent import AiRunDeps
 from app.ai.protocol import AiConfirmationCardField
@@ -1282,6 +1284,28 @@ def test_chat_setup_error_releases_lease_and_finishes_run(platform_db_url: str, 
             base = "/api/v1/tenant/ai/conversations"
             cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
             path = f"{base}/{cid}/chat"
+            # 模拟会话在提交租约后退出失败。下一轮必须仍能取得租约并进入装配。
+            interrupted = False
+
+            @asynccontextmanager
+            async def fail_after_claim(
+                target: UUID, *, platform_session: AsyncSession, engine_pool: TenantEnginePool | None, now: datetime
+            ) -> AsyncGenerator[AsyncSession]:
+                nonlocal interrupted
+                async with open_tenant_session(
+                    target, platform_session=platform_session, engine_pool=engine_pool, now=now
+                ) as session:
+                    yield session
+                    if not interrupted and await session.scalar(
+                        select(AiConversation.active_run_id).where(AiConversation.id == cid)
+                    ):
+                        interrupted = True
+                        raise RuntimeError("提交后会话退出中断")
+
+            with patch("app.modules.ai.service.open_tenant_session", new=fail_after_claim):
+                aborted = client.post(path, headers=headers, json={"messages": [_ui_user_msg("提交后中断")]})
+            assert interrupted
+            assert aborted.status_code == 500
             with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("工具装配中断")):
                 error = client.post(path, headers=headers, json={"messages": [_ui_user_msg("第一轮")]})
             assert error.status_code == 500

@@ -46,3 +46,27 @@ def test_chat_producer_delivers_upstream_error_after_buffered_chunks() -> None:
         await producer
 
     asyncio.run(check())
+
+
+def test_upstream_ending_on_cancel_does_not_wait_for_a_full_queue() -> None:
+    async def check() -> None:
+        queue: asyncio.Queue[BaseChunk | BaseException | None] = asyncio.Queue(1)
+        waiting = asyncio.Event()
+
+        async def stream() -> AsyncIterator[BaseChunk]:
+            yield DoneChunk()
+            waiting.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return
+
+        producer = asyncio.create_task(_pump_chat_chunks(stream(), queue))
+        await waiting.wait()
+        producer.cancel()
+        done, _ = await asyncio.wait({producer}, timeout=1)
+        assert producer in done
+        assert producer.cancelled()
+        assert queue.full()
+
+    asyncio.run(check())
