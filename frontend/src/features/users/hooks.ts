@@ -23,24 +23,9 @@ import {
 import { hasPermission } from '@/components/common/Can'
 import type { ExportDownloadPayload } from '@/components/common/ExportDialog'
 import { ORG_PERMISSIONS } from '@/features/org/constants'
+import { parseContentDispositionFileName } from '@/lib/download'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
-
-function parseFileNameFromContentDisposition(headerValue: string | null): string | null {
-  if (!headerValue) {
-    return null
-  }
-  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(headerValue)
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim())
-    } catch {
-      return utf8Match[1].trim()
-    }
-  }
-  const plainMatch = /filename="?([^";]+)"?/i.exec(headerValue)
-  return plainMatch?.[1]?.trim() ?? null
-}
 
 export function useEmployeesListQuery(
   params: ListEmployeesParams,
@@ -123,7 +108,7 @@ export function useDownloadEmployeeExportFileMutation() {
       if (response.status !== 200) {
         throw new Error('下载导出文件失败')
       }
-      const headerName = parseFileNameFromContentDisposition(response.headers.get('content-disposition'))
+      const headerName = parseContentDispositionFileName(response.headers.get('content-disposition'))
       return {
         blob: response.data,
         fileName: headerName,

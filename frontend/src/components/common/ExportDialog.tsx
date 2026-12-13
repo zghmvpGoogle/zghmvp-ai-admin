@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ErrorCode, ExportJobStatus, ExportScope, TaskStatus, type ExportJobResponse } from '@/api/generated/model'
 import { ProRadioGroup } from '@/components/common/ProRadioGroup'
+import { triggerBrowserBlobDownload } from '@/lib/download'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { useSseEvent, useSseResync, type SseClient } from '@/lib/sse'
@@ -42,26 +43,6 @@ type ExportUiState =
   | { phase: 'completed'; exportId: string; fileName: string; rowCount: number | null }
   | { phase: 'empty' }
   | { phase: 'error'; message: string; rowLimitExceeded?: boolean }
-
-function defaultTriggerBrowserDownload(blob: Blob, fileName: string): void {
-  if (typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
-    return
-  }
-  const objectUrl = URL.createObjectURL(blob)
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = objectUrl
-    anchor.download = fileName
-    anchor.style.display = 'none'
-    document.body.appendChild(anchor)
-    anchor.click()
-    document.body.removeChild(anchor)
-  } finally {
-    setTimeout(() => {
-      URL.revokeObjectURL(objectUrl)
-    }, 0)
-  }
-}
 
 function resolveExportActionError(
   error: unknown,
@@ -113,7 +94,7 @@ export function ExportDialog({
   createExport,
   getExport,
   downloadExport,
-  triggerBrowserDownload = defaultTriggerBrowserDownload,
+  triggerBrowserDownload = triggerBrowserBlobDownload,
   onRequestArchiveExport,
   onOpenTaskCenter,
 }: ExportDialogProps) {

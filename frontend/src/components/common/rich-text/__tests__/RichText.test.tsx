@@ -222,6 +222,11 @@ describe('安全富文本组件（F2）', () => {
       expect(fetchAsset).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000882')
     })
 
+    await waitFor(() => {
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-asset-2')
+    })
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalledWith('blob:mock-asset-1')
+
     // 卸载时回收 blob URL
     unmount()
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-asset-1')

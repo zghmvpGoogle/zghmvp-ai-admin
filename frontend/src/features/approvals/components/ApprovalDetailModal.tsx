@@ -31,6 +31,7 @@ import {
   resolveApprovalError,
   resolveCannotApproveReason,
 } from '@/features/approvals/utils/approval-helpers'
+import { triggerBrowserBlobDownload } from '@/lib/download'
 import { EMPTY_DISPLAY, formatDateTime, formatRemainingDuration } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -44,26 +45,6 @@ export interface ApprovalDetailModalProps {
 }
 
 type ConfirmDecisionAction = 'approve' | 'reject' | 'cancel'
-
-function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
-  if (typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
-    return
-  }
-  const objectUrl = URL.createObjectURL(blob)
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = objectUrl
-    anchor.download = fileName
-    anchor.style.display = 'none'
-    document.body.appendChild(anchor)
-    anchor.click()
-    document.body.removeChild(anchor)
-  } finally {
-    setTimeout(() => {
-      URL.revokeObjectURL(objectUrl)
-    }, 0)
-  }
-}
 
 export function ApprovalDetailModal({
   surface,
