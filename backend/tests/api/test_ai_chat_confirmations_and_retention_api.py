@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, ValidationError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -1769,6 +1769,8 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
         "ack_error",
         "conflict_cancel",
         "timeout_cancel",
+        "cancel_audit_error",
+        "cancel_ack_error",
     ],
 )
 def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path: Path, fault: str) -> None:
@@ -1895,6 +1897,34 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                     reply = client.post(path, headers=headers, json=resume)
                 assert triggered
                 assert cancelled
+            elif fault in {"cancel_audit_error", "cancel_ack_error"}:
+                open_audit = registry._tool_audit_session
+                interrupted = False
+
+                @asynccontextmanager
+                async def interrupt_audit_commit(deps: AiRunDeps) -> AsyncGenerator[AsyncSession]:
+                    nonlocal interrupted
+                    async with open_audit(deps) as ts:
+                        yield ts
+                        if interrupted or not await ts.scalar(
+                            select(TenantAuditEvent.id).where(
+                                TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                TenantAuditEvent.detail["confirmation_id"].astext == str(confirm_id),
+                            )
+                        ):
+                            return
+                        interrupted = True
+                        if fault == "cancel_audit_error":
+                            raise ConnectionError("审计已写入，尚未提交")
+                    raise ConnectionError("审计已提交，回执中断")
+
+                with (
+                    patch.object(AsyncSession, "commit", interrupt_commit),
+                    patch.object(registry, "_tool_audit_session", interrupt_audit_commit),
+                ):
+                    reply = client.post(path, headers=headers, json=resume)
+                assert triggered
+                assert interrupted
             elif fault in {"after_result", "after_audit", "audit_error", "ack_error"}:
                 record = registry._record_tool_audit
 
@@ -1982,6 +2012,8 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                         "ack_error": "ok",
                         "conflict_cancel": "version_conflict",
                         "timeout_cancel": "timeout",
+                        "cancel_audit_error": "committed_response_failed",
+                        "cancel_ack_error": "committed_response_failed",
                     }[fault]
                     assert audit_row.target_id == str(child.id)
                     assert audit_row.outcome == (TenantAuditOutcome.ALLOWED if written else TenantAuditOutcome.DENIED)
@@ -2019,9 +2051,13 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
         asyncio.run(cleanup_golden_sample(sample))
 
 
-@pytest.mark.parametrize("fault", ["projection", "before_audit", "after_audit", "timeout_audit", "repeat"])
+@pytest.mark.parametrize(
+    "fault", ["projection", "projection_cancel", "before_audit", "after_audit", "timeout_audit", "repeat"]
+)
 def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path, fault: str) -> None:
     """同一次运行允许相同参数调用两次，取消时也须按实际执行次数与状态留存摘要。"""
+    from pydantic_ai.tools import Tool
+
     from app.ai.tools import registry
 
     class Params(BaseModel):
@@ -2032,6 +2068,7 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
 
     calls = 0
     interrupted = False
+    retry_calls: list[str] = []
     caller: asyncio.Task[object] | None = None
 
     async def read(_deps: AiRunDeps, params: Params) -> dict[str, int]:
@@ -2040,7 +2077,7 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
         caller = asyncio.current_task()
         if fault == "timeout_audit":
             raise TimeoutError
-        return {} if fault == "projection" else {"step": params.step}
+        return {} if fault in {"projection", "projection_cancel"} else {"step": params.step}
 
     tool = RegisteredAiTool(
         name="test_read_audit",
@@ -2055,9 +2092,38 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
     )
 
     def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        if _messages and isinstance(_messages[-1], ModelRequest):
+            retry_calls.extend(
+                part.tool_call_id
+                for part in _messages[-1].parts
+                if part.part_kind == "tool-return" and part.outcome == "retried"
+            )
         if calls >= (2 if fault == "repeat" else 1):
             return ModelResponse(parts=[TextPart(content="已处理")])
         return ModelResponse(parts=[ToolCallPart(tool_name=tool.name, args={"step": 1}, tool_call_id=f"read_{calls}")])
+
+    # 直接记录工具包装器交还给模型适配器的异常。适配器可把校验异常转换成重试反馈。
+    tool_errors: list[BaseException] = []
+    from_schema = Tool.from_schema
+
+    def observe(
+        function: Callable[..., Awaitable[object]],
+        *,
+        name: str,
+        description: str,
+        json_schema: dict[str, Any],
+        takes_ctx: bool,
+    ) -> Tool[AiRunDeps]:
+        async def capture(*args: object, **kwargs: object) -> object:
+            try:
+                return await function(*args, **kwargs)
+            except BaseException as exc:
+                tool_errors.append(exc)
+                raise
+
+        return from_schema(
+            capture if name == tool.name else function, name, description, json_schema, takes_ctx=takes_ctx
+        )
 
     record = registry._record_tool_audit
 
@@ -2065,7 +2131,7 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
         nonlocal interrupted
         if fault == "after_audit":
             await record(deps, **kwargs)
-        if fault in {"before_audit", "after_audit", "timeout_audit"}:
+        if fault in {"before_audit", "after_audit", "timeout_audit", "projection_cancel"}:
             assert caller is not None
             interrupted = True
             caller.cancel("外层取消")
@@ -2094,19 +2160,25 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
             )
             base = "/api/v1/tenant/ai/conversations"
             cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
-            with patch.object(registry, "_record_tool_audit", interrupt):
+            with (
+                patch.object(registry, "_record_tool_audit", interrupt),
+                patch.object(Tool, "from_schema", observe),
+            ):
                 reply = client.post(
                     f"{base}/{cid}/chat", headers=headers, json={"messages": [_ui_user_msg("只读查询")]}
                 )
             assert reply.status_code == 200
             assert calls == (2 if fault == "repeat" else 1)
-            assert interrupted == (fault in {"before_audit", "after_audit", "timeout_audit"})
+            assert interrupted == (fault in {"before_audit", "after_audit", "timeout_audit", "projection_cancel"})
             events = _parse_sse_events(reply.text)
             assert any(e.get("type") == "tool-input-available" for e in events)
-            if interrupted:
+            if interrupted and fault != "projection_cancel":
                 assert not any(e.get("type") == "finish" for e in events)
-            if fault == "projection":
+            if fault in {"projection", "projection_cancel"}:
                 assert not any(e.get("type") == "tool-output-available" for e in events)
+                (cause,) = tool_errors
+                assert isinstance(cause, ValidationError)
+                assert cause.errors()[0]["loc"] == ("step",)
 
             async def verify() -> None:
                 async with (
@@ -2127,7 +2199,11 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
                     assert len(audits) == calls
                     assert len({a.id for a in audits}) == calls
                     assert len({a.detail["args_hash"] for a in audits}) == 1
-                    status = {"projection": "invalid_output", "timeout_audit": "timeout"}.get(fault, "ok")
+                    status = {
+                        "projection": "invalid_output",
+                        "projection_cancel": "invalid_output",
+                        "timeout_audit": "timeout",
+                    }.get(fault, "ok")
                     for row in audits:
                         assert row.detail["status"] == status
                         assert row.detail["tool_name"] == tool.name
@@ -2135,7 +2211,11 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
                         assert row.outcome == (
                             TenantAuditOutcome.ALLOWED if status == "ok" else TenantAuditOutcome.DENIED
                         )
-                    if interrupted:
+                    if fault in {"projection", "projection_cancel"}:
+                        # 适配器收到校验异常后回传重试反馈，测试模型随后返回最终文本。
+                        assert retry_calls == ["read_0"]
+                        assert run.status is AiRunStatus.COMPLETED
+                    elif interrupted:
                         assert run.status is AiRunStatus.STOPPED
                     if fault == "repeat":
                         assert run.status is AiRunStatus.COMPLETED

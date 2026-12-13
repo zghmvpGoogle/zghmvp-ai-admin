@@ -638,7 +638,7 @@ async def _audit_interrupted_write(
         committed = await _write_committed(session, approval)
         if result_status is None:
             result_status = "committed_response_failed" if committed else "cancelled"
-        elif await has_confirmed_tool_audit(session, run_id=deps.run_id, confirmation_id=approval.confirmation_id):
+        if await has_confirmed_tool_audit(session, run_id=deps.run_id, confirmation_id=approval.confirmation_id):
             return
         await _append_tool_audit(
             session,
@@ -694,6 +694,27 @@ async def _write_error_result(
     return result, status
 
 
+async def _audit_confirmed_write(deps: AiRunDeps, approval: ConsumedConfirmationInfo, status: str | None) -> None:
+    """首次记录与一次补记共用取消保护。业务中断时由凭证给出实际结果。"""
+    try:
+        if status is None:
+            await _audit_interrupted_write(deps, approval, None)
+        else:
+            await _record_tool_audit(
+                deps,
+                tool_name=approval.tool_name,
+                args_hash=approval.args_hash,
+                result_status=status,
+                confirmation_id=str(approval.confirmation_id),
+            )
+    except (asyncio.CancelledError, Exception) as exc:
+        logger.warning("确认写工具审计写入中断，正在核对提交结果", extra={"exception_type": type(exc).__qualname__})
+        # 上一次事务即使已经提交也可能没有回执。若核对或补记再次失败，向上层传播，不重放工具。
+        await _audit_interrupted_write(deps, approval, status)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+
+
 async def _execute_confirmed_write(
     deps: AiRunDeps,
     approval: ConsumedConfirmationInfo,
@@ -705,7 +726,7 @@ async def _execute_confirmed_write(
         with bind_tenant_audit_ai_context(TenantAuditAiContext(via_ai=True, confirmation_id=approval.confirmation_id)):
             result = await invoke()
     except asyncio.CancelledError as exc:
-        await await_completion(_audit_interrupted_write(deps, approval, None), cancel_sink=[exc])
+        await await_completion(_audit_confirmed_write(deps, approval, None), cancel_sink=[exc])
         raise
     except Exception as exc:
         # 工具已返回具体错误。核对、分类和登记结果全部完成后才能传播外层取消。
@@ -713,24 +734,7 @@ async def _execute_confirmed_write(
     else:
         deps.confirmation_outcomes[approval.tool_call_id] = (AiConfirmationOutcome.EXECUTED, None)
         status = "ok"
-    try:
-        await await_completion(
-            _record_tool_audit(
-                deps,
-                tool_name=approval.tool_name,
-                args_hash=approval.args_hash,
-                result_status=status,
-                confirmation_id=str(approval.confirmation_id),
-            ),
-            cancel_sink=cancellations,
-        )
-    except (asyncio.CancelledError, Exception) as exc:
-        if isinstance(exc, asyncio.CancelledError):
-            cancellations.append(exc)
-        else:
-            logger.warning("确认写工具审计写入中断，正在核对提交结果", extra={"exception_type": type(exc).__qualname__})
-        # 仅核对并补记一次。若再次失败，由调用方接收异常，绝不重放工具。
-        await await_completion(_audit_interrupted_write(deps, approval, status), cancel_sink=cancellations)
+    await await_completion(_audit_confirmed_write(deps, approval, status), cancel_sink=cancellations)
     if cancellations:
         raise cancellations[0]
     return result
@@ -861,8 +865,10 @@ def _make_pydantic_tool(
             projected_dict = project(raw_result)
             status = "ok"
         finally:
+            # 投影已经抛错或执行已取消时，审计等待期间的重复取消不得覆盖原始异常。
             await await_completion(
-                _record_tool_audit(deps, tool_name=spec.name, args_hash=args_hash, result_status=status)
+                _record_tool_audit(deps, tool_name=spec.name, args_hash=args_hash, result_status=status),
+                cancel_sink=[] if status in {"invalid_output", "cancelled"} else None,
             )
         if deps.analysis is not None:
             deps.analysis.returned.add(spec.name)
