@@ -26,6 +26,7 @@ import {
   canConnect,
   locate,
   needsConfirmation,
+  unconfigured,
   protection,
   address,
   connect,
@@ -41,7 +42,10 @@ import { InsightButton } from './InsightButton'
 import { specFor, type Catalogue, type Spec } from './schema'
 
 const cardSize = { width: 220, height: 128 }
-const splitCardSize = { width: 220, height: 176 }
+const tallCardSize = { width: 220, height: 176 }
+function sizeOf(node: Step) {
+  return node.type === 'split' || node.type === 'join' || node.type === 'lookup' ? tallCardSize : cardSize
+}
 
 export const icons = {
   database: Database,
@@ -68,7 +72,7 @@ export async function layout(plan: Plan) {
       'elk.layered.spacing.nodeNodeBetweenLayers': '56',
       'elk.spacing.nodeNode': '36',
     },
-    children: plan.nodes.map((n) => ({ id: n.id, ...(n.type === 'split' ? splitCardSize : cardSize) })),
+    children: plan.nodes.map((n) => ({ id: n.id, ...sizeOf(n) })),
     edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
   return {
@@ -132,6 +136,7 @@ const Flow = lazy(async () => {
   }: {
     data: {
       spec: Spec
+      node: Step
       change?: string
       title: string
       status: string
@@ -151,7 +156,7 @@ const Flow = lazy(async () => {
       const output = side === 'source'
       const list = output ? data.spec.outputs : data.spec.inputs
       return list.map((p, index) => {
-        const top = 88 + index * 46
+        const top = 88 + index * 46 + (output && data.spec.inputs.length > 1 ? 46 : 0)
         const error = data.issues.some((i) => i.port === p.name)
         return (
           <div key={p.name}>
@@ -201,7 +206,7 @@ const Flow = lazy(async () => {
     }
     return (
       <div
-        style={data.spec.outputs.length > 1 ? splitCardSize : cardSize}
+        style={sizeOf(data.node)}
         className={`relative flex w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
         {data.change && (
@@ -337,28 +342,30 @@ const Flow = lazy(async () => {
         pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
       const run = progress.find((n) => n.node_id === node.id)
       const insight = !pending && !problems.length && !result?.schema_only ? result?.insight : null
-      const status = problems.some((i) => i.code === 'required_input')
-        ? '请连接输入端口'
-        : problems.length
-          ? '请检查端口或配置'
-          : pending
-            ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
-              ? 'AI 起草·待确认'
-              : 'Python 待确认'
-            : result?.suppressed && !insight
-              ? protection(result)
-              : result?.schema_only
-                ? '仅列结构'
-                : run
-                  ? run.state === 'queued' || run.state === 'skipped'
-                    ? ''
-                    : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
-                  : result
-                    ? '已运行'
-                    : '待运行'
+      const status = problems.some((i) => i.code === 'required_input' || i.code === 'union_inputs')
+        ? '待连线 · 请连接输入端口'
+        : unconfigured(node)
+          ? '待配置 · 双击配置'
+          : problems.length
+            ? '请检查端口或配置'
+            : pending
+              ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
+                ? 'AI 起草·待确认'
+                : 'Python 待确认'
+              : result?.suppressed && !insight
+                ? protection(result)
+                : result?.schema_only
+                  ? '仅列结构'
+                  : run
+                    ? run.state === 'queued' || run.state === 'skipped'
+                      ? ''
+                      : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
+                    : result
+                      ? '已运行'
+                      : '待运行'
       const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
-      const title = summary(node, source?.name ?? '数据集不可用', spec)
-      const size = spec.outputs.length > 1 ? splitCardSize : cardSize
+      const title = unconfigured(node) ? spec.description : summary(node, source?.name ?? '数据集不可用', spec)
+      const size = sizeOf(node)
       return {
         id: node.id,
         className: diff?.nodes.has(node.id)
@@ -476,8 +483,9 @@ const Flow = lazy(async () => {
           if (event.target instanceof Element && event.target.closest('[data-insight]')) return
           select(n.id)
         }}
-        onNodeDoubleClick={(_, n) => {
-          if (!disabled) configure(n.data.node)
+        onNodeDoubleClick={(event, n) => {
+          if (event.target instanceof Element && event.target.closest('[data-insight], .react-flow__handle')) return
+          configure(n.data.node)
         }}
         onNodeDrag={(_, n) => {
           move({ id: n.id, point: n.position })

@@ -32,7 +32,7 @@ import { contentOf, indexResults, useDraftSession } from './drafts'
 import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
 import { NodeEditor } from './NodeEditor'
 import { NodeLibrary } from './NodeLibrary'
-import { allowed, catalogue, createNode, specFor, type Spec } from './schema'
+import { allowed, catalogue, specFor, type Spec } from './schema'
 import { PythonConfirmation, codeDigest } from './PythonConfirmation'
 import { ResultPanel } from './ResultPanel'
 import {
@@ -45,6 +45,9 @@ import {
   issueMessage,
   ancestors,
   missingInputs,
+  describeIssue,
+  placeNode,
+  unconfigured,
   removeBranch,
   structure,
   validateDraft,
@@ -53,7 +56,7 @@ import {
 
 type ModalState =
   | { type: 'library' | 'save' | 'remove' | 'confirm' | 'discard' }
-  | { type: 'edit'; node: Step; dataset: DatasetItem; point?: Position }
+  | { type: 'edit'; node: Step }
   | { type: 'run'; target?: string; port?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
   | { type: 'replace'; item?: CanvasItem; run: boolean }
@@ -110,13 +113,14 @@ export function CanvasPage() {
   const failed = execution.nodes.find((n) => n.state === 'failed')
   const node = plan.nodes.find((n) => n.id === selected)
   const roots = plan.nodes.filter((n) => n.type === 'dataset')
-  const root = ancestors(plan, selected).find((n) => n.type === 'dataset') ?? roots[0]
+  const connectedRoot = ancestors(plan, selected).find((n) => n.type === 'dataset')
+  const root = connectedRoot ?? roots[0]
   const dataset = datasets.find((d) => d.id === root?.config.dataset_id)
   const hasPerson = roots.some((n) => datasets.some((d) => d.id === n.config.dataset_id && d.person_related))
   const dirty = saved
     ? JSON.stringify(plan) !== JSON.stringify(saved.definition) ||
       JSON.stringify(parameters) !== JSON.stringify(saved.parameters ?? [])
-    : !!root
+    : plan.nodes.length > 0
   const editable =
     manage &&
     draftReady &&
@@ -147,11 +151,22 @@ export function CanvasPage() {
   const key = port ? address(selected, port) : ''
   const diff = comparison && difference(plan, comparison.draft.plan)
   const ready = plan.nodes.every((n) => specs[n.type])
-  const info = dataset && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
-  const problems = useMemo(
-    () => (ready ? [...issues, ...missingInputs(plan, specs)] : issues),
-    [ready, issues, plan, specs],
-  )
+  const info = connectedRoot && dataset && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
+  const problems = useMemo(() => {
+    if (!ready) return issues
+    const local = missingInputs(plan, specs)
+    // 静态推导会跳过空配置，优先提示实际缺少的连线或配置。
+    const unresolved = new Set(plan.nodes.filter(unconfigured).map((n) => n.id))
+    return [
+      ...local,
+      ...issues.filter(
+        (i) =>
+          !(i.node_id && unresolved.has(i.node_id)) &&
+          !local.some((p) => p.node_id === i.node_id && p.code === i.code && p.port === i.port),
+      ),
+    ]
+  }, [ready, issues, plan, specs])
+  const selectedProblem = problems.find((i) => i.node_id === selected)
   const [modal, show] = useState<ModalState | null>(null)
   const action = useMutation({
     onError: (error) => {
@@ -251,15 +266,13 @@ export function CanvasPage() {
     else action.mutate(() => run({}, target, output))
   }
   const configure = (step: Step) => {
-    const sourceDataset = step.type === 'dataset' ? datasets.find((d) => d.id === step.config.dataset_id) : dataset
-    if (sourceDataset) show({ type: 'edit', node: step, dataset: sourceDataset })
+    if (!busy) show({ type: 'edit', node: step })
   }
-  const add = (spec: Spec, point?: Position) => {
-    if (!dataset || !info || !editable || busy || plan.nodes.length >= 64 || !spec.can_add || !allowed(spec, info))
-      return
-    let i = plan.nodes.length + 1
-    while (plan.nodes.some((n) => n.id === `step_${String(i)}`)) i++
-    show({ type: 'edit', node: createNode(spec, `step_${String(i)}`, dataset, info), dataset, point })
+  const add = (spec: Spec, point?: Position, item?: DatasetItem) => {
+    if (!editable || busy || plan.nodes.length >= 64 || !spec.can_add) return
+    if (spec.privacy !== 'source' && info && !allowed(spec, info)) return
+    edit(placeNode({ ...current, port: info ? port : undefined }, spec, point, item))
+    if (!point) requestFit((n) => n + 1)
   }
   const hint = !execute
     ? '仅可查看结构，预览需要运行权限。'
@@ -267,10 +280,10 @@ export function CanvasPage() {
       ? '请先处理版本冲突。'
       : savedPythonPending(saved)
         ? '正式版本还有未确认的 Python 代码，请先确认代码或正式保存修改。'
-        : changedCode
-          ? '请先正式保存代码和上游配置，确认 Python 后再预览。'
-          : problems.length
-            ? '请先修正标记的节点、连线或配方参数。'
+        : ready && problems[0]
+          ? describeIssue(plan, specs, problems[0])
+          : changedCode
+            ? '请先正式保存代码和上游配置，确认 Python 后再预览。'
             : undefined
   const blocked = !!hint || !versions || !dataset || !!pending.length || busy || !!validationError || !!draftError
   const result = versions && dataset ? ((execute ? results[key] : undefined) ?? known[key]) : undefined
@@ -497,6 +510,27 @@ export function CanvasPage() {
           className="flex min-w-0 flex-col gap-2 rounded-lg border border-separator bg-surface p-3 shadow-surface"
         >
           <h2 className="font-semibold">数据集</h2>
+          {editable && source.can_add && (
+            <div
+              draggable={!busy && plan.nodes.length < 64}
+              onDragStart={(event) => {
+                event.dataTransfer.setData('application/x-canvas-node', source.type)
+              }}
+            >
+              <Button
+                className="w-full cursor-grab"
+                variant="ghost"
+                size="sm"
+                isDisabled={busy || plan.nodes.length >= 64}
+                onPress={() => {
+                  add(source)
+                }}
+              >
+                <Plus size={15} />
+                添加空白数据源
+              </Button>
+            </div>
+          )}
           {roots.map((entry) => {
             const item = datasets.find((d) => d.id === entry.config.dataset_id)
             return (
@@ -510,7 +544,7 @@ export function CanvasPage() {
                 }}
               >
                 <span className="truncate" title={item?.name}>
-                  {item?.name ?? '数据集不可用'}
+                  {item?.name ?? (unconfigured(entry) ? '待选择数据集' : '数据集不可用')}
                 </span>
               </Button>
             )
@@ -527,14 +561,7 @@ export function CanvasPage() {
                 .map((d) => ({ label: d.name, value: d.id }))}
               onChange={(id) => {
                 const d = datasets.find((v) => v.id === id)
-                let next = 'root'
-                for (let i = 2; plan.nodes.some((n) => n.id === next); i++) next = `root_${String(i)}`
-                if (d)
-                  show({
-                    type: 'edit',
-                    node: createNode(source, next, d, structure(plan, '', [d], {}, specs)),
-                    dataset: d,
-                  })
+                if (d) add(source, undefined, d)
               }}
             />
           )}
@@ -615,8 +642,8 @@ export function CanvasPage() {
               <div className="flex flex-wrap items-center gap-2 border-b border-separator p-2">
                 <span className="mr-auto flex min-w-0 items-center gap-1 text-xs text-muted">
                   <GitBranch size={15} className="shrink-0" />
-                  {problems.some((i) => i.node_id === node.id)
-                    ? problems.filter((i) => i.node_id === node.id).map(issueMessage)[0]
+                  {selectedProblem
+                    ? describeIssue(plan, specs, selectedProblem)
                     : `从「${specFor(specs, node.type).label}」添加分支`}
                 </span>
                 {outputs &&
@@ -637,7 +664,7 @@ export function CanvasPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  isDisabled={!dataset || busy}
+                  isDisabled={busy}
                   onPress={() => {
                     configure(node)
                   }}
@@ -682,12 +709,24 @@ export function CanvasPage() {
               </div>
             </>
           ) : (
-            <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-4 text-center">
+            <div
+              className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center"
+              onDragOver={(event) => {
+                if (editable && event.dataTransfer.types.includes('application/x-canvas-node')) event.preventDefault()
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                const spec = specs[event.dataTransfer.getData('application/x-canvas-node')]
+                if (!spec) return
+                const bounds = event.currentTarget.getBoundingClientRect()
+                add(spec, { x: event.clientX - bounds.left, y: event.clientY - bounds.top })
+              }}
+            >
               <GitBranch size={32} className="text-link" />
               <h2 className="text-base font-semibold">从一个数据集开始分析</h2>
               <p className="text-muted">
                 {editable
-                  ? '选择数据集，然后在节点库添加步骤。选中任意节点，可以从该处继续分叉。'
+                  ? '选择数据集或拖入空白数据源。拖入节点后，先连线，再双击配置。'
                   : '打开已获授权的画布或配方，按你的数据权限运行。'}
               </p>
               <Button
@@ -737,9 +776,8 @@ export function CanvasPage() {
                 }
               : undefined
           }
-          point={modal.point}
           issues={problems.filter((i) => i.node_id === modal.node.id)}
-          dataset={modal.dataset}
+          dataset={dataset}
           datasets={datasets}
           schema={known}
           results={results}

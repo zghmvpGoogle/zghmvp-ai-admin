@@ -16,7 +16,8 @@ interface Props {
   fields: Fields
   values: Values
   inputs: Inputs
-  dataset: DatasetItem
+  dataset?: DatasetItem
+  datasetOptions?: DatasetItem[]
   kind: Parameter['kind']
   setKind: (kind: Parameter['kind']) => void
   change: (values: Values) => void
@@ -66,9 +67,23 @@ export function SchemaForm(props: Props) {
       switch (f['x-widget']) {
         case 'dataset':
           return (
-            <p key={key} className="break-all">
-              {dataset.name} · {formatNumber(Object.keys(dataset.columns).length)} 列
-            </p>
+            <div key={key} className="grid min-w-0 gap-2">
+              {props.datasetOptions && !readOnly && (
+                <ProSelect
+                  label={label}
+                  searchable
+                  placeholder="选择数据集"
+                  value={text}
+                  options={props.datasetOptions.map((d) => ({ value: d.id, label: d.name }))}
+                  onChange={set}
+                />
+              )}
+              {dataset && (
+                <p className="break-all">
+                  {dataset.name} · {formatNumber(Object.keys(dataset.columns).length)} 列
+                </p>
+              )}
+            </div>
           )
         case 'column': {
           const columns = s[f['x-role'] ?? 'columns']

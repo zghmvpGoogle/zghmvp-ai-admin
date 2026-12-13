@@ -95,14 +95,20 @@ export function input(f: Field, inputs: Inputs) {
   if (!source) throw new Error('列控件未指定有效的上游端口')
   return source
 }
-export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, inputs: Inputs, index = 0): Values {
+export function initialValues(
+  spec: Spec,
+  fields: Fields,
+  dataset: DatasetItem | undefined,
+  inputs: Inputs,
+  index = 0,
+): Values {
   return Object.fromEntries(
     Object.entries(fields).map(([key, f]) => {
       const s = f['x-port'] ? input(f, inputs) : inputs.main
       const initial = (s.personal ? f['x-person-initial'] : undefined) ?? f['x-initial'] ?? f.default
       switch (f['x-widget']) {
         case 'dataset':
-          return [key, dataset.id]
+          return [key, dataset?.id]
         case 'column':
           return [key, f['x-visible-if'] ? null : s[f['x-role'] ?? 'columns'][f['x-index'] ?? 0]]
         case 'columns':
@@ -127,8 +133,8 @@ export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, 
     }),
   )
 }
-export function createNode(spec: Spec, id: string, dataset: DatasetItem, s: Structure): Step {
-  const config = initialValues(spec, spec.form.properties, dataset, { main: s, left: s, right: s })
+export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefined, inputs: Inputs): Step {
+  const config = initialValues(spec, spec.form.properties, dataset, inputs)
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,
     id,

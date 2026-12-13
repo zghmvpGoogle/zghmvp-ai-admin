@@ -53,7 +53,9 @@ function Form({
         ? { ...person, grouped: true, personal: false }
         : person
       : main
-  const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source).config }))
+  const [values, change] = useState<Values>(() => ({
+    ...createNode(spec, 'node', dataset, { main: source, left: source, right: main }).config,
+  }))
   const [kind, setKind] = useState<Parameter['kind']>('dimension')
   return (
     <SchemaForm
@@ -108,7 +110,7 @@ describe('按节点目录生成表单', () => {
     const spec = specFor(specs, 'chart')
     expect(allowed(spec, main)).toBe(false)
     expect(allowed(spec, { ...main, grouped: true })).toBe(true)
-    expect(createNode(spec, 'chart', dataset, main).config).toMatchObject({
+    expect(createNode(spec, 'chart', dataset, { main }).config).toMatchObject({
       chart_type: 'bar',
       axis: 'department_name',
       measures: ['sales'],
@@ -131,6 +133,14 @@ describe('按节点目录生成表单', () => {
       pick: 'total',
     })
     expect(() => initialValues(spec, fields, dataset, { main })).toThrow('上游端口')
+  })
+  it('关联初始化分别使用实际连接的左右表，不能把左表列复制给右表', () => {
+    const spec = specFor(specs, 'join')
+    const right = { ...main, columns: ['region_key'], dimensions: ['region_key'], measures: [] }
+    expect(createNode(spec, 'pair', dataset, { main, left: main, right }).config).toMatchObject({
+      left_key: 'department_name',
+      right_key: 'region_key',
+    })
   })
   it('查维左键只提供主部门，查维列只能附加为分组标签', async () => {
     const user = userEvent.setup()

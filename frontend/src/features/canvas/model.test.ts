@@ -16,6 +16,7 @@ import {
   issueMessage,
   locate,
   missingInputs,
+  placeNode,
   needsConfirmation,
   savedPythonPending,
   protection,
@@ -191,6 +192,24 @@ describe('端口图画布', () => {
     store.getState().edit(split)
     expect(applyReviewed(editor, fromRoot, review)).toBe(false)
     expect(store.getState().current).toBe(split)
+  })
+  it('拖入不继承所选分支，连线前后分别定位缺口和待配置节点，点击则从指定分支添加', () => {
+    const spec = specFor(specs, 'filter')
+    const from = { ...split, port: 'unmatched' }
+    const placed = placeNode(from, spec, { x: 2.3, y: -3.6 })
+    expect(placed.plan.edges).toEqual(split.plan.edges)
+    expect(locate(placed.plan, placed.selected)).toEqual({ x: 2, y: -4 })
+    expect(validateDraft(placed, specs)).toBe('筛选（step_3）请连接「输入」端口')
+    const linked = placeNode(from, spec)
+    expect(linked.plan.edges.at(-1)).toMatchObject({ source: 'split', source_port: 'unmatched', target: 'step_3' })
+    expect(validateDraft(linked, specs)).toBe('筛选（step_3）请双击节点完成配置')
+    expect(linked.parameters).toEqual(split.parameters)
+  })
+  it('追加合并至少两条边，关联须连完左右表再配置，空白入口也不能正式保存', () => {
+    expect(validateDraft(placeNode(draftOf(), specFor(specs, 'dataset')), specs)).toContain('请双击节点完成配置')
+    const from = { ...root, port: 'output' }
+    expect(validateDraft(placeNode(from, specFor(specs, 'union')), specs)).toContain('至少需要两个输入')
+    expect(validateDraft(placeNode(from, specFor(specs, 'join')), specs)).toContain('请连接「右表」端口')
   })
   it('按声明连接，拒绝错误方向、缺失端口、占用、环与涉人分流', () => {
     expect(validateDraft(fork, specs)).toBeUndefined()

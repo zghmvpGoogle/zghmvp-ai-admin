@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -51,9 +51,9 @@ function mount() {
       discard(Object.fromEntries(new URL(request.url).searchParams))
       return HttpResponse.json(responseExamples.discardAnalysisDraft['200'])
     }),
-    http.put(draftUrl, () => {
-      write()
-      return HttpResponse.json(responseExamples.saveAnalysisDraft['200'])
+    http.put(draftUrl, async ({ request }) => {
+      write(await request.json())
+      return HttpResponse.json({ ...responseExamples.saveAnalysisDraft['200'], revision })
     }),
   )
   render(
@@ -63,6 +63,87 @@ function mount() {
   )
   return { discard, write, user: userEvent.setup() }
 }
+
+it('拖入只放置，草稿保留落点和空配置，双击可补连上游并读取字段', async () => {
+  const id = '00000000-0000-4000-8000-000000000502'
+  const dataset = {
+    id,
+    name: '销售明细',
+    kind: 'external',
+    person_related: false,
+    filterable: [],
+    can_edit: true,
+    columns: { region: 'dimension', revenue: 'measure' },
+    group_by: ['region'],
+    version: 1,
+  }
+  const root = { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: id } }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        ...unavailable,
+        unavailable: false,
+        draft: {
+          definition: { schema_version: 2, nodes: [root], edges: [] },
+          dataset_versions: { [id]: 1 },
+          parameters: [],
+        },
+      }),
+    ),
+  )
+  const { user, write } = mount()
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  await graph.findByText('销售明细')
+  const library = within(screen.getByRole('complementary', { name: '节点库' }))
+  const data = new Map<string, string>()
+  const dataTransfer = { setData: data.set.bind(data), getData: data.get.bind(data) }
+  const filter = library.getByRole('button', { name: '筛选' })
+  expect(filter).toBeEnabled()
+  fireEvent.dragStart(filter, { dataTransfer })
+  expect(data.get('application/x-canvas-node')).toBe('filter')
+  const drop = new MouseEvent('drop', { bubbles: true, clientX: 321, clientY: 123 })
+  Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
+  const flow = document.querySelector('.react-flow')
+  if (!flow) throw new Error('画布未初始化')
+  fireEvent(flow, drop)
+  const status = await graph.findByText(/待连线/)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(status)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.doubleClick(status)
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(/请先连接「输入」端口/)).toBeVisible()
+  expect(dialog.getByRole('button', { name: '应用' })).toBeDisabled()
+  await screen.findByText('个人草稿已保存')
+  expect(write.mock.calls[0]?.[0]).toMatchObject({
+    definition: {
+      nodes: [root, { id: 'step_2', type: 'filter', config_version: 1, config: {} }],
+      edges: [],
+      positions: { step_2: { x: 321, y: 123 } },
+    },
+  })
+  await user.click(dialog.getByRole('button', { name: /上游节点/ }))
+  await user.click(await screen.findByRole('option', { name: /销售明细/ }))
+  expect(dialog.getByRole('button', { name: /筛选列/ })).toHaveTextContent('region')
+  await user.click(dialog.getByRole('button', { name: '应用' }))
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  fireEvent.doubleClick(graph.getByText('region · condition'))
+  const reopened = within(await screen.findByRole('dialog'))
+  expect(reopened.getByRole('button', { name: /上游节点/ })).toHaveTextContent('销售明细')
+  expect(reopened.getByText(/上游字段/)).toHaveTextContent('region、revenue')
+  await waitFor(() => {
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+  expect(write.mock.calls[1]?.[0]).toMatchObject({
+    definition: {
+      edges: [{ source: 'root', target: 'step_2', target_port: 'main' }],
+      nodes: [root, { config: { column: 'region' } }],
+    },
+  })
+})
 
 it('新建草稿的数据集已删除，确认丢弃后可重新选择数据集', async () => {
   server.use(http.get(draftUrl, () => HttpResponse.json(unavailable)))
