@@ -7,6 +7,7 @@ import contextlib
 import json
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import NoReturn
 from uuid import UUID, uuid4
@@ -3332,6 +3333,41 @@ async def apply_permission_template(
         raise
 
 
+@dataclass(frozen=True, slots=True)
+class _PermissionCopySource:
+    role_pairs: Sequence[tuple[UUID, UUID]]
+    group_ids: Sequence[UUID]
+    direct_grants: Sequence[EmployeeDirectGrant]
+    deny_rules: Sequence[EmployeeDenyRule]
+
+
+async def _load_copy_source(session: AsyncSession, employee_id: UUID) -> _PermissionCopySource:
+    """在调用方已加锁的事务内读取可复制项。逐域判定、去重和职责分离由复制流程执行。"""
+    roles = await session.execute(
+        select(EmployeeRoleAssignment.role_id, EmployeeRoleAssignment.department_id)
+        .join(Role, Role.id == EmployeeRoleAssignment.role_id)
+        .where(
+            EmployeeRoleAssignment.employee_id == employee_id,
+            EmployeeRoleAssignment.expires_at.is_(None),
+            Role.is_builtin.is_(False),
+            Role.code != TENANT_ADMIN_ROLE_CODE,
+        )
+    )
+    groups = await session.scalars(select(UserGroupMember.group_id).where(UserGroupMember.employee_id == employee_id))
+    grants = await session.scalars(
+        select(EmployeeDirectGrant).where(
+            EmployeeDirectGrant.employee_id == employee_id, EmployeeDirectGrant.expires_at.is_(None)
+        )
+    )
+    denies = await session.scalars(select(EmployeeDenyRule).where(EmployeeDenyRule.employee_id == employee_id))
+    return _PermissionCopySource(
+        role_pairs=[(role_id, dept_id) for role_id, dept_id in roles],
+        group_ids=groups.all(),
+        direct_grants=grants.all(),
+        deny_rules=denies.all(),
+    )
+
+
 async def copy_employee_permissions(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -3401,49 +3437,7 @@ async def copy_employee_permissions(
         ):
             raise AppError(ErrorCode.NOT_FOUND, "目标员工不存在")
 
-        # 1. 读取源员工待复制项（长期角色分配排除 tenant_admin、组成员、长期直接授权、全部拒绝规则）
-        src_roles = (
-            await tenant_session.execute(
-                select(EmployeeRoleAssignment, Role)
-                .join(Role, Role.id == EmployeeRoleAssignment.role_id)
-                .where(
-                    EmployeeRoleAssignment.employee_id == source_emp.id,
-                    EmployeeRoleAssignment.expires_at.is_(None),
-                    Role.is_builtin.is_(False),
-                    Role.code != TENANT_ADMIN_ROLE_CODE,
-                )
-            )
-        ).all()
-        src_groups = list(
-            (
-                await tenant_session.execute(
-                    select(UserGroupMember.group_id).where(UserGroupMember.employee_id == source_emp.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        src_directs = list(
-            (
-                await tenant_session.execute(
-                    select(EmployeeDirectGrant).where(
-                        EmployeeDirectGrant.employee_id == source_emp.id,
-                        EmployeeDirectGrant.expires_at.is_(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        src_denies = list(
-            (
-                await tenant_session.execute(
-                    select(EmployeeDenyRule).where(EmployeeDenyRule.employee_id == source_emp.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        source = await _load_copy_source(tenant_session, source_emp.id)
 
         # 2. 读取目标员工已有项以跳过重复
         tgt_role_pairs = set(
@@ -3493,24 +3487,22 @@ async def copy_employee_permissions(
         new_denies: list[EmployeeDenyRule] = []
         skipped_existing = 0
 
-        for assign, _role in src_roles:
-            if not authorize_record(
-                fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=assign.department_id, owner_employee_id=None
-            ):
+        for role_id, department_id in source.role_pairs:
+            if not authorize_record(fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=department_id, owner_employee_id=None):
                 raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制角色分配")
-            pair = (assign.role_id, assign.department_id)
+            pair = (role_id, department_id)
             if pair in tgt_role_pairs:
                 skipped_existing += 1
             else:
                 new_roles.append(pair)
 
-        for gid in src_groups:
+        for gid in source.group_ids:
             if gid in tgt_group_ids:
                 skipped_existing += 1
             else:
                 new_groups.append(gid)
 
-        for dg in src_directs:
+        for dg in source.direct_grants:
             if not authorize_record(
                 fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=dg.department_id, owner_employee_id=None
             ):
@@ -3522,7 +3514,7 @@ async def copy_employee_permissions(
                 new_directs.append(dg)
 
         root_id: UUID | None = None
-        for dr in src_denies:
+        for dr in source.deny_rules:
             if dr.department_id is not None:
                 if not authorize_record(
                     fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=dr.department_id, owner_employee_id=None

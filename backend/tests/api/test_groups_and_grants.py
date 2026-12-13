@@ -298,6 +298,18 @@ def test_groups_role_denies_temporary_grants_templates_and_copy(platform_admin_u
                 )
                 assert r_dg_temp.status_code == 201, r_dg_temp.text
 
+                # 目标尚未持有该角色，临时角色若被错误复制，新增计数会变化。
+                temporary_role = client.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=_auth(tok_admin),
+                    json={
+                        "employee_id": lh_emp_id,
+                        "role_id": deny_role_id,
+                        "department_id": sales2_id,
+                        "expires_at": (now_box[0] + timedelta(hours=12)).isoformat(),
+                    },
+                )
+                assert temporary_role.status_code == 201, temporary_role.text
                 r_copy = client.post(
                     "/api/v1/tenant/grants/copy",
                     headers=_auth(tok_admin),
@@ -306,6 +318,22 @@ def test_groups_role_denies_temporary_grants_templates_and_copy(platform_admin_u
                 assert r_copy.status_code == 200, r_copy.text
                 assert r_copy.json()["created"]["direct_grants"] == 0
                 assert r_copy.json()["created"]["deny_rules"] == 2
+
+                assert r_copy.json()["created"]["role_assignments"] == 0
+                assert r_copy.json()["skipped_existing"] == 1
+                repeated = client.post(
+                    "/api/v1/tenant/grants/copy",
+                    headers=_auth(tok_admin),
+                    json={"source_employee_id": lh_emp_id, "target_employee_id": zl_emp_id},
+                )
+                assert repeated.status_code == 200, repeated.text
+                assert repeated.json()["created"] == {
+                    "role_assignments": 0,
+                    "direct_grants": 0,
+                    "group_memberships": 0,
+                    "deny_rules": 0,
+                }
+                assert repeated.json()["skipped_existing"] == 3
 
                 # 清理模板后再删用户组 -> 204
                 assert (
