@@ -2515,6 +2515,8 @@ async def complete_multipart_upload(
             },
         )
         await tenant_session.commit()
+        # 提交后成品归 StoredFile 持有，平台事务收尾或清理分片失败都不能再撤销它。
+        final_path = None
         if platform_session.in_transaction():
             await platform_session.rollback()
 
