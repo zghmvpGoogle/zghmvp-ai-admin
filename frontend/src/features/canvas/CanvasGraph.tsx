@@ -90,6 +90,7 @@ export async function layout(plan: Plan) {
 interface Props {
   diff?: ReturnType<typeof import('./proposal').difference>
   fitRequest: number
+  revealRequest?: { id: string }
   draft: Draft
   saved?: CanvasItem
   sqlPending?: string[]
@@ -130,10 +131,8 @@ function summary(n: Step, name: string, spec: Spec) {
   return values.join(' · ') || spec.description
 }
 const Flow = lazy(async () => {
-  const [{ ReactFlow, Handle, Position, Background, useReactFlow, useViewportStore, MiniMap }] = await Promise.all([
-    import('@xyflow/react'),
-    import('@xyflow/react/base.css'),
-  ])
+  const [{ ReactFlow, Handle, Position, Background, useReactFlow, useReactFlowStoreApi, useViewportStore, MiniMap }] =
+    await Promise.all([import('@xyflow/react'), import('@xyflow/react/base.css')])
   function Card({
     data,
   }: {
@@ -276,8 +275,10 @@ const Flow = lazy(async () => {
     )
   }
   const nodeTypes = { step: Card }
-  function Navigation({ fitRequest }: { fitRequest: number }) {
-    const { fitView, zoomIn, zoomOut } = useReactFlow()
+  function Navigation({ fitRequest, revealRequest }: Pick<Props, 'fitRequest' | 'revealRequest'>) {
+    const { fitView, getNodesBounds, zoomIn, zoomOut } = useReactFlow()
+    const { viewportStore } = useReactFlowStoreApi()
+    const lastReveal = useRef(revealRequest)
     const width = useViewportStore((state) => state.width)
     // 调节底部面板、选中节点或移动节点时不重置缩放与平移。
     useEffect(() => {
@@ -288,6 +289,30 @@ const Flow = lazy(async () => {
         cancelAnimationFrame(frame)
       }
     }, [fitView, fitRequest, width])
+    // 仅响应手动展开。等节点库占位和 React Flow 的尺寸观察器更新后再核对选中节点。
+    useEffect(() => {
+      if (!revealRequest?.id || lastReveal.current === revealRequest) return
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          lastReveal.current = revealRequest
+          const {
+            width,
+            height,
+            transform: [x, y, zoom],
+          } = viewportStore.getState()
+          const bounds = getNodesBounds([revealRequest.id])
+          if (!bounds.width || !bounds.height) return
+          const left = x + bounds.x * zoom
+          const top = y + bounds.y * zoom
+          if (left >= 0 && top >= 0 && left + bounds.width * zoom <= width && top + bounds.height * zoom <= height)
+            return
+          void fitView({ nodes: [revealRequest], padding: 18, maxZoom: zoom })
+        })
+      })
+      return () => {
+        cancelAnimationFrame(frame)
+      }
+    }, [fitView, getNodesBounds, revealRequest, viewportStore])
     return (
       <div className="absolute bottom-2 left-2 z-10 flex gap-1 rounded-md border border-separator bg-surface p-1">
         <Button size="sm" variant="ghost" isIconOnly aria-label="放大" onPress={() => void zoomIn()}>
@@ -313,6 +338,7 @@ const Flow = lazy(async () => {
     specs,
     draft,
     fitRequest,
+    revealRequest,
     saved,
     sqlPending,
     results,
@@ -534,7 +560,7 @@ const Flow = lazy(async () => {
         }}
       >
         <Background color="var(--border)" gap={20} size={1} />
-        <Navigation fitRequest={fitRequest} />
+        <Navigation fitRequest={fitRequest} revealRequest={revealRequest} />
         {focused && !disabled && plan.edges.some((e) => e.id === focused) && (
           <div className="absolute top-2 left-2 z-10">
             <Button

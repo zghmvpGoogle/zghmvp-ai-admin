@@ -3,17 +3,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { AnalysisResult, Plan } from '@/api/generated/model'
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { cancelAnalysisRun, getAnalysisRun } from '@/api/generated/react-query/analysis/analysis'
-import { ApiError, apiStreamFetch } from '@/lib/api-client'
+import { ApiError } from '@/lib/api-client'
+import { sessionManager } from '@/lib/session-manager'
 import { useCanvasRun } from './run'
 
 vi.mock('@/api/generated/react-query/analysis/analysis', async (original) => ({
   ...(await original<typeof import('@/api/generated/react-query/analysis/analysis')>()),
   getAnalysisRun: vi.fn(),
   cancelAnalysisRun: vi.fn(),
-}))
-vi.mock('@/lib/api-client', async (original) => ({
-  ...(await original<typeof import('@/lib/api-client')>()),
-  apiStreamFetch: vi.fn(),
 }))
 
 const plan: Plan = {
@@ -24,6 +21,8 @@ const plan: Plan = {
 afterEach(() => {
   vi.useRealTimers()
   vi.resetAllMocks()
+  vi.restoreAllMocks()
+  sessionManager.store.getState().reset()
 })
 
 it('轮询展示节点状态，取消立即解除锁定，迟到结果不会覆盖新一轮', async () => {
@@ -128,7 +127,7 @@ function openStream() {
       controller = c
     },
   })
-  vi.mocked(apiStreamFetch).mockResolvedValueOnce(
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockResolvedValueOnce(
     new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
   )
   return controller
@@ -164,8 +163,8 @@ it('预检编号贯穿正式 POST、轮询、逐端口回调和终态，分块�
     channel.enqueue(data.slice(split))
     await vi.advanceTimersByTimeAsync(150)
   })
-  expect(apiStreamFetch).toHaveBeenCalledTimes(1)
-  expect(apiStreamFetch).toHaveBeenCalledWith(
+  expect(sessionManager.apiStreamFetch).toHaveBeenCalledTimes(1)
+  expect(sessionManager.apiStreamFetch).toHaveBeenCalledWith(
     '/api/v1/tenant/analysis/canvases/canvas/execute',
     expect.objectContaining({
       body: JSON.stringify({ version: 1, run_id }),
@@ -232,10 +231,37 @@ it('未预检时生成一次编号，候选端口沿用此编号，取消后丢�
     const finished = await current
     expect(receive).toHaveBeenCalledTimes(1)
     expect(receive).toHaveBeenCalledWith(finished?.status?.run_id, sample)
-    const [url, init] = vi.mocked(apiStreamFetch).mock.calls.at(-1) ?? []
+    const [url, init] = vi.mocked(sessionManager.apiStreamFetch).mock.calls.at(-1) ?? []
     expect(url).toBe('/api/v1/tenant/analysis/draft/preview')
     expect(init?.body).toContain(String(finished?.status?.run_id))
   })
+})
+
+it('切换会话后忽略旧流的端口和终帧，不以新会话轮询或取消旧运行', async () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useCanvasRun(plan))
+  const channel = openStream()
+  const run_id = crypto.randomUUID()
+  const receive = vi.fn()
+  await act(async () => {
+    const work = result.current.start(
+      plan,
+      undefined,
+      (id, stream) => stream.execute('canvas', { version: 1, run_id: id }),
+      receive,
+      run_id,
+    )
+    sessionManager.store.getState().bumpSessionVersion()
+    await vi.advanceTimersByTimeAsync(150)
+    channel.enqueue(line({ type: 'port', run_id, node: sample }))
+    channel.enqueue(line(success(run_id, false)))
+    channel.close()
+    expect(await work).toBeUndefined()
+  })
+  expect(receive).not.toHaveBeenCalled()
+  expect(getAnalysisRun).not.toHaveBeenCalled()
+  expect(cancelAnalysisRun).not.toHaveBeenCalled()
+  expect(result.current.running).toBe(false)
 })
 
 it('定点运行只接收连向目标的分流端口，成功终帧的凭据不会回写进度回调', async () => {

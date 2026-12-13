@@ -105,14 +105,18 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
+  const [revealRequest, requestReveal] = useState<{ id: string }>()
+  const narrow = useRef<boolean | undefined>(undefined)
   const observeWidth = useCallback((container: HTMLDivElement | null) => {
     if (!container) return
-    let narrow: boolean | undefined
     const observer = new ResizeObserver(([entry]) => {
       if (!entry?.contentRect.width) return
       const next = entry.contentRect.width < 640
-      if (next !== narrow) collapse(next)
-      narrow = next
+      if (next !== narrow.current) {
+        narrow.current = next
+        requestReveal(undefined)
+        collapse(next)
+      }
     })
     observer.observe(container)
     return () => {
@@ -426,6 +430,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
             aria-expanded={!collapsed}
             aria-label={collapsed ? '展开节点库' : '收起节点库'}
             onPress={() => {
+              requestReveal(collapsed && narrow.current ? { id: (comparison?.draft ?? current).selected } : undefined)
               collapse(!collapsed)
             }}
           >
@@ -793,6 +798,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
                       specs={specs}
                       draft={{ ...comparison.draft, plan: diff.plan }}
                       fitRequest={fitRequest}
+                      revealRequest={revealRequest}
                       diff={diff}
                       results={{}}
                       progress={[]}
@@ -862,6 +868,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
                       specs={specs}
                       draft={current}
                       fitRequest={fitRequest}
+                      revealRequest={revealRequest}
                       saved={saved}
                       sqlPending={sqlPending}
                       results={visibleResults}

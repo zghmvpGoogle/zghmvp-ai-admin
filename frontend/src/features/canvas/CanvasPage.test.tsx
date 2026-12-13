@@ -7,7 +7,6 @@ import { useState } from 'react'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { SessionType } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
-import * as api from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 import { CanvasPage } from './CanvasPage'
@@ -175,7 +174,7 @@ async function pendingExcelRun(candidate = false) {
       },
     },
   ]
-  const stream = vi.spyOn(api, 'apiStreamFetch').mockResolvedValue(
+  const stream = vi.spyOn(sessionManager, 'apiStreamFetch').mockResolvedValue(
     new Response(frames.map((frame) => JSON.stringify(frame) + '\n').join(''), {
       headers: { 'Content-Type': 'application/x-ndjson' },
     }),

@@ -15,7 +15,7 @@ from app.engine.analytics.plan import Plan, State, step
 from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 from app.modules.analysis.schemas import Run
-from app.modules.analysis.service import _evaluate
+from app.modules.analysis.validation import evaluate
 from tests.unit.test_analysis_plan import AGG, DOMAIN, LIMITS, source
 
 DATASET = uuid4()
@@ -80,7 +80,7 @@ def execute(g: PlanGraph, view: View = TABLE):
         threshold=5,
         mode="run",
     )
-    result = asyncio.run(_evaluate(g, [], Run(version=1), views, LIMITS, False, [], execution=execution))
+    result = asyncio.run(evaluate(g, [], Run(version=1), views, LIMITS, False, [], execution=execution))
     for output in result.nodes:
         if g.states[output.node_id, output.port].shape.grouped:
             result.facts.check_rows(output.node_id, output.port, output.rows)

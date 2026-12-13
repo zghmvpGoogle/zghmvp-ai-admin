@@ -15,8 +15,8 @@ from app.engine.analytics.isolation import Job, LimitExceeded
 from app.engine.analytics.nodes import PythonConfig, SqlConfig
 from app.engine.analytics.plan import Plan
 from app.engine.analytics.sandbox import ROW_DEPARTMENT
+from app.modules.analysis import validation
 from app.modules.analysis.schemas import AnalysisResult, Run, RunStatus
-from app.modules.analysis.service import _evaluate
 from app.modules.analysis.stream import RunStream
 from tests.unit.test_analysis_combine import execution_for
 from tests.unit.test_analysis_graph import OUT, PUBLIC, ROOT, SPLIT, link
@@ -43,7 +43,7 @@ def test_target_computes_complete_python_and_split_but_only_releases_selected_pa
     views = {ROOT.config.dataset_id: replace(PUBLIC, frame=frame)}
     graph = PlanGraph(plan, "sql")
     result = asyncio.run(
-        _evaluate(
+        validation.evaluate(
             graph,
             [],
             Run(version=1, node_id="sql", port="output"),
@@ -80,7 +80,7 @@ def test_aggregate_rows_are_never_sampled_and_caps_still_apply() -> None:
 
     def evaluate(max_rows: int) -> AnalysisResult:
         return asyncio.run(
-            _evaluate(
+            validation.evaluate(
                 PlanGraph(plan),
                 [],
                 Run(version=1),
@@ -108,7 +108,7 @@ def test_sample_and_manifest_share_one_byte_budget() -> None:
     views = {ROOT.config.dataset_id: PUBLIC}
     plan = Plan(schema_version=2, nodes=[ROOT, OUT], edges=[link("root", "out")])
     result = asyncio.run(
-        _evaluate(PlanGraph(plan), [], request, views, LIMITS, False, [], execution=execution_for(views))
+        validation.evaluate(PlanGraph(plan), [], request, views, LIMITS, False, [], execution=execution_for(views))
     )
     root, out = result.nodes
     assert root.row_count == 3

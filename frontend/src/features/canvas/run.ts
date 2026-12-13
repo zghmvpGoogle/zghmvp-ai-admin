@@ -20,8 +20,8 @@ import {
   ExecuteAnalysisCanvasDefaultResponse,
   GetAnalysisRun200Response,
 } from '@/api/generated/zod/analysis/analysis.zod'
-import { ApiError, apiStreamFetch } from '@/lib/api-client'
-import { sessionStore } from '@/stores/session-store'
+import { ApiError } from '@/lib/api-client'
+import { sessionManager } from '@/lib/session-manager'
 import { address, ancestors } from './model'
 
 export const stateLabels = {
@@ -104,7 +104,7 @@ async function receive(
 ): Promise<AnalysisResult> {
   if ((body.run_id !== undefined && body.run_id !== flight.id) || (body.node_id ?? undefined) !== target)
     throw new Error('运行请求与当前目标不一致')
-  const response = await apiStreamFetch(url, {
+  const response = await sessionManager.apiStreamFetch(url, {
     method: 'POST',
     signal: flight.controller.signal,
     headers: { 'Content-Type': 'application/json', Accept: mediaType },
@@ -199,7 +199,7 @@ export function useCanvasRun(plan: Plan) {
   ) {
     const flight: Flight = {
       id: preparedRunId ?? crypto.randomUUID(),
-      session: sessionStore.getState().sessionVersion,
+      session: sessionManager.store.getState().sessionVersion,
       controller: new AbortController(),
       plan: snapshot,
       finished: false,
@@ -212,7 +212,7 @@ export function useCanvasRun(plan: Plan) {
     setRunning(true)
     setWarning('')
     setProgress({ plan: snapshot, nodes: scope.map((n) => ({ node_id: n.id, state: 'queued', duration_ms: 0 })) })
-    const current = () => active.current === flight && flight.session === sessionStore.getState().sessionVersion
+    const current = () => active.current === flight && flight.session === sessionManager.store.getState().sessionVersion
     const publish: OnNode = (id, node) => {
       if (current()) onNode?.(id, node)
     }
@@ -271,14 +271,14 @@ export function useCanvasRun(plan: Plan) {
     setRunning(false)
     setProgress(undefined)
     setWarning('')
-    while (!flight.finished && flight.session === sessionStore.getState().sessionVersion) {
+    while (!flight.finished && flight.session === sessionManager.store.getState().sessionVersion) {
       try {
         await cancelAnalysisRun(flight.id)
         flight.controller.abort()
         return
       } catch (error) {
         if (!(error instanceof ApiError && error.code === 'NOT_FOUND')) {
-          if (last.current === flight.id && flight.session === sessionStore.getState().sessionVersion)
+          if (last.current === flight.id && flight.session === sessionManager.store.getState().sessionVersion)
             setWarning('取消请求未送达，分析可能仍在运行。')
           flight.controller.abort()
           return
