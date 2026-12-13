@@ -35,7 +35,6 @@ from app.db.audit_partitioning import (
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
-from app.modules.ai import service as ai_service
 from app.modules.announcements import service as announcements_service
 from app.modules.audit.schemas import (
     RETENTION_TENANT_SWEEP_TASK_NAME,
@@ -380,6 +379,9 @@ async def run_tenant_retention_sweep(
     actor_description: str = "系统审计留存任务",
 ) -> TenantRetentionResult:
     """执行单租户全量留存清理：双类审计分区独立留存、三类到期文件清理、24h 孤立文件清理与用量纠偏。"""
+    # AI 管理在加载时依赖审计服务。仅单租户清理需要 AI，进入任务后、打开数据库会话前再加载。
+    from app.modules.ai.service import purge_expired_ai_data
+
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
 
     async with (
@@ -500,7 +502,7 @@ async def run_tenant_retention_sweep(
                 tenant_id=tenant_id,
                 now=effective_now,
             )
-            ai_conversations_purged, ai_model_calls_purged = await ai_service.purge_expired_ai_data(
+            ai_conversations_purged, ai_model_calls_purged = await purge_expired_ai_data(
                 t_sess,
                 tenant_id=tenant_id,
                 effective_audit_cutoff=effective_access_cutoff,
