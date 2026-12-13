@@ -10,7 +10,7 @@
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session as SyncSession
+from sqlalchemy.orm import SessionTransaction
 
 from app.db.tenant.notification_preferences import NotificationLevel, NotificationPreference
 from app.notifications.channels import (
@@ -97,6 +98,28 @@ def _validate_common_args(
     return clean_dedupe
 
 
+_PENDING_EVENTS: Final = "notifications.pending_by_transaction"
+
+
+def _on_tenant_commit(session: SyncSession) -> None:
+    tx = session.get_nested_transaction() or session.get_transaction()
+    if tx is None:
+        return
+    pending: dict[SessionTransaction, list[Callable[[], None]]] = session.info[_PENDING_EVENTS]
+    callbacks = pending.pop(tx, [])
+    if tx.parent is not None:
+        # 保存点释放后仍可能被外层回滚，只把待发事件交给父事务。
+        pending.setdefault(tx.parent, []).extend(callbacks)
+    else:
+        for publish in callbacks:
+            publish()
+
+
+def _discard_tenant_events(session: SyncSession, tx: SessionTransaction) -> None:
+    # 提交已取走事件。回滚和会话关闭也会结束事务，丢弃未移交的事件。
+    session.info[_PENDING_EVENTS].pop(tx, None)
+
+
 def _schedule_tenant_notification_after_commit(
     tenant_session: AsyncSession,
     *,
@@ -106,26 +129,23 @@ def _schedule_tenant_notification_after_commit(
     notification_id: UUID | None,
     level: NotificationLevel,
 ) -> None:
-    """注册租户会话一次性 after_commit / after_rollback 钩子：仅在提交后异步广播，回滚绝不发出。"""
+    """每个会话只登记一次回调，避免遍历事件队列时改动监听器。"""
     sync_sess: SyncSession = tenant_session.sync_session
+    tx = sync_sess.get_nested_transaction() or sync_sess.get_transaction()
+    if tx is None:
+        raise RuntimeError("通知广播必须绑定到写入通知的租户事务")
+    if _PENDING_EVENTS not in sync_sess.info:
+        event.listen(sync_sess, "after_commit", _on_tenant_commit)
+        event.listen(sync_sess, "after_transaction_end", _discard_tenant_events)
+        sync_sess.info[_PENDING_EVENTS] = {}
+    loop = asyncio.get_running_loop()
     data = SseNotificationChangedData(
         reason="created",
         notification_id=notification_id,
         level=level,
     )
 
-    def _cleanup() -> None:
-        if event.contains(sync_sess, "after_commit", _on_commit):
-            event.remove(sync_sess, "after_commit", _on_commit)
-        if event.contains(sync_sess, "after_rollback", _on_rollback):
-            event.remove(sync_sess, "after_rollback", _on_rollback)
-
-    def _on_commit(_session: SyncSession) -> None:
-        _cleanup()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
+    def publish() -> None:
         task = loop.create_task(
             publish_sse_event_via_engine(
                 platform_engine,
@@ -146,11 +166,7 @@ def _schedule_tenant_notification_after_commit(
 
         task.add_done_callback(_log_exc)
 
-    def _on_rollback(_session: SyncSession) -> None:
-        _cleanup()
-
-    event.listen(sync_sess, "after_commit", _on_commit)
-    event.listen(sync_sess, "after_rollback", _on_rollback)
+    sync_sess.info[_PENDING_EVENTS].setdefault(tx, []).append(publish)
 
 
 async def notify(
