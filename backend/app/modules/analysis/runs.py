@@ -64,7 +64,8 @@ class RunTracker:
         self.ctx, self.db, self.limits = ctx, db, limits
         self.canvas, self.candidate = canvas, candidate
         self.status = RunStatus(run_id=identifier, state="queued", nodes=[])
-        self.started = self.since = monotonic()
+        self.started = monotonic()
+        self.since: dict[str, float] = {}
         self.graph: PlanGraph | None = None
         self.recipe = False
         self.counts: dict[str, tuple[int, bool]] = {}
@@ -125,7 +126,7 @@ class RunTracker:
         self.status.nodes = [NodeStatus(node_id=n.id, state="queued", duration_ms=0) for n in graph.order]
         self.current = self.status.nodes[0]
         self.current.state = self.status.state = "running"
-        self.since = monotonic()
+        self.since = {self.current.node_id: monotonic()}
 
     def _progress(self, identifier: str, done: bool, count: int, hidden: bool) -> None:
         self.events.put((identifier, done, count, hidden, monotonic()))
@@ -137,16 +138,20 @@ class RunTracker:
             changed = True
             node = next(n for n in self.status.nodes if n.node_id == identifier)
             if not done:
-                if self.current is not node:
-                    self.since = at
+                self.since.setdefault(identifier, at)
                 self.current = node
                 node.state = "running"
             else:
                 self.counts[identifier] = (count, hidden)
                 node.state = "succeeded"
-                node.duration_ms = int((at - self.since) * 1000)
-        if self.current and self.current.state == "running":
-            self.current.duration_ms = int((monotonic() - self.since) * 1000)
+                node.duration_ms = int((at - self.since.pop(identifier)) * 1000)
+        # 查维下游可同时等待复核，按各自的开始时间计时，避免把复核失败归到已完成的旁支。
+        if self.since:
+            now = monotonic()
+            for node in self.status.nodes:
+                if node.node_id in self.since:
+                    node.duration_ms = int((now - self.since[node.node_id]) * 1000)
+                    self.current = node
 
         return changed
 
