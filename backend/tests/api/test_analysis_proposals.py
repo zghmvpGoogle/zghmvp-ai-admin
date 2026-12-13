@@ -301,6 +301,22 @@ def test_bar_proposal_preserves_saved_base_on_tool_retry(platform_admin_url: str
                     "chart",
                 ]
                 assert review["candidate"]["edges"][1]["source"] == "root"
+                # 图表误连到缺少汇总度量的入口。基线仍有效，只有本轮候选校验失败。
+                operations[-1] = {"op": "add_edge", "source": "N1", "target": "N4"}
+                invalid = client.post(
+                    f"{CHAT}/{cid}/chat",
+                    headers=headers,
+                    json={**query, "proposal": {**base, "turn_id": str(uuid4())}},
+                )
+                assert "data-ai-error" in invalid.text
+                assert "data-analysis-proposal" not in invalid.text
+                local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+                with local.connect() as db:
+                    reasons = db.exec_driver_sql(
+                        "SELECT finish_reason FROM ai_runs WHERE conversation_id=%s", (cid,)
+                    ).scalars()
+                    assert sorted(reasons) == ["stop", "validation_failed"]
+                assert len(requests) == 5
                 # 同一份基线确实被更新时仍须拒绝，不能把旧提案重定向到新版本。
                 changed = client.post(
                     ANALYSIS + "/canvases",
@@ -311,7 +327,7 @@ def test_bar_proposal_preserves_saved_base_on_tool_retry(platform_admin_url: str
                 assert client.post(path, headers=headers, json=inspect).json()["state"] == "conflict"
                 base["turn_id"] = str(uuid4())
                 assert client.post(f"{CHAT}/{cid}/chat", headers=headers, json=query).status_code == 409
-                assert len(requests) == 3
+                assert len(requests) == 5
         finally:
             asyncio.run(cleanup_golden_sample(sample))
 
