@@ -19,7 +19,15 @@ from app.auth import TenantContext
 from app.core.config_registry import ANALYSIS_MEMORY_MB_KEY, get_config_declaration
 from app.core.errors import AppError, ErrorCode
 from app.engine.analytics.isolated_plan import Release, run
-from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe, _reserve_thread_stack
+from app.engine.analytics.isolation import (
+    Cancelled,
+    Exit,
+    IsolationError,
+    Job,
+    LimitExceeded,
+    Pipe,
+    _reserve_thread_stack,
+)
 from app.engine.analytics.plan import step
 from app.modules.analysis.validation import _input
 from tests.unit.test_analysis_graph import ROOT, check, link
@@ -291,3 +299,29 @@ def test_parent_rejects_wrong_partition_and_values_in_hidden_result() -> None:
         Release(state.view, 5).verify(aggregate, frame.head(1))
     with pytest.raises(ValueError, match="隐藏"):
         Release(state.view, 6).verify(aggregate, frame.head(1))
+
+
+@pytest.mark.parametrize("exit_code", [Exit.INVALID, -signal.SIGKILL, None])
+def test_monitor_preserves_validation_error_only_after_confirmed_exit(exit_code: int | None) -> None:
+    """模拟常驻记录先于退出状态消失，同时覆盖活进程监测失败和退出状态未知。"""
+    job = Job(LIMITS)
+    proc = Mock(spec=subprocess.Popen, pid=123, returncode=None)
+    proc.poll.return_value = None
+    if exit_code is None:
+        proc.wait.side_effect = subprocess.TimeoutExpired("worker", 0.2)
+    else:
+        proc.wait.return_value = exit_code
+    job._groups[proc] = 1024
+    with (
+        patch.object(job._closed, "wait", side_effect=[False, True]),
+        patch("app.engine.analytics.isolation._resident", side_effect=IsolationError("无法监测")),
+        patch("os.killpg") as kill,
+    ):
+        job._watch()
+    kill.assert_called_once_with(proc.pid, signal.SIGKILL)
+    assert not job._groups
+    if exit_code == Exit.INVALID:
+        job.check()
+    else:
+        with pytest.raises(IsolationError, match="无法监测"):
+            job.check()

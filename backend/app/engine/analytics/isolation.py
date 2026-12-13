@@ -51,6 +51,9 @@ class Exit(IntEnum):
     FAILED = 74
 
 
+_EXIT_WAIT_SECONDS = 0.2
+
+
 class Budget(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     cpu: int = Field(ge=1, le=60)
@@ -139,7 +142,7 @@ class Job:
     def _watch(self) -> None:
         while not self._closed.wait(0.01):
             with self._lock:
-                for proc, cap in self._groups.items():
+                for proc, cap in tuple(self._groups.items()):
                     if cap is None:
                         continue
                     try:
@@ -147,10 +150,16 @@ class Job:
                             self._failure = LimitExceeded("分析工作内存超过上限")
                             break
                     except IsolationError as exc:
-                        # 子进程正常退出后可能不再有常驻记录，退出码由创建方处理。
-                        if proc.poll() is None:
-                            self._failure = exc
-                            break
+                        if proc.poll() is not None:
+                            continue
+                        # Darwin 可能先撤销常驻记录，稍后才交付退出码。监测失败仍立即停组，
+                        # 仅在确认子进程自行以校验错误退出时，由管道还原具体业务错误。
+                        self._kill(proc)
+                        with suppress(subprocess.TimeoutExpired):
+                            if proc.wait(timeout=_EXIT_WAIT_SECONDS) == Exit.INVALID:
+                                continue
+                        self._failure = exc
+                        break
                 if self._failure or monotonic() >= self.deadline:
                     for proc in tuple(self._groups):
                         self._kill(proc)
@@ -165,7 +174,7 @@ class Job:
             raise TimeoutError("分析运行超时")
 
     def _kill(self, proc: subprocess.Popen[bytes]) -> None:
-        # 持锁登记已发信号的组。取消、超时和管道清理可能并发，只有创建方负责 wait。
+        # 持锁登记已发信号的组。取消、超时和管道清理可能并发，创建方始终负责最终回收。
         if proc not in self._groups:
             return
         if proc.returncode is not None:
@@ -258,7 +267,7 @@ class Job:
             with self._lock:
                 self.check()
                 try:
-                    code = proc.wait(timeout=0.2)
+                    code = proc.wait(timeout=_EXIT_WAIT_SECONDS)
                 except subprocess.TimeoutExpired:
                     raise IsolationError("分析进程管道中断") from exc
             if code == Exit.LIMIT:
