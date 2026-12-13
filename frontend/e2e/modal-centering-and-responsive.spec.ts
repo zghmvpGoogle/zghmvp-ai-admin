@@ -478,6 +478,13 @@ async function inspectPageLayoutGeometry(page: Page): Promise<LayoutGeometryRepo
   })
 }
 
+async function assertWorkspaceLayout(page: Page, route: string, viewport: ViewportCase): Promise<void> {
+  // 视口已缩小时，上一帧的桌面侧栏可能仍占宽。等导航切换完成，再按原阈值测量。
+  const name = viewport.width < 640 ? '打开导航菜单' : '侧边导航'
+  await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
+  await assertCleanLayout(page, route, viewport.label)
+}
+
 async function assertCleanLayout(page: Page, routeLabel: string, viewportLabel: string): Promise<void> {
   const report = await inspectPageLayoutGeometry(page)
   const ctx = `[${routeLabel} @ ${viewportLabel}]`
@@ -606,8 +613,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         await waitForPageSettled(page, { expectRows })
         for (const vp of MODAL_VIEWPORTS) {
           await page.setViewportSize({ width: vp.width, height: vp.height })
-          await page.waitForTimeout(120)
-          await assertCleanLayout(page, route, vp.label)
+          await assertWorkspaceLayout(page, route, vp)
           await inspectAndAssertTableActions(page, route, vp.label, {
             expectRows,
             expectStickyOverflow:
@@ -748,8 +754,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
             }
           }
 
-          await page.waitForTimeout(120)
-          await assertCleanLayout(page, route, vp.label)
+          await assertWorkspaceLayout(page, route, vp)
           if (route === '/system/users') {
             const label = page.locator('#filter-user-department').getByText('全部可见部门')
             await expect(label).toBeVisible()
