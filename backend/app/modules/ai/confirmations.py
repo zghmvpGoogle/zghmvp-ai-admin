@@ -320,6 +320,14 @@ async def _is_batch_complete(tenant_session: AsyncSession, paused_run_id: UUID) 
     return int(pending_count or 0) == 0
 
 
+def _void_confirmation(conf: AiConfirmation, reason: str) -> None:
+    """作废凭证时同步卡片。是否需要为未决项记录拒绝由所在流程决定。"""
+    conf.state = AiConfirmationState.VOID
+    conf.void_reason = reason
+    conf.outcome = AiConfirmationOutcome.INVALID
+    sync_card_payload(conf)
+
+
 def _fail_consumed_confirmation(conf: AiConfirmation, reason: str) -> None:
     conf.outcome = AiConfirmationOutcome.FAILED
     if conf.void_reason is None:
@@ -343,10 +351,7 @@ async def _terminate_paused_batch_in_tx(
             if conf.decision is AiConfirmationDecision.PENDING:
                 conf.decision = AiConfirmationDecision.REJECTED
                 conf.decided_at = now
-            conf.state = AiConfirmationState.VOID
-            conf.void_reason = void_reason
-            conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
+            _void_confirmation(conf, void_reason)
         elif conf.state is AiConfirmationState.CONSUMED and conf.outcome is None:
             _fail_consumed_confirmation(conf, void_reason)
     if run_row is not None and run_row.status in (AiRunStatus.PAUSED, AiRunStatus.RESUMING):
@@ -461,10 +466,7 @@ async def converge_stale_paused_runs_in_tx(
                 if conf.decision is AiConfirmationDecision.PENDING:
                     conf.decision = AiConfirmationDecision.REJECTED
                     conf.decided_at = now
-                conf.state = AiConfirmationState.VOID
-                conf.void_reason = "expired"
-                conf.outcome = AiConfirmationOutcome.INVALID
-                sync_card_payload(conf)
+                _void_confirmation(conf, "expired")
                 mutated = True
 
         # 3) 若父运行处于 PAUSED 且全部凭证均已作废（无任何 OPEN 凭证），立即结束父运行以解除 batch_pending
@@ -626,19 +628,13 @@ async def save_confirmation_decision(
     if conf.expires_at <= effective_now:
         conf.decision = AiConfirmationDecision.REJECTED
         conf.decided_at = effective_now
-        conf.state = AiConfirmationState.VOID
-        conf.void_reason = "expired"
-        conf.outcome = AiConfirmationOutcome.INVALID
-        sync_card_payload(conf)
+        _void_confirmation(conf, "expired")
         for peer in batch_confs:
             if peer.id != conf.id and peer.state is AiConfirmationState.OPEN and peer.expires_at <= effective_now:
                 if peer.decision is AiConfirmationDecision.PENDING:
                     peer.decision = AiConfirmationDecision.REJECTED
                     peer.decided_at = effective_now
-                peer.state = AiConfirmationState.VOID
-                peer.void_reason = "expired"
-                peer.outcome = AiConfirmationOutcome.INVALID
-                sync_card_payload(peer)
+                _void_confirmation(peer, "expired")
         if (
             run_row is not None
             and run_row.status is AiRunStatus.PAUSED
@@ -807,10 +803,7 @@ async def claim_paused_run_for_resume(
         # 仅作废本次锁定批次尚未消费的卡片，保留原决定及已终结凭证的原因。
         for conf in confirmations:
             if conf.state is AiConfirmationState.OPEN:
-                conf.state = AiConfirmationState.VOID
-                conf.void_reason = "session_changed"
-                conf.outcome = AiConfirmationOutcome.INVALID
-                sync_card_payload(conf)
+                _void_confirmation(conf, "session_changed")
         run_row.status = AiRunStatus.STOPPED
         run_row.finish_reason = "session_changed"
         run_row.finished_at = now
@@ -846,6 +839,17 @@ async def consume_and_verify_resume_batch(
     deferred_results = DeferredToolResults()
     approved_map: dict[str, ConsumedConfirmationInfo] = {}
     pre_denied_cards: list[AiConfirmationCardPayload] = []
+
+    async def deny_after_recheck(
+        row: AiConfirmation, reason: str, outcome: AiConfirmationOutcome = AiConfirmationOutcome.INVALID
+    ) -> None:
+        # 已批准项复核未通过，按拒绝执行审计。用户主动拒绝有独立的审计语义。
+        row.void_reason = reason
+        row.outcome = outcome
+        sync_card_payload(row)
+        await _audit_write_rejected(tenant_session, ctx, row)
+        deferred_results.approvals[row.tool_call_id] = ToolDenied(message=_deny_message_for_void_reason(reason))
+        pre_denied_cards.append(build_card_payload_from_row(row))
 
     confirmations = list(
         (
@@ -919,16 +923,10 @@ async def consume_and_verify_resume_batch(
             await tenant_session.refresh(conf)
             if conf.state is AiConfirmationState.OPEN and conf.expires_at <= now:
                 conf.state = AiConfirmationState.VOID
-                conf.void_reason = "expired"
-            elif conf.void_reason is None:
-                conf.void_reason = "consumed"
-            conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason(conf.void_reason)
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+                reason = "expired"
+            else:
+                reason = conf.void_reason if conf.void_reason is not None else "consumed"
+            await deny_after_recheck(conf, reason)
             continue
 
         # 刷新 ORM 实例以同步 state=consumed
@@ -936,27 +934,13 @@ async def consume_and_verify_resume_batch(
 
         # 核对 1：会话绑定与会话版本
         if conf.session_id != session_id or conf.session_version != session_version:
-            conf.void_reason = "session_changed"
-            conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason("session_changed")
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+            await deny_after_recheck(conf, "session_changed")
             continue
 
         # 核对 2：工具存在性与参数摘要防篡改（比对规范化参数哈希与历史 ToolCallPart 参数哈希）
         spec = tool_lookup(conf.tool_name)
         if spec is None or spec.risk is not ToolRisk.CONFIRM_WRITE or spec.target_resolver is None:
-            conf.void_reason = "state_invalid"
-            conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason("state_invalid")
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+            await deny_after_recheck(conf, "state_invalid")
             continue
 
         args_ok = False
@@ -977,57 +961,27 @@ async def consume_and_verify_resume_batch(
             args_ok = False
 
         if not args_ok:
-            conf.void_reason = "args_mismatch"
-            conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason("args_mismatch")
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+            await deny_after_recheck(conf, "args_mismatch")
             continue
 
-        # 核对 3：消费前实时有效权限与套餐权限码（不读缓存）
+        # 核对 3：使用本事务重算的有效权限与套餐权限码（不读缓存）
         if not has_permission_anywhere(fresh_ctx, spec.permission):
-            conf.void_reason = "permission_changed"
-            conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason("permission_changed")
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+            await deny_after_recheck(conf, "permission_changed")
             continue
 
         # 核对 4：目标对象存在性、对象编辑权、状态与版本（并发被他人修改时返回 OBJECT_VERSION_CONFLICT）
         recheck = await spec.target_resolver(fresh_deps, validated_params)
         if not recheck.ok:
             if recheck.void_reason == "version_conflict":
-                conf.void_reason = "version_conflict"
-                conf.outcome = AiConfirmationOutcome.VERSION_CONFLICT
+                await deny_after_recheck(conf, "version_conflict", AiConfirmationOutcome.VERSION_CONFLICT)
             elif recheck.void_reason == "permission_denied":
-                conf.void_reason = "permission_changed"
-                conf.outcome = AiConfirmationOutcome.INVALID
+                await deny_after_recheck(conf, "permission_changed")
             else:
-                conf.void_reason = recheck.void_reason or "state_invalid"
-                conf.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason(conf.void_reason)
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+                await deny_after_recheck(conf, recheck.void_reason or "state_invalid")
             continue
 
         if conf.target_version is not None and recheck.target_version != conf.target_version:
-            conf.void_reason = "version_conflict"
-            conf.outcome = AiConfirmationOutcome.VERSION_CONFLICT
-            sync_card_payload(conf)
-            await _audit_write_rejected(tenant_session, ctx, conf)
-            deferred_results.approvals[conf.tool_call_id] = ToolDenied(
-                message=_deny_message_for_void_reason("version_conflict")
-            )
-            pre_denied_cards.append(build_card_payload_from_row(conf))
+            await deny_after_recheck(conf, "version_conflict", AiConfirmationOutcome.VERSION_CONFLICT)
             continue
 
         # 全部校验通过：授予批准并把凭证编号与参数摘要写入该 tool_call 的运行元数据
