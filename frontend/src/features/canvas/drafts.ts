@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { useStore } from 'zustand'
 import type { AnalysisResult, CanvasItem, DraftContent, DraftValidation, Plan } from '@/api/generated/model'
 import {
@@ -174,9 +174,12 @@ export function useDraftSession(
   versions: Versions | undefined,
   dirty: boolean,
   execute: boolean,
+  onCanvasChange: (id?: string) => void,
   initialCanvasId?: string,
 ) {
   const [session] = useState(() => createDraftSession(store))
+  // 403 会触发权限校准和路由刷新，回调引用变化不应重启恢复请求。
+  const clearCanvasId = useEffectEvent(() => { onCanvasChange(); })
   const {
     current: { plan, parameters },
     saved,
@@ -189,7 +192,13 @@ export function useDraftSession(
       const controller = new AbortController()
       const restore = initialCanvasId ? session.load(initialCanvasId, false, true, controller.signal) : session.open()
       void restore.catch((error: unknown) => {
-        if (!controller.signal.aborted) store.setState({ draftError: message(error) })
+        if (controller.signal.aborted) return
+        if (initialCanvasId && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          // 路由清除失效编号后，由同一恢复流程读取新画布的个人草稿。
+          clearCanvasId()
+          return
+        }
+        store.setState({ draftError: message(error) })
       })
       return () => {
         controller.abort()

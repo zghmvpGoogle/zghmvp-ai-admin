@@ -61,7 +61,7 @@ type ModalState =
   | { type: 'replace'; item?: CanvasItem; run: boolean }
 interface CanvasPageProps {
   initialCanvasId?: string
-  onCanvasChange?: (id?: string) => void
+  onCanvasChange: (id?: string) => void
 }
 
 export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps) {
@@ -147,6 +147,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
     versions,
     dirty,
     execute,
+    onCanvasChange,
     initialCanvasId,
   )
   const pending = plan.nodes.filter((n) => needsConfirmation(n, saved))
@@ -236,7 +237,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
   }
   const load = async (id: string, keep = false, start = false) => {
     const item = await drafts.load(id, keep, !start && !keep)
-    if (initialCanvasId !== id) onCanvasChange?.(id)
+    if (initialCanvasId !== id) onCanvasChange(id)
     if (!keep) requestFit((n) => n + 1)
     show(null)
     if (execute && start) {
@@ -249,7 +250,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
       if (draftReady) await drafts.flush()
       if (item) return load(item.id, false, start)
       await drafts.open()
-      onCanvasChange?.()
+      onCanvasChange()
       show(null)
     })
   }
@@ -435,9 +436,12 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
             size="sm"
             variant="outline"
             onPress={() => {
+              if (!draftReady) {
+                store.setState({ draftError: '' })
+                return
+              }
               action.mutate(async () => {
-                const id = saved?.id ?? initialCanvasId
-                if (id) await load(id)
+                if (saved) await load(saved.id)
                 else await drafts.open()
               })
             }}
@@ -915,7 +919,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
               await deleteAnalysisCanvas(modal.item.id, { version: modal.item.version })
               if (saved?.id === modal.item.id) {
                 await drafts.open()
-                onCanvasChange?.()
+                onCanvasChange()
               }
               show(null)
             })

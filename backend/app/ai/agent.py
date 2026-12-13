@@ -13,7 +13,8 @@ from typing import Any, cast
 from uuid import UUID
 
 from pydantic import BaseModel
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models import Model
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.toolsets import FunctionToolset
@@ -153,7 +154,8 @@ def create_analysis_agent(
         deps_type=AiRunDeps,
         instructions=instructions,
         output_type=str,
-        retries={"output": 1},
+        # SDK 对两阶段的文本校验合并计数。各阶段最多纠正一次，另受整轮组包上限约束。
+        retries={"output": 2},
         tool_timeout=tool_timeout,
         toolsets=[toolset],
     )
@@ -162,7 +164,14 @@ def create_analysis_agent(
     def validate_answer(ctx: RunContext[AiRunDeps], output: str) -> str:
         if ctx.deps.analysis is None:
             raise RuntimeError("分析回答缺少本轮上下文")
-        return ctx.deps.analysis.validate_output(output)
+        turn = ctx.deps.analysis
+        retried = turn.retry_final if turn.tool in turn.returned else turn.retry_early
+        try:
+            return turn.validate_output(output)
+        except ModelRetry:
+            if retried:
+                raise UnexpectedModelBehavior("本阶段分析回复校验重试已耗尽") from None
+            raise
 
     return agent
 

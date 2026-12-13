@@ -139,7 +139,7 @@ export function ProSelect({
           textValue={
             opt.meta ? `${opt.label} ${opt.meta}` : opt.description ? `${opt.label} ${opt.description}` : opt.label
           }
-          className="min-h-8 rounded-md px-2.5 py-1.5 text-xs sm:text-sm"
+          className="min-h-8 rounded-md py-1.5 ps-2.5 pe-8 text-xs sm:text-sm"
         >
           {opt.meta ? (
             <div className="flex min-w-0 flex-1 items-center justify-between gap-2">

@@ -17,7 +17,7 @@ from app.engine.analytics.registry import Strict
 type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unavailable"]
 
 
-def _format_value(value: int | float | Decimal) -> str:
+def format_value(value: int | float | Decimal) -> str:
     if isinstance(value, int):
         return f"{value:,}"
     # NodeResult 将 Decimal 转为浮点数。Intl 按该数的最短十进制表示舍入，恰好一半时远离零。
@@ -25,6 +25,38 @@ def _format_value(value: int | float | Decimal) -> str:
     with localcontext() as context:
         context.rounding = ROUND_HALF_UP
         return f"{number:,.6f}".rstrip("0").rstrip(".")
+
+
+def compare_groups(
+    numerator: list[int | float | None],
+    denominator: list[int | float | None] | None,
+    *,
+    descending: bool | None,
+    limit: int | None,
+) -> list[tuple[int, int | float, int]]:
+    """仅计算已放行的同组汇总值。并列同名次，截取前几名时保留边界的全部并列组。"""
+    columns = {"value": numerator}
+    value = pl.col("value")
+    if denominator is not None:
+        columns["divisor"] = denominator
+        divisor = pl.col("divisor")
+        value = pl.when(divisor != 0).then(value / divisor * 100)
+    frame = (
+        pl.DataFrame(columns, strict=False)
+        .lazy()
+        .with_row_index("index")
+        .select("index", value.alias("value"))
+        .filter(pl.col("value").is_finite())
+    )
+    if descending is not None:
+        frame = frame.with_columns(pl.col("value").rank("min", descending=descending).alias("rank")).sort(
+            "rank", "index"
+        )
+        if limit is not None:
+            frame = frame.filter(pl.col("rank") <= limit)
+    else:
+        frame = frame.with_columns(pl.lit(0).alias("rank"))
+    return frame.collect().rows()
 
 
 class SentenceRequest(Strict):
@@ -219,6 +251,6 @@ class RunFacts:
             labels = [table.frame.item(int(fact.group_ref), dim) for dim in table.dimensions]
             group = " · ".join("（空）" if v is None else str(v) for v in labels)
             relation = {"maximum": "最高", "minimum": "最低", "value": ""}[fact.kind]
-            number = _format_value(fact.value)
+            number = format_value(fact.value)
             text = f"{group + '的' if group else ''}{metric}{relation + '，' if relation else ''}为 {number}"
         return Sentence(text=text, node_ids=list(self._origins[fact.node_id, fact.port]))

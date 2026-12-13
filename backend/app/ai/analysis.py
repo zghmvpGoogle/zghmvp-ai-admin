@@ -13,10 +13,12 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart, U
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 
+from app.ai.comparison import Comparison, parse_comparison
 from app.ai.prompts import get_prompt_version
 from app.ai.proposal import DraftCode, ProposalBatch, Proposed
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiScene
+from app.engine.analytics.facts import format_value
 
 type Intent = Literal[
     "sql_count",
@@ -182,16 +184,18 @@ _PATTERNS: dict[Intent, str] = {
 }
 
 
-def parse_intent(question: str) -> Intent:
+def parse_question(question: str) -> tuple[Intent, Comparison | None]:
     text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question)).rstrip("?。!.！")
     text = re.sub(r"^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?", "", text)
     text = re.sub(r"^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?", "", text)
     # 保留整句匹配，不能把筛选条件当成中文列名。
     if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
         raise AppError(ErrorCode.VALIDATION_FAILED, "分析对话不支持筛选条件或执行指令")
+    if comparison := parse_comparison(text):
+        return "facts", comparison
     for intent, pattern in _PATTERNS.items():
         if re.fullmatch(pattern, text):
-            return intent
+            return intent, None
     raise AppError(ErrorCode.VALIDATION_FAILED, "请询问画布结构、可用字段、节点类型或本次汇总结果，不要包含筛选条件")
 
 
@@ -235,11 +239,13 @@ class AnalysisTurn:
     catalog: Catalog
     facts: Facts | None
     check: Callable[[], Awaitable[None]]
+    retry_limit: int
     anchor: NodeCode | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
     batch: ProposalBatch | DraftCode | None = None
     node_input: AssistantInput | None = None
     input_names: tuple[str, ...] = ()
+    retry_early: bool = False
     retry_final: bool = False
     returned: set[str] = field(default_factory=set)
     attempts: int = 0
@@ -285,14 +291,15 @@ class AnalysisTurn:
 
     def validate_output(self, output: str) -> str:
         # 只接受完整的单个代号或单字段对象，避免提取子串时忽略编造的数值或额外字段。
-        text = output.strip()
-        if fenced := re.fullmatch(r"```(?:json)?\s*([^`]+)```|`([^`]+)`", text):
+        text = unicodedata.normalize("NFKC", output).strip().lower().removesuffix("。").strip()
+        if fenced := re.fullmatch(r"```(?:json|text)?\s*([^`]+)```|`([^`]+)`", text):
             text = (fenced[1] or fenced[2]).strip()
         if wrapped := re.fullmatch(r'\{\s*"intent"\s*:\s*"([a-z_]+)"\s*\}|"([a-z_]+)"', text):
             text = wrapped[1] or wrapped[2]
         if self.tool not in self.returned:
             if text == "clarify" and self.intent in PROPOSAL_INTENTS:
                 return text
+            self.retry_early = True
             raise ModelRetry(self.tool_instruction())
         if text not in {self.intent, self.tool}:
             self.retry_final = True
@@ -306,6 +313,10 @@ class AnalysisTurn:
         name = self.tool
         if self.intent not in QUESTIONS:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析意图无效")
+        # 调工具和工具成功后的首次答复各占一步，其余请求共用本轮重试额度。主备共用一次组包。
+        normal_steps = 2 if name in self.returned else 1
+        if self.attempts >= normal_steps + self.retry_limit:
+            raise AppError(ErrorCode.AI_UNAVAILABLE, "分析问答已达到本轮重试上限")
         fragments: list[dict[str, object]] = [{"source": "intent", "intent": self.intent}]
         tools: list[ToolDefinition] = []
         if draft_kind(self.intent):
@@ -374,7 +385,14 @@ class AnalysisTurn:
         }
         return messages, ModelRequestParameters(function_tools=tools), schema_chars
 
-    def answer(self, output: object) -> str:
+    def answer(
+        self,
+        output: object,
+        *,
+        comparison: Comparison | None = None,
+        aliases: tuple[str, ...] = (),
+        groups: tuple[str, ...] = (),
+    ) -> str:
         if (
             self.intent in PROPOSAL_INTENTS
             and self.batch
@@ -394,11 +412,20 @@ class AnalysisTurn:
             if not self.facts:
                 raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少汇总依据")
             facts = self.facts
+            scope = "分析问答不展示个人数值，也未按问题中的姓名或部门筛选。要查看各部门的汇总，请在画布中按部门分组。"
             if facts.suppressed:
-                return f"节点 {facts.node} 的汇总受小样本保护，无法展示或推算。"
+                return f"{scope}\n节点 {facts.node} 的汇总受小样本保护，无法展示或推算。"
+            if comparison:
+                result = comparison.render(facts, aliases, groups)
+                return f"{scope}\n比较范围为节点 {facts.node} 的全部可见分组。\n{result}"
             labels = {"distinct_person": "去重人数", "count": "计数", "avg": "平均值", "sum": "合计"}
-            lines = [f"第 {f.group} 组，指标 {f.metric} 的{labels[f.operation]}为 {f.value}。" for f in facts.items]
-            return f"节点 {facts.node} 的本次汇总\n" + ("\n".join(lines) or "没有可展示的数值。")
+            lines = [
+                f"第 {f.group} 组，指标 {f.metric} 的{labels[f.operation]}为 {format_value(f.value)}。"
+                for f in facts.items
+            ]
+            return f"{scope}\n节点 {facts.node} 的本次汇总（全部可见分组）\n" + (
+                "\n".join(lines) or "没有可展示的数值。"
+            )
         if self.intent == "fields":
             return (
                 "\n".join(

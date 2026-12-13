@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { test, expect } from '@playwright/test'
 import { startFullstackEnv } from './support/fullstack-harness'
 import { clickSidebarMenuLink, selectProOptionByText } from './support/ui-helpers'
@@ -14,6 +14,8 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
   })
   const page = await ctx.newPage()
   const errors: string[] = []
+  const staleId = randomUUID()
+  const stalePath = `/analysis/canvases/${staleId}`
   let cancelling = false
   page.on('pageerror', (e) => errors.push(e.message))
   const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -65,6 +67,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     page.on('console', (m) => {
       if (m.type() === 'error') {
         if (cancelling && m.location().url.endsWith('/execute') && m.text().includes('409')) return
+        if (m.location().url.endsWith(stalePath) && m.text().includes('404')) return
         errors.push(m.text())
       }
     })
@@ -93,7 +96,47 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('保存').click()
     const temporary = page.getByRole('row').filter({ hasText: '临时部门' })
     await expect(temporary).toBeVisible()
+    // 只提供历史记录，不发模型请求。复现选中标记压住分钟末位的场景。
+    const item = {
+      conversation_id: randomUUID(),
+      title: '解读本次汇总结果',
+      created_at: '2026-12-13T07:09:00Z',
+      has_pending_confirmation: false,
+    }
+    const conversations = '**/api/v1/tenant/ai/analysis/conversations'
+    await page.route(`${conversations}?*`, (route) =>
+      route.fulfill({ json: { items: [item], total: 1, page: 1, page_size: 100 } }),
+    )
+    await page.route(`${conversations}/${item.conversation_id}`, (route) =>
+      route.fulfill({ json: { ...item, messages: [], pending_confirmations: [] } }),
+    )
     await go('分析画布')
+    await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+    const history = page.getByRole('button', { name: /分析会话历史/ })
+    await history.click()
+    const option = page.getByRole('option', { name: /解读本次汇总结果/ })
+    await option.click()
+    await expect(history).toContainText(/\d{2}:09/)
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      await history.click()
+      await expect(option).toHaveAttribute('aria-selected', 'true')
+      const time = await option.getByText(/\d{2}:09/).boundingBox()
+      const check = await option.locator('.list-box-item__indicator').boundingBox()
+      if (!time || !check) throw new Error('会话时间或选中标记不可见')
+      expect(time.x + time.width).toBeLessThanOrEqual(check.x)
+      await shot(`会话历史-${String(width)}`)
+      await page.keyboard.press('Escape')
+      await expect(option).toBeHidden()
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.unroute(`${conversations}?*`)
+    await page.unroute(`${conversations}/${item.conversation_id}`)
+    const stale = page.waitForResponse((response) => response.url().endsWith(stalePath))
+    await page.goto(`/analysis/canvas?canvas_id=${staleId}`)
+    expect((await stale).status()).toBe(404)
+    await expect(page).toHaveURL(/\/analysis\/canvas$/, { timeout: 15000 })
+    await expect(graph).toContainText('选择数据集或拖入空白数据源')
     await drop('添加空白数据源')
     await expect(card('读取数据集')).toContainText('待配置')
     await expect(page.getByText('个人草稿已保存')).toBeVisible()
