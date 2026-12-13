@@ -31,6 +31,7 @@ from app.engine.analytics.nodes import (
     SplitNode,
     SqlNode,
 )
+from app.engine.analytics.processing import ProcessingNode, process
 from app.engine.analytics.python_sandbox import compute, expressions
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import (
@@ -170,6 +171,11 @@ class State:
         return frame.clear() if schema_only else frame
 
 
+def result_rows(frame: pl.DataFrame) -> list[dict[str, Scalar | None]]:
+    """日期在计算中保留原类型，响应与事实核对共用同一文本表示。"""
+    return frame.with_columns(pl.col(pl.Date, pl.Datetime).cast(pl.String)).to_dicts()
+
+
 def _query(node: AggregateConfig, view: View) -> str:
     cols = [f'"{g}"' for g in node.groups]
     names = set(node.groups)
@@ -304,6 +310,10 @@ def step(
         raise ValueError("已隐藏的结果只能展示")
     if isinstance(node, DatasetNode | OutputNode):
         return state
+    if isinstance(node, ProcessingNode):
+        if state.person_aggregate:
+            raise ValueError("保护汇总结果不允许逐行整理")
+        return replace(state, view=process(node, v))
     if isinstance(node, FormulaNode):
         if v.person_key is not None or (state.person_aggregate and not state.grouped):
             raise ValueError("涉人公式须先按部门保护汇总")

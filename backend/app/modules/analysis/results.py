@@ -4,7 +4,7 @@ from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.isolation import LimitExceeded
 from app.engine.analytics.nodes import ChartNode, Node
-from app.engine.analytics.plan import State
+from app.engine.analytics.plan import State, result_rows
 from app.engine.analytics.sandbox import Limits
 from app.modules.analysis.schemas import AnalysisResult, NodeResult
 from app.modules.analysis.stream import RunStream
@@ -33,7 +33,7 @@ class PortResults:
             node_id=node.id,
             port=port,
             columns={k: str(v) for k, v in visible.schema.items()},
-            rows=visible.to_dicts(),
+            rows=result_rows(visible),
             row_count=count,
             truncated=count > visible.height if count is not None else None,
             suppressed=state.hidden and not schema_only,

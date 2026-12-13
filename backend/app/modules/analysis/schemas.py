@@ -328,6 +328,7 @@ class RunStatus(Strict):
 
 
 class DraftPreview(DraftContent):
+    sample_size: int | None = Field(None, ge=1, le=20, strict=True, description="仅单个非涉人数据集入口的授权样例行数")
     run_id: UUID = Field(default_factory=uuid4)
     node_id: Identifier
     port: Identifier

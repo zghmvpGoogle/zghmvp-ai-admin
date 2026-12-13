@@ -51,8 +51,11 @@ export function specFor(specs: Catalogue, kind: string): Spec {
   return spec
 }
 
+// 仅在工作副本占位。选表后展开为标准数据集、筛选、选列节点，正式定义只引用 dataset_id。
+export const databaseInput = 'database_input'
+
 export function catalogue(items: NodeSpec[]): Catalogue {
-  return Object.fromEntries(
+  const specs: Catalogue = Object.fromEntries(
     items.map((item) => {
       const { inputs, outputs, transform, config_version } = item
       if (!inputs || !outputs?.[0] || !transform || !config_version) throw new Error('节点目录缺少端口或版本信息')
@@ -70,6 +73,16 @@ export function catalogue(items: NodeSpec[]): Catalogue {
       ]
     }),
   )
+  const source = specs.dataset
+  if (source) {
+    specs[databaseInput] = {
+      ...source,
+      type: databaseInput,
+      label: '数据库输入',
+      description: '选择授权的只读外表，预览样例并选列或筛选',
+    }
+  }
+  return specs
 }
 export function rowFields(spec: Spec, f: Field): Fields {
   const ref = f.items?.$ref

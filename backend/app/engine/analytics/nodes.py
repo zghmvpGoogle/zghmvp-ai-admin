@@ -7,10 +7,10 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.engine.analytics.registry import PAIR_INPUTS, UNION_INPUTS, BaseNode, NodeInfo, NodeRegistry, Port, Strict
+from app.engine.analytics.processing import PROCESSING_MODELS, ProcessingNode
+from app.engine.analytics.registry import PAIR_INPUTS, UNION_INPUTS, BaseNode, Key, NodeInfo, NodeRegistry, Port, Strict
 from app.engine.analytics.sandbox import DEPARTMENT_NAME
 
-Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 type Scalar = str | float | int | bool
 registry = NodeRegistry()
 
@@ -336,6 +336,10 @@ class SortNode(BaseNode):
     config: SortConfig
 
 
+for processing_model in PROCESSING_MODELS:
+    registry.register(processing_model)
+
+
 @registry.register
 class FormulaNode(BaseNode):
     info = NodeInfo(
@@ -411,6 +415,7 @@ if TYPE_CHECKING:
         | RatioNode
         | SelectNode
         | SortNode
+        | ProcessingNode
         | FormulaNode
         | SqlNode
         | PythonNode

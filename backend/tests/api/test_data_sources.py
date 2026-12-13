@@ -1190,6 +1190,21 @@ def _verify_canvas(
     assert response.status_code == 200, response.text
     dataset = response.json()["id"]
     root = {"type": "dataset", "id": "root", "config_version": 1, "config": {"dataset_id": dataset}}
+    sample_request = {
+        "dataset_versions": {dataset: 1},
+        "definition": {"schema_version": 2, "nodes": [root], "edges": []},
+        "node_id": "root",
+        "port": "output",
+        "sample_size": 10,
+    }
+    for runner, expected in zip(runners, [[90000, 125000, 145000], [10000, 60000, 125000]], strict=True):
+        sample_result = client.post(api + "/draft/preview", headers=runner, json=sample_request)
+        assert sample_result.status_code == 200, sample_result.text
+        (sample_node,) = sample_result.json()["nodes"]
+        assert list(sample_node["columns"]) == ["sales_actual"]
+        assert sorted(row["sales_actual"] for row in sample_node["rows"]) == expected
+        limited = client.post(api + "/draft/preview", headers=runner, json={**sample_request, "sample_size": 1})
+        assert len(limited.json()["nodes"][0]["rows"]) == 1
     condition = {
         "type": "filter",
         "id": "filtered",

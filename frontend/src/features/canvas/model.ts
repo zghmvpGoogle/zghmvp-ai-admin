@@ -361,6 +361,14 @@ const aggregation = z.object({
 const rename = z.object({ columns: z.record(z.string(), z.string()) })
 const ratio = z.object({ alias: z.string() })
 const messages: Record<string, string> = {
+  person_processing_forbidden: '涉人数据及其汇总结果不能逐行整理',
+  text_required: '请选择文本列去除空白',
+  unsupported_conversion: '原列类型与目标类型不匹配',
+  conversion_failed: '有值无法转换，请检查原列内容和日期格式',
+  invalid_fill: '数值列可填零，文本列可填空文本',
+  missing_value: '该列存在缺失值，请调整处理方式',
+  missing_key: '判重列存在缺失值，请先处理缺失值',
+  duplicate_key: '判重列存在重复组合，请检查输入或先去重',
   pending_upstream: '请先完成上游节点配置',
   pending_config: '请双击节点完成配置',
   required_input: '请连接标记的必填输入端口',
@@ -477,6 +485,14 @@ export function structure(
           dimensions = []
           break
       }
+    if (
+      !result &&
+      node.type === 'convert_type' &&
+      node.config.target === 'text' &&
+      first.measures.includes(node.config.column)
+    ) {
+      dimensions = [...dimensions, node.config.column]
+    }
     const state = {
       columns,
       dimensions,

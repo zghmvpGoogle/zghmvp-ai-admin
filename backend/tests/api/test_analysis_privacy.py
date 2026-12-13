@@ -166,6 +166,15 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     "config_version": 1,
                     "config": {"dataset_id": dataset.json()["id"]},
                 }
+                sample_request = {
+                    "dataset_versions": {dataset.json()["id"]: 1},
+                    "definition": {"schema_version": 2, "nodes": [root], "edges": []},
+                    "node_id": "root",
+                    "port": "output",
+                    "sample_size": 1,
+                }
+                denied = client.post(API + "/draft/preview", headers=owner, json=sample_request)
+                assert denied.status_code == 403, denied.text
                 link = {"id": "edge", "source": "root", "source_port": "output", "target_port": "main", "ordinal": 0}
                 unsafe = {
                     "id": "split",

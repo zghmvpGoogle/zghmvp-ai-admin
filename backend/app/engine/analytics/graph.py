@@ -22,6 +22,7 @@ from app.engine.analytics.nodes import (
     UnionNode,
 )
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
+from app.engine.analytics.processing import ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
@@ -110,6 +111,8 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
     if upstream.hidden and privacy != "display":
         return "hidden_display_only", None
     if upstream.person_related:
+        if isinstance(node, ProcessingNode):
+            return "person_processing_forbidden", None
         if privacy == "row_filter":
             return "person_filter_forbidden", "column"
         if upstream.protected:
@@ -416,6 +419,10 @@ class PlanGraph:
                         declarations=declarations,
                     )
                     self.states[node.id, port.name] = upstream.advance(shape)
+                except ProcessingError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                    break
                 except PersonReductionError as exc:
                     issue.code, issue.field = exc.code, "code"
                     self.issues.append(issue)

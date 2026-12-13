@@ -2,10 +2,11 @@
 
 from copy import deepcopy
 from functools import cache
-from typing import Any, ClassVar, Literal, get_args
+from typing import Annotated, Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 type Privacy = Literal["source", "row_filter", "protect", "post", "display", "combine", "lookup"]
 
 

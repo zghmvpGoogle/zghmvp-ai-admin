@@ -23,6 +23,7 @@ from app.engine.analytics.nodes import (
     UnionNode,
 )
 from app.engine.analytics.plan import Parameter, Plan, State, step
+from app.engine.analytics.processing import DATA_ERRORS, ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
@@ -133,7 +134,12 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
                 else:
                     (edge,) = graph.inputs[node.id]
                     upstream = cache.states[cache.keys[edge.source, edge.source_port]]
-                    state = step(node, upstream, request.params, limits, port=port, python_step=python_step)
+                    try:
+                        state = step(node, upstream, request.params, limits, port=port, python_step=python_step)
+                    except ProcessingError as exc:
+                        if exc.code.encode() in DATA_ERRORS:
+                            pipe.send(exc.code.encode())
+                        raise
                 cache.states[key] = state
             state = cache.states[key]
             if request.verify_right:
@@ -350,6 +356,8 @@ def _run(
                 event = pipe.receive()
                 if isinstance(node, JoinNode | UnionNode | LookupNode) and event in _COMBINATION_ERRORS:
                     raise CombinationError(event.decode(), _COMBINATION_ERRORS[event], node_id=node.id)
+                if isinstance(node, ProcessingNode) and event in DATA_ERRORS:
+                    raise ProcessingError(event.decode(), DATA_ERRORS[event], node_id=node.id)
                 if isinstance(node, PythonNode) and event == b"python":
                     (edge,) = graph.inputs[node.id]
                     _python(job, pipe, node, graph.states[edge.source, edge.source_port].shape, release)

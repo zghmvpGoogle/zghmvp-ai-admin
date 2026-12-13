@@ -1,6 +1,7 @@
 """数据集管理涉及授权及原始映射，不注册为 AI 工具。分析问答只可使用保护后的统计。"""
 
 from contextlib import nullcontext
+from dataclasses import replace
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -42,7 +43,7 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.graph import Issue, PlanGraph
-from app.engine.analytics.nodes import Node, PythonNode, SqlNode, registry
+from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import evidence, runs
 from app.modules.analysis import schemas as dto
@@ -909,6 +910,7 @@ async def preview_draft(
             recipe=bool(payload.parameters),
             schema_only=False,
             candidate=True,
+            sample_size=payload.sample_size,
             tracker=tracker,
             clock=clock,
         )
@@ -983,6 +985,7 @@ async def _run(
     candidate: bool,
     clock: UtcClock,
     tracker: runs.RunTracker | None,
+    sample_size: int | None = None,
 ) -> dto.AnalysisResult:
     graph = PlanGraph(plan, request.node_id)
     if graph.issues:
@@ -994,12 +997,21 @@ async def _run(
     dependencies = await authorized_dependencies(ctx, db, plan.dataset_ids)
     if not dependencies:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
+    if sample_size is not None:
+        if not candidate or len(plan.nodes) != 1 or not isinstance(plan.nodes[0], DatasetNode):
+            raise AppError(ErrorCode.VALIDATION_FAILED, "样例只支持单个数据集入口")
+        if any(dependencies.values()):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "涉人数据集仅可查看结构")
     dataset_ids = _audit_ids(plan.dataset_ids)
     views = await authorized_sources(
         ctx, db, graph.input_ids, box, settings, structure_only=schema_only, executing=not schema_only
     )
     other_sources = {k: v for k, v in dependencies.items() if k not in views}
     limits = analysis_limits(ctx)
+    if sample_size is not None:
+        ((key, source),) = views.items()
+        # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
+        views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
     binding = None
     execution = None
     if not schema_only:
@@ -1019,12 +1031,7 @@ async def _run(
             mode="candidate" if candidate else "preview" if request.node_id else "run",
         )
         # 草稿可能沿用正式画布的编号和版本，不为其预览签发正式画布凭据。
-        if (
-            not candidate
-            and identifier is not None
-            and has_permission(ctx, AI_ASSISTANT_USE)
-            and not ctx.is_service_account
-        ):
+        if not candidate and identifier is not None and has_permission(ctx, AI_ASSISTANT_USE) and not ctx.is_service_account:
             binding = evidence.binding(ctx, identifier, request.version, versions, limits.threshold)
     await db.rollback()
     if tracker:

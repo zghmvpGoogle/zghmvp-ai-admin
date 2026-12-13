@@ -80,6 +80,11 @@ describe('按节点目录生成表单', () => {
     ['filter', '参数名'],
     ['split', '参数名'],
     ['sort', '降序'],
+    ['trim', '清理位置'],
+    ['convert_type', '原文本日期格式'],
+    ['missing_values', '空值处理方式'],
+    ['validate_unique', '判重列（可多选）'],
+    ['deduplicate', '优先排序列'],
     ['output', '默认展示'],
     ['chart', '横轴或分类维度'],
     ['post_calc', '分母'],
@@ -91,6 +96,15 @@ describe('按节点目录生成表单', () => {
     render(<Form type={type} />)
     expect(screen.getAllByText(text).length).toBeGreaterThan(0)
   })
+  it.each(['trim', 'convert_type', 'missing_values', 'validate_unique', 'deduplicate'])(
+    '整理节点 %s 拒绝涉人输入和保护汇总',
+    (type) => {
+      const spec = specFor(specs, type)
+      expect(allowed(spec, main)).toBe(true)
+      expect(allowed(spec, person)).toBe(false)
+      expect(allowed(spec, { ...person, personal: false, grouped: true })).toBe(false)
+    },
+  )
   it('在光标处替换公式字段，涉人输入只列出度量', async () => {
     const user = userEvent.setup()
     const formula = specFor(specs, 'formula')

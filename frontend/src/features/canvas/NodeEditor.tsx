@@ -7,9 +7,10 @@ import type { DatasetItem, Parameter } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
+import { DatabaseInput, DatabaseFields } from './DatabaseInput'
 import { Dialog } from './Dialogs'
 import { SchemaForm } from './SchemaForm'
-import { allowed, createNode, specFor, type Catalogue } from './schema'
+import { allowed, createNode, databaseInput, specFor, type Catalogue } from './schema'
 import {
   canConnect,
   connect,
@@ -55,6 +56,7 @@ export function NodeEditor(props: Props) {
       </Dialog>
     )
   }
+  if (specFor(props.specs, props.initial.type).type === databaseInput) return <DatabaseInput {...props} />
   return <NodeForm {...props} />
 }
 
@@ -184,7 +186,7 @@ function NodeForm({
       submit={submit}
       error={error}
       action={readOnly ? undefined : '应用'}
-      large={code}
+      large={code || (n.type === 'dataset' && selectedDataset?.kind === 'external')}
     >
       {spec.deprecated && <p>{spec.deprecated_message}</p>}
       {missing.length > 0 && (
@@ -339,6 +341,9 @@ function NodeForm({
             pivotWarning={pivotWarning}
           />
         </div>
+      )}
+      {n.type === 'dataset' && selectedDataset?.kind === 'external' && !readOnly && (
+        <DatabaseFields key={`${selectedDataset.id}-${String(selectedDataset.version)}`} dataset={selectedDataset} />
       )}
       {ready && pivotWarning && <p className="text-sm text-muted">{pivotWarning}</p>}
       {!readOnly && (

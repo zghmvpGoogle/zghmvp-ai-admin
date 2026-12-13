@@ -17,7 +17,7 @@ function cell(v: Scalar | null | undefined) {
         : '否'
       : (v ?? '—')
 }
-function ResultTable({ result }: { result: PortResult }) {
+export function ResultTable({ result }: { result: PortResult }) {
   const [{ page, page_size }, setPage] = useState({ page: 1, page_size: 50 })
   const start = (page - 1) * page_size
   const rows = result.rows.slice(start, start + page_size).map((row, i) => ({ row, id: String(start + i) }))

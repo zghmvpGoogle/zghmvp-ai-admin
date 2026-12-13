@@ -51,6 +51,7 @@ from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
+from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
 from app.modules.analysis import runs
@@ -663,7 +664,7 @@ async def evaluate(
                     raise TimeoutError("画布超时")
                 logs[-1] = (node, int((monotonic() - start) * 1000), 0, False, True)
         return results.result()
-    except CombinationError as exc:
+    except (CombinationError, ProcessingError) as exc:
         raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
     except WorkerCrashed as exc:
         raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc

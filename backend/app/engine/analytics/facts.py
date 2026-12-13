@@ -11,7 +11,7 @@ from pydantic import Field
 
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.nodes import ChartNode, FormulaNode, Node, Scalar
-from app.engine.analytics.plan import State, digest
+from app.engine.analytics.plan import State, digest, result_rows
 from app.engine.analytics.registry import Strict
 
 type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unavailable"]
@@ -212,7 +212,7 @@ class RunFacts:
     def check_rows(self, node_id: str, port: str, rows: list[dict[str, Scalar | None]]) -> None:
         """校验维度和度量的行序，避免绑定到另一个分组的事实。"""
         table = self._tables.get((node_id, port))
-        if (table.frame.to_dicts() if table else []) != rows:
+        if (result_rows(table.frame) if table else []) != rows:
             raise ValueError("汇总行与可见事实顺序不一致")
 
     def point(self, node_id: str, port: str, metric: str, index: int) -> Fact:
