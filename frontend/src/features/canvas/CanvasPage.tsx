@@ -12,7 +12,7 @@ import {
   Save,
   Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { CanvasItem, DatasetItem, RunParameters, Position } from '@/api/generated/model'
 import {
@@ -149,6 +149,11 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
   const { plan, selected, parameters } = current
   const execution = useCanvasRun(plan)
   const excel = useExcelPreflight()
+  const pendingRun = useRef<{ canvasId?: string; values: RunParameters } | null>(null)
+  useLayoutEffect(() => {
+    // 路由可能先于工作区切换。配方从列表直接运行时，路由同步到本次画布仍然有效。
+    if (pendingRun.current?.canvasId !== initialCanvasId) pendingRun.current = null
+  }, [initialCanvasId])
   const progress = lastRun?.state === 'running' ? execution.nodes : (lastRun?.nodes ?? [])
   const failed = progress.find((n) => n.state === 'failed')
   // 服务端分析凭据有效期五分钟。从发起时计时，避免再次选中节点后复用过期凭据。
@@ -293,17 +298,26 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
     if (!candidate && !item) throw new Error('请先选择要预览的端口')
     const ports = runPorts(snapshot.current.plan, { specs, datasets, schema: snapshot.schema }, target, output)
     show(null)
-    // 预检可能持续数分钟，只有原画布和参数仍有效时才提交本轮文件。
+    // 运行值仅属于本次提交。预检期间换画布或重新提交后，旧文件不能用于执行。
+    const submission = { canvasId: item?.id, values }
     const signature = JSON.stringify([snapshot.current.plan, snapshot.current.parameters, values])
-    const prepared = await excel.prepare(snapshot.current.plan, target, datasets)
-    if (!prepared) return
-    const latest = store.getState()
-    if (
-      snapshot.revision !== latest.revision ||
-      snapshot.saved !== latest.saved ||
-      signature !== JSON.stringify([latest.current.plan, latest.current.parameters, values])
-    )
-      throw new Error('画布或参数已更改，请重新发起运行。')
+    pendingRun.current = submission
+    let prepared
+    try {
+      prepared = await excel.prepare(snapshot.current.plan, target, datasets)
+      if (!prepared) return
+      const latest = store.getState()
+      const pending = pendingRun.current
+      if (
+        pending !== submission ||
+        snapshot.revision !== latest.revision ||
+        snapshot.saved !== latest.saved ||
+        signature !== JSON.stringify([latest.current.plan, latest.current.parameters, pending.values])
+      )
+        throw new Error('画布或参数已更改，请重新发起运行。')
+    } finally {
+      if (pendingRun.current === submission) pendingRun.current = null
+    }
     let id: string | undefined
     try {
       const result = await execution.start(
