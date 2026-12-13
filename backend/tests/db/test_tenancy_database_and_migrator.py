@@ -3392,3 +3392,33 @@ def test_regression_r3_2_in_executor_precheck_53300_aborts_batch_and_lock_not_ac
             _run_async(drop_tenant_database(plat_url, tenant_id=id_2, tenant_code=code_2))
 
     _assert_databases_absent(platform_admin_url, [db_1, db_2])
+
+
+def test_lock_release_failure_preserves_intermediate_state() -> None:
+    """中间状态的结果转换单测，真实连接释放失败和提交失败另有集成覆盖。"""
+    import app.tenancy.migrator as migrator
+
+    current = TenantMigrationResult(
+        tenant_id=uuid4(),
+        tenant_code="intermediate",
+        database_name="tenant_intermediate",
+        outcome=TenantMigrationOutcome.IN_PROGRESS,
+        previous_revision="prior",
+        schema_revision="prior",
+        previous_lifecycle_status=TenantLifecycleStatus.READY,
+        lifecycle_status=TenantLifecycleStatus.MAINTENANCE,
+        migration_status=TenantMigrationStatus.MIGRATING,
+        status_persisted=None,
+    )
+    result = migrator._lock_release_failure(
+        current, migrator._MigrationCommitStage.MIGRATING_COMMITTED, RuntimeError("internal_marker")
+    )
+    assert result.outcome is TenantMigrationOutcome.FAILED
+    assert result.status_persisted is None
+    assert result.migration_status is TenantMigrationStatus.MIGRATING
+    assert result.schema_revision == current.schema_revision
+    assert result.lifecycle_status is current.lifecycle_status
+    assert result.tenant_id == current.tenant_id
+    assert result.error_message is not None
+    assert "已置为迁移中但释放锁连接失败" in result.error_message
+    assert "internal_marker" not in result.error_message

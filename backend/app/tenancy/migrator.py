@@ -6,7 +6,7 @@ import copy
 import hashlib
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -512,6 +512,39 @@ async def migrate_tenant(
     )
 
 
+def _lock_release_failure(
+    final_result: TenantMigrationResult, commit_stage: _MigrationCommitStage, release_error: Exception
+) -> TenantMigrationResult:
+    """按已经提交的阶段汇报清理故障，保留实际版本与租户生命周期。"""
+    if commit_stage is _MigrationCommitStage.FINAL_COMMITTED:
+        release_prefix = "租户库迁移状态已提交但释放锁连接失败"
+        persisted_flag: bool | None = True
+    elif commit_stage is _MigrationCommitStage.MIGRATING_COMMITTED:
+        release_prefix = "租户库迁移已置为迁移中但释放锁连接失败"
+        persisted_flag = None
+    else:
+        release_prefix = "租户库迁移未提交状态且释放锁连接失败"
+        persisted_flag = False
+    safe_release_err = format_safe_database_error(release_error, prefix=release_prefix)
+    logger.error(
+        release_prefix,
+        extra={
+            "tenant_id": str(final_result.tenant_id),
+            "tenant_code": final_result.tenant_code,
+            "database_name": final_result.database_name,
+            "commit_stage": commit_stage.value,
+            "error_type": type(release_error).__name__,
+            "sqlstate": extract_pg_sqlstate(release_error),
+        },
+    )
+    return replace(
+        final_result,
+        outcome=TenantMigrationOutcome.FAILED,
+        status_persisted=persisted_flag,
+        error_message=safe_release_err,
+    )
+
+
 async def _migrate_tenant_impl(
     tenant_id: UUID,
     *,
@@ -1003,17 +1036,9 @@ async def _migrate_tenant_impl(
                             "sqlstate": extract_pg_sqlstate(dispose_exc),
                         },
                     )
-                    final_result = TenantMigrationResult(
-                        tenant_id=persisted_success.tenant_id,
-                        tenant_code=persisted_success.tenant_code,
-                        database_name=persisted_success.database_name,
+                    final_result = replace(
+                        persisted_success,
                         outcome=TenantMigrationOutcome.FAILED,
-                        previous_revision=persisted_success.previous_revision,
-                        schema_revision=persisted_success.schema_revision,
-                        previous_lifecycle_status=persisted_success.previous_lifecycle_status,
-                        lifecycle_status=persisted_success.lifecycle_status,
-                        migration_status=persisted_success.migration_status,
-                        recovered_from_maintenance=persisted_success.recovered_from_maintenance,
                         status_persisted=True,
                         error_message=safe_dispose_err,
                     )
@@ -1069,41 +1094,7 @@ async def _migrate_tenant_impl(
         if is_platform_unavailable_error(release_error):
             raise release_error
         assert final_result is not None
-        if commit_stage is _MigrationCommitStage.FINAL_COMMITTED:
-            release_prefix = "租户库迁移状态已提交但释放锁连接失败"
-            persisted_flag: bool | None = True
-        elif commit_stage is _MigrationCommitStage.MIGRATING_COMMITTED:
-            release_prefix = "租户库迁移已置为迁移中但释放锁连接失败"
-            persisted_flag = None
-        else:
-            release_prefix = "租户库迁移未提交状态且释放锁连接失败"
-            persisted_flag = False
-        safe_release_err = format_safe_database_error(release_error, prefix=release_prefix)
-        logger.error(
-            release_prefix,
-            extra={
-                "tenant_id": str(final_result.tenant_id),
-                "tenant_code": final_result.tenant_code,
-                "database_name": final_result.database_name,
-                "commit_stage": commit_stage.value,
-                "error_type": type(release_error).__name__,
-                "sqlstate": extract_pg_sqlstate(release_error),
-            },
-        )
-        return TenantMigrationResult(
-            tenant_id=final_result.tenant_id,
-            tenant_code=final_result.tenant_code,
-            database_name=final_result.database_name,
-            outcome=TenantMigrationOutcome.FAILED,
-            previous_revision=final_result.previous_revision,
-            schema_revision=final_result.schema_revision,
-            previous_lifecycle_status=final_result.previous_lifecycle_status,
-            lifecycle_status=final_result.lifecycle_status,
-            migration_status=final_result.migration_status,
-            recovered_from_maintenance=final_result.recovered_from_maintenance,
-            status_persisted=persisted_flag,
-            error_message=safe_release_err,
-        )
+        return _lock_release_failure(final_result, commit_stage, release_error)
 
     assert final_result is not None
     return final_result
@@ -1222,17 +1213,9 @@ async def migrate_all_tenants(
             ):
                 persisted = stage_tracker.final_result
                 results.append(
-                    TenantMigrationResult(
-                        tenant_id=persisted.tenant_id,
-                        tenant_code=persisted.tenant_code,
-                        database_name=persisted.database_name,
+                    replace(
+                        persisted,
                         outcome=TenantMigrationOutcome.FAILED,
-                        previous_revision=persisted.previous_revision,
-                        schema_revision=persisted.schema_revision,
-                        previous_lifecycle_status=persisted.previous_lifecycle_status,
-                        lifecycle_status=persisted.lifecycle_status,
-                        migration_status=persisted.migration_status,
-                        recovered_from_maintenance=persisted.recovered_from_maintenance,
                         status_persisted=True,
                         error_message=f"{safe_error}（最终状态已提交，收尾阶段发生异常）",
                     )
