@@ -34,6 +34,7 @@ from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, StartChunk
 from sqlalchemy import Executable, Update, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
+from starlette.types import Message, Receive, Scope, Send
 
 from app.ai.agent import AiRunDeps
 from app.ai.protocol import AdminVercelAIAdapter, AiConfirmationCardField
@@ -1276,6 +1277,87 @@ def chat_db_url(platform_admin_url: str) -> Iterator[str]:
         yield db_url
 
 
+def _interrupt_response_start(
+    client: TestClient, path: str, headers: dict[str, str], payload: dict[str, Any], *, cancel: bool
+) -> None:
+    """让真实 ASGI 响应在发出首个字节前中断，保留路由、适配器以及持久化路径。"""
+    original = StreamingResponse.__call__
+    starts: list[int] = []
+
+    async def fail_start(message: Message) -> None:
+        assert message["type"] == "http.response.start"
+        starts.append(message["status"])
+        if cancel:
+            raise asyncio.CancelledError
+        raise RuntimeError("响应头发送中断")
+
+    async def interrupt(response: StreamingResponse, scope: Scope, receive: Receive, send: Send) -> None:
+        await original(response, {**scope, "asgi": {"version": "3.0", "spec_version": "2.4"}}, receive, fail_start)
+
+    with patch.object(StreamingResponse, "__call__", new=interrupt):
+        if cancel:
+            with pytest.raises(FutureCancelledError):
+                client.post(path, headers=headers, json=payload)
+        else:
+            assert client.post(path, headers=headers, json=payload).status_code == 500
+    assert starts == [200]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_chat_response_start_failure_releases_lease(chat_db_url: str, tmp_path: Path, cancel: bool) -> None:
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant_id = sample.tenants["A"].tenant_id
+        app = create_app(settings=settings)
+        calls = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            calls.append(messages)
+            return ModelResponse(parts=[TextPart(content="正常回复")])
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=sample.accounts["李华"].username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_id,
+                )
+            )
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            _interrupt_response_start(client, path, headers, {"messages": [_ui_user_msg("响应头中断")]}, cancel=cancel)
+
+            async def check() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
+                    assert run.status is (AiRunStatus.STOPPED if cancel else AiRunStatus.FAILED)
+                    assert run.finished_at is not None
+                    assert await ts.scalar(select(AiMessage).where(AiMessage.conversation_id == cid)) is None
+                    assert await ts.scalar(select(AiModelCall).where(AiModelCall.conversation_id == cid)) is None
+
+            assert client.portal is not None
+            client.portal.call(check)
+            assert not calls
+            retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("重试")]})
+            assert retry.status_code == 200
+            assert len(calls) == 1
+            assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
 def test_chat_setup_error_releases_lease_and_finishes_run(chat_db_url: str, tmp_path: Path) -> None:
     sample = asyncio.run(build_golden_sample(chat_db_url))
     try:
@@ -1344,7 +1426,7 @@ def test_chat_setup_error_releases_lease_and_finishes_run(chat_db_url: str, tmp_
         asyncio.run(cleanup_golden_sample(sample))
 
 
-@pytest.mark.parametrize("fault", ["rollback", "cancel", "after_commit"])
+@pytest.mark.parametrize("fault", ["rollback", "cancel", "after_commit", "response_start"])
 def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_path: Path, fault: str) -> None:
     """子运行落库与凭证消费同一事务。未提交可再次续跑，已提交绝不重新执行。"""
     sample = asyncio.run(build_golden_sample(chat_db_url))
@@ -1403,7 +1485,9 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
                         raise asyncio.CancelledError
                     raise RuntimeError("子运行写入中断")
 
-            if fault == "after_commit":
+            if fault == "response_start":
+                _interrupt_response_start(client, path, headers, resume, cancel=False)
+            elif fault == "after_commit":
                 with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("装配中断")):
                     assert client.post(path, headers=headers, json=resume).status_code == 500
             else:
@@ -1432,10 +1516,17 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
                     conf = await ts.get(AiConfirmation, confirm_id)
                     assert conf is not None
                     runs = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).all()
-                    if fault == "after_commit":
+                    if fault in ("after_commit", "response_start"):
                         assert len(runs) == 2
                         assert all(row.status is AiRunStatus.FAILED for row in runs)
                         assert conf.state is AiConfirmationState.CONSUMED
+                        assert conf.outcome is AiConfirmationOutcome.FAILED
+                        assert conf.card_payload is not None
+                        assert conf.card_payload["outcome"] == "failed"
+                        assert conf.void_reason == "resume_interrupted"
+                        assert all(row.finished_at is not None for row in runs)
+                        child = next(row for row in runs if row.parent_run_id is not None)
+                        assert await ts.scalar(select(AiModelCall).where(AiModelCall.run_id == child.id)) is None
                     else:
                         (parent,) = runs
                         assert parent.status is AiRunStatus.RESUMING
@@ -1446,7 +1537,7 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
             client.portal.call(check_persistence)
             assert not executed
             again = client.post(path, headers=headers, json=resume)
-            if fault == "after_commit":
+            if fault in ("after_commit", "response_start"):
                 assert again.status_code == 409
                 assert not executed
             else:
@@ -1497,7 +1588,9 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
                     cleaning.set()
                     await proceed.wait()
 
-        def capture(stream: AsyncIterator[BaseChunk]) -> StreamingResponse:
+        def capture(
+            _response: StreamingResponse, stream: AsyncIterator[BaseChunk], _finish: object
+        ) -> StreamingResponse:
             captured.append(stream)
             return StreamingResponse(iter(()))
 
@@ -1515,7 +1608,7 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
             path = f"{base}/{cid}/chat"
             with (
                 patch.object(AdminVercelAIAdapter, "run_stream", side_effect=upstream),
-                patch.object(AdminVercelAIAdapter, "streaming_response", side_effect=capture),
+                patch("app.modules.ai.service.ChatStreamingResponse", side_effect=capture),
             ):
                 assert (
                     client.post(path, headers=headers, json={"messages": [_ui_user_msg("取消测试")]}).status_code == 200

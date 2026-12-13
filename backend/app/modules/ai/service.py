@@ -116,7 +116,7 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_scene_route,
 )
 from app.modules.ai.chat_settlement import ChatRunSettlement
-from app.modules.ai.chat_stream import analysis_event_stream, guarded_event_stream
+from app.modules.ai.chat_stream import ChatStreamingResponse, analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
     build_card_payload_from_row,
     claim_paused_run_for_resume,
@@ -1319,10 +1319,8 @@ async def stream_ai_chat(
 
     async def _finish_setup_failure(cancelled: bool) -> None:
         try:
-            if cancelled:
-                await settlement.terminate(AiRunStatus.STOPPED, "cancelled")
-            else:
-                await settlement.terminate(AiRunStatus.FAILED, "setup_failed")
+            status = AiRunStatus.STOPPED if cancelled else AiRunStatus.FAILED
+            await settlement.terminate(status, "cancelled" if cancelled else "setup_failed", before_stream=True)
         finally:
             await _release_lease()
 
@@ -1550,7 +1548,8 @@ async def stream_ai_chat(
             terminate=settlement.terminate,
             release_lease=_release_lease,
         )
-        return adapter.streaming_response(analysis_event_stream(chunks, run_id=run_id) if turn else chunks)
+        response = adapter.streaming_response(analysis_event_stream(chunks, run_id=run_id) if turn else chunks)
+        return ChatStreamingResponse(response, chunks, _finish_setup_failure)
     except BaseException as exc:
         # 响应尚未交给流，流的 finally 不会运行。只处理本次运行并立即交还租约。
         await await_completion(

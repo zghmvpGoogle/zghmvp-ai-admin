@@ -20,6 +20,7 @@ from app.modules.ai.confirmations import (
     PreparedResumeBatch,
     ToolLookupFn,
     create_confirmations_on_pause,
+    fail_unstarted_confirmations_in_tx,
     finalize_confirmation_outcomes,
 )
 from app.tenancy import TenantEnginePool, open_tenant_session
@@ -64,7 +65,7 @@ class ChatRunSettlement:
             outcomes_by_tool_call=self.outcomes,
         )
 
-    async def terminate(self, status: AiRunStatus, finish_reason: str) -> None:
+    async def terminate(self, status: AiRunStatus, finish_reason: str, *, before_stream: bool = False) -> None:
         """异常结束使用独立事务。子运行与凭证一同回滚时，保留父运行供下次恢复。"""
         now = self.clock().astimezone(UTC)
         elapsed = self.elapsed_ms()
@@ -83,6 +84,8 @@ class ChatRunSettlement:
                 run.elapsed_ms = elapsed
                 run.finish_reason = finish_reason
                 run.finished_at = now
+                if before_stream and self.resume is not None:
+                    await fail_unstarted_confirmations_in_tx(session, self.resume)
                 await self._finish_resume_in_tx(session, status, finish_reason, now)
         except Exception as exc:
             logger.warning(

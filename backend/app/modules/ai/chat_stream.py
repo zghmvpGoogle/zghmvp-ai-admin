@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
@@ -20,6 +21,8 @@ from pydantic_ai.ui.vercel_ai.response_types import (
     TextEndChunk,
     TextStartChunk,
 )
+from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from app.ai.agent import AiRunDeps
 from app.ai.protocol import AiErrorPayload, AnalysisAnswer, AnalysisProposal
@@ -31,6 +34,48 @@ from app.core.platform_listener import PlatformNotifyListener
 from app.db.ai_enums import AiRunStatus
 
 logger = logging.getLogger(__name__)
+
+
+class ChatStreamingResponse(StreamingResponse):
+    """响应拥有租约，首轮迭代后交给受保护的事件流。保留适配器的编码、响应头和后台任务。"""
+
+    def __init__(
+        self,
+        response: StreamingResponse,
+        chunks: AsyncGenerator[BaseChunk],
+        finish_setup_failure: Callable[[bool], Awaitable[None]],
+    ) -> None:
+        super().__init__(
+            response.body_iterator,
+            status_code=response.status_code,
+            media_type=response.media_type,
+            background=response.background,
+        )
+        self.raw_headers = response.raw_headers
+        self._chunks = chunks
+        self._finish_setup_failure = finish_setup_failure
+
+    async def _close(self, cancelled: bool) -> None:
+        # 未开始的生成器直接 aclose 不会进入 finally。发送帧中断时则主动关闭已接管的流。
+        if inspect.getasyncgenstate(self._chunks) == inspect.AGEN_CREATED:
+            await self._finish_setup_failure(cancelled)
+        else:
+            await self._chunks.aclose()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        failure: BaseException | None = None
+        try:
+            await super().__call__(scope, receive, send)
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            if inspect.getasyncgenstate(self._chunks) != inspect.AGEN_CLOSED:
+                # 旧版 ASGI 也可能在收到断连后正常返回，此时按取消结算。
+                await await_completion(
+                    self._close(failure is None or isinstance(failure, asyncio.CancelledError)),
+                    cancel_sink=[failure] if isinstance(failure, asyncio.CancelledError) else None,
+                )
 
 
 async def _pump_chat_chunks(

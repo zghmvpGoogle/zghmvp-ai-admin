@@ -330,6 +330,13 @@ async def _is_batch_complete(tenant_session: AsyncSession, paused_run_id: UUID) 
     return int(pending_count or 0) == 0
 
 
+def _fail_consumed_confirmation(conf: AiConfirmation, reason: str) -> None:
+    conf.outcome = AiConfirmationOutcome.FAILED
+    if conf.void_reason is None:
+        conf.void_reason = reason
+    _sync_card_payload_dict(conf)
+
+
 async def _terminate_paused_batch_in_tx(
     tenant_session: AsyncSession,
     *,
@@ -351,10 +358,7 @@ async def _terminate_paused_batch_in_tx(
             conf.outcome = AiConfirmationOutcome.INVALID
             _sync_card_payload_dict(conf)
         elif conf.state is AiConfirmationState.CONSUMED and conf.outcome is None:
-            conf.outcome = AiConfirmationOutcome.FAILED
-            if conf.void_reason is None:
-                conf.void_reason = void_reason
-            _sync_card_payload_dict(conf)
+            _fail_consumed_confirmation(conf, void_reason)
     if run_row is not None and run_row.status in (AiRunStatus.PAUSED, AiRunStatus.RESUMING):
         run_row.status = run_status
         run_row.finish_reason = finish_reason
@@ -1074,6 +1078,25 @@ async def consume_and_verify_resume_batch(
         confirmation_ids_by_tool_call=conf_ids_by_tc,
         pre_denied_cards=pre_denied_cards,
     )
+
+
+async def fail_unstarted_confirmations_in_tx(tenant_session: AsyncSession, resume: PreparedResumeBatch) -> None:
+    """仅收敛已消费且未进入工具执行的凭证，保留拒绝项和已持久化的结果。"""
+    ids = [item.confirmation_id for item in resume.approved_confirmations.values()]
+    if not ids:
+        return
+    rows = await tenant_session.scalars(
+        select(AiConfirmation)
+        .where(
+            AiConfirmation.paused_run_id == resume.paused_run_id,
+            AiConfirmation.id.in_(ids),
+            AiConfirmation.state == AiConfirmationState.CONSUMED,
+            AiConfirmation.outcome.is_(None),
+        )
+        .with_for_update()
+    )
+    for conf in rows:
+        _fail_consumed_confirmation(conf, "resume_interrupted")
 
 
 async def finalize_confirmation_outcomes(
