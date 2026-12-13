@@ -9,7 +9,6 @@ import {
   deleteAnalysisCanvas,
   previewAnalysisDraft,
   executeAnalysisCanvas,
-  getAnalysisCanvas,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
   useListAnalysisNodeTypes,
@@ -60,7 +59,12 @@ type ModalState =
   | { type: 'run'; target?: string; port?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
   | { type: 'replace'; item?: CanvasItem; run: boolean }
-export function CanvasPage() {
+interface CanvasPageProps {
+  initialCanvasId?: string
+  onCanvasChange?: (id?: string) => void
+}
+
+export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps) {
   const session = useStore(sessionManager.store, (s) => s.session)
   const tenant = session?.tenant?.tenant_id ?? null
   const can = (code: string) => hasPermission(session?.permissions, code)
@@ -136,7 +140,15 @@ export function CanvasPage() {
   const versions = roots.every((n) => !n.config.dataset_id || catalogueVersions?.[n.config.dataset_id] !== undefined)
     ? catalogueVersions
     : undefined
-  const drafts = useDraftSession(store, can('analysis:canvas:read'), editable, versions, dirty, execute)
+  const drafts = useDraftSession(
+    store,
+    can('analysis:canvas:read'),
+    editable,
+    versions,
+    dirty,
+    execute,
+    initialCanvasId,
+  )
   const pending = plan.nodes.filter((n) => needsConfirmation(n, saved))
   const changedCode =
     dirty &&
@@ -223,10 +235,8 @@ export function CanvasPage() {
       store.setState({ results: indexResults(result) })
   }
   const load = async (id: string, keep = false, start = false) => {
-    const response = await getAnalysisCanvas(id)
-    if (response.status !== 200) throw new Error('画布不可用')
-    const item = response.data
-    await drafts.open(item, keep, !start && !keep)
+    const item = await drafts.load(id, keep, !start && !keep)
+    if (initialCanvasId !== id) onCanvasChange?.(id)
     if (!keep) requestFit((n) => n + 1)
     show(null)
     if (execute && start) {
@@ -236,9 +246,10 @@ export function CanvasPage() {
   }
   const replace = (item?: CanvasItem, start = false) => {
     action.mutate(async () => {
-      await drafts.flush()
+      if (draftReady) await drafts.flush()
       if (item) return load(item.id, false, start)
       await drafts.open()
+      onCanvasChange?.()
       show(null)
     })
   }
@@ -425,7 +436,8 @@ export function CanvasPage() {
             variant="outline"
             onPress={() => {
               action.mutate(async () => {
-                if (saved) await load(saved.id)
+                const id = saved?.id ?? initialCanvasId
+                if (id) await load(id)
                 else await drafts.open()
               })
             }}
@@ -901,7 +913,10 @@ export function CanvasPage() {
           submit={() => {
             action.mutate(async () => {
               await deleteAnalysisCanvas(modal.item.id, { version: modal.item.version })
-              if (saved?.id === modal.item.id) await drafts.open()
+              if (saved?.id === modal.item.id) {
+                await drafts.open()
+                onCanvasChange?.()
+              }
               show(null)
             })
           }}

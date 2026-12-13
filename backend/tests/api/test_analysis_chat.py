@@ -44,8 +44,16 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                 return ModelResponse(parts=[TextPart("机密员工E07，结果是123456")])
             if info.function_tools:
                 assert len(info.function_tools) == 1
-                return ModelResponse(parts=[ToolCallPart(info.function_tools[0].name, {}, tool_call_id="evil_e07")])
-            return ModelResponse(parts=[TextPart("facts" if "protected_stats" in repr(messages) else "graph")])
+                return ModelResponse(
+                    parts=[ToolCallPart(info.function_tools[0].name, '{"parameters":{}}', tool_call_id="evil_e07")]
+                )
+            if "protected_stats" in repr(messages):
+                return ModelResponse(parts=[TextPart('{"intent":"facts"}')])
+            if '"intent":"fields"' in repr(messages):
+                return ModelResponse(parts=[TextPart("analysis_describe")])
+            return ModelResponse(
+                parts=[TextPart('{"intent":"graph"}' if "invalid_answer" in repr(messages) else "clarify")]
+            )
 
         app = create_app(settings=settings)
         app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
@@ -153,7 +161,11 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                 assert requests == []
                 for payload in [
                     {"question": "解释当前画布结构"},
-                    {"question": "解读本次汇总结果", "evidence": summary["evidence"]},
+                    {"question": "字段 [inject_e07] 是什么类型？"},
+                    {
+                        "question": "哪个品类的毛利率（gross_profit_sum / sales_amount）最高？",
+                        "evidence": summary["evidence"],
+                    },
                 ]:
                     response = client.post(path + "/chat", headers=owner, json=payload)
                     assert response.status_code == 200, response.text
@@ -163,7 +175,10 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                     assert "[DONE]" in response.text
                     assert "tool-input" not in response.text
                     assert "evil_e07" not in response.text
-                assert len(requests) == 4
+                assert len(requests) == 7
+                assert "invalid_answer" in requests[2]
+                assert "gross_profit_sum" not in repr(requests)
+                assert "毛利率" not in repr(requests)
                 assert "protected_stats" in requests[-1]
                 for forbidden in (
                     "销售二部",
@@ -188,8 +203,9 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                         .scalars()
                         .all()
                     )
-                    assert len(events) == 4
-                    assert sorted(event["request_no"] for event in events) == [1, 1, 2, 2]
+                    assert len(events) == 7
+                    assert sorted(event["request_no"] for event in events) == [1, 1, 1, 2, 2, 2, 3]
+                    assert sum(event["issue_count"] for event in events) == 1
                     assert all(event["payload_bytes"] > 0 and event["reservation_id"] for event in events)
                     assert "inject_e07" not in str(events)
                 reject_output = True
@@ -197,6 +213,8 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                 assert "data-ai-error" in failed.text, failed.text
                 assert "机密员工" not in failed.text
                 assert "123456" not in failed.text
+                assert len(requests) == 9
+                assert "123456" not in requests[-1]
                 assert "data-analysis-answer" not in failed.text
                 assert "[DONE]" in failed.text
                 assert client.delete(path, headers=owner).status_code == 204
@@ -207,7 +225,7 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                             "SELECT count(*) FROM ai_quota_reservations "
                             "WHERE scene='analysis_chat' AND status='settled'"
                         ).scalar_one()
-                        == 5
+                        == 9
                     )
                 with create_engine(
                     make_url(url).set(database=tenant.database_name), poolclass=NullPool
@@ -216,7 +234,7 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                         db.exec_driver_sql(
                             "SELECT count(*) FROM ai_model_calls WHERE scene='analysis_chat'"
                         ).scalar_one()
-                        == 5
+                        == 9
                     )
                     assert db.exec_driver_sql("SELECT count(*) FROM ai_messages").scalar_one() == 0
         finally:

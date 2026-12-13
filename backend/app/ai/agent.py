@@ -13,7 +13,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from pydantic import BaseModel
-from pydantic_ai import Agent
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.toolsets import FunctionToolset
@@ -148,14 +148,23 @@ def load_agent_runtime_params(tenant_id: UUID, scene: AiScene) -> AgentRuntimePa
 def create_analysis_agent(
     *, model: Model, instructions: str, tool_timeout: float, toolset: FunctionToolset[AiRunDeps]
 ) -> Agent[AiRunDeps, str]:
-    return Agent(
+    agent = Agent(
         model=model,
         deps_type=AiRunDeps,
         instructions=instructions,
         output_type=str,
+        retries={"output": 1},
         tool_timeout=tool_timeout,
         toolsets=[toolset],
     )
+
+    @agent.output_validator
+    def validate_answer(ctx: RunContext[AiRunDeps], output: str) -> str:
+        if ctx.deps.analysis is None:
+            raise RuntimeError("分析回答缺少本轮上下文")
+        return ctx.deps.analysis.validate_output(output)
+
+    return agent
 
 
 def create_chat_agent(

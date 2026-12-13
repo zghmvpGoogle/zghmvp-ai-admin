@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelHTTPError, ModelRetry
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -165,6 +165,51 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(
             assert "analysis_draft_python" not in observed[0]
     else:
         assert "dimension" in observed[4]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("哪个品类的毛利率（gross_profit_sum / sales_amount）最高？", "facts"),
+        ("本次结果中，哪个部门的【销售额】最多？", "facts"),
+        ("请问，[F1] 的平均值是多少？", "facts"),
+        ("当前执行结果是什么？", "facts"),
+        ("字段销售金额的合计是多少？", "facts"),
+        ("统计一下 [sales_amount] 的平均值？", "facts"),
+        ("字段 D1.F2 是维度还是度量？", "fields"),
+        ("这个数据集有哪些字段（例如 [F1]、F2）？", "fields"),
+        ("请解释一下字段（gross_profit_sum）是什么意思？", "fields"),
+        ("F1、F2 是什么字段？", "fields"),
+        ("【销售金额】是什么类型？", "fields"),
+        ("解释一下：这张画布的结构。", "graph"),
+        ("请帮我按部门统计数量，并画一张柱状图！", "bar"),
+    ],
+)
+def test_local_question_projection(question: str, expected: str) -> None:
+    assert parse_intent(question) == expected
+
+
+def test_only_complete_answer_codes_from_the_current_tool_are_accepted() -> None:
+    turn = AnalysisTurn(
+        "facts",
+        Catalog(datasets=(), types=(), nodes={}, edges=()),
+        Facts(node="N1", suppressed=True, items=()),
+        AsyncMock(),
+    )
+    with pytest.raises(ModelRetry, match="analysis_read_facts"):
+        turn.validate_output("facts")
+    turn.returned.add("analysis_read_facts")
+    for text in ('"facts"', '```json\n{"intent": "facts"}\n```', "`facts`", "analysis_read_facts"):
+        assert turn.validate_output(text) == "facts"
+    for text in (
+        '{"intent":"facts","value":7}',
+        '{"intent":7,"intent":"facts"}',
+        "facts 7",
+        "graph",
+        "analysis_describe",
+    ):
+        with pytest.raises(ModelRetry, match="intent"):
+            turn.validate_output(text)
 
 
 def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
