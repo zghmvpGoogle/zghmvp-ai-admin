@@ -4,6 +4,7 @@ import { useStore } from 'zustand'
 import type { Plan, ProposalBase, ProposalRequestAction, ProposalReview } from '@/api/generated/model'
 import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
 import { applyReviewed, captureBase, difference, isCurrent, type ProposalEditor } from '@/features/canvas/proposal'
+import { canonical } from '@/features/canvas/model'
 import { formatNumber } from '@/lib/format'
 import { analysisBinding } from '@/features/ai/analysis-context'
 
@@ -84,7 +85,8 @@ function Changes({ editor, base, plan }: { editor: ProposalEditor; base: Proposa
               {change} · {label(n.id)}
             </strong>
             {Object.entries(fields).map(([key, field]) => {
-              if (JSON.stringify(old[key]) === JSON.stringify(next[key])) return null
+              if (JSON.stringify({ [key]: old[key] }, canonical) === JSON.stringify({ [key]: next[key] }, canonical))
+                return null
               const render = (value: unknown) =>
                 key === 'dataset_id' && value
                   ? editor.datasets.find((d) => d.id === value)?.name
@@ -183,7 +185,22 @@ export function ProposalCard({
   const { state, proposal_id: id, candidate } = review
   if (state === 'applied_local')
     return (
-      <p role="status">{proposalId === id ? '已应用到草稿，可一步撤销。保存画布需另行确认。' : '已撤销或继续编辑。'}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p role="status">{proposalId === id ? '已应用到草稿。保存画布需另行确认。' : '已撤销或继续编辑。'}</p>
+        {!onNode && proposalId === id && (
+          <Button
+            size="sm"
+            variant="outline"
+            isDisabled={editor.blocked || !!comparison}
+            onPress={() => {
+              const state = editor.store.getState()
+              if (state.proposalId === id && !state.comparison) state.undo()
+            }}
+          >
+            撤销本次提案
+          </Button>
+        )}
+      </div>
     )
   if (state === 'rejected' || state === 'cancelled') return <p>已放弃提案。</p>
   if (state === 'expired') return <p>提案已过期，请重新提问。</p>
@@ -242,6 +259,8 @@ export function ProposalCard({
         草稿或权限已变化，旧提案无法应用。请重新提问。
       </p>
     )
+  const diff = difference(base.draft.definition as Plan, candidate)
+  if (!diff.nodes.size && !diff.edges.size) return <p role="status">提案与草稿一致，无需应用。</p>
   const copy = {
     draft: { plan: candidate, parameters: base.draft.parameters ?? [], selected: candidate.nodes.at(-1)?.id ?? '' },
     dataset,
@@ -255,8 +274,8 @@ export function ProposalCard({
     >
       <h3 className="font-semibold">画布改动提案 · {formatNumber(review.operation_count)} 项</h3>
       <p className="rounded-md bg-surface-secondary p-2 tabular-nums">
-        候选结构 · {formatNumber(candidate.nodes.length)} 个节点 · {formatNumber(candidate.edges.length)} 条连线 ·{' '}
-        {formatNumber(review.column_count ?? 0)} 个输出列
+        候选结构 · {formatNumber(candidate.nodes.length)} 个节点 · {formatNumber(candidate.edges.length)} 条连线
+        {review.column_count != null && ` · ${formatNumber(review.column_count)} 个输出列`}
       </p>
       <Changes editor={editor} base={base} plan={candidate} />
       <div className="flex flex-wrap gap-1">

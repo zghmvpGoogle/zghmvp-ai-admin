@@ -4,6 +4,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { contentOf } from '@/features/canvas/drafts'
 import type { Draft, Step } from '@/features/canvas/model'
 import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
+import type { AssistantContext } from '@/features/canvas/assistant'
+import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
+import { AnalysisGuide } from './AnalysisGuide'
 import { ProposalCard, type Ticket } from './ProposalCard'
 import { DeleteConversationButton } from './AnalysisHistoryCleanup'
 import { DefaultChatTransport, validateUIMessages } from 'ai'
@@ -68,9 +71,17 @@ function Conversation({
   tenant,
   canvasId,
   evidence,
+  context,
   editor,
   sessionManager,
-}: Props & { canvasId?: string; evidence?: string | null; editor?: ProposalEditor; target?: Target }) {
+}: Props & {
+  canvasId?: string
+  context?: AssistantContext
+  evidence?: string | null
+  editor?: ProposalEditor
+  target?: Target
+}) {
+  const answers = useAnalysisAnswers(evidence)
   const client = useQueryClient()
   const [datasetId, setDatasetId] = useState('')
   const dataset =
@@ -125,7 +136,8 @@ function Conversation({
         received.current = true
       if (part.type === 'data-analysis-answer') answered.current = true
     },
-    onFinish: ({ isAbort, isDisconnect, isError }) => {
+    onFinish: ({ message, isAbort, isDisconnect, isError }) => {
+      if (!isAbort && !isDisconnect && !isError && answered.current) answers.complete(message)
       const active = sending.current
       sending.current = undefined
       if (active && (received.current || isDisconnect || (!answered.current && !isError))) {
@@ -146,8 +158,11 @@ function Conversation({
   }, [stop])
   useEffect(() => {
     const list = log.current
-    if (list) list.scrollTop = list.scrollHeight
-  }, [messages, ticket])
+    if (list && (messages.length || ticket)) list.scrollTop = list.scrollHeight
+  }, [messages, ticket, status])
+  useEffect(() => {
+    if (log.current && context?.title) log.current.scrollTop = 0
+  }, [context?.title, context?.diagnosis, evidence])
 
   async function open(next: string) {
     if (pending || streaming) return
@@ -158,7 +173,9 @@ function Conversation({
       const response = next ? await getAnalysisConversation(next, { signal: controller.current.signal }) : null
       if (response && response.status !== 200) throw new Error('无法读取历史')
       const saved = response?.data.messages ?? []
-      setMessages(saved.length ? await validateUIMessages({ messages: saved }) : [])
+      const restored = saved.length ? await validateUIMessages({ messages: saved }) : []
+      answers.restore(restored)
+      setMessages(restored)
       setId(next)
       setTicket(undefined)
       editor?.store.setState({ comparison: undefined })
@@ -173,6 +190,21 @@ function Conversation({
   async function send(instruction?: string) {
     const text = instruction ?? input.trim()
     if (!text || pending || streaming) return
+    if (
+      !target &&
+      /^(?:请|帮我)?(?:解释(?:一下)?(?:这个|当前|选中)?节点|(?:这个|当前)?节点做了什么|为什么(?:运行)?失败|诊断(?:运行)?失败|推荐下一步|下一步(?:做什么|怎么做))[？?。！!]*$/.test(
+        text,
+      )
+    ) {
+      clearError()
+      setFailure(context ? '' : '请先在画布中选中要了解的节点。')
+      if (context) {
+        setInput('')
+        log.current?.querySelector<HTMLElement>('[aria-label="当前节点助手"]')?.focus()
+        if (log.current) log.current.scrollTop = 0
+      }
+      return
+    }
     setPending(true)
     setFailure('')
     clearError()
@@ -198,6 +230,14 @@ function Conversation({
         proposal.draft = contentOf(snapshot, proposal.draft.dataset_versions, editor.store.getState().saved)
         setTicket(undefined)
       }
+      if (!target) {
+        const latest = analysisBinding.getState()
+        if (latest.evidence !== evidence || latest.context?.title !== context?.title || latest.canvasId !== canvasId) {
+          setFailure('当前节点或汇总依据已变化，请核对后重新发送。')
+          return
+        }
+      }
+      answers.begin()
       received.current = false
       answered.current = false
       sending.current = proposal
@@ -310,11 +350,11 @@ function Conversation({
       </div>
       <p className="text-xs leading-relaxed text-muted">
         {editor
-          ? '改图前可查看差异，应用后需另行保存。'
+          ? '先预览差异，再应用到草稿。可撤销，正式保存需另行确认。'
           : canvasId
             ? '只读已保存的画布。'
             : '打开或保存画布后可询问结构。'}
-        字段和节点仅使用代号。
+        模型仅接收受控指令、代号和获准的汇总事实。
       </p>
       {editor && !editor.dataset && editor.datasets.length > 1 && (
         <ProSelect
@@ -333,17 +373,28 @@ function Conversation({
         aria-label="分析问答记录"
         className="flex min-h-28 flex-1 flex-col gap-3 overflow-y-auto text-sm"
       >
+        {context && (
+          <AnalysisGuide
+            context={context}
+            editor={editor}
+            canAsk={!!evidence}
+            disabled={pending || streaming}
+            choose={setInput}
+          />
+        )}
         {!messages.length && (
           <div className="flex flex-col items-start gap-2">
             {[
-              ...(dataset ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图'] : []),
+              ...(dataset && !context
+                ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图']
+                : []),
               ...(editor?.dataset
                 ? ['起草 SQL 按维度统计数量', ...(editor.specs.python?.can_add ? ['起草 Python 将度量乘以二'] : [])]
                 : []),
               '有哪些可用字段',
               '支持哪些节点类型',
               ...(canvasId ? ['解释当前画布结构'] : []),
-              ...(evidence ? ['解读本次汇总结果'] : []),
+              ...(evidence && !context ? ['解读本次汇总结果'] : []),
             ].map((question) => (
               <Button
                 size="sm"
@@ -358,18 +409,20 @@ function Conversation({
             ))}
           </div>
         )}
-        {messages.map((message) => (
-          <p
-            key={message.id}
-            className={
-              message.role === 'user'
-                ? 'self-end rounded-md bg-accent-soft p-2 break-all text-accent-soft-foreground'
-                : 'break-words whitespace-pre-wrap text-foreground'
-            }
-          >
-            {message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}
-          </p>
-        ))}
+        {messages
+          .filter((message) => answers.visible(message))
+          .map((message) => (
+            <p
+              key={message.id}
+              className={
+                message.role === 'user'
+                  ? 'self-end rounded-md bg-accent-soft p-2 break-all text-accent-soft-foreground'
+                  : 'break-words whitespace-pre-wrap text-foreground'
+              }
+            >
+              {message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}
+            </p>
+          ))}
         {ticket && editor && <ProposalCard key={ticket.base.turn_id} ticket={ticket} editor={editor} />}
         {streaming && (
           <p role="status" className="text-xs text-muted">
@@ -382,9 +435,11 @@ function Conversation({
           {failure || (history.isError ? '无法加载会话列表。' : failureMessage(error))}
         </p>
       )}
-      {canvasId && (
+      {canvasId && (!context || evidence) && (
         <p className="text-xs text-muted">
-          {evidence ? '已选中本次运行的汇总节点。' : '运行并选中分组汇总节点后，可询问结果。'}
+          {evidence
+            ? `仅依据${context ? ` ${context.title} ` : ''}本次运行的可见汇总。`
+            : '运行并选中分组汇总节点后，可询问结果。'}
         </p>
       )}
       <div className="-mx-4 -mb-4">

@@ -1,6 +1,8 @@
 """数据集管理涉及授权及原始映射，不注册为 AI 工具。分析问答只可使用保护后的统计。"""
 
+from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -42,9 +44,9 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.graph import Issue, PlanGraph
-from app.engine.analytics.nodes import Node, PythonNode, SqlNode, registry
+from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, digest
-from app.modules.analysis import evidence, runs
+from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.proposal_service import (
     known_drafts,
@@ -67,6 +69,7 @@ from app.modules.analysis.schemas import (
     DatasetRename,
     DatasetSave,
 )
+from app.modules.analysis.stream import RunStream
 from app.modules.analysis.validation import (
     BUILTIN_FIELDS,
     CANVAS_OBJECT,
@@ -84,6 +87,7 @@ from app.modules.analysis.validation import (
     draft_base,
     draft_owner,
     evaluate,
+    excel_template,
     external_fields_for_binding,
     external_view,
     has_permission,
@@ -356,6 +360,34 @@ def _audit_ids(ids: set[UUID]) -> str:
     return ",".join(str(identifier) for identifier in sorted(ids))
 
 
+# 只允许本人交互式预检，不向分析模型或通用助手注册。
+async def inspect_excel(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    payload: dto.ExcelInspection,
+    box: SecretBox,
+    clock: UtcClock,
+    disconnected: Callable[[], Awaitable[bool]],
+) -> dto.ExcelPreview:
+    for permission in (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE, ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ):
+        require_permission(ctx, permission)
+    await excel_template(ctx, db, payload.dataset_id)
+    await db.rollback()
+    layout, frame = await excel.inspect(ctx, db, analysis_limits(ctx), payload, disconnected)
+    ctx = await _snapshot(ctx, db, platform)
+    require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    fields, version = await excel_template(ctx, db, payload.dataset_id)
+    if version != payload.version:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请重新打开画布")
+    allowed = await excel.departments(ctx, db) if payload.mapping else excel.EMPTY
+    result = excel.preview(ctx, payload, fields, layout, frame, allowed, box, clock)
+    await db.rollback()
+    await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_READ, payload.dataset_id)
+    return result
+
+
 async def analysis_snapshot(
     ctx: TenantContext,
     db: AsyncSession,
@@ -624,7 +656,7 @@ async def save_canvas(
                 == _lineage(plan, payload.parameters, node.id)
             ):
                 confirmations[node.id] = row.confirmations[node.id]
-    views = await authorized_sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
+    views = await authorized_sources(ctx, db, graph, box, settings)
     await evaluate(graph, payload.parameters, None, views, analysis_limits(ctx), True, [])
     if payload.draft_revision:
         await _remove_draft(ctx, db, payload.id, payload.draft_revision)
@@ -868,6 +900,11 @@ def _restore_code(row: AnalysisCanvas | None, plan: Plan, parameters: list[Param
     return plan.model_copy(update={"nodes": nodes})
 
 
+def run_stream(run_id: UUID, accept: str | None) -> RunStream | None:
+    """预览与正式运行共享的响应协商，仅用于本次 HTTP 请求。"""
+    return RunStream(run_id) if accept == dto.RUN_STREAM_MEDIA_TYPE else None
+
+
 async def preview_draft(
     ctx: TenantContext,
     db: AsyncSession,
@@ -876,10 +913,12 @@ async def preview_draft(
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
+    *,
+    stream: RunStream | None = None,
 ) -> dto.DraftResult:
     require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     async with runs.RunTracker(
-        ctx, db, payload.run_id, analysis_limits(ctx), payload.canvas_id, candidate=True
+        ctx, db, payload.run_id, analysis_limits(ctx), payload.canvas_id, candidate=True, stream=stream
     ) as tracker:
         ctx = await _snapshot(ctx, db, platform, tracker)
         require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
@@ -889,6 +928,7 @@ async def preview_draft(
         restored = _restore_code(row, plan, payload.parameters)
         request = dto.Run(
             run_id=payload.run_id,
+            excel_inputs=payload.excel_inputs,
             version=row.version if row else 1,
             node_id=payload.node_id,
             port=payload.port,
@@ -906,6 +946,7 @@ async def preview_draft(
             recipe=bool(payload.parameters),
             schema_only=False,
             candidate=True,
+            sample_size=payload.sample_size,
             tracker=tracker,
             clock=clock,
         )
@@ -923,13 +964,14 @@ async def run_canvas(
     clock: UtcClock,
     *,
     schema_only: bool,
+    stream: RunStream | None = None,
 ) -> dto.AnalysisResult:
     if not schema_only:
         require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     async with (
         nullcontext()
         if schema_only
-        else runs.RunTracker(ctx, db, request.run_id, analysis_limits(ctx), identifier, candidate=False)
+        else runs.RunTracker(ctx, db, request.run_id, analysis_limits(ctx), identifier, candidate=False, stream=stream)
     ) as tracker:
         ctx = await _snapshot(ctx, db, platform, tracker)
         row = await load_canvas(ctx, db, identifier, request.version)
@@ -979,6 +1021,7 @@ async def _run(
     candidate: bool,
     clock: UtcClock,
     tracker: runs.RunTracker | None,
+    sample_size: int | None = None,
 ) -> dto.AnalysisResult:
     graph = PlanGraph(plan, request.node_id)
     if graph.issues:
@@ -990,12 +1033,23 @@ async def _run(
     dependencies = await authorized_dependencies(ctx, db, plan.dataset_ids)
     if not dependencies:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
+    if sample_size is not None:
+        if not candidate or len(plan.nodes) != 1 or not isinstance(plan.nodes[0], DatasetNode):
+            raise AppError(ErrorCode.VALIDATION_FAILED, "样例只支持单个数据集入口")
+        if any(dependencies.values()):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "涉人数据集仅可查看结构")
     dataset_ids = _audit_ids(plan.dataset_ids)
+    if schema_only and request.excel_inputs:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "结构推导不接受文件")
     views = await authorized_sources(
-        ctx, db, graph.input_ids, box, settings, structure_only=schema_only, executing=not schema_only
+        ctx, db, graph, box, settings, request=None if schema_only else request, clock=clock
     )
-    other_sources = {k: v for k, v in dependencies.items() if k not in views}
+    other_sources = {k: dependencies[d] for k, d in plan.sources.items() if k not in views}
     limits = analysis_limits(ctx)
+    if sample_size is not None:
+        ((key, source),) = views.items()
+        # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
+        views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
     binding = None
     execution = None
     if not schema_only:
@@ -1007,16 +1061,17 @@ async def _run(
             employee=ctx.employee_id,
             policy=ctx.grants.policy_version,
             config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-            dataset_versions=versions,
+            dataset_versions={k: versions[d] for k, d in plan.sources.items()},
             other_sources=other_sources,
             views=views,
             values=request.parameters,
             threshold=limits.threshold,
             mode="candidate" if candidate else "preview" if request.node_id else "run",
         )
-        # 草稿可能沿用正式画布的编号和版本，不为其预览签发正式画布凭据。
+        # Excel 仅供本次在线查看。草稿也可能沿用正式画布编号和版本，两者均不签发问答凭据。
         if (
-            not candidate
+            not request.excel_inputs
+            and not candidate
             and identifier is not None
             and has_permission(ctx, AI_ASSISTANT_USE)
             and not ctx.is_service_account
@@ -1039,7 +1094,16 @@ async def _run(
         )
         if binding is not None:
             evidence.attach_evidence(result, plan, box, binding, clock)
-            if len(result.model_dump_json().encode()) > limits.output_bytes:
+        if tracker.stream:
+            tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)
+        else:
+            status = tracker.status.model_copy(update={"state": "succeeded"})
+            response = (
+                dto.DraftResult(nodes=result.nodes, status=status)
+                if candidate
+                else dto.AnalysisResult(nodes=result.nodes, status=status)
+            )
+            if len(response.model_dump_json().encode()) > limits.output_bytes:
                 raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析响应超过字节上限，请缩小范围")
         return result
     logs: list[NodeLog] = []

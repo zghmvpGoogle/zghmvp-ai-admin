@@ -99,7 +99,7 @@ def execution_for(views: dict[UUID, View]) -> Execution:
         employee=uuid4(),
         policy=1,
         config=(1, 1),
-        dataset_versions={A: 1, B: 2},
+        dataset_versions={key: i for i, key in enumerate(views, 1)},
         views=views,
         values={},
         threshold=5,
@@ -359,7 +359,7 @@ def test_lookup_labels_preserve_partition_in_code(kind: str, config: dict[str, o
     plan["nodes"][-1].update(type=kind, config=config)
     # 同一个标签覆盖两个部门也不能把它们合成一个组。
     right = replace(TABLE, frame=TABLE.frame.with_columns(pl.lit(1).alias("score")))
-    (result,) = execute(PlanGraph(Plan.model_validate(plan), "agg"), person(size), right)
+    result = execute(PlanGraph(Plan.model_validate(plan), "agg"), person(size), right)[-1]
     assert result.suppressed == (size < 5)
     if size < 5:
         assert result.small_groups == 1
@@ -431,7 +431,7 @@ def test_parent_verifies_labels_after_select_and_rename(monkeypatch: pytest.Monk
         {"id": "end", "source": "agg", "source_port": "output", "target": "show", "target_port": "main", "ordinal": 0}
     )
     target = PlanGraph(Plan.model_validate(plan), "show")
-    (result,) = execute(target, left, right)
+    result = execute(target, left, right)[-1]
     assert sorted((r["dept"], r["label"]) for r in result.rows) == [("乙", 2), ("甲", None if filtered else 1)]
     read = Pipe.read_frame
 
@@ -483,11 +483,13 @@ def test_lookup_matches_department_name_before_display_suffix() -> None:
 def test_parent_checks_lookup_against_original_person_partition(
     monkeypatch: pytest.MonkeyPatch, size: int, message: str
 ) -> None:
-    # 只预览汇总端口。保持 IPC 列类型不变，模拟子进程回传含数值的占位行或错误的部门分区。
+    # 只改汇总端口。保持 IPC 列类型不变，模拟子进程回传含数值的占位行或错误的部门分区。
     read = Pipe.read_frame
 
     def altered(pipe: Pipe, rows: int) -> pl.DataFrame:
         frame = read(pipe, rows)
+        if "people" not in frame.columns:
+            return frame
         if size == 4:
             return frame.with_columns(pl.col("people").fill_null(1))
         return frame.head(1)
@@ -501,12 +503,12 @@ def test_parent_checks_lookup_against_original_person_partition(
 def test_lookup_preserves_partition_and_suppression() -> None:
     for n in [4, 5]:
         plan = graph("lookup", groups=("department_name", "right_score")).plan
-        (preview,) = execute(PlanGraph(plan, "combine"), person(n))
+        preview = execute(PlanGraph(plan, "combine"), person(n))[-1]
         assert preview.schema_only
         assert not preview.rows
         *_, lookup, result = execute(PlanGraph(plan), person(n))
         assert preview.columns == lookup.columns
-        (summary,) = execute(PlanGraph(plan, "agg"), person(n))
+        summary = execute(PlanGraph(plan, "agg"), person(n))[-1]
         assert (summary.rows, summary.small_groups) == (result.rows, result.small_groups)
         assert lookup.schema_only
         assert not lookup.rows

@@ -292,7 +292,7 @@ def test_resource_limits() -> None:
     for limits, error in [
         (replace(LIMITS, timeout_seconds=1e-8), TimeoutError),
         (replace(LIMITS, memory_mb=1), ValueError),
-        (replace(LIMITS, max_rows=1), ValueError),
+        (replace(LIMITS, source_max_rows=1), ValueError),
     ]:
         with pytest.raises(error):
             compute(

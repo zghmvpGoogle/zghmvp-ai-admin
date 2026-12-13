@@ -13,6 +13,8 @@ def main() -> None:
 
     if sys.argv[1] == "python":
         from app.engine.analytics.python_sandbox import worker
+    elif sys.argv[1] == "excel":
+        from app.engine.analytics.excel import worker
     elif sys.argv[1] == "plan":
         from app.engine.analytics.isolated_plan import worker
     else:

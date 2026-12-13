@@ -118,6 +118,7 @@
 | `ai_dev_provider_forbidden` / `ai_provider_not_approved` | 非开发环境配置 `dev_local` / 租户配置未核准供应商或 `dev_local` 密钥 |
 | `ai_model_name_invalid` / `ai_model_disabled` / `ai_model_in_use` | 模型名非法 / 路由引用停用模型 / 停用被平台或任一租户路由引用的模型 |
 | `ai_route_same_model` / `ai_prompt_version_unknown` | 场景路由主备模型相同 / 引用未登记提示词版本 |
+| `ai_prompt_version_incompatible` | 分析对话路由所选提示词版本不支持代码起草，请选择 v3。已发布的 v1、v2 仅供查阅 |
 | `ai_tenant_key_missing` / `ai_tenant_key_in_use` | 租户路由选用 `tenant` 密钥但未配置对应供应商密钥 / 删除正被租户路由引用的自有密钥 |
 | `ai_context_route_unknown` / `ai_page_key_unknown` | 对话上报的 `context.route_name` 未登记 / 页面 AI 的 `page_key` 或 `form_key` 未登记 |
 

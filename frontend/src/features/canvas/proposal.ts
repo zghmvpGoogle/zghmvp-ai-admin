@@ -1,6 +1,6 @@
 import type { DatasetItem, Plan, ProposalBase, ProposalReview } from '@/api/generated/model'
 import { contentOf } from './drafts'
-import type { createWorkspace, Draft } from './model'
+import { canonical, type createWorkspace, type Draft } from './model'
 import type { Catalogue } from './schema'
 
 export interface ProposalEditor {
@@ -68,6 +68,8 @@ export function applyReviewed(editor: ProposalEditor, base: ProposalBase, review
   const state = editor.store.getState()
   if (state.conflict || state.draftError || !state.draftReady) return false
   const plan = review.candidate
+  const diff = difference(state.current.plan, plan)
+  if (!diff.nodes.size && !diff.edges.size) return false
   const current: Draft = { plan, parameters: state.current.parameters, selected: plan.nodes.at(-1)?.id ?? '' }
   state.edit(current, review.proposal_id)
   return true
@@ -82,7 +84,7 @@ function compare<T extends { id: string }>(before: T[], after: T[]) {
     if (!next) {
       changes.set(item.id, '删除')
       all.push(item)
-    } else if (JSON.stringify(item) !== JSON.stringify(next)) changes.set(item.id, '修改')
+    } else if (JSON.stringify(item, canonical) !== JSON.stringify(next, canonical)) changes.set(item.id, '修改')
   }
   for (const item of after) if (!before.some((n) => n.id === item.id)) changes.set(item.id, '新增')
   return { changes, all }

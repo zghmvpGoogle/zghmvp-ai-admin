@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantContext
 from app.auth.authorization import scope_filter_all
+from app.auth.guard import UtcClock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
     check_object_access,
@@ -46,16 +47,17 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.execution import Execution
-from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
-from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, registry
+from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SourceNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
+from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
-from app.modules.analysis import runs
+from app.modules.analysis import excel, runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.results import PortResults
 from app.modules.analysis.schemas import (
     Classification,
     DatasetDefinition,
@@ -432,23 +434,55 @@ async def authorized_dependencies(
     return personal
 
 
+async def excel_template(
+    ctx: TenantContext, db: AsyncSession, identifier: UUID
+) -> tuple[dict[str, Classification], int]:
+    definition = await authorized_dependency(ctx, db, identifier)
+    row = await db.get(AnalysisDataset, identifier)
+    if (
+        not definition
+        or not row
+        or definition.kind == "employees"
+        or (definition.external and definition.external.person_related)
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "Excel 仅可使用已获授权的非涉人数据集模板")
+    fields = definition.external.columns if definition.external else BUILTIN_FIELDS[definition.kind]
+    return fields, row.version
+
+
 async def authorized_sources(
     ctx: TenantContext,
     db: AsyncSession,
-    ids: set[UUID],
+    graph: PlanGraph,
     box: SecretBox,
     settings: Settings,
     *,
-    structure_only: bool,
-    executing: bool,
+    request: dto.Run | None = None,
+    clock: UtcClock = utc_now,
 ) -> dict[UUID, View]:
-    # 授权始终核对全图，实际读取按执行范围去重。
-    permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if executing else (ANALYSIS_CANVAS_READ,)
+    # 授权始终核对全图，实际读取按执行范围去重。Excel 模板不触发真实外表取数。
+    permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if request else (ANALYSIS_CANVAS_READ,)
+    required = {node.id for node in graph.order if isinstance(node, ExcelNode)}
+    if request and request.excel_inputs.keys() != required:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请仅为本次运行所需的 Excel 节点选择文件")
+    if request and sum(map(len, request.excel_inputs.values())) > 16 * 1024**2:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "本次 Excel 输入总量过大，请减少文件或行数")
     views = {}
-    for identifier in sorted(ids):
-        views[identifier], _ = await _load(
-            ctx, db, identifier, box, settings, permissions, structure_only=structure_only
-        )
+    allowed = await excel.departments(ctx, db) if request and required else excel.EMPTY
+    for node in graph.order:
+        if isinstance(node, DatasetNode) and node.source_id not in views:
+            views[node.source_id], _ = await _load(
+                ctx, db, node.source_id, box, settings, permissions, structure_only=request is None
+            )
+        elif isinstance(node, ExcelNode):
+            fields, version = await excel_template(ctx, db, node.config.dataset_id)
+            frame = excel.structure(fields)
+            if request:
+                binding = excel.Binding(request.run_id, node.id, node.config.dataset_id, version)
+                frame = excel.consume(
+                    ctx, binding, request.excel_inputs[node.id], fields, allowed, analysis_limits(ctx), box, clock
+                )
+            views[node.source_id], _ = _input(ctx, frame, fields, None, allowed.ids)
     return views
 
 
@@ -611,7 +645,7 @@ async def evaluate(
             issues.extend(graph.issues)
         elif graph.issues:
             raise invalid_plan(graph.issues)
-        facts = None if schema_only else RunFacts(graph, limits.threshold)
+        results = PortResults(graph, limits, schema_only=schema_only, stream=tracker.stream if tracker else None)
         outputs: dict[tuple[str, str], State] = {}
         if inference:
             if not schema_only or request is not None:
@@ -638,65 +672,32 @@ async def evaluate(
                 raise RuntimeError("运行缺少授权输入")
             job = Job(limits, deadline=deadline)
 
-            def work(progress: Progress) -> dict[tuple[str, str], State]:
-                return run(job, graph, views, execution.scope, request.port, progress)
+            def work(progress: Progress) -> None:
+                run(job, graph, views, execution.scope, request.port, progress, on_port=results.capture)
 
-            outputs = await tracker.supervise(job, work) if tracker else await asyncio.to_thread(work, lambda *_: None)
-        results = []
-        remaining_bytes = limits.output_bytes
+            if tracker:
+                await tracker.supervise(job, work)
+            else:
+                await asyncio.to_thread(work, lambda *_: None)
+            job.check()
+            return results.result()
+        # 结构推导不进入执行回调，也不产生样本与凭据。
         for node in graph.order:
             start = monotonic()
             logs.append((node, 0, 0, False, False))
-            count = 0
             for port in node.info.outputs:
                 address = (node.id, port.name)
-                if target == node.id and request and request.port and request.port != port.name:
+                if target and (target != node.id or (request and request.port and request.port != port.name)):
                     continue
-                if schema_only and address not in graph.states:
+                if address not in graph.states:
                     continue
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("画布超时")
-                if target and target != node.id:
-                    continue
-                state = graph.states[address].shape if schema_only and not inference else outputs[address]
+                state = outputs[address] if inference else graph.states[address].shape
+                results.capture(node, port.name, state)
                 if monotonic() > deadline:
                     raise TimeoutError("画布超时")
-                visible = state.visible(schema_only)
-                count += visible.height
-                logs[-1] = (node, int((monotonic() - start) * 1000), count, state.hidden, True)
-                if tracker:
-                    tracker.current = next(n for n in tracker.status.nodes if n.node_id == node.id)
-                if visible.height > limits.max_rows:
-                    raise LimitExceeded("预览超过行数上限，请指定筛选后的节点")
-                insight = await asyncio.to_thread(facts.capture, node, port.name, state) if facts else None
-                if isinstance(node, ChartNode) and facts:
-                    visible = facts.chart_data(node.id, port.name, visible.clear())
-                if monotonic() > deadline:
-                    raise TimeoutError("画布超时")
-                results.append(
-                    dto.NodeResult(
-                        insight=insight,
-                        node_id=node.id,
-                        port=port.name,
-                        columns={k: str(v) for k, v in visible.schema.items()},
-                        rows=visible.to_dicts(),
-                        suppressed=state.hidden and not schema_only,
-                        small_groups=0 if schema_only else state.small_groups,
-                        min_group_size=limits.threshold,
-                        dimensions=list(state.view.dimensions),
-                        schema_only=schema_only or state.view.person_key is not None,
-                        protected_display="—" if state.hidden and not schema_only else None,
-                    )
-                )
-                # Arrow 中的列名只占一次，转成逐行 JSON 后还需核对实际响应体积。
-                remaining_bytes -= len(results[-1].model_dump_json().encode())
-                if remaining_bytes < 0:
-                    raise LimitExceeded("分析响应超过字节上限")
-        result = dto.AnalysisResult(nodes=results)
-        result._facts = facts
-        return result
-    except CombinationError as exc:
+                logs[-1] = (node, int((monotonic() - start) * 1000), 0, False, True)
+        return results.result()
+    except (CombinationError, ProcessingError) as exc:
         raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
     except WorkerCrashed as exc:
         raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
@@ -738,7 +739,7 @@ async def validate_candidate(
                 )
                 issues.append(Issue(code="invalid_config", node_id=item.id, field=field))
     await check_draft_sources(ctx, db, payload.dataset_versions)
-    if not any(isinstance(n, DatasetNode) for n in nodes):
+    if not any(isinstance(n, SourceNode) for n in nodes):
         return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")], sql_pending=[])
     # 不完整配置不进入受检计划。保留合法上游的结构，任何问题都阻断整图预览。
     ids = {n.id for n in nodes}
@@ -751,8 +752,8 @@ async def validate_candidate(
         positions=payload.definition.positions,
     )
     check_constants(plan, payload.parameters)
-    views = await authorized_sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
     graph = PlanGraph(plan)
+    views = await authorized_sources(ctx, db, graph, box, settings)
     result = await evaluate(
         graph, payload.parameters, None, views, analysis_limits(ctx), True, [], issues=issues, inference=inference
     )

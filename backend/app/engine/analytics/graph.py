@@ -12,16 +12,18 @@ from app.engine.analytics.combine import CombinationError, check_lookup_key, com
 from app.engine.analytics.nodes import (
     AggregateNode,
     ChartNode,
-    DatasetNode,
+    ExcelNode,
     JoinNode,
     LookupNode,
     Node,
     PythonNode,
     Scalar,
+    SourceNode,
     SqlNode,
     UnionNode,
 )
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
+from app.engine.analytics.processing import ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
@@ -110,6 +112,8 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
     if upstream.hidden and privacy != "display":
         return "hidden_display_only", None
     if upstream.person_related:
+        if isinstance(node, ProcessingNode):
+            return "person_processing_forbidden", None
         if privacy == "row_filter":
             return "person_filter_forbidden", "column"
         if upstream.protected:
@@ -321,7 +325,7 @@ class PlanGraph:
                     self.issues.append(Issue(code="cycle", node_id=key))
                 break
             remaining.remove(ready.id)
-            if isinstance(ready, DatasetNode) or any(e.source in reachable for e in self.inputs[ready.id]):
+            if isinstance(ready, SourceNode) or any(e.source in reachable for e in self.inputs[ready.id]):
                 reachable.add(ready.id)
             else:
                 self.issues.append(Issue(code="unreachable", node_id=ready.id))
@@ -329,7 +333,7 @@ class PlanGraph:
 
     @property
     def input_ids(self) -> set[UUID]:
-        return {node.config.dataset_id for node in self.order if isinstance(node, DatasetNode)}
+        return {node.source_id for node in self.order if isinstance(node, SourceNode)}
 
     def validate(
         self,
@@ -343,13 +347,16 @@ class PlanGraph:
         self.issues = self._structural.copy()
         self.states.clear()
         self.params.clear()
-        roots = [n for n in self.plan.nodes if isinstance(n, DatasetNode)]
+        roots = [n for n in self.plan.nodes if isinstance(n, SourceNode)]
         # 预览旁支只用授权元数据检查全图涉人入口数，不读取实际表。
         personal = {**(other_sources or {}), **{k: bool(v.person_key) for k, v in sources.items()}}
-        if self.plan.dataset_ids != personal.keys() or not self.input_ids <= sources.keys():
+        if self.plan.sources.keys() != personal.keys() or not self.input_ids <= sources.keys():
             self.issues.append(Issue(code="unknown_state"))
             return
-        person_roots = [n for n in roots if personal[n.config.dataset_id]]
+        person_roots = [n for n in roots if personal[n.source_id]]
+        if any(isinstance(n, ExcelNode) for n in person_roots):
+            self.issues.append(Issue(code="person_sources"))
+            return
         if len(person_roots) > 1:
             self.issues.append(Issue(code="person_sources", node_id=person_roots[1].id))
             return
@@ -364,13 +371,13 @@ class PlanGraph:
             if node.id in blocked:
                 continue
             issue = Issue(code="unknown_state", node_id=node.id)
-            if isinstance(node, DatasetNode):
-                view = sources.get(node.config.dataset_id)
+            if isinstance(node, SourceNode):
+                view = sources.get(node.source_id)
                 if view is None:
                     self.issues.append(issue)
                     continue
                 try:
-                    source = PortState.source(node.config.dataset_id, view)
+                    source = PortState.source(node.source_id, view)
                 except ValueError:
                     self.issues.append(issue)
                     continue
@@ -416,6 +423,10 @@ class PlanGraph:
                         declarations=declarations,
                     )
                     self.states[node.id, port.name] = upstream.advance(shape)
+                except ProcessingError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                    break
                 except PersonReductionError as exc:
                     issue.code, issue.field = exc.code, "code"
                     self.issues.append(issue)

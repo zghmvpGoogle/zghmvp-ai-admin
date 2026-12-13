@@ -22,6 +22,7 @@ from app.engine.analytics.nodes import Node, PythonNode, SqlNode
 from app.engine.analytics.plan import digest
 from app.engine.analytics.sandbox import Limits
 from app.modules.analysis.schemas import NodeStatus, RunStatus
+from app.modules.analysis.stream import RunStream
 
 _TTL = timedelta(minutes=5)
 _CRASH_GRACE = timedelta(minutes=3)
@@ -60,7 +61,9 @@ class RunTracker:
         canvas: UUID | None,
         *,
         candidate: bool,
+        stream: RunStream | None = None,
     ) -> None:
+        self.stream = stream
         self.ctx, self.db, self.limits = ctx, db, limits
         self.canvas, self.candidate = canvas, candidate
         self.status = RunStatus(run_id=identifier, state="queued", nodes=[])
@@ -173,6 +176,8 @@ class RunTracker:
             await self.db.rollback()
         if cancelled is not False:
             raise Cancelled
+        if self.stream:
+            self.stream.flush()
 
     async def supervise[T](self, job: Job, work: Callable[[Progress], T]) -> T:
         await self.checkpoint()

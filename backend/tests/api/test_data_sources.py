@@ -35,11 +35,15 @@ from app.core.settings import AppEnv, Settings
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.data_sources import TenantDataSource
+from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.nodes import DatasetConfig, DatasetNode
+from app.engine.analytics.plan import Plan
 from app.engine.analytics.readonly_pg import PgTableExtractSpec
 from app.engine.analytics.sandbox import aggregate_with_protection
 from app.main import create_app
 from app.modules.analysis import service as analysis_service
 from app.modules.analysis import validation
+from app.modules.analysis.schemas import Run
 from app.modules.data_sources.connector import BusinessPgTarget, open_verified_readonly_pg_connection
 from app.tenancy import TenantEnginePool, open_tenant_session, tenant_identity_marker
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
@@ -431,17 +435,18 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                 await ts.rollback()
                                 await ps.rollback()
                                 aligned = await analysis_service._snapshot(ctx, ts, ps)
-                                views = await validation.authorized_sources(
-                                    aligned,
-                                    ts,
-                                    set(identifiers.values()),
-                                    app.state.secret_box,
-                                    settings,
-                                    structure_only=False,
-                                    executing=True,
-                                )
                                 limits = validation.analysis_limits(aligned)
                                 for source, identifier in identifiers.items():
+                                    node = DatasetNode(
+                                        id=source,
+                                        type="dataset",
+                                        config_version=1,
+                                        config=DatasetConfig(dataset_id=identifier),
+                                    )
+                                    graph = PlanGraph(Plan(schema_version=2, nodes=[node], edges=[]))
+                                    views = await validation.authorized_sources(
+                                        aligned, ts, graph, app.state.secret_box, settings, request=Run(version=1)
+                                    )
                                     view = views[identifier]
                                     assert not {"employee_name", "phone", "employee_no"}.intersection(
                                         view.frame.columns
@@ -1190,6 +1195,21 @@ def _verify_canvas(
     assert response.status_code == 200, response.text
     dataset = response.json()["id"]
     root = {"type": "dataset", "id": "root", "config_version": 1, "config": {"dataset_id": dataset}}
+    sample_request = {
+        "dataset_versions": {dataset: 1},
+        "definition": {"schema_version": 2, "nodes": [root], "edges": []},
+        "node_id": "root",
+        "port": "output",
+        "sample_size": 10,
+    }
+    for runner, expected in zip(runners, [[90000, 125000, 145000], [10000, 60000, 125000]], strict=True):
+        sample_result = client.post(api + "/draft/preview", headers=runner, json=sample_request)
+        assert sample_result.status_code == 200, sample_result.text
+        (sample_node,) = sample_result.json()["nodes"]
+        assert list(sample_node["columns"]) == ["sales_actual"]
+        assert sorted(row["sales_actual"] for row in sample_node["rows"]) == expected
+        limited = client.post(api + "/draft/preview", headers=runner, json={**sample_request, "sample_size": 1})
+        assert len(limited.json()["nodes"][0]["rows"]) == 1
     condition = {
         "type": "filter",
         "id": "filtered",
@@ -1227,7 +1247,7 @@ def _verify_canvas(
     run_multi = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "combined"}
     response = client.post(multi_url + "/execute", headers=runners[1], json=run_multi)
     assert response.status_code == 200, response.text
-    assert sorted(row["sales_actual"] for row in response.json()["nodes"][0]["rows"]) == [10000, 60000, 125000, 125000]
+    assert sorted(row["sales_actual"] for row in response.json()["nodes"][-1]["rows"]) == [10000, 60000, 125000, 125000]
     assert "_system_department" not in response.text
     assert client.delete(datasets + "/" + second + "?version=1", headers=admin).json()["code"] == "VALIDATION_FAILED"
     with database.begin() as c:
@@ -1284,7 +1304,9 @@ def _verify_canvas(
         json={"version": 1, "node_id": "filtered", "parameters": {"minimum": 90000}},
     )
     assert response.status_code == 200, response.text
-    ports = {r["port"]: [row["sales_actual"] for row in r["rows"]] for r in response.json()["nodes"]}
+    upstream, matched, unmatched = response.json()["nodes"]
+    assert upstream["node_id"] == "root"
+    ports = {r["port"]: [row["sales_actual"] for row in r["rows"]] for r in (matched, unmatched)}
     assert set(ports) == {"matched", "unmatched"}
     assert ports["matched"]
     assert all(value >= 90000 for value in ports["matched"])
@@ -1301,12 +1323,12 @@ def _verify_canvas(
     preview_url = "/api/v1/tenant/analysis/draft/preview"
     preview = client.post(preview_url, headers=admin, json=draft)
     assert preview.status_code == 200, preview.text
-    assert preview.json()["nodes"] == [response.json()["nodes"][0]]
+    assert preview.json()["nodes"] == [upstream, matched]
     assert client.post(
         split_url + "/execute",
         headers=admin,
         json={"version": 1, "node_id": "filtered", "port": "unmatched", "parameters": draft["values"]},
-    ).json()["nodes"] == [response.json()["nodes"][1]]
+    ).json()["nodes"] == [upstream, unmatched]
     assert client.delete(split_url + "?version=1", headers=admin).status_code == 200
     created = client.post(canvases, headers=admin, json=recipe)
     assert created.status_code == 200, created.text
@@ -1321,7 +1343,7 @@ def _verify_canvas(
     for runner, expected in zip(runners, [[90000, 125000, 145000], [125000]], strict=True):
         result = client.post(url + "/execute", headers=runner, json=request)
         assert result.status_code == 200, result.text
-        assert sorted(r["sales_actual"] for r in result.json()["nodes"][0]["rows"]) == expected
+        assert sorted(r["sales_actual"] for r in result.json()["nodes"][-1]["rows"]) == expected
     code = 'def compute(df): return df.with_columns((pl.col("sales_actual") * 2).alias("twice"))'
     config = {"code": code, "code_source": "ai_draft"}
     python = {"type": "python", "id": "py", "config_version": 1, "config": config}
@@ -1388,7 +1410,7 @@ def _verify_canvas(
     assert client.post(preview_url, headers=admin, json=changed_input).status_code == 403
     run = client.post(url + "/execute", headers=runners[1], json={"version": 4, "node_id": "py"})
     assert run.status_code == 200, run.text
-    assert sorted(r["twice"] for r in run.json()["nodes"][0]["rows"]) == [20000, 120000, 250000]
+    assert sorted(r["twice"] for r in run.json()["nodes"][-1]["rows"]) == [20000, 120000, 250000]
     with database.begin() as c:
         confirmation = c.execute(
             text(

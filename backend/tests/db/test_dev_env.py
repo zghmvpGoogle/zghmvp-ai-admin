@@ -3638,7 +3638,12 @@ def test_setup_canvas_samples(platform_admin_url: str, tmp_path: Path) -> None:
                     json={"version": 1, "node_id": "agg"},
                 )
                 assert response.status_code == 200, response.text
-                result = response.json()["nodes"][0]
+                # 定点执行按拓扑顺序返回上游和目标。涉人入口只有结构，分组保护在汇总端口核对。
+                root, result = response.json()["nodes"]
+                assert (root["node_id"], root["port"]) == ("root", "output")
+                assert root["schema_only"]
+                assert root["rows"] == []
+                assert (result["node_id"], result["port"]) == ("agg", "output")
                 assert result["small_groups"] == small
                 if not small:
                     groups = {r["department_name"]: r["people"] for r in result["rows"]}

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import type { AnalysisResult, CanvasItem, DraftContent, DraftValidation, Plan } from '@/api/generated/model'
 import {
@@ -11,7 +11,7 @@ import {
 } from '@/api/generated/react-query/analysis/analysis'
 import { ApiError } from '@/lib/api-client'
 import { sessionStore } from '@/stores/session-store'
-import { address, ancestors, issueList, type createWorkspace, type Draft, type Results } from './model'
+import { address, ancestors, isSource, issueList, type createWorkspace, type Draft, type Results } from './model'
 
 type Store = ReturnType<typeof createWorkspace>
 
@@ -31,7 +31,7 @@ export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem
   const { plan, parameters } = current
   const selected: Versions = {}
   for (const node of plan.nodes) {
-    if (node.type !== 'dataset' || !node.config.dataset_id) continue
+    if (!isSource(node) || !node.config.dataset_id) continue
     const id = node.config.dataset_id
     const version = versions[id]
     if (version === undefined) throw new Error('草稿依赖的数据集不可用，请重新打开')
@@ -218,8 +218,9 @@ export function useDraftSession(
     if (dirty) store.setState({ draftStatus: '正在保存个人草稿…' })
     session.schedule(content, plan)
   }, [draftReady, editable, conflict, draftError, dirty, plan, parameters, versions, saved, session, store])
-  useEffect(() => {
-    store.setState({ results: {}, schema: {}, sqlPending: undefined })
+  useLayoutEffect(() => {
+    store.getState().clearRun()
+    store.setState({ schema: {}, sqlPending: undefined })
   }, [store, versions, execute])
   useEffect(() => {
     if (conflict || !versions || !plan.nodes.length) return
@@ -241,8 +242,10 @@ export function useDraftSession(
     }
     const timer = window.setTimeout(() => {
       void validate().catch((error: unknown) => {
-        if (!signal.aborted && store.getState().current.plan === plan)
-          store.setState({ validationError: message(error), schema: {}, results: {}, sqlPending: undefined })
+        if (!signal.aborted && store.getState().current.plan === plan) {
+          store.getState().clearRun()
+          store.setState({ validationError: message(error), schema: {}, sqlPending: undefined })
+        }
       })
     }, 250)
     return () => {

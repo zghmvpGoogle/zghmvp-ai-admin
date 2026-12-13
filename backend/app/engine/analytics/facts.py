@@ -11,7 +11,7 @@ from pydantic import Field
 
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.nodes import ChartNode, FormulaNode, Node, Scalar
-from app.engine.analytics.plan import State, digest
+from app.engine.analytics.plan import State, digest, result_rows
 from app.engine.analytics.registry import Strict
 
 type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unavailable"]
@@ -27,17 +27,53 @@ def format_value(value: int | float | Decimal) -> str:
         return f"{number:,.6f}".rstrip("0").rstrip(".")
 
 
+def format_percentage(value: int | float) -> str:
+    """输入为百分数，与前端 formatPercent 一致，最多保留两位小数。"""
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        return f"{Decimal(str(value)):,.2f}".rstrip("0").rstrip(".") + "%"
+
+
+def outlying_groups(values: list[int | float | None]) -> list[int] | None:
+    """仅在同次放行的完整分组间比较，不对明细计算分位数。"""
+    if len(values) < 4 or None in values:
+        return None
+    column = pl.col("value")
+    low = column.quantile(0.25, interpolation="linear")
+    high = column.quantile(0.75, interpolation="linear")
+    margin = (high - low) * 1.5
+    lower, upper = low - margin, high + margin
+    frame = (
+        pl.LazyFrame({"value": values}, schema={"value": pl.Float64})
+        .with_row_index("index")
+        .select(
+            valid=column.is_finite().all() & lower.is_finite() & upper.is_finite(),
+            indices=pl.col("index").filter((column < lower) | (column > upper)).implode(),
+        )
+        .collect()
+    )
+    valid, indices = frame.row(0)
+    return indices if valid else None
+
+
 def compare_groups(
     numerator: list[int | float | None],
     denominator: list[int | float | None] | None,
     *,
     descending: bool | None,
     limit: int | None,
+    share: bool = False,
 ) -> list[tuple[int, int | float, int]]:
     """仅计算已放行的同组汇总值。并列同名次，截取前几名时保留边界的全部并列组。"""
     columns = {"value": numerator}
     value = pl.col("value")
-    if denominator is not None:
+    if share:
+        # 必须先检查整列，不能先过滤缺失组再求和。浮点求和避免整型溢出回绕。
+        value = value.cast(pl.Float64)
+        total = value.sum()
+        complete = value.is_not_null().all() & (value >= 0).all() & total.is_finite() & (total > 0)
+        value = pl.when(complete).then(value / total * 100)
+    elif denominator is not None:
         columns["divisor"] = denominator
         divisor = pl.col("divisor")
         value = pl.when(divisor != 0).then(value / divisor * 100)
@@ -212,7 +248,7 @@ class RunFacts:
     def check_rows(self, node_id: str, port: str, rows: list[dict[str, Scalar | None]]) -> None:
         """校验维度和度量的行序，避免绑定到另一个分组的事实。"""
         table = self._tables.get((node_id, port))
-        if (table.frame.to_dicts() if table else []) != rows:
+        if (result_rows(table.frame) if table else []) != rows:
             raise ValueError("汇总行与可见事实顺序不一致")
 
     def point(self, node_id: str, port: str, metric: str, index: int) -> Fact:

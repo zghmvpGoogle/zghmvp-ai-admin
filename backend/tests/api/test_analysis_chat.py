@@ -442,8 +442,8 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     },
                 )
                 assert preview.status_code == 200, preview.text
-                assert preview.json()["nodes"][0]["rows"]
-                assert preview.json()["nodes"][0]["evidence"] is None
+                assert preview.json()["nodes"][-1]["rows"]
+                assert all(n["evidence"] is None for n in preview.json()["nodes"])
                 scoped = execute(manager)
                 full = execute(owner)
                 assert 0 < len(scoped["rows"]) < len(full["rows"])
@@ -462,8 +462,9 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     answer = ask(scoped["evidence"], question)
                     assert "不展示个人数值" in answer.text
                     assert "未按问题中的姓名或部门筛选" in answer.text
-                    assert "在画布中按部门分组" in answer.text
-                    assert answer.text.index("全部可见分组") < answer.text.index("第 1 组")
+                    assert "完整分组名称" in answer.text
+                    assert "第 1 组" not in answer.text
+                    assert "指标 1 的计数" not in answer.text
                     assert '"intent":"facts"' in requests[-2]
                     assert "protected_stats" in requests[-1]
                 history = client.get(path, headers=manager)

@@ -190,6 +190,7 @@ it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空�
           { type: 'text-start', id: 't' },
           { type: 'text-delta', id: 't', delta: '节点汇总受保护' },
           { type: 'text-end', id: 't' },
+          { type: 'data-analysis-answer', data: { text: '节点汇总受保护', node_code: 'N2', suppressed: true } },
           { type: 'finish' },
         ]),
         { headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } },
@@ -206,6 +207,14 @@ it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空�
     fireEvent.keyDown(screen.getByTestId('ai-sender-input'), { key: 'Enter' })
     expect(await screen.findByText('节点汇总受保护')).toBeInTheDocument()
     expect(requests).toEqual([{ canvas_id: canvasId }, { question: '解读本次汇总结果', evidence: 'evidence-token' }])
+    act(() => {
+      analysisBinding.setState({ evidence: 'new-token' })
+    })
+    expect(screen.queryByText('节点汇总受保护')).not.toBeInTheDocument()
+    act(() => {
+      analysisBinding.setState({ evidence: 'evidence-token' })
+    })
+    expect(screen.queryByText('节点汇总受保护')).not.toBeInTheDocument()
     let started = false
     let cancelled = false
     server.use(

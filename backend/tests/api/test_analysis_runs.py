@@ -1,6 +1,7 @@
 """真实租户事务覆盖准入、运行归属、取消与完成竞争和只追加审计。"""
 
 import asyncio
+import json
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,7 +21,7 @@ from app.auth import TenantContext
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.engine.analytics.graph import PlanGraph
-from app.engine.analytics.isolated_plan import Progress, run
+from app.engine.analytics.isolated_plan import OnPort, Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, Pipe, WorkerCrashed
 from app.engine.analytics.sandbox import Limits, View
 from app.main import create_app
@@ -109,8 +110,10 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                     scope: str,
                     port: str | None,
                     progress: Progress,
+                    *,
+                    on_port: OnPort,
                 ) -> object:
-                    result = run(job, graph, views, scope, port, progress)
+                    result = run(job, graph, views, scope, port, progress, on_port=on_port)
                     ready.set()
                     assert release.wait(15)
                     return result
@@ -168,6 +171,71 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                         assert record["dataset_ids"] == dataset
                         assert record["row_count"] == 0
                         assert not record["sha256"]
+                stream_headers = {**owner, "Accept": "application/x-ndjson"}
+                duplicate = client.post(execute, headers=stream_headers, json=request)
+                assert duplicate.status_code == 409
+                assert duplicate.json()["code"] == "OBJECT_VERSION_CONFLICT"
+                # 阻塞下游 IPC 读取，真实 POST 在此期间必须已能读到上游端口，且取消后没有迟到结果。
+                read = Pipe.read_frame
+                for cancel in (False, True):
+                    gate = Event()
+                    blocked = Event()
+                    run_id = str(uuid4())
+                    stream_status = API + "/runs/" + run_id
+                    received = 0
+
+                    def slow_report(
+                        pipe: Pipe, rows: int, gate: Event = gate, blocked: Event = blocked
+                    ) -> pl.DataFrame:
+                        nonlocal received
+                        received += 1
+                        if received == 2:
+                            blocked.set()
+                            assert gate.wait(8), "下游未放行时浏览器未收到上游端口"
+                        return read(pipe, rows)
+
+                    with (
+                        patch.object(Pipe, "read_frame", slow_report),
+                        client.stream(
+                            "POST",
+                            execute,
+                            headers=stream_headers,
+                            json={"version": 1, "run_id": run_id, "node_id": "report", "port": "output"},
+                        ) as response,
+                    ):
+                        try:
+                            assert response.status_code == 200
+                            assert response.headers["content-type"] == "application/x-ndjson"
+                            lines = response.iter_lines()
+                            first = json.loads(next(lines))
+                            assert blocked.wait(2)
+                            assert first["type"] == "port"
+                            assert first["run_id"] == run_id
+                            assert first["node"]["node_id"] == "root"
+                            assert first["node"]["rows"]
+                            assert "evidence" not in first["node"]
+                            current = client.get(stream_status, headers=owner).json()
+                            assert current["state"] == "running"
+                            assert "row_count" not in str(current)
+                            if cancel:
+                                assert client.post(stream_status + "/cancel", headers=owner).status_code == 200
+                        finally:
+                            gate.set()
+                        remaining = [json.loads(line) for line in lines]
+                    assert all(frame["run_id"] == run_id for frame in remaining)
+                    if cancel:
+                        (error_frame,) = remaining
+                        assert error_frame["type"] == "error"
+                        assert error_frame["error"]["code"] == "ANALYSIS_CANCELLED"
+                        assert "evidence" not in str(remaining)
+                    else:
+                        report, done = remaining
+                        assert report["node"]["node_id"] == "report"
+                        assert done["type"] == "done"
+                        assert not done["candidate"]
+                        assert [p["node_id"] for p in done["ports"]] == ["root", "report"]
+                        assert done["status"] == client.get(stream_status, headers=owner).json()
+                        assert "rows" not in str(done)
                 success = client.post(execute, headers=owner, json={"version": 1}).json()["status"]
                 assert success["state"] == "succeeded"
                 assert client.post(API + "/runs/" + success["run_id"] + "/cancel", headers=owner).json() == success
@@ -232,7 +300,14 @@ def test_lookup_progress_and_audit_wait_for_label_verification(platform_admin_ur
         async with tracker:
             tracker.prepare(graph, recipe=False)
             job = Job(LIMITS)
-            await tracker.supervise(job, lambda progress: run(job, graph, views, "0" * 64, None, progress))
+            await tracker.supervise(
+                job,
+                lambda progress: run(
+                    job, graph, views, "0" * 64, None, progress, on_port=lambda n, _p, _s: published.append(n.id)
+                ),
+            )
+
+    published: list[str] = []
 
     async def exercise(url: str) -> None:
         sample = await build_golden_sample(url)
@@ -252,8 +327,10 @@ def test_lookup_progress_and_audit_wait_for_label_verification(platform_admin_ur
                         ):
                             await execute(tracker)
                         assert tracker.counts.keys().isdisjoint({"agg", "calc"})
+                        assert set(published).isdisjoint({"agg", "calc"})
                     else:
                         await execute(tracker)
+                        assert published[-2:] == ["agg", "calc"]
                     status = await run_status(ctx, db, identifier, cancel=False)
                     expected = "failed" if tampered else "succeeded"
                     assert status.state == expected

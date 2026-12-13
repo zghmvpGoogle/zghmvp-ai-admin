@@ -1,6 +1,7 @@
 """真实租户库和外部 PostgreSQL 上的固定分区与空授权回归。"""
 
 import asyncio
+import json
 import secrets
 from hashlib import sha256
 from unittest.mock import patch
@@ -165,6 +166,15 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     "config_version": 1,
                     "config": {"dataset_id": dataset.json()["id"]},
                 }
+                sample_request = {
+                    "dataset_versions": {dataset.json()["id"]: 1},
+                    "definition": {"schema_version": 2, "nodes": [root], "edges": []},
+                    "node_id": "root",
+                    "port": "output",
+                    "sample_size": 1,
+                }
+                denied = client.post(API + "/draft/preview", headers=owner, json=sample_request)
+                assert denied.status_code == 403, denied.text
                 link = {"id": "edge", "source": "root", "source_port": "output", "target_port": "main", "ordinal": 0}
                 unsafe = {
                     "id": "split",
@@ -375,7 +385,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     department("sales_1", name)
                 collisions = client.post(path + "/execute", headers=viewer, json={"version": 2, "node_id": "agg"})
                 assert collisions.status_code == 200, collisions.text
-                names = [r["department_name"] for r in collisions.json()["nodes"][0]["rows"]]
+                names = [r["department_name"] for r in collisions.json()["nodes"][-1]["rows"]]
                 assert labels[1] in names
                 suffixed = next(n for n in names if n != labels[1])
                 assert suffixed == labels[0] + " · " + sha256(a.encode()).hexdigest()[:6]
@@ -424,6 +434,27 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 assert update.status_code == 200, update.text
                 verify(viewer, small=2)
                 if source == "employees":
+                    headers = {**owner, "Accept": "application/x-ndjson"}
+                    for endpoint, payload in (
+                        (API + "/draft/preview", preview),
+                        (path + "/execute", {"version": 2, "node_id": "agg"}),
+                    ):
+                        response = client.post(endpoint, headers=headers, json=payload)
+                        assert response.status_code == 200, response.text
+                        root_frame, agg_frame, done = [json.loads(line) for line in response.iter_lines()]
+                        assert done["type"] == "done"
+                        assert done["status"]["state"] == "succeeded"
+                        assert done["candidate"] == (payload is preview)
+                        assert bool(done["ports"][-1]["evidence"]) == (payload is not preview)
+                        assert root_frame["node"]["rows"] == []
+                        assert agg_frame["node"]["suppressed"]
+                        assert all(value is None for value in agg_frame["node"]["rows"][0].values())
+                        for frame in (root_frame, agg_frame):
+                            assert frame["type"] == "port"
+                            assert "evidence" not in frame["node"]
+                            assert "row_count" not in frame["node"]
+                            assert "truncated" not in frame["node"]
+                            assert "销售部" not in str(frame)
                     for target in ("agg", "sql", "py"):
                         candidate = client.post(
                             API + "/draft/preview", headers=owner, json={**preview, "node_id": target}
@@ -432,8 +463,14 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         fixed = client.post(path + "/execute", headers=owner, json={"version": 2, "node_id": target})
                         assert fixed.status_code == 200, fixed.text
                         assert candidate.json()["candidate"]
-                        (draft_node,) = candidate.json()["nodes"]
-                        (saved_node,) = fixed.json()["nodes"]
+                        draft_root, draft_node = candidate.json()["nodes"]
+                        saved_root, saved_node = fixed.json()["nodes"]
+                        assert saved_root == draft_root
+                        assert saved_root["schema_only"]
+                        assert not saved_root["rows"]
+                        for node in (saved_root, saved_node, draft_node):
+                            assert "row_count" not in node
+                            assert "truncated" not in node
                         # 仅正式分组汇总签发凭据。所有可见字段、洞察和保护信息仍须完全一致。
                         assert draft_node.pop("evidence") is None
                         token = saved_node.pop("evidence")
@@ -456,7 +493,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         agg["config"]["measures"][0]["alias"] = alias
                         result = client.post(API + "/draft/preview", headers=viewer, json=unsaved)
                         assert result.status_code == 200, result.text
-                        node = result.json()["nodes"][0]
+                        node = result.json()["nodes"][-1]
                         assert node["suppressed"]
                         assert node["rows"] == [{alias: None, "department_name": None}]
                         counts.append(node["small_groups"])

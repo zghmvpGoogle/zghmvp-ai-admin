@@ -14,8 +14,14 @@ def test_privacy_and_contract() -> None:
     specs = registry.specs(manage=True, author=True)
     assert {s.type: s.privacy for s in specs} == {
         "dataset": "source",
+        "excel": "source",
         "filter": "row_filter",
         "split": "row_filter",
+        "trim": "row_filter",
+        "convert_type": "row_filter",
+        "missing_values": "row_filter",
+        "validate_unique": "row_filter",
+        "deduplicate": "row_filter",
         "join": "combine",
         "lookup": "lookup",
         "union": "combine",

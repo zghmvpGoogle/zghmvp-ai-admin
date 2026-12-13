@@ -21,7 +21,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.analytics.facts import RunFacts, Sentence
 from app.engine.analytics.graph import Issue, PortState
-from app.engine.analytics.nodes import Scalar
+from app.engine.analytics.nodes import DatasetConfig, Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
 from app.engine.analytics.registry import NodeSpec, Strict
 
@@ -224,6 +224,12 @@ class DraftNode(Strict):
     config_version: int = Field(ge=1, strict=True)
     config: dict[str, Any]
 
+    @model_validator(mode="after")
+    def excel_template_only(self) -> Self:
+        if self.type == "excel" and self.config:
+            DatasetConfig.model_validate(self.config)
+        return self
+
 
 class DraftPlan(GraphFields):
     nodes: list[DraftNode] = Field(max_length=64)
@@ -243,7 +249,7 @@ class DraftContent(Strict):
         roots = {
             UUID(str(node.config["dataset_id"]))
             for node in self.definition.nodes
-            if node.type == "dataset" and node.config.get("dataset_id") not in (None, "")
+            if node.type in {"dataset", "excel"} and node.config.get("dataset_id") not in (None, "")
         }
         if roots != self.dataset_versions.keys():
             raise ValueError("草稿数据集版本必须与全部已选入口一致")
@@ -320,6 +326,9 @@ class NodeStatus(Strict):
     error_code: ErrorCode | None = None
 
 
+RUN_STREAM_MEDIA_TYPE = "application/x-ndjson"
+
+
 class RunStatus(Strict):
     run_id: UUID
     state: RunState
@@ -327,7 +336,41 @@ class RunStatus(Strict):
     error_code: ErrorCode | None = None
 
 
+DepartmentMode = Literal["uuid", "name", "path"]
+
+
+class ExcelInspection(Strict):
+    run_id: UUID
+    node_id: Identifier
+    dataset_id: UUID
+    version: int = Field(ge=1)
+    xlsx: str = Field(min_length=1, max_length=2796204, repr=False, description="仅本次预检使用的 Base64 工作簿")
+    sheet: str | None = Field(None, min_length=1, max_length=31)
+    header: int = Field(1, ge=1, le=100)
+    department: int | None = Field(None, ge=1, le=65)
+    department_mode: DepartmentMode | None = Field(
+        None, description="预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
+    )
+    mapping: dict[Identifier, Annotated[int, Field(ge=1, le=65)]] = Field(default_factory=dict, max_length=64)
+
+
+class ExcelPreview(Strict):
+    sheets: list[str]
+    columns: list[str]
+    suggested: dict[str, int]
+    department: int | None = None
+    types: dict[str, str] = Field(default_factory=dict)
+    rows: list[dict[str, Scalar | None]] = Field(default_factory=list, repr=False)
+    count: int = 0
+    ticket: str | None = Field(None, repr=False)
+
+
+ExcelInputs = Annotated[dict[Identifier, Annotated[str, Field(min_length=1, max_length=3000000)]], Field(max_length=64)]
+
+
 class DraftPreview(DraftContent):
+    sample_size: int | None = Field(None, ge=1, le=20, strict=True, description="仅单个非涉人数据集入口的授权样例行数")
+    excel_inputs: ExcelInputs = Field(default_factory=dict, repr=False)
     run_id: UUID = Field(default_factory=uuid4)
     node_id: Identifier
     port: Identifier
@@ -335,6 +378,7 @@ class DraftPreview(DraftContent):
 
 
 class Run(CanvasVersion):
+    excel_inputs: ExcelInputs = Field(default_factory=dict, repr=False)
     run_id: UUID = Field(default_factory=uuid4)
     node_id: Identifier | None = None
     port: Identifier | None = None
@@ -347,6 +391,12 @@ class NodeResult(BaseModel):
     port: str
     columns: dict[str, str]
     rows: list[dict[str, Scalar | None]]
+    row_count: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None, description="仅非涉人明细返回抽样前行数"
+    )
+    truncated: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None, description="仅非涉人明细标记是否只返回前部分行"
+    )
     suppressed: bool
     small_groups: int
     min_group_size: int

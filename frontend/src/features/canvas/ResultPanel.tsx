@@ -1,11 +1,12 @@
-import { Button } from '@heroui/react'
+import { Button, Tabs } from '@heroui/react'
 import { useState } from 'react'
-import type { ChartConfig, NodeResult, Scalar } from '@/api/generated/model'
+import type { ChartConfig, NodeResult, NodeStatus, Scalar } from '@/api/generated/model'
 import { Chart } from '@/components/charts/Chart'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
 import { formatNumber } from '@/lib/format'
-import { modes, protection, type Display, type Step } from './model'
+import { modes, protection, rowSummary, type Display, type Step, type PortResult } from './model'
+import { stateLabels } from './run'
 
 function cell(v: Scalar | null | undefined) {
   return typeof v === 'number'
@@ -16,7 +17,7 @@ function cell(v: Scalar | null | undefined) {
         : '否'
       : (v ?? '—')
 }
-function ResultTable({ result }: { result: NodeResult }) {
+export function ResultTable({ result }: { result: PortResult }) {
   const [{ page, page_size }, setPage] = useState({ page: 1, page_size: 50 })
   const start = (page - 1) * page_size
   const rows = result.rows.slice(start, start + page_size).map((row, i) => ({ row, id: String(start + i) }))
@@ -25,7 +26,8 @@ function ResultTable({ result }: { result: NodeResult }) {
       title="结果表格"
       ariaLabel="结果表格"
       defaultDensity="compact"
-      maxBodyHeightClassName="max-h-60"
+      maxBodyHeightClassName="max-h-[60dvh]"
+      totalLabel={(total) => `已返回 ${formatNumber(total)} 行`}
       minTableWidthClassName="min-w-full"
       columns={Object.keys(result.columns).map((key) => ({
         id: `field-${key}`,
@@ -48,7 +50,7 @@ function ResultTable({ result }: { result: NodeResult }) {
 type PreviewProps = { result: NodeResult; display: Display; personal: boolean; grouped: boolean; chart?: ChartConfig }
 function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   const columns = Object.keys(result.columns)
-  if (result.suppressed)
+  if (result.suppressed || result.protected_display)
     return (
       <div role="status" className="rounded-md bg-warning-soft p-4 text-warning-soft-foreground">
         <strong className="mr-3">—</strong>
@@ -144,6 +146,25 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     />
   )
 }
+function Quality({ result }: { result: PortResult }) {
+  return (
+    <div className="grid gap-2 text-sm tabular-nums">
+      <p className="text-xs text-muted">仅统计本次返回的可见行，空值不含空字符串。</p>
+      {Object.keys(result.columns).map((name) => {
+        const missing = result.rows.reduce((sum, row) => sum + (row[name] == null ? 1 : 0), 0)
+        return (
+          <div key={name} className="flex flex-wrap justify-between gap-2 border-b border-separator py-1">
+            <span className="font-mono break-all">{name}</span>
+            <span>
+              空值 {formatNumber(missing)} / {formatNumber(result.rows.length)}
+            </span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function ResultPanel({
   node,
   label,
@@ -154,10 +175,20 @@ export function ResultPanel({
   disabled,
   candidate,
   hint,
+  input,
+  status,
+  waiting,
+  stale,
+  failure,
 }: {
   node?: Step
   label?: string
-  result?: NodeResult
+  result?: PortResult
+  input?: boolean
+  status?: NodeStatus
+  stale?: boolean
+  waiting?: boolean
+  failure?: 'failed' | 'cancelled'
   personal: boolean
   grouped: boolean
   run: () => void
@@ -165,27 +196,62 @@ export function ResultPanel({
   candidate?: boolean
   hint?: string
 }) {
-  const chart = node?.type === 'chart' ? node.config : undefined
+  const [view, setView] = useState('数据')
+  const chart = !input && node?.type === 'chart' ? node.config : undefined
   const [requested, setDisplay] = useState<Display>(
-    chart ? 'chart' : node && 'display' in node.config ? (node.config.display ?? 'table') : 'table',
+    chart ? 'chart' : !input && node && 'display' in node.config ? (node.config.display ?? 'table') : 'table',
   )
-  const switchable = (node?.type === 'aggregate' || node?.type === 'output') && !personal
-  const issue = switchable && result ? pivotIssue(result, grouped) : undefined
+  const switchable = !input && (node?.type === 'aggregate' || node?.type === 'output') && !personal
+  const hidden = result?.suppressed || !!result?.protected_display
+  const visible = result && !hidden && !personal && !result.schema_only && (!chart || grouped) ? result : undefined
+  const issue = switchable && result && !hidden ? pivotIssue(result, grouped) : undefined
+  const message = stale
+    ? '结果已过期，配置或上游已更改，请重新运行。'
+    : status?.state === 'failed' || failure === 'failed'
+      ? status?.error_code === 'ANALYSIS_TIMEOUT'
+        ? '运行超时，请缩小范围后重试。'
+        : '运行失败，请检查节点配置后重试。'
+      : failure === 'cancelled'
+        ? '运行已取消。'
+        : waiting
+          ? '正在等待端口结果…'
+          : undefined
+  const state = status ? stateLabels[status.state] : undefined
   const display = requested === 'pivot' && (!result || issue) ? 'table' : requested
   return (
-    <section
-      aria-label="节点结果"
-      className="min-w-0 rounded-lg border border-separator bg-surface p-3 text-sm shadow-surface"
+    <Tabs
+      className="min-w-0 gap-2 text-sm"
+      selectedKey={view}
+      onSelectionChange={(id) => {
+        setView(String(id))
+      }}
     >
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto font-semibold">{label ? label + ' · ' : ''}节点结果</h2>
-        {chart &&
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <Tabs.ListContainer className="max-w-full">
+          <Tabs.List aria-label="结果视图">
+            {['数据', '结构', '质量', '日志'].map((tab) => (
+              <Tabs.Tab key={tab} id={tab} className="text-xs">
+                {tab}
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs.ListContainer>
+        <h2 className="me-auto min-w-0 text-xs font-semibold wrap-anywhere">
+          {label ? label + ' · ' : ''}
+          {input ? '输入来源' : '节点结果'}
+        </h2>
+        {visible && !message && view !== '日志' && (visible.row_count != null || visible.truncated) && (
+          <span className="text-xs text-muted tabular-nums">{rowSummary(visible)}</span>
+        )}
+        {view === '数据' &&
+          chart &&
           chart.chart_type !== 'table' &&
           grouped &&
           !personal &&
           result &&
           !result.schema_only &&
-          !result.suppressed &&
+          !hidden &&
           !!result.rows.length && (
             <Button
               size="sm"
@@ -202,7 +268,7 @@ export function ResultPanel({
             候选预览 · 尚未正式保存
           </span>
         )}
-        {switchable && (
+        {view === '数据' && switchable && (
           <div className="flex flex-wrap gap-1">
             {(['table', 'chart', 'pivot'] as const).map((mode) => (
               <Button
@@ -222,28 +288,65 @@ export function ResultPanel({
         )}
         {node && (
           <Button size="sm" variant="outline" isDisabled={disabled} onPress={run}>
-            预览节点
+            {input ? '预览上游端口' : '预览节点'}
           </Button>
         )}
       </div>
-      {hint && (
-        <p role="status" className="mb-2 text-muted">
-          {hint}
-        </p>
-      )}
-      {personal && <p className="mb-2 text-muted">涉人数据汇总前仅显示列名和类型。</p>}
-      {issue && !result?.suppressed && (result?.schema_only || !!result?.rows.length) && (
-        <p role="status" className="mb-2 text-muted">
-          {issue}
-        </p>
-      )}
-      {result ? (
-        <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
-      ) : (
-        <p className="py-5 text-center text-muted">
-          {node ? '结构待确定，请检查节点配置和上游连线。' : '选择一个节点查看列结构和运行结果。'}
-        </p>
-      )}
-    </section>
+      <Tabs.Panel id="数据" className="min-w-0">
+        {hint && (
+          <p role="status" className="mb-2 text-muted">
+            {hint}
+          </p>
+        )}
+        {personal && <p className="mb-2 text-muted">涉人数据汇总前仅显示列名和类型。</p>}
+        {result?.schema_only && !personal && !hidden && !message && (
+          <p className="mb-2 text-muted">当前仅有列结构，运行后可查看数据。</p>
+        )}
+        {issue && !result?.suppressed && (result?.schema_only || !!result?.rows.length) && (
+          <p role="status" className="mb-2 text-muted">
+            {issue}
+          </p>
+        )}
+        {message ? (
+          <p role="status" className="py-3 text-center text-muted">
+            {message}
+          </p>
+        ) : result ? (
+          <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
+        ) : (
+          <p className="py-5 text-center text-muted">
+            {node ? '结构待确定，请检查节点配置和上游连线。' : '选择一个节点查看列结构和运行结果。'}
+          </p>
+        )}
+      </Tabs.Panel>
+      <Tabs.Panel id="结构" className="min-w-0">
+        {hidden ? (
+          <p>— 当前结果已受保护。</p>
+        ) : result ? (
+          <Preview result={{ ...result, schema_only: true }} display="table" personal={personal} grouped={grouped} />
+        ) : (
+          <p>结构待确定，请检查节点配置和上游连线。</p>
+        )}
+      </Tabs.Panel>
+      <Tabs.Panel id="质量" className="min-w-0">
+        {message ??
+          (visible?.rows.length ? (
+            <Quality result={visible} />
+          ) : hidden || personal ? (
+            '受保护数据不提供质量统计。'
+          ) : (
+            '暂无可统计的可见行。'
+          ))}
+      </Tabs.Panel>
+      <Tabs.Panel id="日志" className="min-w-0 text-sm tabular-nums">
+        {/* 仅呈现已知状态与耗时，不输出异常原文、配置、标识或数据行。 */}
+        <p>{message ?? state ?? (visible ? '已收到端口结果' : '暂无运行记录')}</p>
+        {status && !stale && (
+          <p>
+            节点状态 · {state} · 耗时 {formatNumber(status.duration_ms)} 毫秒
+          </p>
+        )}
+      </Tabs.Panel>
+    </Tabs>
   )
 }

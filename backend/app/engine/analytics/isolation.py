@@ -194,7 +194,7 @@ class Job:
         self._stop()
 
     @contextmanager
-    def process(self, kind: Literal["plan", "python"]) -> Generator[Pipe]:
+    def process(self, kind: Literal["plan", "python", "excel"]) -> Generator[Pipe]:
         self.check()
         limits = self.limits
         threads = 1 if kind == "python" else limits.threads

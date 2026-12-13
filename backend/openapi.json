@@ -29206,6 +29206,49 @@
                       "can_add": true
                     },
                     {
+                      "label": "Excel 输入",
+                      "category": "数据来源",
+                      "description": "选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+                      "icon": "database",
+                      "privacy": "source",
+                      "transform": "identity",
+                      "inputs": [],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "excel",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "dataset_id": {
+                            "format": "uuid",
+                            "title": "数据集",
+                            "type": "string",
+                            "x-widget": "dataset"
+                          }
+                        },
+                        "required": [
+                          "dataset_id"
+                        ],
+                        "title": "DatasetConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "筛选",
                       "category": "整理数据",
                       "description": "按条件或配方参数保留行",
@@ -30001,6 +30044,356 @@
                       "can_add": true
                     },
                     {
+                      "label": "去除空白",
+                      "category": "整理数据",
+                      "description": "清除文本首尾的空格、制表符和换行",
+                      "icon": "columns",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "trim",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "处理列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "column"
+                          },
+                          "side": {
+                            "default": "both",
+                            "enum": [
+                              "both",
+                              "start",
+                              "end"
+                            ],
+                            "title": "清理位置",
+                            "type": "string",
+                            "x-labels": {
+                              "both": "两端",
+                              "end": "结尾",
+                              "start": "开头"
+                            }
+                          }
+                        },
+                        "required": [
+                          "column"
+                        ],
+                        "title": "TrimConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "类型转换",
+                      "category": "整理数据",
+                      "description": "转换日期、整数、小数或文本，转换失败时停止",
+                      "icon": "columns",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "convert_type",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "处理列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "column"
+                          },
+                          "target": {
+                            "default": "date",
+                            "enum": [
+                              "date",
+                              "integer",
+                              "float",
+                              "text"
+                            ],
+                            "title": "转换为",
+                            "type": "string",
+                            "x-labels": {
+                              "date": "日期",
+                              "float": "小数",
+                              "integer": "整数",
+                              "text": "文本"
+                            }
+                          },
+                          "date_format": {
+                            "default": "iso",
+                            "enum": [
+                              "iso",
+                              "slash",
+                              "compact"
+                            ],
+                            "title": "原文本日期格式",
+                            "type": "string",
+                            "x-labels": {
+                              "compact": "年月日（8 位）",
+                              "iso": "年-月-日",
+                              "slash": "年/月/日"
+                            },
+                            "x-visible-if": {
+                              "target": "date"
+                            }
+                          }
+                        },
+                        "required": [
+                          "column"
+                        ],
+                        "title": "ConvertConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "处理缺失值",
+                      "category": "整理数据",
+                      "description": "检查、移除或填充空值和非数值 NaN",
+                      "icon": "funnel",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "missing_values",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "处理列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "column"
+                          },
+                          "action": {
+                            "default": "reject",
+                            "enum": [
+                              "reject",
+                              "drop",
+                              "zero",
+                              "empty"
+                            ],
+                            "title": "空值处理方式",
+                            "type": "string",
+                            "x-labels": {
+                              "drop": "移除所在行",
+                              "empty": "填空文本",
+                              "reject": "报错",
+                              "zero": "填零"
+                            }
+                          }
+                        },
+                        "required": [
+                          "column"
+                        ],
+                        "title": "MissingConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "唯一性校验",
+                      "category": "整理数据",
+                      "description": "检查组合键是否非空且唯一，保留部门归属时按部门检查",
+                      "icon": "lookup",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "validate_unique",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "keys": {
+                            "items": {
+                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 64,
+                            "minItems": 1,
+                            "title": "判重列（可多选）",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-widget": "columns"
+                          }
+                        },
+                        "required": [
+                          "keys"
+                        ],
+                        "title": "UniqueConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "去重",
+                      "category": "整理数据",
+                      "description": "每个键保留排序首行，同值按其余列升序，保留部门归属时按部门去重",
+                      "icon": "order",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "deduplicate",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "keys": {
+                            "items": {
+                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 64,
+                            "minItems": 1,
+                            "title": "判重列（可多选）",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-widget": "columns"
+                          },
+                          "order_by": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "优先排序列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "column"
+                          },
+                          "descending": {
+                            "default": false,
+                            "title": "优先保留较大值（空值始终排在最后）",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "keys",
+                          "order_by"
+                        ],
+                        "title": "DeduplicateConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "公式",
                       "category": "计算",
                       "description": "用受限表达式新增一列，涉人数据须先保护汇总",
@@ -30522,10 +30915,10 @@
                       {
                         "config_version": 1,
                         "id": "root",
-                        "type": "dataset",
                         "config": {
                           "dataset_id": "00000000-0000-4000-8000-000000000002"
-                        }
+                        },
+                        "type": "dataset"
                       }
                     ]
                   },
@@ -30998,6 +31391,166 @@
         "x-permission": "analysis:canvas:manage"
       }
     },
+    "/api/v1/tenant/analysis/excel/inspect": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "核对当次运行的 Excel 工作表、部门与字段",
+        "operationId": "inspectAnalysisExcel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "run_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "title": "Run Id"
+                  },
+                  "node_id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "title": "Node Id"
+                  },
+                  "dataset_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "title": "Dataset Id"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1.0,
+                    "title": "Version"
+                  },
+                  "xlsx": {
+                    "type": "string",
+                    "maxLength": 2796204,
+                    "minLength": 1,
+                    "title": "Xlsx",
+                    "description": "仅本次预检使用的 Base64 工作簿"
+                  },
+                  "sheet": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 31,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Sheet"
+                  },
+                  "header": {
+                    "type": "integer",
+                    "maximum": 100.0,
+                    "minimum": 1.0,
+                    "title": "Header",
+                    "default": 1
+                  },
+                  "department": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "maximum": 65.0,
+                        "minimum": 1.0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Department"
+                  },
+                  "department_mode": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "uuid",
+                          "name",
+                          "path"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Department Mode",
+                    "description": "预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
+                  },
+                  "mapping": {
+                    "patternProperties": {
+                      "^[a-z][a-z0-9_]{0,62}$": {
+                        "type": "integer",
+                        "maximum": 65.0,
+                        "minimum": 1.0
+                      }
+                    },
+                    "type": "object",
+                    "maxProperties": 64,
+                    "title": "Mapping"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "run_id",
+                  "node_id",
+                  "dataset_id",
+                  "version",
+                  "xlsx"
+                ],
+                "title": "ExcelInspection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExcelPreview"
+                },
+                "example": {
+                  "sheets": [
+                    "部门"
+                  ],
+                  "columns": [],
+                  "suggested": {},
+                  "department": null,
+                  "types": {},
+                  "rows": [],
+                  "count": 0,
+                  "ticket": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
     "/api/v1/tenant/analysis/runs/{run_id}": {
       "get": {
         "tags": [
@@ -31129,7 +31682,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "默认返回完整 JSON。Accept 为 application/x-ndjson 时，每行一个 JSON 对象，均含 run_id。port 帧含已复核的 node，done 帧含 status、candidate 和按拓扑顺序排列的 ports（node_id、port、evidence）。首帧前按 HTTP 错误处理，首帧后 error 帧含 status_code 与 error。仅 done 表示成功。",
             "content": {
               "application/json": {
                 "schema": {
@@ -31140,7 +31693,8 @@
                   "status": null,
                   "candidate": true
                 }
-              }
+              },
+              "application/x-ndjson": {}
             }
           },
           "default": {
@@ -31263,7 +31817,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "默认返回完整 JSON。Accept 为 application/x-ndjson 时，每行一个 JSON 对象，均含 run_id。port 帧含已复核的 node，done 帧含 status、candidate 和按拓扑顺序排列的 ports（node_id、port、evidence）。首帧前按 HTTP 错误处理，首帧后 error 帧含 status_code 与 error。仅 done 表示成功。",
             "content": {
               "application/json": {
                 "schema": {
@@ -31273,7 +31827,8 @@
                   "nodes": [],
                   "status": null
                 }
-              }
+              },
+              "application/x-ndjson": {}
             }
           },
           "default": {
@@ -40109,6 +40664,89 @@
           "network_error"
         ]
       },
+      "ConvertConfig": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "处理列",
+            "x-port": "main",
+            "x-widget": "column"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "date",
+              "integer",
+              "float",
+              "text"
+            ],
+            "title": "转换为",
+            "default": "date",
+            "x-labels": {
+              "date": "日期",
+              "float": "小数",
+              "integer": "整数",
+              "text": "文本"
+            }
+          },
+          "date_format": {
+            "type": "string",
+            "enum": [
+              "iso",
+              "slash",
+              "compact"
+            ],
+            "title": "原文本日期格式",
+            "default": "iso",
+            "x-labels": {
+              "compact": "年月日（8 位）",
+              "iso": "年-月-日",
+              "slash": "年/月/日"
+            },
+            "x-visible-if": {
+              "target": "date"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "ConvertConfig"
+      },
+      "ConvertNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "convert_type",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConvertConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "ConvertNode"
+      },
       "CopyEmployeePermissionsRequest": {
         "properties": {
           "source_employee_id": {
@@ -42390,13 +43028,13 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "config": {
+            "$ref": "#/components/schemas/DatasetConfig"
+          },
           "type": {
             "type": "string",
             "const": "dataset",
             "title": "Type"
-          },
-          "config": {
-            "$ref": "#/components/schemas/DatasetConfig"
           }
         },
         "additionalProperties": false,
@@ -42404,8 +43042,8 @@
         "required": [
           "config_version",
           "id",
-          "type",
-          "config"
+          "config",
+          "type"
         ],
         "title": "DatasetNode"
       },
@@ -42562,6 +43200,72 @@
         ],
         "title": "DecideApprovalRequest",
         "description": "审批通过或拒绝请求体。"
+      },
+      "DeduplicateConfig": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "判重列（可多选）",
+            "x-port": "main",
+            "x-widget": "columns"
+          },
+          "order_by": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "优先排序列",
+            "x-port": "main",
+            "x-widget": "column"
+          },
+          "descending": {
+            "type": "boolean",
+            "title": "优先保留较大值（空值始终排在最后）",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "keys",
+          "order_by"
+        ],
+        "title": "DeduplicateConfig"
+      },
+      "DeduplicateNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "deduplicate",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/DeduplicateConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "DeduplicateNode"
       },
       "DelegatablePermissionGroup": {
         "properties": {
@@ -43666,6 +44370,32 @@
             "type": "array",
             "maxItems": 32,
             "title": "Parameters"
+          },
+          "sample_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Size",
+            "description": "仅单个非涉人数据集入口的授权样例行数"
+          },
+          "excel_inputs": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string",
+                "maxLength": 3000000,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Excel Inputs"
           },
           "run_id": {
             "type": "string",
@@ -45046,6 +45776,121 @@
         ],
         "title": "EstimateRecipientsResponse",
         "description": "预计收件人数响应。"
+      },
+      "ExcelNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "config": {
+            "$ref": "#/components/schemas/DatasetConfig"
+          },
+          "type": {
+            "type": "string",
+            "const": "excel",
+            "title": "Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "config",
+          "type"
+        ],
+        "title": "ExcelNode"
+      },
+      "ExcelPreview": {
+        "properties": {
+          "sheets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sheets"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Suggested"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "types": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Types"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Scalar"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "default": 0
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sheets",
+          "columns",
+          "suggested"
+        ],
+        "title": "ExcelPreview"
       },
       "ExistingEmployeeAccountInput": {
         "properties": {
@@ -46718,6 +47563,71 @@
         ],
         "title": "Measure"
       },
+      "MissingConfig": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "处理列",
+            "x-port": "main",
+            "x-widget": "column"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "reject",
+              "drop",
+              "zero",
+              "empty"
+            ],
+            "title": "空值处理方式",
+            "default": "reject",
+            "x-labels": {
+              "drop": "移除所在行",
+              "empty": "填空文本",
+              "reject": "报错",
+              "zero": "填零"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "MissingConfig"
+      },
+      "MissingNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "missing_values",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/MissingConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "MissingNode"
+      },
       "MoveDepartmentRequest": {
         "properties": {
           "new_parent_id": {
@@ -47815,6 +48725,31 @@
             },
             "type": "array",
             "title": "Rows"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count",
+            "description": "仅非涉人明细返回抽样前行数"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated",
+            "description": "仅非涉人明细标记是否只返回前部分行"
           },
           "suppressed": {
             "type": "boolean",
@@ -48997,6 +49932,9 @@
                   "$ref": "#/components/schemas/DatasetNode"
                 },
                 {
+                  "$ref": "#/components/schemas/ExcelNode"
+                },
+                {
                   "$ref": "#/components/schemas/FilterNode"
                 },
                 {
@@ -49024,6 +49962,21 @@
                   "$ref": "#/components/schemas/SortNode"
                 },
                 {
+                  "$ref": "#/components/schemas/TrimNode"
+                },
+                {
+                  "$ref": "#/components/schemas/ConvertNode"
+                },
+                {
+                  "$ref": "#/components/schemas/MissingNode"
+                },
+                {
+                  "$ref": "#/components/schemas/UniqueNode"
+                },
+                {
+                  "$ref": "#/components/schemas/DeduplicateNode"
+                },
+                {
                   "$ref": "#/components/schemas/FormulaNode"
                 },
                 {
@@ -49044,11 +49997,15 @@
                 "mapping": {
                   "aggregate": "#/components/schemas/AggregateNode",
                   "chart": "#/components/schemas/ChartNode",
+                  "convert_type": "#/components/schemas/ConvertNode",
                   "dataset": "#/components/schemas/DatasetNode",
+                  "deduplicate": "#/components/schemas/DeduplicateNode",
+                  "excel": "#/components/schemas/ExcelNode",
                   "filter": "#/components/schemas/FilterNode",
                   "formula": "#/components/schemas/FormulaNode",
                   "join": "#/components/schemas/JoinNode",
                   "lookup": "#/components/schemas/LookupNode",
+                  "missing_values": "#/components/schemas/MissingNode",
                   "output": "#/components/schemas/OutputNode",
                   "post_calc": "#/components/schemas/RatioNode",
                   "python": "#/components/schemas/PythonNode",
@@ -49056,7 +50013,9 @@
                   "sort": "#/components/schemas/SortNode",
                   "split": "#/components/schemas/SplitNode",
                   "sql": "#/components/schemas/SqlNode",
-                  "union": "#/components/schemas/UnionNode"
+                  "trim": "#/components/schemas/TrimNode",
+                  "union": "#/components/schemas/UnionNode",
+                  "validate_unique": "#/components/schemas/UniqueNode"
                 }
               }
             },
@@ -52325,6 +53284,18 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Version"
+          },
+          "excel_inputs": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string",
+                "maxLength": 3000000,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Excel Inputs"
           },
           "run_id": {
             "type": "string",
@@ -56239,6 +57210,69 @@
         "title": "TransferEmployeeRequest",
         "description": "执行跨部门调岗请求体。"
       },
+      "TrimConfig": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "处理列",
+            "x-port": "main",
+            "x-widget": "column"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "both",
+              "start",
+              "end"
+            ],
+            "title": "清理位置",
+            "default": "both",
+            "x-labels": {
+              "both": "两端",
+              "end": "结尾",
+              "start": "开头"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "TrimConfig"
+      },
+      "TrimNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "trim",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/TrimConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "TrimNode"
+      },
       "UnavailableDelegationItem": {
         "properties": {
           "delegation_id": {
@@ -56331,6 +57365,59 @@
           "config"
         ],
         "title": "UnionNode"
+      },
+      "UniqueConfig": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "判重列（可多选）",
+            "x-port": "main",
+            "x-widget": "columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "title": "UniqueConfig"
+      },
+      "UniqueNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "validate_unique",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/UniqueConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "UniqueNode"
       },
       "UpdateAnnouncementCollaboratorsRequest": {
         "properties": {

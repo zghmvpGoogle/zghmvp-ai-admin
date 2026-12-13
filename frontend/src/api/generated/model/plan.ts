@@ -6,12 +6,16 @@
  */
 import type { AggregateNode } from './aggregateNode';
 import type { ChartNode } from './chartNode';
+import type { ConvertNode } from './convertNode';
 import type { DatasetNode } from './datasetNode';
+import type { DeduplicateNode } from './deduplicateNode';
 import type { Edge } from './edge';
+import type { ExcelNode } from './excelNode';
 import type { FilterNode } from './filterNode';
 import type { FormulaNode } from './formulaNode';
 import type { JoinNode } from './joinNode';
 import type { LookupNode } from './lookupNode';
+import type { MissingNode } from './missingNode';
 import type { OutputNode } from './outputNode';
 import type { PlanPositions } from './planPositions';
 import type { PythonNode } from './pythonNode';
@@ -20,7 +24,9 @@ import type { SelectNode } from './selectNode';
 import type { SortNode } from './sortNode';
 import type { SplitNode } from './splitNode';
 import type { SqlNode } from './sqlNode';
+import type { TrimNode } from './trimNode';
 import type { UnionNode } from './unionNode';
+import type { UniqueNode } from './uniqueNode';
 
 export interface Plan {
   positions?: PlanPositions;
@@ -31,5 +37,5 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | AggregateNode | RatioNode | SelectNode | SortNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
+  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

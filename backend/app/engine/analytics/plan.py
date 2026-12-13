@@ -16,7 +16,6 @@ from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
     ChartNode,
-    DatasetNode,
     FilterNode,
     FormulaNode,
     Key,
@@ -28,9 +27,11 @@ from app.engine.analytics.nodes import (
     Scalar,
     SelectNode,
     SortNode,
+    SourceNode,
     SplitNode,
     SqlNode,
 )
+from app.engine.analytics.processing import ProcessingNode, process
 from app.engine.analytics.python_sandbox import compute, expressions
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import (
@@ -106,7 +107,11 @@ class Plan(GraphFields):
 
     @property
     def dataset_ids(self) -> set[UUID]:
-        return {n.config.dataset_id for n in self.nodes if isinstance(n, DatasetNode)}
+        return {n.config.dataset_id for n in self.nodes if isinstance(n, SourceNode)}
+
+    @property
+    def sources(self) -> dict[UUID, UUID]:
+        return {n.source_id: n.config.dataset_id for n in self.nodes if isinstance(n, SourceNode)}
 
 
 def digest(code: str) -> str:
@@ -149,6 +154,8 @@ class State:
     person_aggregate: bool = False
     # 与输出维度一一对应，父进程按选列、改名前的字段核对主部门及所有附加标签。
     label_sources: tuple[str, ...] = ()
+    # 仅父进程接收的非涉人明细样本有原表行数。计算进程始终持有完整输入。
+    row_count: int | None = None
 
     @property
     def hidden(self) -> bool:
@@ -166,6 +173,11 @@ class State:
         if self.hidden:
             return frame.clear() if schema_only else frame.clear(1)
         return frame.clear() if schema_only else frame
+
+
+def result_rows(frame: pl.DataFrame) -> list[dict[str, Scalar | None]]:
+    """日期在计算中保留原类型，响应与事实核对共用同一文本表示。"""
+    return frame.with_columns(pl.col(pl.Date, pl.Datetime).cast(pl.String)).to_dicts()
 
 
 def _query(node: AggregateConfig, view: View) -> str:
@@ -300,8 +312,12 @@ def step(
         return state
     if state.hidden and not isinstance(node, OutputNode):
         raise ValueError("已隐藏的结果只能展示")
-    if isinstance(node, DatasetNode | OutputNode):
+    if isinstance(node, SourceNode | OutputNode):
         return state
+    if isinstance(node, ProcessingNode):
+        if state.person_aggregate:
+            raise ValueError("保护汇总结果不允许逐行整理")
+        return replace(state, view=process(node, v))
     if isinstance(node, FormulaNode):
         if v.person_key is not None or (state.person_aggregate and not state.grouped):
             raise ValueError("涉人公式须先按部门保护汇总")

@@ -123,7 +123,8 @@ def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None
                     result = client.post(DRAFT + "/preview", headers=author, json=preview)
                     assert result.status_code == 200, result.text
                     assert result.json()["candidate"]
-                    (node,) = result.json()["nodes"]
+                    left, right, node = result.json()["nodes"]
+                    assert {left["node_id"], right["node_id"]} == {"root", "other"}
                     assert (node["node_id"], node["port"], node["columns"]) == ("merged", "output", {"name": "String"})
                     assert node["rows"]
                     assert all(set(row) == {"name"} for row in node["rows"])
