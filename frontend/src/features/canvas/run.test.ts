@@ -56,7 +56,8 @@ it('轮询展示节点状态，取消立即解除锁定，迟到结果不会覆�
     await result.current.cancel()
   })
   expect(result.current.running).toBe(false)
-  expect(cancelAnalysisRun).toHaveBeenCalledWith(first)
+  expect(vi.mocked(cancelAnalysisRun).mock.calls.map(([id]) => id)).toEqual([first])
+  expect(vi.mocked(cancelAnalysisRun).mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
   await act(async () => {
     await result.current.start(plan, undefined, (run_id) =>
       Promise.resolve({
@@ -172,7 +173,8 @@ it('预检编号贯穿正式 POST、轮询、逐端口回调和终态，分块�
       headers: { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' },
     }),
   )
-  expect(getAnalysisRun).toHaveBeenCalledWith(run_id)
+  expect(vi.mocked(getAnalysisRun).mock.calls.map(([id]) => id)).toEqual([run_id])
+  expect(vi.mocked(getAnalysisRun).mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
   expect(received).toHaveBeenCalledWith(run_id, sample)
   expect(result.current.running).toBe(true)
   await act(async () => {
@@ -203,7 +205,8 @@ it('未预检时生成一次编号，候选端口沿用此编号，取消后丢�
   await act(async () => {
     await result.current.cancel()
   })
-  expect(cancelAnalysisRun).toHaveBeenCalledWith(first)
+  expect(vi.mocked(cancelAnalysisRun).mock.calls.map(([id]) => id)).toEqual([first])
+  expect(vi.mocked(cancelAnalysisRun).mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
   const next = openStream()
   await act(async () => {
     const current = result.current.start(
@@ -365,3 +368,53 @@ it.each(['异轮', '旁支', '错误端口', '重复', '提前凭据', '缺失�
     expect(result.current.running).toBe(false)
   },
 )
+
+it('运行号尚未登记时取消，卸载立即终止原流并停止重试', async () => {
+  vi.useFakeTimers()
+  const { result, unmount } = renderHook(() => useCanvasRun(plan))
+  const stream = openStream()
+  vi.mocked(cancelAnalysisRun).mockRejectedValue(new ApiError(404, { code: 'NOT_FOUND', message: '尚未登记' }))
+  let work!: Promise<AnalysisResult | undefined>
+  act(() => {
+    work = result.current.start(plan, undefined, (_id, transport) => transport.execute('canvas', { version: 1 }))
+  })
+  const signal = vi.mocked(sessionManager.apiStreamFetch).mock.calls[0]?.[1]?.signal
+  let cancelling!: Promise<void>
+  await act(async () => {
+    cancelling = result.current.cancel()
+    await vi.advanceTimersByTimeAsync(150)
+  })
+  expect(cancelAnalysisRun).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(cancelAnalysisRun).mock.calls[0]?.[1]?.signal).toBe(signal)
+  unmount()
+  expect(signal?.aborted).toBe(true)
+  await vi.advanceTimersByTimeAsync(500)
+  stream.close()
+  await work
+  await vi.advanceTimersByTimeAsync(100)
+  await cancelling
+  expect(signal?.aborted).toBe(true)
+  expect(cancelAnalysisRun).toHaveBeenCalledTimes(2)
+})
+
+it('持续未登记时重试有上限，停止后提示并中止本次执行', async () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useCanvasRun(plan))
+  const stream = openStream()
+  vi.mocked(cancelAnalysisRun).mockRejectedValue(new ApiError(404, { code: 'NOT_FOUND', message: '尚未登记' }))
+  let work!: Promise<AnalysisResult | undefined>
+  act(() => {
+    work = result.current.start(plan, undefined, (_id, transport) => transport.execute('canvas', { version: 1 }))
+  })
+  const signal = vi.mocked(sessionManager.apiStreamFetch).mock.calls[0]?.[1]?.signal
+  await act(async () => {
+    const cancelling = result.current.cancel()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(cancelAnalysisRun).toHaveBeenCalledTimes(30)
+    await cancelling
+  })
+  expect(result.current.warning).toContain('分析可能仍在运行')
+  expect(signal?.aborted).toBe(true)
+  stream.close()
+  expect(await work).toBeUndefined()
+})

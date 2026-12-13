@@ -347,3 +347,20 @@ describe('截止后返回的核对结果先于到期计时回调执行（#238 �
     expect(gate.getStatus()).toBe('failed')
   })
 })
+
+it('流读完不在会话信号上遗留手工监听，读取时仍能由会话中止', async () => {
+  const session: FakeSession = { version: 1, token: 'test', controller: new AbortController() }
+  const added = vi.spyOn(session.controller.signal, 'addEventListener')
+  const removed = vi.spyOn(session.controller.signal, 'removeEventListener')
+  const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response('ok')))
+  const send = createApiStreamFetch({ getRuntime: () => createRuntime(session, undefined), fetchImpl })
+  const request = () => send('/api/v1/tenant/ai/conversations/c1/messages', { signal: new AbortController().signal })
+  for (let i = 0; i < 3; i++) expect(await (await request()).text()).toBe('ok')
+  expect(added.mock.calls.length).toBe(removed.mock.calls.length)
+  await request()
+  const signal = fetchImpl.mock.lastCall?.[1]?.signal
+  expect(signal?.aborted).toBe(false)
+  session.controller.abort('会话切换')
+  expect(signal?.aborted).toBe(true)
+  expect(signal?.reason).toBe('会话切换')
+})

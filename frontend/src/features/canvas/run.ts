@@ -165,6 +165,7 @@ async function receive(
 // 浏览器只提交一次运算。轮询只读状态，逐端口数据和成功凭据均来自同一执行请求。
 export function useCanvasRun(plan: Plan) {
   const active = useRef<Flight | null>(null)
+  const cancelling = useRef(new Set<Flight>())
   const last = useRef<string | null>(null)
   const [progress, setProgress] = useState<{ plan: Plan; nodes: NodeStatus[] }>()
   const [running, setRunning] = useState(false)
@@ -185,6 +186,8 @@ export function useCanvasRun(plan: Plan) {
       window.clearTimeout(active.current?.timer)
       active.current?.controller.abort()
       active.current = null
+      for (const flight of cancelling.current) flight.controller.abort()
+      cancelling.current.clear()
       last.current = null
     },
     [],
@@ -219,7 +222,7 @@ export function useCanvasRun(plan: Plan) {
     async function poll() {
       if (!current()) return
       try {
-        const response = await getAnalysisRun(flight.id)
+        const response = await getAnalysisRun(flight.id, { signal: flight.controller.signal })
         if (!current()) return
         if (response.status !== 200 || response.data.run_id !== flight.id) throw new Error('运行状态无效')
         if (response.data.nodes.length) setProgress({ plan: snapshot, nodes: response.data.nodes })
@@ -271,20 +274,25 @@ export function useCanvasRun(plan: Plan) {
     setRunning(false)
     setProgress(undefined)
     setWarning('')
-    while (!flight.finished && flight.session === sessionManager.store.getState().sessionVersion) {
-      try {
-        await cancelAnalysisRun(flight.id)
-        flight.controller.abort()
-        return
-      } catch (error) {
-        if (!(error instanceof ApiError && error.code === 'NOT_FOUND')) {
-          if (last.current === flight.id && flight.session === sessionManager.store.getState().sessionVersion)
-            setWarning('取消请求未送达，分析可能仍在运行。')
-          flight.controller.abort()
+    cancelling.current.add(flight)
+    const sameSession = () => flight.session === sessionManager.store.getState().sessionVersion
+    try {
+      // 取消请求可能先于运行登记到达。短暂重试，避免未送达的执行请求导致无限轮询。
+      for (let attempt = 0; attempt < 30; attempt++) {
+        if (flight.finished || flight.controller.signal.aborted || !sameSession()) return
+        try {
+          await cancelAnalysisRun(flight.id, { signal: flight.controller.signal })
           return
+        } catch (error) {
+          if (!(error instanceof ApiError && error.code === 'NOT_FOUND')) break
+          await new Promise((resolve) => window.setTimeout(resolve, 100))
         }
-        await new Promise((resolve) => window.setTimeout(resolve, 100))
       }
+      if (!flight.finished && last.current === flight.id && sameSession())
+        setWarning('取消请求未送达，分析可能仍在运行。')
+    } finally {
+      cancelling.current.delete(flight)
+      flight.controller.abort()
     }
   }
   return { start, running, cancel, warning, nodes: progress?.plan === plan ? progress.nodes : [] }
