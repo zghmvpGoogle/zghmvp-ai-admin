@@ -1255,9 +1255,14 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                                     count = await source.count_eligible_rows(
                                         aligned, t_sess, platform, query, scope=scope
                                     )
-                                    rows = await source.fetch_eligible_rows_batch(
-                                        aligned, t_sess, platform, query, scope=scope, batch_offset=0, batch_limit=100
-                                    )
+                                    rows = [
+                                        row
+                                        async for batch in source.iter_eligible_batches(
+                                            aligned, t_sess, platform, query, scope=scope, batch_size=100
+                                        )
+                                        for row in batch
+                                    ]
+                                    assert len(rows) == count
                                     if subject is zm_ctx:
                                         assert {row.cells[0] for row in rows} & {"R1", "R2", "R3"} == {"R1"}
                                     else:
@@ -1273,18 +1278,14 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                             include_descendants=True,
                         )
                         async with fac() as platform, platform.begin():
-                            for offset in (0, 1):
-                                batch = await source.fetch_eligible_rows_batch(
-                                    zm_ctx,
-                                    t_sess,
-                                    platform,
-                                    selected,
-                                    scope=ExportScope.ALL_FILTERED,
-                                    batch_offset=offset,
-                                    batch_limit=1,
+                            batches = [
+                                [row.cells[0] for row in batch]
+                                async for batch in source.iter_eligible_batches(
+                                    zm_ctx, t_sess, platform, selected, scope=ExportScope.ALL_FILTERED, batch_size=1
                                 )
-                                assert [row.cells[0] for row in batch] == (["R1"] if offset == 0 else [])
-                                assert await t_sess.scalar(text("SHOW plan_cache_mode")) == "force_generic_plan"
+                            ]
+                            assert batches == [["R1"]]
+                            assert await t_sess.scalar(text("SHOW plan_cache_mode")) == "force_generic_plan"
                         await t_sess.rollback()
 
                     # 构造孤立员工行（无平台成员关系）-> 严禁静默给默认状态，必须抛 RuntimeError
@@ -1543,13 +1544,16 @@ def test_b1_c5_causal_t_then_p_snapshot_with_concurrent_create_and_rc_platform_g
                         *,
                         tenant_id: UUID,
                         query: ListEmployeesQuery,
+                        account_ids: Collection[UUID] | None = None,
                     ) -> users_service.EmployeePlatformFilterHits:
                         nonlocal gated_once
                         if query.keyword == "new_c5_emp" and not gated_once:
                             gated_once = True
                             t_snapshot_frozen.set()
                             await allow_p_snapshot.wait()
-                        return await orig_hits(platform_session, tenant_id=tenant_id, query=query)
+                        return await orig_hits(
+                            platform_session, tenant_id=tenant_id, query=query, account_ids=account_ids
+                        )
 
                     monkeypatch.setattr(users_service, "_load_platform_filter_hits", _gated_hits)
 

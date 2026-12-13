@@ -2928,15 +2928,17 @@ async def load_member_filter_sets(
     tenant_id: UUID,
     status: TenantMembershipStatus,
     keyword: str,
+    account_ids: Collection[UUID] | None = None,
 ) -> tuple[frozenset[UUID], frozenset[UUID]]:
-    """返回符合状态的全体成员和其中账号匹配者，保留由租户库工号或姓名命中的候选。"""
-    rows = (
-        await platform_session.execute(
-            select(TenantMembership.account_id, _member_keyword_match(keyword.strip()))
-            .outerjoin(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
-            .where(TenantMembership.tenant_id == tenant_id, TenantMembership.status == status)
-        )
-    ).all()
+    """返回指定范围内符合状态的成员和其中账号匹配者，保留由租户库工号或姓名命中的候选。"""
+    stmt = (
+        select(TenantMembership.account_id, _member_keyword_match(keyword.strip()))
+        .outerjoin(PlatformAccount, PlatformAccount.id == TenantMembership.account_id)
+        .where(TenantMembership.tenant_id == tenant_id, TenantMembership.status == status)
+    )
+    if account_ids is not None:
+        stmt = stmt.where(TenantMembership.account_id.in_(account_ids))
+    rows = (await platform_session.execute(stmt)).all()
     return frozenset(row[0] for row in rows), frozenset(row[0] for row in rows if row[1])
 
 
@@ -2947,9 +2949,12 @@ async def list_member_account_ids(
     tenant_id: UUID,
     status: TenantMembershipStatus | None = None,
     keyword: str | None = None,
+    account_ids: Collection[UUID] | None = None,
 ) -> frozenset[UUID]:
     """按租户编号（可选叠加成员状态与用户名/邮箱关键字）查询本租户成员的平台账号编号集合。"""
     stmt = select(TenantMembership.account_id).where(TenantMembership.tenant_id == tenant_id)
+    if account_ids is not None:
+        stmt = stmt.where(TenantMembership.account_id.in_(account_ids))
     if status is not None:
         stmt = stmt.where(TenantMembership.status == status)
     if keyword is not None:

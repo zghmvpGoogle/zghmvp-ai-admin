@@ -14,7 +14,7 @@ import contextlib
 import io
 import json
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -167,7 +167,7 @@ class ExportDataSource[Q](Protocol):
         scope: ExportScope,
     ) -> int: ...
 
-    async def fetch_eligible_rows_batch(
+    def iter_eligible_batches(
         self,
         ctx: TenantContext,
         tenant_session: AsyncSession,
@@ -175,9 +175,8 @@ class ExportDataSource[Q](Protocol):
         query: Q,
         *,
         scope: ExportScope,
-        batch_offset: int,
-        batch_limit: int,
-    ) -> list[ExportRowRecord]: ...
+        batch_size: int,
+    ) -> AsyncGenerator[list[ExportRowRecord]]: ...
 
     async def load_live_objects_by_ids(
         self,
@@ -381,44 +380,38 @@ async def _generate_export_into_job[Q](
     # 在生成事务内分批落快照，只保留输出所需的脱敏文本。失败或取消由调用方统一回滚。
     rows: list[tuple[str, ...]] = []
     current_page = scope is ExportScope.CURRENT_PAGE
-    while True:
-        offset = len(rows)
-        batch = await source.fetch_eligible_rows_batch(
-            fresh_ctx,
-            tenant_session,
-            platform_session,
-            query,
-            scope=scope,
-            batch_offset=offset,
-            batch_limit=_EXPORT_BATCH_SIZE,
-        )
-        count = offset + len(batch)
-        if not current_page and count > async_max_rows:
-            raise AppError(
-                ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
-                _EXPORT_ROW_LIMIT_REASON_CN,
-                detail={"row_count": count, "limit": async_max_rows},
-            )
-        if batch:
-            await tenant_session.execute(
-                insert(ExportSnapshotRow),
-                [
-                    {
-                        "export_job_id": job.id,
-                        "row_index": idx,
-                        "object_id": rec.object_id,
-                        "domain_id": rec.domain_id,
-                        "field_levels": {key: level.value for key, level in rec.field_levels.items()},
-                    }
-                    for idx, rec in enumerate(batch, start=offset)
-                ],
-            )
-            rows.extend(rec.cells for rec in batch)
-        if on_progress is not None and (batch or current_page):
-            total = (expected_total_rows or count) if current_page else expected_total_rows
-            await on_progress(count, total, "正在读取导出数据")
-        if current_page or len(batch) < _EXPORT_BATCH_SIZE:
-            break
+    batches = source.iter_eligible_batches(
+        fresh_ctx, tenant_session, platform_session, query, scope=scope, batch_size=_EXPORT_BATCH_SIZE
+    )
+    # 批次由候选集推进。复核后即使整批为空，后续候选仍须正常读取。
+    async with contextlib.aclosing(batches):
+        async for batch in batches:
+            offset = len(rows)
+            count = offset + len(batch)
+            if not current_page and count > async_max_rows:
+                raise AppError(
+                    ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
+                    _EXPORT_ROW_LIMIT_REASON_CN,
+                    detail={"row_count": count, "limit": async_max_rows},
+                )
+            if batch:
+                await tenant_session.execute(
+                    insert(ExportSnapshotRow),
+                    [
+                        {
+                            "export_job_id": job.id,
+                            "row_index": idx,
+                            "object_id": rec.object_id,
+                            "domain_id": rec.domain_id,
+                            "field_levels": {key: level.value for key, level in rec.field_levels.items()},
+                        }
+                        for idx, rec in enumerate(batch, start=offset)
+                    ],
+                )
+                rows.extend(rec.cells for rec in batch)
+            if on_progress is not None and (batch or current_page):
+                total = (expected_total_rows or count) if current_page else expected_total_rows
+                await on_progress(count, total, "正在读取导出数据")
 
     actual_count = len(rows)
     if actual_count == 0:

@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -376,6 +376,7 @@ async def _load_platform_filter_hits(
     *,
     tenant_id: UUID,
     query: ListEmployeesQuery,
+    account_ids: Collection[UUID] | None = None,
 ) -> EmployeePlatformFilterHits:
     status_ids: frozenset[UUID] | None = None
     keyword_ids: frozenset[UUID] | None = None
@@ -385,6 +386,7 @@ async def _load_platform_filter_hits(
         status_ids, keyword_ids = await tenants_service.load_member_filter_sets(
             platform_session,
             tenant_id=tenant_id,
+            account_ids=account_ids,
             status=query.member_status,
             keyword=keyword,
         )
@@ -392,12 +394,14 @@ async def _load_platform_filter_hits(
         status_ids = await tenants_service.list_member_account_ids(
             platform_session,
             tenant_id=tenant_id,
+            account_ids=account_ids,
             status=query.member_status,
         )
     elif keyword:
         keyword_ids = await tenants_service.list_member_account_ids(
             platform_session,
             tenant_id=tenant_id,
+            account_ids=account_ids,
             keyword=keyword,
         )
     return EmployeePlatformFilterHits(
@@ -525,6 +529,39 @@ async def _enrich_employee_rows(
     return enrichments
 
 
+async def _employee_filter(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    platform_session: AsyncSession,
+    query: ListEmployeesQuery,
+    *,
+    permission_codes: Sequence[str],
+    account_ids: Collection[UUID] | None = None,
+) -> ColumnElement[bool]:
+    platform_hits = await _load_platform_filter_hits(
+        platform_session,
+        tenant_id=ctx.tenant_id,
+        query=query,
+        account_ids=account_ids,
+    )
+
+    department_ids: frozenset[UUID] | None = None
+    if query.department_id is not None:
+        department_ids = await org_service.subtree_department_ids(
+            tenant_session,
+            query.department_id,
+            include_descendants=query.include_descendants,
+        )
+
+    return build_employee_filter_clause(
+        ctx,
+        query,
+        platform_hits=platform_hits,
+        department_ids=department_ids,
+        permission_codes=permission_codes,
+    )
+
+
 async def _fetch_employee_page_in_snapshot(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -536,26 +573,8 @@ async def _fetch_employee_page_in_snapshot(
     effective_page_size = clamp_page_size(query.page_size)
     offset = (query.page - 1) * effective_page_size
 
-    platform_hits = await _load_platform_filter_hits(
-        platform_session,
-        tenant_id=ctx.tenant_id,
-        query=query,
-    )
-
-    department_ids: frozenset[UUID] | None = None
-    if query.department_id is not None:
-        department_ids = await org_service.subtree_department_ids(
-            tenant_session,
-            query.department_id,
-            include_descendants=query.include_descendants,
-        )
-
-    filter_clause = build_employee_filter_clause(
-        ctx,
-        query,
-        platform_hits=platform_hits,
-        department_ids=department_ids,
-        permission_codes=permission_codes,
+    filter_clause = await _employee_filter(
+        ctx, tenant_session, platform_session, query, permission_codes=permission_codes
     )
 
     # 单条租户 SQL（CTE + LEFT OUTER JOIN）同时返回真实 total 与当前页安全列，页码越界时仍精准返回 total > 0。
@@ -2585,45 +2604,71 @@ class EmployeeExportDataSource:
         scope: ExportScope,
     ) -> int:
         if scope is ExportScope.CURRENT_PAGE:
-            page_resp = await _fetch_employee_page_in_snapshot(
-                ctx,
-                tenant_session,
-                platform_session,
-                query,
-                permission_codes=(USER_EMPLOYEE_READ,),
-            )
-            return sum(
-                1
-                for item in page_resp.items
-                if authorize_record(
-                    ctx,
-                    USER_EMPLOYEE_EXPORT,
-                    domain_id=item.primary_department.department_id,
-                    owner_employee_id=item.employee_id,
-                )
-            )
+            return len(await self._current_page(ctx, tenant_session, platform_session, query))
+        clause = await _employee_filter(
+            ctx, tenant_session, platform_session, query, permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT)
+        )
+        return int((await tenant_session.execute(select(func.count(Employee.id)).where(clause))).scalar_one())
 
-        platform_hits = await _load_platform_filter_hits(
-            platform_session,
-            tenant_id=ctx.tenant_id,
-            query=query,
-        )
-        department_ids: frozenset[UUID] | None = None
-        if query.department_id is not None:
-            department_ids = await org_service.subtree_department_ids(
-                tenant_session,
-                query.department_id,
-                include_descendants=query.include_descendants,
+    async def _current_page(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+        platform_session: AsyncSession,
+        query: ListEmployeesQuery,
+    ) -> list[EmployeeListItem]:
+        # 先按可读范围分页，再过滤导出资格，禁止用下一页数据补齐。
+        page = await _fetch_employee_page_in_snapshot(ctx, tenant_session, platform_session, query)
+        return [
+            item
+            for item in page.items
+            if authorize_record(
+                ctx,
+                USER_EMPLOYEE_EXPORT,
+                domain_id=item.primary_department.department_id,
+                owner_employee_id=item.employee_id,
             )
-        filter_clause = build_employee_filter_clause(
-            ctx,
-            query,
-            platform_hits=platform_hits,
-            department_ids=department_ids,
-            permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT),
+        ]
+
+    async def iter_eligible_batches(
+        self,
+        ctx: TenantContext,
+        tenant_session: AsyncSession,
+        platform_session: AsyncSession,
+        query: ListEmployeesQuery,
+        *,
+        scope: ExportScope,
+        batch_size: int,
+    ) -> AsyncGenerator[list[exports_service.ExportRowRecord]]:
+        if scope is ExportScope.CURRENT_PAGE:
+            page = await self._current_page(ctx, tenant_session, platform_session, query)
+            yield [_employee_item_to_export_row(item) for item in page]
+            return
+
+        # 单次有序查询固定本次生成的候选及顺序。游标只返回编号，不跨批缓存员工资料。
+        clause = await _employee_filter(
+            ctx, tenant_session, platform_session, query, permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT)
         )
-        count_val = (await tenant_session.execute(select(func.count(Employee.id)).where(filter_clause))).scalar_one()
-        return int(count_val)
+        candidates = (
+            select(Employee.id, Employee.account_id, Employee.employee_no, Employee.display_name, Employee.created_at)
+            .where(clause)
+            .cte("export_candidates")
+        )
+        stmt = select(candidates.c.id, candidates.c.account_id).order_by(
+            *_build_sort_expressions(candidates, query.sort)
+        )
+        cursor = await tenant_session.stream(stmt)
+        try:
+            async for portion in cursor.partitions(batch_size):
+                yield await self.fetch_eligible_rows_batch(
+                    ctx,
+                    tenant_session,
+                    platform_session,
+                    query,
+                    candidates={row.id: row.account_id for row in portion},
+                )
+        finally:
+            await cursor.close()
 
     async def fetch_eligible_rows_batch(
         self,
@@ -2632,114 +2677,44 @@ class EmployeeExportDataSource:
         platform_session: AsyncSession,
         query: ListEmployeesQuery,
         *,
-        scope: ExportScope,
-        batch_offset: int,
-        batch_limit: int,
+        candidates: Mapping[UUID, UUID],
     ) -> list[exports_service.ExportRowRecord]:
-        if scope is ExportScope.CURRENT_PAGE:
-            if batch_offset > 0:
-                return []
-            page_resp = await _fetch_employee_page_in_snapshot(
-                ctx,
-                tenant_session,
-                platform_session,
-                query,
-                permission_codes=(USER_EMPLOYEE_READ,),
-            )
-            return [
-                _employee_item_to_export_row(item)
-                for item in page_resp.items
-                if authorize_record(
-                    ctx,
-                    USER_EMPLOYEE_EXPORT,
-                    domain_id=item.primary_department.department_id,
-                    owner_employee_id=item.employee_id,
-                )
-            ]
-
-        platform_hits = await _load_platform_filter_hits(
-            platform_session,
-            tenant_id=ctx.tenant_id,
-            query=query,
-        )
-        department_ids: frozenset[UUID] | None = None
-        if query.department_id is not None:
-            department_ids = await org_service.subtree_department_ids(
-                tenant_session,
-                query.department_id,
-                include_descendants=query.include_descendants,
-            )
-        filter_clause = build_employee_filter_clause(
+        # 重查本批筛选、主部门和读取与导出范围。账号绑定变化的员工不再属于原候选。
+        clause = await _employee_filter(
             ctx,
+            tenant_session,
+            platform_session,
             query,
-            platform_hits=platform_hits,
-            department_ids=department_ids,
             permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT),
+            account_ids=candidates.values(),
         )
-        filtered_cte = (
-            select(
-                Employee.id.label("id"),
-                Employee.account_id.label("account_id"),
-                Employee.employee_no.label("employee_no"),
-                Employee.primary_department_id.label("primary_department_id"),
-                Employee.display_name.label("display_name"),
-                Employee.position.label("position"),
-                Employee.phone.label("phone"),
-                Employee.version.label("version"),
-                Employee.created_at.label("created_at"),
-            )
-            .where(filter_clause)
-            .cte("export_filtered")
-        )
-        sort_exprs = _build_sort_expressions(filtered_cte, query.sort)
-        stmt = (
-            select(
-                filtered_cte.c.id,
-                filtered_cte.c.account_id,
-                filtered_cte.c.employee_no,
-                filtered_cte.c.primary_department_id,
-                filtered_cte.c.display_name,
-                filtered_cte.c.position,
-                filtered_cte.c.phone,
-                filtered_cte.c.version,
-            )
-            .order_by(*sort_exprs)
-            .offset(batch_offset)
-            .limit(batch_limit)
-        )
-        # 同一查询反复翻页时，通用计划看不到两个 UUID 数组的实际大小，可能逐行扫描全部候选账号。
-        # 仅本次批量读取使用参数值规划，保留调用方的事务设置和每批实时筛选。SQL 失败由上层回滚。
-        previous_plan = None
-        if any(
-            ids and len(ids) > batch_limit
-            for ids in (platform_hits.status_account_ids, platform_hits.keyword_account_ids)
-        ):
-            previous_plan = (await tenant_session.execute(text("SHOW plan_cache_mode"))).scalar_one()
-            await tenant_session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
+        stmt = select(
+            Employee.id,
+            Employee.account_id,
+            Employee.employee_no,
+            Employee.primary_department_id,
+            Employee.display_name,
+            Employee.position,
+            Employee.phone,
+            Employee.version,
+        ).where(Employee.id.in_(candidates.keys()), clause)
         raw_rows = (await tenant_session.execute(stmt)).all()
-        if previous_plan is not None:
-            await tenant_session.execute(select(func.set_config("plan_cache_mode", previous_plan, True)))
-        if not raw_rows:
-            return []
-
-        batch_rows: list[EmployeeRowData] = []
+        by_id: dict[UUID, EmployeeRowData] = {}
         for raw in raw_rows:
-            emp_id, account_id, emp_no, primary_dept_id = raw[0], raw[1], raw[2], raw[3]
-            if account_id is None or emp_no is None or primary_dept_id is None:
-                raise RuntimeError(f"正式成员员工记录 {emp_id} 违反非空契约")
-            batch_rows.append(
-                EmployeeRowData(
-                    id=emp_id,
-                    account_id=account_id,
-                    employee_no=emp_no,
-                    primary_department_id=primary_dept_id,
-                    display_name=raw[4],
-                    position=raw[5],
-                    phone=raw[6],
-                    version=int(raw[7]),
+            if raw.account_id is None or raw.employee_no is None or raw.primary_department_id is None:
+                raise RuntimeError(f"正式成员员工记录 {raw.id} 违反非空契约")
+            if candidates[raw.id] == raw.account_id:
+                by_id[raw.id] = EmployeeRowData(
+                    id=raw.id,
+                    account_id=raw.account_id,
+                    employee_no=raw.employee_no,
+                    primary_department_id=raw.primary_department_id,
+                    display_name=raw.display_name,
+                    position=raw.position,
+                    phone=raw.phone,
+                    version=raw.version,
                 )
-            )
-
+        batch_rows = [by_id[emp_id] for emp_id in candidates if emp_id in by_id]
         enrichments = await _enrich_employee_rows(
             ctx,
             tenant_session,
