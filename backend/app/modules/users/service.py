@@ -2700,7 +2700,18 @@ class EmployeeExportDataSource:
             .offset(batch_offset)
             .limit(batch_limit)
         )
+        # 同一查询反复翻页时，通用计划看不到两个 UUID 数组的实际大小，可能逐行扫描全部候选账号。
+        # 仅本次批量读取使用参数值规划，保留调用方的事务设置和每批实时筛选。SQL 失败由上层回滚。
+        previous_plan = None
+        if any(
+            ids and len(ids) > batch_limit
+            for ids in (platform_hits.status_account_ids, platform_hits.keyword_account_ids)
+        ):
+            previous_plan = (await tenant_session.execute(text("SHOW plan_cache_mode"))).scalar_one()
+            await tenant_session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
         raw_rows = (await tenant_session.execute(stmt)).all()
+        if previous_plan is not None:
+            await tenant_session.execute(select(func.set_config("plan_cache_mode", previous_plan, True)))
         if not raw_rows:
             return []
 
