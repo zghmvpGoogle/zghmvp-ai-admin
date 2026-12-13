@@ -153,10 +153,10 @@ class Job:
                         if proc.poll() is not None:
                             continue
                         # Darwin 可能先撤销常驻记录，稍后才交付退出码。监测失败仍立即停组，
-                        # 仅在确认子进程自行以校验错误退出时，由管道还原具体业务错误。
+                        # 确认正常退出或校验失败后仍由管道核对结束帧或还原业务错误。
                         self._kill(proc)
                         with suppress(subprocess.TimeoutExpired):
-                            if proc.wait(timeout=_EXIT_WAIT_SECONDS) == Exit.INVALID:
+                            if proc.wait(timeout=_EXIT_WAIT_SECONDS) in (0, Exit.INVALID):
                                 continue
                         self._failure = exc
                         break

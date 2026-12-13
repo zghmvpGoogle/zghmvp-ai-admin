@@ -26,6 +26,7 @@ from app.engine.analytics.isolation import (
     Job,
     LimitExceeded,
     Pipe,
+    WorkerCrashed,
     _reserve_thread_stack,
 )
 from app.engine.analytics.plan import step
@@ -301,8 +302,8 @@ def test_parent_rejects_wrong_partition_and_values_in_hidden_result() -> None:
         Release(state.view, 6).verify(aggregate, frame.head(1))
 
 
-@pytest.mark.parametrize("exit_code", [Exit.INVALID, -signal.SIGKILL, None])
-def test_monitor_preserves_validation_error_only_after_confirmed_exit(exit_code: int | None) -> None:
+@pytest.mark.parametrize("exit_code", [0, Exit.INVALID, -signal.SIGKILL, 99, None])
+def test_monitor_preserves_pipe_result_only_after_confirmed_exit(exit_code: int | None) -> None:
     """模拟常驻记录先于退出状态消失，同时覆盖活进程监测失败和退出状态未知。"""
     job = Job(LIMITS)
     proc = Mock(spec=subprocess.Popen, pid=123, returncode=None)
@@ -320,8 +321,27 @@ def test_monitor_preserves_validation_error_only_after_confirmed_exit(exit_code:
         job._watch()
     kill.assert_called_once_with(proc.pid, signal.SIGKILL)
     assert not job._groups
-    if exit_code == Exit.INVALID:
+    if exit_code in (0, Exit.INVALID):
         job.check()
     else:
         with pytest.raises(IsolationError, match="无法监测"):
             job.check()
+
+
+def test_zero_exit_without_done_is_still_a_broken_pipe() -> None:
+    """正常退出码只解决监测竞态，不能替代管道结束帧。"""
+    proc = Mock(spec=subprocess.Popen, pid=123, returncode=0)
+    proc.stdin = io.BytesIO()
+    proc.stdout = io.BytesIO((5).to_bytes(4) + b"ready")
+    proc.wait.return_value = 0
+    with (
+        patch("app.engine.analytics.isolation.subprocess.Popen", return_value=proc),
+        patch("app.engine.analytics.isolation._resident", return_value=1024),
+        pytest.raises(WorkerCrashed),
+        Job(LIMITS) as job,
+        job.process("plan"),
+    ):
+        pass
+    assert not job._groups
+    assert proc.stdin.closed
+    assert proc.stdout.closed
