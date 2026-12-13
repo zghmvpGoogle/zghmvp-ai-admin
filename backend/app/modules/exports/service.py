@@ -86,7 +86,6 @@ _EXPORT_BATCH_SIZE: Final[int] = 500
 _EXPORT_NOT_FOUND_MESSAGE: Final[str] = "导出任务不存在"
 _NO_EXPORT_DOMAIN_MESSAGE: Final[str] = "当前账号在任何部门域均无导出权限"
 _EXPORT_PERM_CHANGED_REASON_CN: Final[str] = "导出权限已变化"
-_EXPORT_ROW_LIMIT_REASON_CN: Final[str] = "行数超过上限"
 _EXPORT_QUOTA_EXCEEDED_REASON_CN: Final[str] = "本租户存储空间已达到套餐上限，请清理文件后重试"
 
 
@@ -186,6 +185,13 @@ class ExportDataSource[Q](Protocol):
 
 
 _CURRENT_EXPORT_TENANT_ID: ContextVar[UUID | None] = ContextVar("current_export_tenant_id", default=None)
+
+
+def _row_limit_reason(scope: ExportScope) -> str:
+    # 全量归档没有可调的筛选条件。
+    if scope is ExportScope.TENANT_ARCHIVE:
+        return "行数超过上限"
+    return "行数超过上限，请缩小筛选条件后重试"
 
 
 def get_export_sync_max_rows(tenant_id: UUID | None = None) -> int:
@@ -432,7 +438,7 @@ async def _generate_export_into_job[Q](
                 if not current_page and count > async_max_rows:
                     raise AppError(
                         ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED,
-                        _EXPORT_ROW_LIMIT_REASON_CN,
+                        _row_limit_reason(scope),
                         detail={"row_count": count, "limit": async_max_rows},
                     )
                 if batch:
@@ -1408,7 +1414,7 @@ async def execute_export_generate_task(
             )
             if live_count > async_max:
                 job.status = ExportJobStatus.FAILED.value
-                job.error_message = _EXPORT_ROW_LIMIT_REASON_CN
+                job.error_message = _row_limit_reason(scope)
                 job.finished_at = now
                 await write_tenant_audit(
                     tenant_session,
@@ -1434,7 +1440,7 @@ async def execute_export_generate_task(
                             tc_sess,
                             tenant_id=payload.tenant_id,
                             business_op_id=business_op_id,
-                            error_message=_EXPORT_ROW_LIMIT_REASON_CN,
+                            error_message=_row_limit_reason(scope),
                             retryable=False,
                         )
                 return False
@@ -1486,7 +1492,7 @@ async def execute_export_generate_task(
             except AppError as exc:
                 if exc.code in {ErrorCode.EXPORT_ROW_LIMIT_EXCEEDED, ErrorCode.PLAN_LIMIT_EXCEEDED}:
                     is_quota = exc.code is ErrorCode.PLAN_LIMIT_EXCEEDED
-                    reason_cn = _EXPORT_QUOTA_EXCEEDED_REASON_CN if is_quota else _EXPORT_ROW_LIMIT_REASON_CN
+                    reason_cn = _EXPORT_QUOTA_EXCEEDED_REASON_CN if is_quota else _row_limit_reason(scope)
                     await tenant_session.rollback()
                     await platform_session.rollback()
                     reloaded = await tenant_session.get(ExportJob, payload.export_id)

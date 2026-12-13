@@ -1208,7 +1208,7 @@ def test_export_partial_snapshot_rollback_and_retry(
                                 assert job.status == {"cancel": "running", "retry": "ready"}.get(mode, "failed")
                                 assert list(await ts.scalars(stmt)) == ([0, 1, 2] if mode == "retry" else [])
                                 if mode == "limit":
-                                    assert job.error_message == "行数超过上限"
+                                    assert job.error_message == "行数超过上限，请缩小筛选条件后重试"
                                 if mode != "retry":
                                     assert job.file_id is None
                                     assert not any(path.is_file() for path in tmp_path.rglob("*"))
@@ -1225,11 +1225,11 @@ def test_export_partial_snapshot_rollback_and_retry(
             asyncio.run(cleanup_golden_sample(sample))
 
 
-@pytest.mark.parametrize("change", ["enter", "move_first", "move_middle", "disable", "transfer"])
+@pytest.mark.parametrize("change", ["enter", "move_first", "move_middle", "disable", "transfer", "partial"])
 def test_export_order_during_concurrent_changes(
     change: str, platform_admin_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """一人一批，首批返回后独立事务改变排序或资格。快照与文件必须逐行一致。"""
+    """独立事务在两批之间或首批复核前改变排序或资格。快照与文件必须逐行一致。"""
     from collections.abc import Mapping
 
     from sqlalchemy import update
@@ -1240,7 +1240,7 @@ def test_export_order_during_concurrent_changes(
     from app.modules.users.schemas import ListEmployeesQuery
     from app.modules.users.service import EmployeeExportDataSource
 
-    monkeypatch.setattr(exports_service, "_EXPORT_BATCH_SIZE", 1)
+    monkeypatch.setattr(exports_service, "_EXPORT_BATCH_SIZE", 2 if change == "partial" else 1)
     with temporary_platform_database(platform_admin_url) as (_, url):
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
@@ -1266,10 +1266,18 @@ def test_export_order_during_concurrent_changes(
             candidates: Mapping[UUID, UUID],
         ) -> list[exports_service.ExportRowRecord]:
             nonlocal changed
-            batch = await original(self, ctx, tenant_session, platform_session, query, candidates=candidates)
+
+            async def read_batch() -> list[exports_service.ExportRowRecord]:
+                return await original(self, ctx, tenant_session, platform_session, query, candidates=candidates)
+
             if changed:
-                return batch
-            assert [row.object_id for row in batch] == [ids["陈静"]]
+                return await read_batch()
+            if change == "partial":
+                assert list(candidates) == [ids["陈静"], ids["李华"]]
+                batch = None
+            else:
+                batch = await read_batch()
+                assert [row.object_id for row in batch] == [ids["陈静"]]
             pool = TenantEnginePool()
             engine = create_platform_engine(url)
             try:
@@ -1278,7 +1286,7 @@ def test_export_order_during_concurrent_changes(
                     open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
                 ):
                     await ts.execute(text("SET LOCAL lock_timeout = '2s'"))
-                    if change == "disable":
+                    if change in {"disable", "partial"}:
                         await ps.execute(
                             update(TenantMembership)
                             .where(
@@ -1308,6 +1316,9 @@ def test_export_order_during_concurrent_changes(
             finally:
                 await pool.dispose_all()
                 await engine.dispose()
+            if batch is None:
+                batch = await read_batch()
+                assert [row.object_id for row in batch] == [ids["陈静"]]
             return batch
 
         async def snapshots(job_id: UUID) -> list[tuple[int, UUID]]:
@@ -1319,11 +1330,15 @@ def test_export_order_during_concurrent_changes(
                     open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
                 ):
                     result = await ts.execute(
-                        select(ExportSnapshotRow.row_index, ExportSnapshotRow.object_id)
+                        select(ExportSnapshotRow)
                         .where(ExportSnapshotRow.export_job_id == job_id)
                         .order_by(ExportSnapshotRow.row_index)
                     )
-                    return [(index, object_id) for index, object_id in result]
+                    rows = result.scalars().all()
+                    for row in rows:
+                        assert row.domain_id == tenant.departments["sales_1"]
+                        assert row.field_levels == {FIELD_EMPLOYEE_PHONE: "plain"}
+                    return [(row.row_index, row.object_id) for row in rows]
             finally:
                 await pool.dispose_all()
                 await engine.dispose()
@@ -1348,7 +1363,9 @@ def test_export_order_during_concurrent_changes(
                 job_id = UUID(response.json()["export_id"])
                 download = client.get(f"{api}/{job_id}/file", headers=_auth(token))
                 assert download.status_code == 200
-                expected = ["陈静", "张明"] if change in {"disable", "transfer"} else ["陈静", "李华", "张明"]
+                expected = (
+                    ["陈静", "张明"] if change in {"disable", "transfer", "partial"} else ["陈静", "李华", "张明"]
+                )
                 rows = _parse_xlsx(download.content)[-1]
                 assert [row[1] for row in rows] == expected
                 assert rows[-1][0] == "SUBJ_ZM"
