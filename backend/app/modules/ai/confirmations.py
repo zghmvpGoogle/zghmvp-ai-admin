@@ -22,6 +22,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.agent import AiRunDeps, ConsumedConfirmationInfo, serialize_run_usage
+from app.ai.confirmed_writes import sync_card_payload
 from app.ai.protocol import AiConfirmationCardField, AiConfirmationCardPayload
 from app.ai.tools.registry import (
     RegisteredAiTool,
@@ -100,17 +101,6 @@ def build_card_payload_from_row(row: AiConfirmation) -> AiConfirmationCardPayloa
         void_reason=row.void_reason,
         outcome=row.outcome,
     )
-
-
-def _sync_card_payload_dict(row: AiConfirmation) -> None:
-    """将行上最新 state / decision / void_reason / outcome 同步进 card_payload JSONB。"""
-    if isinstance(row.card_payload, Mapping):
-        updated = dict(row.card_payload)
-        updated["state"] = row.state.value
-        updated["decision"] = row.decision.value
-        updated["void_reason"] = row.void_reason
-        updated["outcome"] = row.outcome.value if row.outcome is not None else None
-        row.card_payload = updated
 
 
 async def create_confirmations_on_pause(
@@ -334,7 +324,7 @@ def _fail_consumed_confirmation(conf: AiConfirmation, reason: str) -> None:
     conf.outcome = AiConfirmationOutcome.FAILED
     if conf.void_reason is None:
         conf.void_reason = reason
-    _sync_card_payload_dict(conf)
+    sync_card_payload(conf)
 
 
 async def _terminate_paused_batch_in_tx(
@@ -356,7 +346,7 @@ async def _terminate_paused_batch_in_tx(
             conf.state = AiConfirmationState.VOID
             conf.void_reason = void_reason
             conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
         elif conf.state is AiConfirmationState.CONSUMED and conf.outcome is None:
             _fail_consumed_confirmation(conf, void_reason)
     if run_row is not None and run_row.status in (AiRunStatus.PAUSED, AiRunStatus.RESUMING):
@@ -474,7 +464,7 @@ async def converge_stale_paused_runs_in_tx(
                 conf.state = AiConfirmationState.VOID
                 conf.void_reason = "expired"
                 conf.outcome = AiConfirmationOutcome.INVALID
-                _sync_card_payload_dict(conf)
+                sync_card_payload(conf)
                 mutated = True
 
         # 3) 若父运行处于 PAUSED 且全部凭证均已作废（无任何 OPEN 凭证），立即结束父运行以解除 batch_pending
@@ -639,7 +629,7 @@ async def save_confirmation_decision(
         conf.state = AiConfirmationState.VOID
         conf.void_reason = "expired"
         conf.outcome = AiConfirmationOutcome.INVALID
-        _sync_card_payload_dict(conf)
+        sync_card_payload(conf)
         for peer in batch_confs:
             if peer.id != conf.id and peer.state is AiConfirmationState.OPEN and peer.expires_at <= effective_now:
                 if peer.decision is AiConfirmationDecision.PENDING:
@@ -648,7 +638,7 @@ async def save_confirmation_decision(
                 peer.state = AiConfirmationState.VOID
                 peer.void_reason = "expired"
                 peer.outcome = AiConfirmationOutcome.INVALID
-                _sync_card_payload_dict(peer)
+                sync_card_payload(peer)
         if (
             run_row is not None
             and run_row.status is AiRunStatus.PAUSED
@@ -685,7 +675,7 @@ async def save_confirmation_decision(
     # 未过期：只保存决定，保持 state=open，绝不消费、绝不执行
     conf.decision = target_decision
     conf.decided_at = effective_now
-    _sync_card_payload_dict(conf)
+    sync_card_payload(conf)
     await tenant_session.flush()
     await write_tenant_audit(
         tenant_session,
@@ -721,7 +711,6 @@ class PreparedResumeBatch:
     fresh_tenant_context: TenantContext
     deferred_tool_results: DeferredToolResults
     approved_confirmations: dict[str, ConsumedConfirmationInfo]
-    confirmation_ids_by_tool_call: dict[str, UUID]
     pre_denied_cards: list[AiConfirmationCardPayload]
 
 
@@ -793,7 +782,7 @@ async def claim_paused_run_for_resume(
             c.void_reason = "session_changed"
             if c.outcome is None:
                 c.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(c)
+            sync_card_payload(c)
         run_row.status = AiRunStatus.STOPPED
         run_row.finish_reason = "session_changed"
         run_row.finished_at = now
@@ -844,7 +833,6 @@ async def consume_and_verify_resume_batch(
 
     deferred_results = DeferredToolResults()
     approved_map: dict[str, ConsumedConfirmationInfo] = {}
-    conf_ids_by_tc: dict[str, UUID] = {}
     pre_denied_cards: list[AiConfirmationCardPayload] = []
 
     confirmations = list(
@@ -860,8 +848,6 @@ async def consume_and_verify_resume_batch(
     )
 
     for conf in confirmations:
-        conf_ids_by_tc[conf.tool_call_id] = conf.id
-
         # 分支 1：用户拒绝或暂停预检/保存时已作废的卡片
         if conf.decision is AiConfirmationDecision.REJECTED:
             if conf.state is AiConfirmationState.OPEN:
@@ -877,7 +863,7 @@ async def consume_and_verify_resume_batch(
                 )
             )
             conf.outcome = resolved_outcome
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await write_tenant_audit(
                 tenant_session,
                 action=TenantAuditAction.AI_WRITE_REJECTED,
@@ -925,7 +911,7 @@ async def consume_and_verify_resume_batch(
             elif conf.void_reason is None:
                 conf.void_reason = "consumed"
             conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason(conf.void_reason)
@@ -940,7 +926,7 @@ async def consume_and_verify_resume_batch(
         if conf.session_id != session_id or conf.session_version != session_version:
             conf.void_reason = "session_changed"
             conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason("session_changed")
@@ -953,7 +939,7 @@ async def consume_and_verify_resume_batch(
         if spec is None or spec.risk is not ToolRisk.CONFIRM_WRITE or spec.target_resolver is None:
             conf.void_reason = "state_invalid"
             conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason("state_invalid")
@@ -981,7 +967,7 @@ async def consume_and_verify_resume_batch(
         if not args_ok:
             conf.void_reason = "args_mismatch"
             conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason("args_mismatch")
@@ -993,7 +979,7 @@ async def consume_and_verify_resume_batch(
         if not has_permission_anywhere(fresh_ctx, spec.permission):
             conf.void_reason = "permission_changed"
             conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason("permission_changed")
@@ -1013,7 +999,7 @@ async def consume_and_verify_resume_batch(
             else:
                 conf.void_reason = recheck.void_reason or "state_invalid"
                 conf.outcome = AiConfirmationOutcome.INVALID
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason(conf.void_reason)
@@ -1024,7 +1010,7 @@ async def consume_and_verify_resume_batch(
         if conf.target_version is not None and recheck.target_version != conf.target_version:
             conf.void_reason = "version_conflict"
             conf.outcome = AiConfirmationOutcome.VERSION_CONFLICT
-            _sync_card_payload_dict(conf)
+            sync_card_payload(conf)
             await _audit_write_rejected(tenant_session, ctx, conf)
             deferred_results.approvals[conf.tool_call_id] = ToolDenied(
                 message=_deny_message_for_void_reason("version_conflict")
@@ -1033,7 +1019,7 @@ async def consume_and_verify_resume_batch(
             continue
 
         # 全部校验通过：授予批准并把凭证编号与参数摘要写入该 tool_call 的运行元数据
-        _sync_card_payload_dict(conf)
+        sync_card_payload(conf)
         await write_tenant_audit(
             tenant_session,
             action=TenantAuditAction.AI_WRITE_CONFIRMED,
@@ -1075,56 +1061,50 @@ async def consume_and_verify_resume_batch(
         fresh_tenant_context=fresh_ctx,
         deferred_tool_results=deferred_results,
         approved_confirmations=approved_map,
-        confirmation_ids_by_tool_call=conf_ids_by_tc,
         pre_denied_cards=pre_denied_cards,
     )
 
 
-async def fail_unstarted_confirmations_in_tx(tenant_session: AsyncSession, resume: PreparedResumeBatch) -> None:
-    """仅收敛已消费且未进入工具执行的凭证，保留拒绝项和已持久化的结果。"""
+async def finalize_confirmation_outcomes(
+    tenant_session: AsyncSession,
+    *,
+    resume: PreparedResumeBatch,
+    outcomes_by_tool_call: Mapping[str, tuple[AiConfirmationOutcome, str | None]],
+) -> list[AiConfirmationCardPayload]:
+    """只结算通过复核的批准项。已随业务提交的结果优先，流中断也不重放。"""
     ids = [item.confirmation_id for item in resume.approved_confirmations.values()]
     if not ids:
-        return
+        return []
     rows = await tenant_session.scalars(
         select(AiConfirmation)
         .where(
             AiConfirmation.paused_run_id == resume.paused_run_id,
             AiConfirmation.id.in_(ids),
             AiConfirmation.state == AiConfirmationState.CONSUMED,
-            AiConfirmation.outcome.is_(None),
         )
+        .order_by(AiConfirmation.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    for conf in rows:
-        _fail_consumed_confirmation(conf, "resume_interrupted")
-
-
-async def finalize_confirmation_outcomes(
-    tenant_session: AsyncSession,
-    *,
-    confirmation_ids_by_tool_call: Mapping[str, UUID],
-    outcomes_by_tool_call: Mapping[str, tuple[AiConfirmationOutcome, str | None]],
-) -> list[AiConfirmationCardPayload]:
-    """审批续跑结束后将真实执行结果写回 ai_confirmations.outcome，并返回最新卡片载荷供前端同步状态。"""
-    if not outcomes_by_tool_call:
-        return []
-    updated_cards: list[AiConfirmationCardPayload] = []
-    for tc_id, (outcome, note) in outcomes_by_tool_call.items():
-        conf_id = confirmation_ids_by_tool_call.get(tc_id)
-        if conf_id is None:
-            continue
-        conf = await tenant_session.get(AiConfirmation, conf_id)
-        if conf is None:
-            continue
-        conf.outcome = outcome
-        if outcome is AiConfirmationOutcome.VERSION_CONFLICT and conf.void_reason is None:
-            conf.void_reason = "version_conflict"
-        elif outcome is AiConfirmationOutcome.FAILED and conf.void_reason is None and note:
-            conf.void_reason = "execution_failed"
-        _sync_card_payload_dict(conf)
-        updated_cards.append(build_card_payload_from_row(conf))
+    by_id = {row.id: row for row in rows}
+    cards: list[AiConfirmationCardPayload] = []
+    for tc_id, item in resume.approved_confirmations.items():
+        conf = by_id[item.confirmation_id]
+        if conf.outcome is None:
+            reported = outcomes_by_tool_call.get(tc_id)
+            if reported is None:
+                _fail_consumed_confirmation(conf, "resume_interrupted")
+            else:
+                outcome, note = reported
+                conf.outcome = outcome
+                if outcome is AiConfirmationOutcome.VERSION_CONFLICT and conf.void_reason is None:
+                    conf.void_reason = "version_conflict"
+                elif outcome is AiConfirmationOutcome.FAILED and conf.void_reason is None and note:
+                    conf.void_reason = "execution_failed"
+                sync_card_payload(conf)
+        cards.append(build_card_payload_from_row(conf))
     await tenant_session.flush()
-    return updated_cards
+    return cards
 
 
 async def _audit_write_rejected(

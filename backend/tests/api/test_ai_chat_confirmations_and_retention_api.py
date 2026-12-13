@@ -1728,3 +1728,176 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
             assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
     finally:
         asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("fault", ["before_commit", "after_commit", "after_result", "late_error", "late_timeout"])
+def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path: Path, fault: str) -> None:
+    """真实写工具在提交前后或结果交接时中断。凭证、卡片、草稿与业务审计必须一致。"""
+    from app.auth.tenant_audit import get_current_tenant_audit_ai_context
+
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=tenant.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+            )
+            api = "/api/v1/tenant/announcements"
+            draft = client.post(
+                api,
+                headers=headers,
+                json={
+                    "title": "旧草稿",
+                    "summary": "旧摘要",
+                    "level": "normal",
+                    "enforced": False,
+                    "min_read_seconds": 0,
+                    "content": {
+                        "type": "doc",
+                        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "旧正文"}]}],
+                    },
+                    "targets": {"all": True},
+                },
+            )
+            assert draft.status_code == 200, draft.text
+            draft_id = draft.json()["id"]
+            version = draft.json()["version"]
+
+            def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+                if (
+                    messages
+                    and isinstance(messages[-1], ModelRequest)
+                    and any(part.part_kind == "tool-return" for part in messages[-1].parts)
+                ):
+                    return ModelResponse(parts=[TextPart(content="已处理")])
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name="announcement_update_draft",
+                            tool_call_id="write_draft",
+                            args={
+                                "announcement_id": draft_id,
+                                "expected_version": version,
+                                "title": "新草稿",
+                                "content_markdown": "新正文",
+                            },
+                        )
+                    ]
+                )
+
+            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            chat = client.post(path, headers=headers, json={"messages": [_ui_user_msg("修改公告草稿")]})
+            assert chat.status_code == 200, chat.text
+            (card,) = [e["data"] for e in _parse_sse_events(chat.text) if e.get("type") == "data-ai-confirmation"]
+            confirm_id = UUID(card["confirmation_id"])
+            approval = client.post(
+                f"/api/v1/tenant/ai/confirmations/{confirm_id}/decision", headers=headers, json={"decision": "approve"}
+            )
+            assert approval.status_code == 200
+            assert approval.json()["batch_complete"]
+            resume = {"messages": [], "trigger": "resume-approval"}
+            commit = AsyncSession.commit
+            triggered = False
+
+            async def interrupt_commit(session: AsyncSession) -> None:
+                nonlocal triggered
+                context = get_current_tenant_audit_ai_context()
+                if context is None or context.confirmation_id != confirm_id:
+                    await commit(session)
+                    return
+                assert not triggered
+                triggered = True
+                if fault != "before_commit":
+                    await commit(session)
+                if fault == "late_timeout":
+                    raise TimeoutError("草稿已提交，返回详情超时")
+                if fault == "late_error":
+                    raise RuntimeError("草稿已提交，返回结果前发生异常")
+                raise asyncio.CancelledError
+
+            if fault == "after_result":
+                with patch("app.ai.tools.registry._record_tool_audit", side_effect=asyncio.CancelledError) as audit:
+                    reply = client.post(path, headers=headers, json=resume)
+                    audit.assert_awaited_once()
+                    assert audit.await_args is not None
+                    assert audit.await_args.kwargs["result_status"] == "ok"
+            else:
+                with patch.object(AsyncSession, "commit", interrupt_commit):
+                    reply = client.post(path, headers=headers, json=resume)
+                assert triggered
+
+            assert reply.status_code == 200
+            events = _parse_sse_events(reply.text)
+            assert any(e.get("type") == "tool-input-available" for e in events)
+            if fault in {"late_error", "late_timeout"}:
+                (output,) = [e["output"] for e in events if e.get("type") == "tool-output-available"]
+                assert output == {"ok": True, "message": "写入已提交，详情返回中断，请刷新页面核对。"}
+                (final_card,) = [e["data"] for e in events if e.get("type") == "data-ai-confirmation"]
+                assert final_card["outcome"] == "executed"
+            else:
+                assert not any(e.get("type") == "finish" for e in events)
+            written = fault != "before_commit"
+            assert client.post(path, headers=headers, json=resume).status_code == 409
+            current = client.get(f"{api}/{draft_id}", headers=headers).json()
+            assert current["version"] == version + int(written)
+            assert current["title"] == ("新草稿" if written else "旧草稿")
+
+            async def verify() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    runs = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).all()
+                    assert len(runs) == 2
+                    assert all(run.finished_at is not None for run in runs)
+                    saved = (
+                        await ts.scalars(
+                            select(TenantAuditEvent).where(
+                                TenantAuditEvent.action == TenantAuditAction.ANNOUNCEMENT_DRAFT_SAVED.value,
+                                TenantAuditEvent.target_id == draft_id,
+                            )
+                        )
+                    ).all()
+                    assert [row.detail["confirmation_id"] for row in saved] == ([str(confirm_id)] if written else [])
+                    conf = await ts.get(AiConfirmation, confirm_id)
+                    assert conf is not None
+                    assert conf.state is AiConfirmationState.CONSUMED
+                    if fault in {"late_error", "late_timeout"}:
+                        (audit_row,) = (
+                            await ts.scalars(
+                                select(TenantAuditEvent).where(
+                                    TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                    TenantAuditEvent.detail["confirmation_id"].astext == str(confirm_id),
+                                )
+                            )
+                        ).all()
+                        assert audit_row.detail["status"] == "committed_response_failed"
+                    expected = AiConfirmationOutcome.EXECUTED if written else AiConfirmationOutcome.FAILED
+                    status = AiRunStatus.COMPLETED if fault in {"late_error", "late_timeout"} else AiRunStatus.STOPPED
+                    assert all(run.status is status for run in runs)
+                    assert conf.outcome is expected
+                    assert conf.card_payload is not None
+                    assert conf.card_payload["outcome"] == expected.value
+                    assert conf.void_reason == (None if written else "resume_interrupted")
+
+            assert client.portal is not None
+            client.portal.call(verify)
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))

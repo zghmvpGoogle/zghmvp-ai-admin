@@ -1320,7 +1320,7 @@ async def stream_ai_chat(
     async def _finish_setup_failure(cancelled: bool) -> None:
         try:
             status = AiRunStatus.STOPPED if cancelled else AiRunStatus.FAILED
-            await settlement.terminate(status, "cancelled" if cancelled else "setup_failed", before_stream=True)
+            await settlement.terminate(status, "cancelled" if cancelled else "setup_failed")
         finally:
             await _release_lease()
 

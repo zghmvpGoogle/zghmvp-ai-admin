@@ -40,6 +40,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiConfirmationOutcome, AiScene
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.tenant.ai import AiConfirmation
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.tenancy import open_tenant_session
 
@@ -549,7 +550,9 @@ async def _record_tool_audit(
     """在独立短事务中写入 ai.tool_called（data_access）审计，绝不记录参数明文或返回正文。"""
     now = deps.now()
     outcome = (
-        TenantAuditOutcome.ALLOWED if result_status in {"ok", "not_found_or_denied"} else TenantAuditOutcome.DENIED
+        TenantAuditOutcome.ALLOWED
+        if result_status in {"ok", "not_found_or_denied", "committed_response_failed"}
+        else TenantAuditOutcome.DENIED
     )
     detail: dict[str, Any] = {
         "tool_name": tool_name,
@@ -582,6 +585,66 @@ async def _record_tool_audit(
             target_id=deps.run_id,
             detail=detail,
         )
+
+
+async def _write_error_result(
+    ctx: RunContext[AiRunDeps], spec: RegisteredAiTool, args_hash: str, exc: Exception
+) -> dict[str, str | bool]:
+    """写工具不重试。先读业务事务的结果，再区分返回详情失败和真正未写入。"""
+    deps = ctx.deps
+    tc_id = ctx.tool_call_id or ""
+    approved = deps.approved_confirmations[tc_id]
+    async with (
+        deps.platform_session_factory() as platform,
+        open_tenant_session(
+            deps.tenant_id, platform_session=platform, engine_pool=deps.engine_pool, now=deps.now()
+        ) as session,
+    ):
+        # 与原写事务在同一确认行上串行，避免提交应答丢失时读取到旧状态。
+        persisted = await session.scalar(
+            select(AiConfirmation.outcome).where(AiConfirmation.id == approved.confirmation_id).with_for_update()
+        )
+    if persisted is AiConfirmationOutcome.EXECUTED:
+        logger.warning(
+            "AI 写入已提交，返回详情中断", extra={"tool_name": spec.name, "exception_type": type(exc).__qualname__}
+        )
+        status = "committed_response_failed"
+        outcome = AiConfirmationOutcome.EXECUTED
+        result: dict[str, str | bool] = {"ok": True, "message": "写入已提交，详情返回中断，请刷新页面核对。"}
+    elif isinstance(exc, TimeoutError):
+        status = "timeout"
+        outcome = AiConfirmationOutcome.FAILED
+        result = {"ok": False, "message": "写入执行超时，请刷新页面核对草稿实际状态"}
+    elif isinstance(exc, AppError):
+        conflict = exc.code is ErrorCode.OBJECT_VERSION_CONFLICT
+        status = "version_conflict" if conflict else "failed"
+        outcome = AiConfirmationOutcome.VERSION_CONFLICT if conflict else AiConfirmationOutcome.FAILED
+        result = {
+            "ok": False,
+            "code": exc.code.value,
+            "message": "草稿已被他人更新，本次写入未覆盖他人修改，请重新读取最新版本后再发起修改。"
+            if conflict
+            else f"写入执行未完成：{exc.message}，请刷新页面核对实际状态。",
+        }
+    else:
+        logger.exception(
+            "AI 工具执行发生未预期异常", extra={"tool_name": spec.name, "exception_type": type(exc).__qualname__}
+        )
+        status = "unexpected_error"
+        outcome = AiConfirmationOutcome.FAILED
+        result = {"ok": False, "message": "写入执行发生异常，请刷新页面并以审计记录为准核对实际状态。"}
+    deps.confirmation_outcomes[tc_id] = (
+        outcome,
+        None if outcome is AiConfirmationOutcome.EXECUTED else str(result["message"]),
+    )
+    await _record_tool_audit(
+        deps,
+        tool_name=spec.name,
+        args_hash=args_hash,
+        result_status=status,
+        confirmation_id=str(approved.confirmation_id),
+    )
+    return result
 
 
 def _make_pydantic_tool(
@@ -680,29 +743,18 @@ def _make_pydantic_tool(
                     )
                 else:
                     raw_result = await spec.handler(deps, validated_params)
-        except TimeoutError:
-            await _record_tool_audit(
-                deps,
-                tool_name=spec.name,
-                args_hash=args_hash,
-                result_status="timeout",
-                confirmation_id=confirmation_id_str,
-            )
+        except Exception as exc:
             if spec.risk is ToolRisk.CONFIRM_WRITE:
-                if ctx.tool_call_id:
-                    deps.confirmation_outcomes[ctx.tool_call_id] = (
-                        AiConfirmationOutcome.FAILED,
-                        "执行超时，请刷新页面核对实际状态",
+                return await _write_error_result(ctx, spec, args_hash, exc)
+            if isinstance(exc, TimeoutError):
+                await _record_tool_audit(deps, tool_name=spec.name, args_hash=args_hash, result_status="timeout")
+                return "工具执行超时，请缩小查询范围后重试"
+            if isinstance(exc, AppError):
+                if deps.scene is AiScene.ANALYSIS_CHAT:
+                    await _record_tool_audit(
+                        deps, tool_name=spec.name, args_hash=args_hash, result_status=exc.code.value.lower()
                     )
-                return {"ok": False, "message": "写入执行超时，请刷新页面核对草稿实际状态"}
-            return "工具执行超时，请缩小查询范围后重试"
-        except AppError as exc:
-            if deps.scene is AiScene.ANALYSIS_CHAT:
-                await _record_tool_audit(
-                    deps, tool_name=spec.name, args_hash=args_hash, result_status=exc.code.value.lower()
-                )
-                raise AppError(exc.code, "分析工具不可用") from None
-            if spec.risk is ToolRisk.READ_ONLY:
+                    raise AppError(exc.code, "分析工具不可用") from None
                 if exc.code in {ErrorCode.NOT_FOUND, ErrorCode.PERMISSION_DENIED}:
                     await _record_tool_audit(
                         deps,
@@ -727,64 +779,11 @@ def _make_pydantic_tool(
                 )
                 return f"工具调用失败：{exc.message}"
 
-            # 写入类严禁重试：记录真实结果并返回中文说明
-            if exc.code is ErrorCode.OBJECT_VERSION_CONFLICT:
-                if ctx.tool_call_id:
-                    deps.confirmation_outcomes[ctx.tool_call_id] = (
-                        AiConfirmationOutcome.VERSION_CONFLICT,
-                        exc.message,
-                    )
-                await _record_tool_audit(
-                    deps,
-                    tool_name=spec.name,
-                    args_hash=args_hash,
-                    result_status="version_conflict",
-                    confirmation_id=confirmation_id_str,
-                )
-                return {
-                    "ok": False,
-                    "code": ErrorCode.OBJECT_VERSION_CONFLICT.value,
-                    "message": "草稿已被他人更新，本次写入未覆盖他人修改，请重新读取最新版本后再发起修改。",
-                }
-            if ctx.tool_call_id:
-                deps.confirmation_outcomes[ctx.tool_call_id] = (
-                    AiConfirmationOutcome.FAILED,
-                    exc.message,
-                )
-            await _record_tool_audit(
-                deps,
-                tool_name=spec.name,
-                args_hash=args_hash,
-                result_status="failed",
-                confirmation_id=confirmation_id_str,
-            )
-            return {
-                "ok": False,
-                "code": exc.code.value,
-                "message": f"写入执行未完成：{exc.message}，请刷新页面核对实际状态。",
-            }
-        except Exception as exc:
             logger.exception(
                 "AI 工具执行发生未预期异常",
                 extra={"tool_name": spec.name, "exception_type": type(exc).__qualname__},
             )
-            await _record_tool_audit(
-                deps,
-                tool_name=spec.name,
-                args_hash=args_hash,
-                result_status="unexpected_error",
-                confirmation_id=confirmation_id_str,
-            )
-            if spec.risk is ToolRisk.CONFIRM_WRITE:
-                if ctx.tool_call_id:
-                    deps.confirmation_outcomes[ctx.tool_call_id] = (
-                        AiConfirmationOutcome.FAILED,
-                        "执行发生内部异常，请刷新页面核对",
-                    )
-                return {
-                    "ok": False,
-                    "message": "写入执行发生异常，请刷新页面并以审计记录为准核对实际状态。",
-                }
+            await _record_tool_audit(deps, tool_name=spec.name, args_hash=args_hash, result_status="unexpected_error")
             return "工具暂时不可用，请稍后重试"
 
         # 5) 出参严格按 output_model 白名单投影
