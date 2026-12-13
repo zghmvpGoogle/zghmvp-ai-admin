@@ -36,6 +36,7 @@ import { sessionManager } from '@/lib/session-manager'
 import { CanvasGraph, layout } from './CanvasGraph'
 import { difference } from './proposal'
 import { useCanvasRun } from './run'
+import { useExcelPreflight } from './ExcelPreflight'
 import { Dialog } from './Dialogs'
 import { contentOf, useDraftSession } from './drafts'
 import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
@@ -54,6 +55,7 @@ import {
   issueList,
   issueMessage,
   ancestors,
+  isSource,
   draftIssues,
   describeIssue,
   placeNode,
@@ -98,7 +100,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
     },
   })
   const specs = useMemo(() => types.data ?? {}, [types.data])
-  const source = Object.values(specs).find((spec) => spec.privacy === 'source')
+  const source = specs.dataset
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
@@ -145,6 +147,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
   } = useStore(store)
   const { plan, selected, parameters } = current
   const execution = useCanvasRun(plan)
+  const excel = useExcelPreflight()
   const progress = lastRun?.state === 'running' ? execution.nodes : (lastRun?.nodes ?? [])
   const failed = progress.find((n) => n.state === 'failed')
   // 服务端分析凭据有效期五分钟。从发起时计时，避免再次选中节点后复用过期凭据。
@@ -169,8 +172,8 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
     }
   }, [lastRun, store])
   const node = plan.nodes.find((n) => n.id === selected)
-  const roots = plan.nodes.filter((n) => n.type === 'dataset')
-  const connectedRoot = ancestors(plan, selected).find((n) => n.type === 'dataset')
+  const roots = plan.nodes.filter(isSource)
+  const connectedRoot = ancestors(plan, selected).find(isSource)
   const root = connectedRoot ?? roots[0]
   const dataset = datasets.find((d) => d.id === root?.config.dataset_id)
   const hasPerson = roots.some((n) => datasets.some((d) => d.id === n.config.dataset_id && d.person_related))
@@ -274,14 +277,17 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
     if (!candidate && !item) throw new Error('请先选择要预览的端口')
     const ports = runPorts(snapshot.current.plan, { specs, datasets, schema: snapshot.schema }, target, output)
     show(null)
-    // Excel 预检在此完成，上传与执行必须沿用同一份快照和运行编号。
+    // 预检可能持续数分钟，只有原画布和参数仍有效时才提交本轮文件。
+    const signature = JSON.stringify([snapshot.current.plan, snapshot.current.parameters, values])
+    const prepared = await excel.prepare(snapshot.current.plan, target, datasets)
+    if (!prepared) return
     const latest = store.getState()
     if (
       snapshot.revision !== latest.revision ||
       snapshot.saved !== latest.saved ||
-      snapshot.current.parameters !== latest.current.parameters
+      signature !== JSON.stringify([latest.current.plan, latest.current.parameters, values])
     )
-      throw new Error('画布已更改，请重新发起运行。')
+      throw new Error('画布或参数已更改，请重新发起运行。')
     let id: string | undefined
     try {
       const result = await execution.start(
@@ -293,6 +299,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
           if (candidate && target && output)
             return stream.preview({
               ...contentOf(snapshot.current, candidate, item),
+              excel_inputs: prepared.excel_inputs,
               run_id,
               node_id: target,
               port: output,
@@ -300,6 +307,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
             })
           if (!item) throw new Error('请先保存画布')
           return stream.execute(item.id, {
+            excel_inputs: prepared.excel_inputs,
             run_id,
             version: item.version,
             node_id: target,
@@ -308,6 +316,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
           })
         },
         snapshot.mergePort,
+        prepared.run_id,
       )
       if (!id) return
       if (!result) {
@@ -678,6 +687,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
                   }}
                 >
                   <span className="truncate" title={item?.name}>
+                    {entry.type === 'excel' && 'Excel · '}
                     {item?.name ?? (unconfigured(entry) ? '待选择数据集' : '数据集不可用')}
                   </span>
                 </Button>
@@ -989,6 +999,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
           }}
         />
       )}
+      {excel.dialog}
       {modal?.type === 'run' && (
         <RunDialog
           {...common}
