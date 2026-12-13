@@ -20,7 +20,6 @@ from pydantic import BaseModel, Field, JsonValue, ValidationError
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.run import AgentRunResult
-from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui.vercel_ai.response_types import (
     BaseChunk,
     DataChunk,
@@ -116,15 +115,13 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_key,
     update_tenant_ai_scene_route,
 )
+from app.modules.ai.chat_settlement import ChatRunSettlement
 from app.modules.ai.chat_stream import analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
-    PreparedResumeBatch,
     build_card_payload_from_row,
     claim_paused_run_for_resume,
     consume_and_verify_resume_batch,
     converge_stale_paused_runs_in_tx,
-    create_confirmations_on_pause,
-    finalize_confirmation_outcomes,
     save_confirmation_decision,
 )
 from app.modules.ai.schemas import (
@@ -1211,53 +1208,20 @@ async def stream_ai_chat(
             return extra_tools_by_name[name]
         return get_registered_tool(name)
 
-    prepared_resume: PreparedResumeBatch | None = None
-    outcomes: dict[str, tuple[AiConfirmationOutcome, str | None]] = {}
-    run_started_mono = time.monotonic()
-    elapsed_pre_pause_base_ms = 0
-
-    async def _mark_run_terminated(status: AiRunStatus, finish_reason: str) -> None:
-        end_now = effective_clock().astimezone(UTC)
-        total_elapsed = elapsed_pre_pause_base_ms + int((time.monotonic() - run_started_mono) * 1000)
-        try:
-            async with (
-                platform_session_factory() as p_s,
-                open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
-                t_s.begin(),
-            ):
-                run_row = await t_s.get(AiRun, run_id)
-                # 续跑凭证和子运行在同一事务提交。子运行没有落库时，保留父运行供下次按凭证状态恢复。
-                # 上游已持久化完成、暂停或错误时，流关闭不得覆盖原终态。
-                if run_row is None or run_row.status is not AiRunStatus.RUNNING:
-                    return
-                run_row.status = status
-                run_row.elapsed_ms = total_elapsed
-                run_row.finish_reason = finish_reason
-                run_row.finished_at = end_now
-                if prepared_resume is not None:
-                    parent = await t_s.get(AiRun, prepared_resume.paused_run_id)
-                    if parent is not None and parent.status is AiRunStatus.RESUMING:
-                        parent.status = status
-                        parent.finish_reason = finish_reason
-                        parent.finished_at = end_now
-                    await finalize_confirmation_outcomes(
-                        t_s,
-                        confirmation_ids_by_tool_call=prepared_resume.confirmation_ids_by_tool_call,
-                        outcomes_by_tool_call=outcomes,
-                    )
-        except Exception as exc:
-            logger.warning(
-                "回写 AI 运行终止状态失败",
-                extra={"run_id": str(run_id), "error_type": type(exc).__qualname__},
-            )
+    settlement = ChatRunSettlement(
+        run_id=run_id,
+        tenant_id=ctx.tenant_id,
+        platform_session_factory=platform_session_factory,
+        engine_pool=engine_pool,
+        clock=effective_clock,
+    )
 
     async def _on_stream_error(err_payload: AiErrorPayload, _exc: Exception) -> None:
-        await _mark_run_terminated(AiRunStatus.FAILED, err_payload.code.value.lower())
+        await settlement.terminate(AiRunStatus.FAILED, err_payload.code.value.lower())
 
     async def _on_complete(result: AgentRunResult[Any]) -> AsyncIterator[BaseChunk]:
         end_now = effective_clock().astimezone(UTC)
-        total_elapsed = elapsed_pre_pause_base_ms + int((time.monotonic() - run_started_mono) * 1000)
-        emitted_cards: list[AiConfirmationCardPayload] = []
+        total_elapsed = settlement.elapsed_ms()
         answer = None
         proposal_event = None
         if turn is not None:
@@ -1325,42 +1289,15 @@ async def stream_ai_chat(
                 now=end_now,
             )
 
-            # 2) 若是审批续跑，完成父暂停运行并写回本批次执行结果
-            if prepared_resume is not None:
-                parent = await t_s.get(AiRun, prepared_resume.paused_run_id)
-                if parent is not None and parent.status is AiRunStatus.RESUMING:
-                    parent.status = AiRunStatus.COMPLETED
-                    parent.finish_reason = "resumed_completed"
-                    parent.finished_at = end_now
-                emitted_cards.extend(prepared_resume.pre_denied_cards)
-                finalized_cards = await finalize_confirmation_outcomes(
-                    t_s,
-                    confirmation_ids_by_tool_call=prepared_resume.confirmation_ids_by_tool_call,
-                    outcomes_by_tool_call=outcomes,
-                )
-                emitted_cards.extend(finalized_cards)
-
-            # 3) 根据输出判定完成或再次暂停生成新确认凭证批次
-            run_row = await t_s.get(AiRun, run_id)
-            assert run_row is not None
-            if isinstance(result.output, DeferredToolRequests):
-                new_cards = await create_confirmations_on_pause(
-                    t_s,
-                    run_row=run_row,
-                    deps=deps,
-                    deferred=result.output,
-                    usage=result.usage,
-                    elapsed_ms=total_elapsed,
-                    ttl_seconds=runtime_params.confirmation_ttl_seconds,
-                    now=end_now,
-                    tool_lookup=_tool_lookup,
-                )
-                emitted_cards.extend(new_cards)
-            else:
-                run_row.status = AiRunStatus.COMPLETED
-                run_row.elapsed_ms = total_elapsed
-                run_row.finish_reason = "stop"
-                run_row.finished_at = end_now
+            emitted_cards = await settlement.complete_in_tx(
+                t_s,
+                deps=deps,
+                result=result,
+                now=end_now,
+                elapsed_ms=total_elapsed,
+                ttl_seconds=runtime_params.confirmation_ttl_seconds,
+                tool_lookup=_tool_lookup,
+            )
             await t_s.commit()
             await p_s.rollback()
 
@@ -1376,16 +1313,16 @@ async def stream_ai_chat(
 
     async def _on_cancel(cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
         reason = "run_timeout" if isinstance(cancelled, RunTimedOut) else "cancelled"
-        await _mark_run_terminated(AiRunStatus.STOPPED, reason)
+        await settlement.terminate(AiRunStatus.STOPPED, reason)
         return
         yield  # pragma: no cover
 
     async def _finish_setup_failure(cancelled: bool) -> None:
         try:
             if cancelled:
-                await _mark_run_terminated(AiRunStatus.STOPPED, "cancelled")
+                await settlement.terminate(AiRunStatus.STOPPED, "cancelled")
             else:
-                await _mark_run_terminated(AiRunStatus.FAILED, "setup_failed")
+                await settlement.terminate(AiRunStatus.FAILED, "setup_failed")
         finally:
             await _release_lease()
 
@@ -1466,7 +1403,7 @@ async def stream_ai_chat(
                     )
 
                 async with t_sess.begin():
-                    prepared_resume = await consume_and_verify_resume_batch(
+                    settlement.resume = await consume_and_verify_resume_batch(
                         p_sess,
                         t_sess,
                         ctx=ctx,
@@ -1493,11 +1430,10 @@ async def stream_ai_chat(
                             started_at=now,
                         )
                     )
-                elapsed_pre_pause_base_ms = prepared_resume.elapsed_pre_pause_ms
-                effective_ctx = prepared_resume.fresh_tenant_context
-                initial_usage = deserialize_run_usage(prepared_resume.paused_usage_snapshot)
+                effective_ctx = settlement.resume.fresh_tenant_context
+                initial_usage = deserialize_run_usage(settlement.resume.paused_usage_snapshot)
                 effective_run_timeout = runtime_params.remaining_run_timeout_seconds(
-                    prepared_resume.elapsed_pre_pause_ms
+                    settlement.resume.elapsed_pre_pause_ms
                 )
                 adapter_request_data = build_adapter_request_data(
                     conversation_id=conversation_id,
@@ -1555,8 +1491,8 @@ async def stream_ai_chat(
             storage_root=storage_root,
             clock=effective_clock,
             is_support_session=ctx.is_support_session,
-            confirmation_outcomes=outcomes,
-            approved_confirmations=(prepared_resume.approved_confirmations if prepared_resume is not None else {}),
+            confirmation_outcomes=settlement.outcomes,
+            approved_confirmations=(settlement.resume.approved_confirmations if settlement.resume is not None else {}),
         )
         gateway_model = GatewayModel(
             route=route,
@@ -1585,7 +1521,7 @@ async def stream_ai_chat(
             toolset=toolset,
         )
 
-        run_started_mono = time.monotonic()
+        settlement.started_mono = time.monotonic()
 
         adapter = AdminVercelAIAdapter(
             agent=agent,
@@ -1596,7 +1532,7 @@ async def stream_ai_chat(
 
         event_stream = adapter.run_stream(
             message_history=stored_history,
-            deferred_tool_results=(prepared_resume.deferred_tool_results if prepared_resume is not None else None),
+            deferred_tool_results=(settlement.resume.deferred_tool_results if settlement.resume is not None else None),
             conversation_id=str(conversation_id),
             run_id=str(run_id),
             deps=deps,
@@ -1611,7 +1547,7 @@ async def stream_ai_chat(
             event_stream,
             deps=deps,
             platform_listener=platform_listener,
-            terminate=_mark_run_terminated,
+            terminate=settlement.terminate,
             release_lease=_release_lease,
         )
         return adapter.streaming_response(analysis_event_stream(chunks, run_id=run_id) if turn else chunks)
