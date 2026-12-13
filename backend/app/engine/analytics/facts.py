@@ -18,12 +18,13 @@ type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unava
 
 
 def _format_value(value: int | float | Decimal) -> str:
-    # 与结果表的 Intl.NumberFormat 保持一致，最多六位小数，五入时远离零。
     if isinstance(value, int):
         return f"{value:,}"
+    # NodeResult 将 Decimal 转为浮点数。Intl 按该数的最短十进制表示舍入，恰好一半时远离零。
+    number = Decimal(str(float(value)))
     with localcontext() as context:
         context.rounding = ROUND_HALF_UP
-        return f"{Decimal(str(value)):,.6f}".rstrip("0").rstrip(".")
+        return f"{number:,.6f}".rstrip("0").rstrip(".")
 
 
 class SentenceRequest(Strict):

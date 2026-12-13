@@ -276,6 +276,7 @@ async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: p
             visible.c.id,
             visible.c.name,
             unique.label("plain"),
+            parent.c.id.is_not(None).label("parent_visible"),
             sa.case((unique, visible.c.name), else_=sa.func.coalesce(qualified, visible.c.name)).label("label"),
         )
         .outerjoin(parent, visible.c.parent_id == parent.c.id)
@@ -285,7 +286,7 @@ async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: p
     key = sa.cast(counted.c.id, sa.String)
     suffix = sa.func.left(sa.func.encode(sa.func.sha256(sa.cast(key, sa.LargeBinary)), "hex"), 6)
     label = sa.case(
-        (counted.c.plain | (counted.c.copies == 1), counted.c.label),
+        (counted.c.plain | (counted.c.parent_visible & (counted.c.copies == 1)), counted.c.label),
         else_=counted.c.label + " · " + suffix,
     )
     rows = await db.execute(sa.select(key, label, counted.c.name))

@@ -392,10 +392,26 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 labels = tuple("销售部（办事处） · " + sha256(key.encode()).hexdigest()[:6] for key in (a, b))
                 verify(viewer, labels=tuple(sorted(labels)))
                 verify(limited, labels=("销售部",))
+                # 只增加对 b 自身的授权。李华能看到 a 的上级，不能看到 b 的上级。
+                with local.begin() as c:
+                    c.execute(
+                        text(
+                            "INSERT INTO employee_role_assignments(id,employee_id,role_id,department_id) "
+                            "VALUES (gen_random_uuid(),:employee,:role,:dept)"
+                        ),
+                        {
+                            "employee": sample.accounts["李华"].employee_ids_by_tenant["A"],
+                            "role": tenant.roles["dept_manager"],
+                            "dept": b,
+                        },
+                    )
+                    c.execute(text("UPDATE policy_version SET version=version+1"))
+                hidden_parent = "销售部 · " + sha256(b.encode()).hexdigest()[:6]
+                verify(limited, labels=tuple(sorted(("销售部（办事处）", hidden_parent))))
                 # 两人可见的重名数量不同，但需要短码时同一部门的短码完全相同。
                 department("sales_1", "销售部")
                 department("sales_1", "销售部（办事处）")
-                verify(limited, labels=labels[:1])
+                verify(limited, labels=tuple(sorted((labels[0], hidden_parent))))
                 verify(viewer, labels=tuple(sorted(labels)))
                 update = client.put(
                     "/api/v1/tenant/settings",

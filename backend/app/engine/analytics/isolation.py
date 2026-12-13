@@ -318,13 +318,15 @@ def _restrict_io(event: str, _args: tuple[object, ...]) -> None:
         raise PermissionError("分析进程禁止访问外部资源")
 
 
-def _limit_stack() -> int:
-    _, hard = resource.getrlimit(resource.RLIMIT_STACK)
+def _reserve_thread_stack() -> int:
+    inherited, hard = resource.getrlimit(resource.RLIMIT_STACK)
     size = 8 * 1024**2
     if hard != resource.RLIM_INFINITY:
         size = min(size, hard)
     resource.setrlimit(resource.RLIMIT_STACK, (size, size))
-    return size
+    # glibc 在 exec 时就按继承的软限制确定 pthread 默认栈。此处再限制主线程不会改变它。
+    # 无穷大时 glibc 使用架构默认值，按 8 MiB 预留。
+    return 8 * 1024**2 if inherited == resource.RLIM_INFINITY else max(inherited, size)
 
 
 def restrict() -> Pipe:
@@ -338,7 +340,7 @@ def restrict() -> Pipe:
     if sys.platform == "linux":
         virtual = int(Path("/proc/self/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
         # Polars 线程池已就绪。为 DuckDB 查询池、异步池各预留受限栈，计时线程 1 MiB。
-        stacks = 2 * budget.threads * _limit_stack() + 1024**2
+        stacks = 2 * budget.threads * _reserve_thread_stack() + 1024**2
         cap = virtual + budget.memory + stacks
         resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
     elif sys.platform != "darwin":
