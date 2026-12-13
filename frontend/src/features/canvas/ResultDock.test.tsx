@@ -66,6 +66,11 @@ function workspace() {
 }
 
 describe('端口结果生命周期', () => {
+  it('预览只接收目标和实际使用的上游端口，排除分流的另一出口及旁支', () => {
+    const scope = runPorts(draft.plan, context, 'out', 'output')
+    expect([...scope.keys()]).toEqual(['root:output', 'split:unmatched', 'out:output'])
+    expect([...runPorts(draft.plan, context, 'split', 'matched').keys()]).toEqual(['root:output', 'split:matched'])
+  })
   it('仅接受正在运行的编号和实际端口，终态合并同次增量，取消与切换后丢弃迟到事件', () => {
     const store = workspace()
     const { beginRun, mergePort, finishRun, stopRun, open } = store.getState()

@@ -18,8 +18,6 @@ import type { CanvasItem, DatasetItem, RunParameters, Position } from '@/api/gen
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
-  executeAnalysisCanvas,
-  previewAnalysisDraft,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
   useListAnalysisNodeTypes,
@@ -286,29 +284,31 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
       throw new Error('画布已更改，请重新发起运行。')
     let id: string | undefined
     try {
-      const result = await execution.start(snapshot.current.plan, target, async (run_id) => {
-        id = run_id
-        snapshot.beginRun(run_id, ports, !!candidate)
-        const response =
-          candidate && target && output
-            ? await previewAnalysisDraft({
-                ...contentOf(snapshot.current, candidate, item),
-                run_id,
-                node_id: target,
-                port: output,
-                values,
-              })
-            : item &&
-              (await executeAnalysisCanvas(item.id, {
-                run_id,
-                version: item.version,
-                node_id: target,
-                port: output,
-                parameters: values,
-              }))
-        if (response?.status !== 200) throw new Error('运行失败')
-        return response.data
-      })
+      const result = await execution.start(
+        snapshot.current.plan,
+        target,
+        (run_id, stream) => {
+          id = run_id
+          snapshot.beginRun(run_id, ports, !!candidate)
+          if (candidate && target && output)
+            return stream.preview({
+              ...contentOf(snapshot.current, candidate, item),
+              run_id,
+              node_id: target,
+              port: output,
+              values,
+            })
+          if (!item) throw new Error('请先保存画布')
+          return stream.execute(item.id, {
+            run_id,
+            version: item.version,
+            node_id: target,
+            port: output,
+            parameters: values,
+          })
+        },
+        snapshot.mergePort,
+      )
       if (!id) return
       if (!result) {
         snapshot.stopRun(id, 'cancelled')

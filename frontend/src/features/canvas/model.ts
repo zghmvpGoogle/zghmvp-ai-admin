@@ -504,10 +504,14 @@ interface Run {
 }
 export function runPorts(plan: Plan, ctx: Context, target?: string, output?: string) {
   const ports: Run['ports'] = new Map()
-  for (const node of plan.nodes) {
-    if (target && node.id !== target) continue
+  const scope = target ? ancestors(plan, target) : plan.nodes
+  const ids = new Set(scope.map((n) => n.id))
+  // 单端口预览还会返回本次实际依赖的上游端口，不能纳入同一分流的其他出口。
+  const inputs = new Set(plan.edges.filter((e) => ids.has(e.target)).map((e) => address(e.source, e.source_port)))
+  for (const node of scope) {
     for (const { name } of specFor(ctx.specs, node.type).outputs) {
-      if (output && output !== name) continue
+      if (target && node.id !== target && !inputs.has(address(node.id, name))) continue
+      if (node.id === target && output && output !== name) continue
       const info = structure(plan, node.id, ctx.datasets, ctx.schema, ctx.specs, name)
       ports.set(address(node.id, name), info.personal ? 'schema' : 'data')
     }
