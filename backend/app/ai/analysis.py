@@ -2,11 +2,13 @@
 
 import json
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
+from pydantic_ai import ModelRetry
 from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
@@ -132,6 +134,11 @@ QUESTIONS: dict[Intent, str] = {
     "nodes": "支持哪些节点类型",
     "facts": "解读本次汇总结果",
 }
+# 名称、代号和括号里的算式只参与本地分类，绝不把匹配内容拼到模型请求中。
+_FIELD = r"(?:[a-zA-Z_][a-zA-Z0-9_.]{0,63}|[\u4e00-\u9fff]{1,24})"
+_REFERENCE = rf"(?:{_FIELD}|[\[【「`\"(]{_FIELD}[\]】」`\")])"
+_ANNOTATION = rf"(?:\({_REFERENCE}(?:[-+*/]{_REFERENCE})?\))?"
+_FIELD_LIST = rf"{_REFERENCE}(?:[,、]{_REFERENCE})*(?:[和与]{_REFERENCE})?"
 _PATTERNS: dict[Intent, str] = {
     "sql_count": r"(?:起草|生成|写)?(?i:sql)(?:按(?:部门|维度))?(?:统计(?:人数|数量|记录数)|计数)?",
     "sql_avg": r"(?:起草|生成|写)?(?i:sql)(?:计算|求)平均值",
@@ -142,7 +149,7 @@ _PATTERNS: dict[Intent, str] = {
     "formula_length": r"(?:起草|生成|写)?公式计算文本长度",
     "formula_year": r"(?:起草|生成|写)?公式提取年份",
     "summary": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)",
-    "bar": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)(?:并|，)?(?:画|绘制|生成)(?:一张)?柱状图",
+    "bar": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数),?(?:并|再)?(?:画|绘制|生成)(?:一张)?柱状图",
     "line": r"(?:把选中图表)?改为折线图",
     "branch": r"从选中节点分支添加输出",
     "remove": r"删除选中节点",
@@ -151,30 +158,41 @@ _PATTERNS: dict[Intent, str] = {
     "join": r"关联已选数据集",
     "union": r"追加合并已选数据集",
     "lookup": r"查维后按部门统计人数",
-    "graph": r"(?:当前|这个)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的)?",
-    "fields": (
-        r"(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?"
-        r"(?:数据集|字段|列|维度|度量)(?:有哪些|有什么)?"
-    ),
+    "graph": r"(?:当前|这个|这张)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的|有哪些节点)?",
     "nodes": r"(?:支持|可以使用|有)?(?:哪些|什么)?节点(?:类型)?(?:有哪些|有什么)?",
+    # 先识别数值问题，避免将「汇总结果是什么」中的「汇总结果」误识别为字段名。
     "facts": (
         r"(?:本次|当前|这个)?(?:节点)?(?:运行|执行|分析|汇总|统计)?"
         r"(?:结果|数据|人数|去重人数|计数)(?:是多少|是什么|如何|有多少|怎么样)?"
+        rf"|(?:本次|当前)?(?:汇总|统计)?(?:结果中,?)?(?:哪个|哪一)(?:组|个组|类|品类|部门)的?"
+        rf"{_REFERENCE}{_ANNOTATION}(?:最高|最低|最大|最小|最多|最少)"
+        rf"|(?:统计|计算|求)?(?:一下)?(?:字段|指标)?{_REFERENCE}{_ANNOTATION}的?"
+        r"(?:合计|平均值|总和|汇总结果|统计结果)(?:是多少|如何|怎么样)?"
+        rf"|(?:字段|指标)?{_REFERENCE}{_ANNOTATION}(?:是多少|有多少)"
+        rf"|(?:本次|当前)?汇总结果\({_FIELD_LIST}\)"
+    ),
+    "fields": (
+        r"(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?"
+        rf"(?:数据集|字段|列|维度|度量)(?:有哪些|有什么)?(?:\((?:比如|例如)?{_FIELD_LIST}\))?"
+        rf"|(?:数据集|字段|列)?{_FIELD_LIST}{_ANNOTATION}(?:字段|列)?"
+        r"(?:是什么(?:类型|字段|意思)?|是维度还是度量|有哪些字段|可以用吗)"
+        rf"|(?:数据集)?(?:有|包含|支持){_REFERENCE}(?:这个)?(?:字段|列)吗"
+        rf"|(?:字段|列){_FIELD_LIST}{_ANNOTATION}"
     ),
 }
 
 
 def parse_intent(question: str) -> Intent:
-    # 不截取关键字。任何无法解释的前后缀（包括筛选条件）都留在本地。
-    text = re.sub(r"\s+", "", question).rstrip("？?。！!")
+    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question)).rstrip("?。!.！")
+    text = re.sub(r"^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?", "", text)
+    text = re.sub(r"^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?", "", text)
+    # 保留整句匹配，不能把筛选条件当成中文列名。
+    if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "分析对话不支持筛选条件或执行指令")
     for intent, pattern in _PATTERNS.items():
-        if re.fullmatch(
-            r"(?:请|请问|帮我|请帮我)?(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结)?(?:一下)?" + pattern, text
-        ):
+        if re.fullmatch(pattern, text):
             return intent
-    raise AppError(
-        ErrorCode.VALIDATION_FAILED, "请只询问画布结构、可用字段、节点类型或本次汇总结果，去掉名称、代码和筛选条件"
-    )
+    raise AppError(ErrorCode.VALIDATION_FAILED, "请询问画布结构、可用字段、节点类型或本次汇总结果，不要包含筛选条件")
 
 
 DESCRIBE = "analysis_describe"
@@ -222,20 +240,70 @@ class AnalysisTurn:
     batch: ProposalBatch | DraftCode | None = None
     node_input: AssistantInput | None = None
     input_names: tuple[str, ...] = ()
+    retry_final: bool = False
+    returned: set[str] = field(default_factory=set)
+    attempts: int = 0
+    audit: dict[str, int] = field(default_factory=dict)
 
     @property
     def proposal_tool(self) -> str:
         return DRAFT_TOOLS.get(draft_kind(self.intent) or "", PROPOSE)
 
-    returned: set[str] = field(default_factory=set)
-    attempts: int = 0
-    audit: dict[str, int] = field(default_factory=dict)
+    @property
+    def tool(self) -> str:
+        if self.intent in PROPOSAL_INTENTS:
+            return self.proposal_tool
+        return READ_FACTS if self.intent == "facts" else DESCRIBE
+
+    def tool_instruction(self) -> str:
+        instruction = f"本步只调用 {self.tool} 一次，不输出文本。"
+        if self.tool in (DESCRIBE, READ_FACTS):
+            return instruction + "参数必须是空对象 {}，不要传节点、字段或意图。"
+        if self.tool != PROPOSE:
+            return instruction + "参数只能是含 code 字符串的对象。"
+        instruction += (
+            "参数是含 operations 数组的对象。只用提供的目录，不调用其他工具。"
+            "新节点代号从已有最大编号的下一号开始。add_edge 不要提供边代号。"
+        )
+        if self.intent in {"summary", "bar"}:
+            instruction += (
+                "从 D1 的首个 roots 节点新建独立分支，空图才新增 dataset。不要从已有汇总或图表再汇总。"
+                "新增 aggregate，groups 只放 D1 的首个 dimension 代号，protected 为真用 distinct_person，"
+                "否则用 count，省略 column。用 add_edge 连接来源与汇总。"
+            )
+            if self.intent == "bar":
+                instruction += (
+                    '再新增 chart，chart_type 为 bar，axis 与分组代号一致，measures 为 ["M1"]，从新增汇总连入。'
+                )
+        return instruction
+
+    def final_instruction(self) -> str:
+        return (
+            f'本轮工具已成功返回。禁止再调用工具。只输出 JSON 对象 {{"intent":"{self.intent}"}}，'
+            "不要附加解释、数字或其他字段。"
+        )
+
+    def validate_output(self, output: str) -> str:
+        # 只接受完整的单个代号或单字段对象，避免提取子串时忽略编造的数值或额外字段。
+        text = output.strip()
+        if fenced := re.fullmatch(r"```(?:json)?\s*([^`]+)```|`([^`]+)`", text):
+            text = (fenced[1] or fenced[2]).strip()
+        if wrapped := re.fullmatch(r'\{\s*"intent"\s*:\s*"([a-z_]+)"\s*\}|"([a-z_]+)"', text):
+            text = wrapped[1] or wrapped[2]
+        if self.tool not in self.returned:
+            if text == "clarify" and self.intent in PROPOSAL_INTENTS:
+                return text
+            raise ModelRetry(self.tool_instruction())
+        if text not in {self.intent, self.tool}:
+            self.retry_final = True
+            raise ModelRetry(self.final_instruction())
+        return self.intent
 
     def assemble(self, version: str) -> tuple[list[ModelMessage], ModelRequestParameters, int]:
         # 不转发 SDK 的历史、思考、工具调用参数、错误、动态描述、元数据或输出 Schema。
         # 仅用静态签名。提案不回放工具参数或本地字段映射。
         proposing = self.intent in PROPOSAL_INTENTS
-        name = self.proposal_tool if proposing else READ_FACTS if self.intent == "facts" else DESCRIBE
+        name = self.tool
         if self.intent not in QUESTIONS:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析意图无效")
         fragments: list[dict[str, object]] = [{"source": "intent", "intent": self.intent}]
@@ -263,6 +331,8 @@ class AnalysisTurn:
             if result is None or (isinstance(result, Facts) and result.suppressed and result.items):
                 raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少可用的汇总依据")
             fragments.append(type(result).model_validate_json(result.model_dump_json()).model_dump(mode="json"))
+            if self.retry_final:
+                fragments.append({"source": "issue_code", "code": "invalid_answer"})
         else:
             tools.append(
                 ToolDefinition(
@@ -277,10 +347,15 @@ class AnalysisTurn:
                 fragments.append(
                     {
                         "source": "issue_code",
-                        "code": "invalid_operations" if proposing else "工具参数无效，请使用空参数重试",
+                        "code": "invalid_operations" if proposing else "empty_arguments_required",
                     }
                 )
-        instructions = get_prompt_version(AiScene.ANALYSIS_CHAT, version).instructions
+        # 工具与最终回复分步发出。只补充当前协议，不回放 ModelRetry 原文或任何上游内容。
+        instructions = (
+            get_prompt_version(AiScene.ANALYSIS_CHAT, version).instructions
+            + "\n"
+            + (self.final_instruction() if name in self.returned else self.tool_instruction())
+        )
         body = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
         if len(body) > 24000:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析结构过长，请缩小范围")

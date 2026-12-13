@@ -159,10 +159,13 @@ async def _validate(
         {**base.draft.model_dump(), "definition": graph, "dataset_versions": base.dataset_versions}
     )
     _, plan, stats = await service._candidate(ctx, db, candidate, box, settings, inference=tracker)
-    if not plan or stats.issues or plan.dataset_ids != base.dataset_versions.keys():
-        raise _conflict()
+    # 候选图自身的配置或连线错误与基线并发变更分开。基线由 proposal_input 在推导前和发布锁内复核。
+    if stats.issues:
+        raise service._invalid(stats.issues)
+    if not plan or plan.dataset_ids != base.dataset_versions.keys():
+        raise AppError(ErrorCode.VALIDATION_FAILED, "提案必须使用当前草稿的数据集")
     if protected and not any(n.info.privacy == "protect" for n in plan.nodes):
-        raise _conflict()
+        raise AppError(ErrorCode.VALIDATION_FAILED, "涉人提案必须包含保护汇总")
     return plan, stats
 
 

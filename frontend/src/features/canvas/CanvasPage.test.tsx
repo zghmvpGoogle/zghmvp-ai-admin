@@ -28,7 +28,7 @@ afterEach(() => {
   sessionManager.store.getState().reset()
 })
 
-function mount() {
+function mount(initialCanvasId?: string) {
   const tenant = { tenant_id: '00000000-0000-4000-8000-000000000101', name: '样本', code: 'alpha' }
   const state = sessionManager.store.getState()
   state.setAccessToken('test-token', 600, Date.now(), {
@@ -44,6 +44,7 @@ function mount() {
     menus: [],
     permissions: ['analysis:canvas:read', 'analysis:canvas:manage', 'analysis:dataset:read'],
   })
+  const onCanvasChange = vi.fn()
   const discard = vi.fn()
   const write = vi.fn()
   server.use(
@@ -58,10 +59,10 @@ function mount() {
   )
   render(
     <QueryClientProvider client={createAppQueryClient()}>
-      <CanvasPage />
+      <CanvasPage initialCanvasId={initialCanvasId} onCanvasChange={onCanvasChange} />
     </QueryClientProvider>,
   )
-  return { discard, write, user: userEvent.setup() }
+  return { discard, write, onCanvasChange, user: userEvent.setup() }
 }
 
 it('选中涉人入口仍可拖入筛选，草稿保留落点和空配置，双击仅可补连非涉人入口', async () => {
@@ -164,6 +165,37 @@ it('选中涉人入口仍可拖入筛选，草稿保留落点和空配置，双�
   })
 })
 
+it('刷新已保存画布只读取对应个人草稿，保留未完成修改和正式版本', async () => {
+  const requested: (string | null)[] = []
+  server.use(
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () => HttpResponse.json({ ...canvas, can_edit: true })),
+    http.get(draftUrl, ({ request }) => {
+      requested.push(new URL(request.url).searchParams.get('canvas_id'))
+      return HttpResponse.json({
+        draft: {
+          canvas_id: canvas.id,
+          version: canvas.version,
+          dataset_versions: {},
+          definition: { schema_version: 2, nodes: [], edges: [], positions: {} },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      })
+    }),
+  )
+  const { user, discard, write } = mount(canvas.id)
+  expect(await screen.findByRole('heading', { name: canvas.name })).toBeVisible()
+  expect(requested).toEqual([canvas.id])
+  expect(await screen.findByText('从一个数据集开始分析')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '丢弃个人草稿' }))
+  await user.click(await screen.findByRole('button', { name: '丢弃草稿' }))
+  await waitFor(() => {
+    expect(discard).toHaveBeenCalledWith({ revision, canvas_id: canvas.id })
+  })
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('新建草稿的数据集已删除，确认丢弃后可重新选择数据集', async () => {
   server.use(http.get(draftUrl, () => HttpResponse.json(unavailable)))
   const { user, discard, write } = mount()
@@ -190,7 +222,7 @@ it.each([true, false])('草稿无法恢复时可按修订号丢弃，正式画�
       ),
     ),
   )
-  const { user, discard, write } = mount()
+  const { user, discard, write, onCanvasChange } = mount()
   await waitFor(() => {
     expect(screen.getByRole('button', { name: '画布与配方' })).toBeEnabled()
   })
@@ -200,6 +232,7 @@ it.each([true, false])('草稿无法恢复时可按修订号丢弃，正式画�
   })
   fireEvent.click(screen.getByRole('button', { name: '打开' }))
   expect(await screen.findByText(/当前显示正式版本/)).toBeVisible()
+  expect(onCanvasChange).toHaveBeenCalledWith(canvas.id)
   expect(await screen.findByRole('heading', { name: canvas.name })).toBeVisible()
   expect(screen.queryByRole('button', { name: '保存画布' })).toBeNull()
   await user.click(screen.getByRole('button', { name: '丢弃个人草稿' }))

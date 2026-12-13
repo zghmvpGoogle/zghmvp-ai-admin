@@ -32,7 +32,7 @@ interface Props {
 function failureMessage(error: Error | undefined) {
   if (error instanceof ApiError) {
     if (error.status === 422)
-      return '请按示例提问，去掉名称和筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
+      return '可询问画布结构、字段、节点类型或汇总结果。暂不支持筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
     if (error.status === 403 || error.status === 404) return '无法访问这段对话，请检查画布和数据集权限。'
     if (error.status === 429) return '已达到问答使用上限，请稍后再试或联系管理员。'
     if (error.status === 409) return '对话仍在处理中，请稍后再试。'
@@ -273,6 +273,7 @@ function Conversation({
           size="sm"
           aria-label="分析会话历史"
           className="min-w-0 flex-1"
+          triggerClassName="pe-7"
           value={id}
           placeholder="当前新对话"
           disabled={pending || streaming || !items.length}

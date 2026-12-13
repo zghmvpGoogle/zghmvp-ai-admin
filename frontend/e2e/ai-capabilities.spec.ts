@@ -177,6 +177,10 @@ async function acceptCodeRecipe(
   const dialog = page.getByRole('dialog')
   const apply = dialog.getByRole('button', { name: '应用', exact: true })
   const save = dialog.getByRole('button', { name: '保存', exact: true })
+  // 刷新会恢复上一份正式画布。代码配方需要独立新建，不能覆盖已经采用的提案。
+  await expect(page.getByRole('heading', { name: '提案保存验证' })).toBeVisible()
+  await button('新建').click()
+  await expect(page).toHaveURL(/\/analysis\/canvas$/)
   await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '代码验收部门')
   await expect(dialog).toHaveCount(0)
   const before = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).length
@@ -620,6 +624,12 @@ test.describe
       await panel.getByTestId('ai-sender-input').press('Enter')
       await expect(panel.getByRole('log')).toContainText('分组汇总')
       await expect(panel.getByRole('log')).toContainText('图表展示')
+      const historyTrigger = panel.getByRole('button', { name: /分析会话历史/ })
+      await expect(historyTrigger).toContainText(/\d{2}:\d{2}/)
+      const indicator = await historyTrigger.locator('.select__indicator').boundingBox()
+      const value = await historyTrigger.locator('.select__value').boundingBox()
+      if (!value || !indicator) throw new Error('分析会话时间或下拉箭头不可见')
+      expect(value.x + value.width).toBeLessThanOrEqual(indicator.x)
       const attempts = readCaptureLines(capture).slice(before)
       expect(attempts).toHaveLength(3)
       expect(attempts[0]).toContain('mock-chat')
@@ -719,6 +729,7 @@ test.describe
       await dialog.getByRole('button', { name: '保存', exact: true }).click()
       const canvas = (await (await saved).json()) as { id: string; version: number }
       expect(canvas.version).toBe(1)
+      await expect(page).toHaveURL(new RegExp(`/analysis/canvas\\?canvas_id=${canvas.id}$`))
       const persisted = await fullstack.inspectAiConversationState({
         tenantCode: TENANT_ALPHA_CODE,
         conversationId: requireValue(applied.url().split('/').at(-1), '分析会话编号'),

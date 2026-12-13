@@ -4,6 +4,7 @@ import type { AnalysisResult, CanvasItem, DraftContent, DraftValidation, Plan } 
 import {
   deriveAnalysisSchema,
   discardAnalysisDraft,
+  getAnalysisCanvas,
   getAnalysisDraft,
   saveAnalysisDraft,
   validateAnalysisDraft,
@@ -137,8 +138,16 @@ export function createDraftSession(store: Store) {
       draftUnavailable,
     })
   }
+  async function load(id: string, keep = false, readDraft = true, signal?: AbortSignal) {
+    const response = await getAnalysisCanvas(id, { signal })
+    signal?.throwIfAborted()
+    if (response.status !== 200) throw new Error('画布不可用')
+    await open(response.data, keep, readDraft)
+    return response.data
+  }
   return {
     open,
+    load,
     schedule,
     cancelPending,
     sendPending,
@@ -165,6 +174,7 @@ export function useDraftSession(
   versions: Versions | undefined,
   dirty: boolean,
   execute: boolean,
+  initialCanvasId?: string,
 ) {
   const [session] = useState(() => createDraftSession(store))
   const {
@@ -176,11 +186,16 @@ export function useDraftSession(
   } = useStore(store)
   useEffect(() => {
     if (canRead && !draftReady && !draftError) {
-      void session.open().catch((error: unknown) => {
-        store.setState({ draftError: message(error) })
+      const controller = new AbortController()
+      const restore = initialCanvasId ? session.load(initialCanvasId, false, true, controller.signal) : session.open()
+      void restore.catch((error: unknown) => {
+        if (!controller.signal.aborted) store.setState({ draftError: message(error) })
       })
+      return () => {
+        controller.abort()
+      }
     }
-  }, [canRead, draftReady, draftError, session, store])
+  }, [canRead, draftReady, draftError, initialCanvasId, session, store])
   // 离开画布页时立即处理最后一次编辑。切换租户或退出时，队列会在发送前检查会话代次。
   useEffect(() => session.sendPending, [session])
   useEffect(() => {

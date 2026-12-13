@@ -197,6 +197,141 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
             asyncio.run(cleanup_golden_sample(sample))
 
 
+def test_bar_proposal_preserves_saved_base_on_tool_retry(platform_admin_url: str, tmp_path: Path) -> None:
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        settings = _build_settings(url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        requests = []
+        # 真实供应商先误调用目录工具。重试从已有入口引出独立分支，使用带来源前缀的字段代号。
+        operations = [
+            {
+                "op": "add_node",
+                "node": "N3",
+                "config": {"type": "aggregate", "groups": ["D1.F1"], "operation": "count", "display": "table"},
+            },
+            {"op": "add_edge", "source": "N1", "target": "N3"},
+            {
+                "op": "add_node",
+                "node": "N4",
+                "config": {"type": "chart", "chart_type": "bar", "axis": "D1.F1", "measures": ["M1"]},
+            },
+            {"op": "add_edge", "source": "N3", "target": "N4"},
+        ]
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            requests.append(repr(messages))
+            if len(requests) == 1:
+                return ModelResponse(parts=[ToolCallPart("analysis_describe", {"node": "N2"})])
+            if info.function_tools:
+                return ModelResponse(parts=[ToolCallPart("analysis_propose", {"operations": operations})])
+            return ModelResponse(parts=[TextPart('{"intent":"bar"}')])
+
+        app = create_app(settings=settings)
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        try:
+            with TestClient(app) as client:
+                headers = _auth(
+                    _login_tenant(
+                        client,
+                        username=tenant.initial_admin_username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tenant.tenant_id,
+                    )
+                )
+                dataset = client.post(
+                    ANALYSIS + "/datasets",
+                    headers=headers,
+                    json={"name": "部门样例", "definition": {"kind": "departments"}},
+                ).json()["id"]
+                definition = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"type": "dataset", "id": "root", "config_version": 1, "config": {"dataset_id": dataset}},
+                        {
+                            "type": "aggregate",
+                            "id": "existing",
+                            "config_version": 1,
+                            "config": {"groups": ["name"], "measures": [{"op": "count", "alias": "original"}]},
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "edge",
+                            "source": "root",
+                            "source_port": "output",
+                            "target": "existing",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        }
+                    ],
+                }
+                canvas = {"name": "部门画布", "definition": definition}
+                saved = client.post(ANALYSIS + "/canvases", headers=headers, json=canvas).json()
+                cid = client.post(CHAT, headers=headers, json={"canvas_id": saved["id"]}).json()["conversation_id"]
+                base = {
+                    "dataset_id": dataset,
+                    "workspace_id": str(uuid4()),
+                    "revision": str(uuid4()),
+                    "turn_id": str(uuid4()),
+                    "anchor": "existing",
+                    "anchor_port": "output",
+                    "draft": {
+                        "canvas_id": saved["id"],
+                        "version": 1,
+                        "dataset_versions": {dataset: 1},
+                        "definition": definition,
+                    },
+                }
+                query = {"question": "按部门统计数量，并画柱状图", "proposal": base}
+                response = client.post(f"{CHAT}/{cid}/chat", headers=headers, json=query)
+                assert '"base_version":1' in response.text, response.text
+                assert len(requests) == 3
+                assert "invalid_operations" in requests[1]
+                assert "original" not in repr(requests)
+                inspect = {"action": "inspect", "base": base}
+                path = f"{ANALYSIS}/proposals/{cid}"
+                review = client.post(path, headers=headers, json=inspect).json()
+                assert review["state"] == "ready"
+                assert [n["type"] for n in review["candidate"]["nodes"]] == [
+                    "dataset",
+                    "aggregate",
+                    "aggregate",
+                    "chart",
+                ]
+                assert review["candidate"]["edges"][1]["source"] == "root"
+                # 图表误连到缺少汇总度量的入口。基线仍有效，只有本轮候选校验失败。
+                operations[-1] = {"op": "add_edge", "source": "N1", "target": "N4"}
+                invalid = client.post(
+                    f"{CHAT}/{cid}/chat",
+                    headers=headers,
+                    json={**query, "proposal": {**base, "turn_id": str(uuid4())}},
+                )
+                assert "data-ai-error" in invalid.text
+                assert "data-analysis-proposal" not in invalid.text
+                local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+                with local.connect() as db:
+                    reasons = db.exec_driver_sql(
+                        "SELECT finish_reason FROM ai_runs WHERE conversation_id=%s", (cid,)
+                    ).scalars()
+                    assert sorted(reasons) == ["stop", "validation_failed"]
+                assert len(requests) == 5
+                # 同一份基线确实被更新时仍须拒绝，不能把旧提案重定向到新版本。
+                changed = client.post(
+                    ANALYSIS + "/canvases",
+                    headers=headers,
+                    json={**canvas, "id": saved["id"], "version": 1, "name": "新版"},
+                )
+                assert changed.status_code == 200, changed.text
+                assert client.post(path, headers=headers, json=inspect).json()["state"] == "conflict"
+                base["turn_id"] = str(uuid4())
+                assert client.post(f"{CHAT}/{cid}/chat", headers=headers, json=query).status_code == 409
+                assert len(requests) == 5
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
 def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_path: Path) -> None:
     with temporary_platform_database(platform_admin_url) as (_, url):
         sample = asyncio.run(build_golden_sample(url))

@@ -599,6 +599,13 @@ def _make_pydantic_tool(
 
         # 2) 校验与规范化入参
         try:
+            if deps.analysis is not None:
+                if spec.name != deps.analysis.tool:
+                    raise ValueError("当前分析意图不允许调用该工具")
+                # 部分兼容供应商给参数多包一层。只展开唯一对象，仍按原模型严格校验。
+                params = raw_kwargs.get("parameters")
+                if len(raw_kwargs) == 1 and isinstance(params, dict):
+                    raw_kwargs = params
             validated_params, _normalized_dict, args_hash = canonicalize_tool_args(spec.params_model, raw_kwargs)
         except (ValidationError, ValueError) as exc:
             if spec.risk is ToolRisk.READ_ONLY:
@@ -609,7 +616,9 @@ def _make_pydantic_tool(
                         args_hash=hashlib.sha256(b"{}").hexdigest(),
                         result_status="validation_failed",
                     )
-                    raise ModelRetry("工具参数无效，请使用空参数重试") from None
+                    if deps.analysis is None:
+                        raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少分析上下文") from None
+                    raise ModelRetry(deps.analysis.tool_instruction()) from None
                 raise ModelRetry(f"工具「{spec.title}」参数校验失败，请修正后重试：{exc}") from None
             if ctx.tool_call_id:
                 deps.confirmation_outcomes[ctx.tool_call_id] = (
