@@ -6,11 +6,10 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -984,52 +983,20 @@ async def stream_ai_chat(
     base = None
     lease_until = now + timedelta(seconds=runtime_params.run_timeout_seconds + _CONVERSATION_LEASE_BUFFER_SECONDS)
 
-    # 封装租约释放函数，保证流前异常或流结束后必定释放
-    async def _release_lease() -> None:
-        release_now = effective_clock().astimezone(UTC)
-        try:
-            async with (
-                platform_session_factory() as p_s,
-                open_tenant_session(
-                    ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=release_now
-                ) as t_s,
-                t_s.begin(),
-            ):
-                await t_s.execute(
-                    update(AiConversation)
-                    .where(
-                        AiConversation.id == conversation_id,
-                        AiConversation.scene == scene,
-                        AiConversation.employee_id == employee_id,
-                        AiConversation.account_id == actor_account_id,
-                        AiConversation.active_run_id == run_id,
-                    )
-                    .values(active_run_id=None, active_run_lease_until=None)
-                )
-        except Exception as exc:
-            logger.warning(
-                "释放 AI 会话租约失败，将随租约到期自动失效",
-                extra={"conversation_id": str(conversation_id), "error_type": type(exc).__qualname__},
-            )
+    settlement = ChatRunSettlement(
+        run_id=run_id,
+        ctx=ctx,
+        conversation_id=conversation_id,
+        scene=scene,
+        platform_session_factory=platform_session_factory,
+        engine_pool=engine_pool,
+        clock=effective_clock,
+    )
 
     extra_tools_by_name = {t.name: t for t in extra_tools}
 
-    claimed_conv: UUID | None = None
-
-    @contextlib.asynccontextmanager
-    async def _guard_lease_claim() -> AsyncGenerator[None]:
-        # 提交与会话退出之间仍可抛错。先让原事务完成收尾，再用独立会话按运行号释放。
-        try:
-            yield
-        except BaseException as exc:
-            if claimed_conv is not None:
-                await await_completion(
-                    _release_lease(), cancel_sink=[exc] if isinstance(exc, asyncio.CancelledError) else None
-                )
-            raise
-
     async with (
-        _guard_lease_claim(),
+        settlement.guard_lease_claim(),
         platform_session_factory() as p_sess,
         open_tenant_session(ctx.tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
     ):
@@ -1171,50 +1138,14 @@ async def stream_ai_chat(
                 now=now,
             )
 
-        # 原子条件更新占用会话租约（短写事务走统一租户写守卫 P -> T，提交后立即释放锁，绝不跨外部模型调用长持锁）
-        await enter_tenant_write_guard(
-            ctx,
-            p_sess,
-            t_sess,
-            required_permission=AI_ASSISTANT_USE,
-            clock=lambda: now,
-        )
-        claimed_conv = (
-            await t_sess.execute(
-                update(AiConversation)
-                .where(
-                    AiConversation.id == conversation_id,
-                    AiConversation.scene == scene,
-                    AiConversation.employee_id == employee_id,
-                    AiConversation.account_id == actor_account_id,
-                    AiConversation.deleted_at.is_(None),
-                    or_(
-                        AiConversation.active_run_id.is_(None),
-                        AiConversation.active_run_lease_until.is_(None),
-                        AiConversation.active_run_lease_until < now,
-                    ),
-                )
-                .values(active_run_id=run_id, active_run_lease_until=lease_until)
-                .returning(AiConversation.id)
-            )
-        ).scalar_one_or_none()
-        await t_sess.commit()
-        await p_sess.rollback()
-        if claimed_conv is None:
-            raise AppError(ErrorCode.AI_CONVERSATION_BUSY, "该会话已有回复正在进行中，请稍候")
+        await settlement.claim_lease(p_sess, t_sess, now=now, lease_until=lease_until)
+
+    settlement.started_mono = time.monotonic()
 
     def _tool_lookup(name: str) -> RegisteredAiTool | None:
         if name in extra_tools_by_name:
             return extra_tools_by_name[name]
         return get_registered_tool(name)
-
-    settlement = ChatRunSettlement(
-        run_id=run_id,
-        tenant_id=ctx.tenant_id,
-        platform_session_factory=platform_session_factory,
-        engine_pool=engine_pool,
-        clock=effective_clock,
-    )
 
     async def _on_stream_error(err_payload: AiErrorPayload, _exc: Exception) -> None:
         await settlement.terminate(AiRunStatus.FAILED, err_payload.code.value.lower())
@@ -1316,13 +1247,6 @@ async def stream_ai_chat(
         await settlement.terminate(AiRunStatus.STOPPED, reason)
         return
         yield  # pragma: no cover
-
-    async def _finish_setup_failure(cancelled: bool) -> None:
-        try:
-            status = AiRunStatus.STOPPED if cancelled else AiRunStatus.FAILED
-            await settlement.terminate(status, "cancelled" if cancelled else "setup_failed")
-        finally:
-            await _release_lease()
 
     try:
         async with (
@@ -1546,14 +1470,14 @@ async def stream_ai_chat(
             deps=deps,
             platform_listener=platform_listener,
             terminate=settlement.terminate,
-            release_lease=_release_lease,
+            release_lease=settlement.release_lease,
         )
         response = adapter.streaming_response(analysis_event_stream(chunks, run_id=run_id) if turn else chunks)
-        return ChatStreamingResponse(response, chunks, _finish_setup_failure)
+        return ChatStreamingResponse(response, chunks, settlement.finish_setup_failure)
     except BaseException as exc:
         # 响应尚未交给流，流的 finally 不会运行。只处理本次运行并立即交还租约。
         await await_completion(
-            _finish_setup_failure(isinstance(exc, asyncio.CancelledError)),
+            settlement.finish_setup_failure(isinstance(exc, asyncio.CancelledError)),
             cancel_sink=[exc] if isinstance(exc, asyncio.CancelledError) else None,
         )
         raise

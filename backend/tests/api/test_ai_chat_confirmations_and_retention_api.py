@@ -1594,7 +1594,7 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
         asyncio.run(cleanup_golden_sample(sample))
 
 
-@pytest.mark.parametrize("interrupt", ["self", "swallow", "drain", "release"])
+@pytest.mark.parametrize("interrupt", ["self", "swallow", "drain", "release", "replaced"])
 def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
     chat_db_url: str, tmp_path: Path, interrupt: str
 ) -> None:
@@ -1665,6 +1665,8 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
             async def drive() -> None:
                 seen: list[str | None] = []
                 execute = AsyncSession.execute
+                successor = uuid4()
+                successor_until = datetime.now(UTC) + timedelta(minutes=2)
 
                 async def delayed_release(session: AsyncSession, statement: Executable) -> object:
                     if (
@@ -1688,6 +1690,21 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
                     try:
                         async with asyncio.timeout(3):
                             await delivered.wait()
+                            if interrupt == "replaced":
+                                # 模拟旧运行清理前，过期租约已由另一运行接管。
+                                async with (
+                                    app.state.platform_session_factory() as ps,
+                                    open_tenant_session(
+                                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                                    ) as ts,
+                                    ts.begin(),
+                                ):
+                                    conv = await ts.get(AiConversation, cid, with_for_update=True)
+                                    assert conv is not None
+                                    assert conv.active_run_id is not None
+                                    conv.active_run_id = successor
+                                    conv.active_run_lease_until = successor_until
+                                consumer.cancel("被接管后关闭")
                             if interrupt in ("drain", "release"):
                                 consumer.cancel("首次关闭")
                                 await cleaning.wait()
@@ -1714,8 +1731,12 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
                 ):
                     conv = await ts.get(AiConversation, cid)
                     assert conv is not None
-                    assert conv.active_run_id is None
-                    assert conv.active_run_lease_until is None
+                    if interrupt == "replaced":
+                        assert conv.active_run_id == successor
+                        assert conv.active_run_lease_until == successor_until
+                    else:
+                        assert conv.active_run_id is None
+                        assert conv.active_run_lease_until is None
                     run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
                     assert run.status is AiRunStatus.STOPPED
                     assert run.finished_at is not None
@@ -1724,6 +1745,10 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
             assert client.portal is not None
             client.portal.call(drive)
             retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("新一轮")]})
+            if interrupt == "replaced":
+                assert retry.status_code == 409
+                assert retry.json()["code"] == ErrorCode.AI_CONVERSATION_BUSY
+                return
             assert retry.status_code == 200, retry.text
             assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
     finally:
