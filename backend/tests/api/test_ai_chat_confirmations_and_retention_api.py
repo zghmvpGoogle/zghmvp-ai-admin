@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
@@ -1259,3 +1260,49 @@ def test_b5_conversation_isolation_busy_delete_and_retention_sweep(tmp_path: Pat
                 asyncio.run(_verify_delete_and_retention())
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_chat_setup_error_releases_lease_and_finishes_run(platform_db_url: str, tmp_path: Path) -> None:
+    sample = asyncio.run(build_golden_sample(platform_db_url))
+    try:
+        settings = _build_settings(platform_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(platform_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant_id = sample.tenants["A"].tenant_id
+        app = create_app(settings=settings)
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            return ModelResponse(parts=[TextPart(content="正常回复")])
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        with TestClient(app) as client:
+            token = _login_tenant(
+                client, username=sample.accounts["李华"].username, password=GOLDEN_ACCOUNT_PASSWORD, tenant_id=tenant_id
+            )
+            headers = _auth(token)
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("工具装配中断")):
+                error = client.post(path, headers=headers, json={"messages": [_ui_user_msg("第一轮")]})
+            assert error.status_code == 500
+
+            async def check_run() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    run = (await ts.execute(select(AiRun).where(AiRun.conversation_id == cid))).scalar_one()
+                    assert run.status is AiRunStatus.FAILED
+                    assert run.finished_at is not None
+
+            assert client.portal is not None
+            client.portal.call(check_run)
+            retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("再次提问")]})
+            assert retry.status_code == 200, retry.text
+            assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
