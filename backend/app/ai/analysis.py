@@ -391,7 +391,7 @@ class AnalysisTurn:
         *,
         comparison: Comparison | None = None,
         aliases: tuple[str, ...] = (),
-        groups: tuple[str, ...] = (),
+        groups: tuple[str, ...] | None = (),
     ) -> str:
         if (
             self.intent in PROPOSAL_INTENTS
@@ -415,6 +415,10 @@ class AnalysisTurn:
             scope = "分析问答不展示个人数值，也未按问题中的姓名或部门筛选。要查看各部门的汇总，请在画布中按部门分组。"
             if facts.suppressed:
                 return f"{scope}\n节点 {facts.node} 的汇总受小样本保护，无法展示或推算。"
+            if groups is None:
+                scope += "\n分组名称过长，已按原始序号显示，请对照本次节点结果。"
+                # 空值不签发事实，按最大原始组号留出空位，不能按有效值数量重新编号。
+                groups = ("",) * max((item.group for item in facts.items), default=0)
             if comparison:
                 result = comparison.render(facts, aliases, groups)
                 return f"{scope}\n比较范围为节点 {facts.node} 的全部可见分组。\n{result}"

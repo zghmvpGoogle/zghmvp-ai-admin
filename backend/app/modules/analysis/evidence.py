@@ -17,13 +17,18 @@ from app.engine.analytics.nodes import AggregateNode
 from app.engine.analytics.plan import Plan
 from app.modules.analysis.schemas import AnalysisResult
 
+MAX_EVIDENCE_LENGTH = 8192  # 与 AnalysisChatRequest.evidence 的长度限制一致。
+
 
 class Receipt(BaseModel):
     expires: datetime
     facts: Facts
     # 仅用于本地显示，不能进入 Facts 工具结果或历史。
-    groups: tuple[str, ...]
+    groups: tuple[str, ...] | None  # 仅凭据超长时整批省略标签，保留事实原始组号。
     aliases: tuple[str, ...]
+
+    def seal(self, box: SecretBox, aad: bytes) -> str:
+        return base64.urlsafe_b64encode(box.encrypt(self.model_dump_json(), aad=aad)).decode()
 
 
 def binding(
@@ -85,10 +90,13 @@ def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: byt
             groups=tuple(groups),
             aliases=tuple(m.alias for m in node.config.measures) if not output.suppressed else (),
         )
-        token = base64.urlsafe_b64encode(box.encrypt(receipt.model_dump_json(), aad=aad)).decode()
-        # 与 AnalysisChatRequest 的凭据长度限制一致，过长时不签发不可用的凭据。
-        if len(token) <= 8192:
-            output.evidence = token
+        token = receipt.seal(box, aad)
+        if len(token) > MAX_EVIDENCE_LENGTH:
+            receipt.groups = None
+            token = receipt.seal(box, aad)
+            if len(token) > MAX_EVIDENCE_LENGTH:
+                raise ValueError("汇总凭据移除分组标签后仍超过长度上限")
+        output.evidence = token
 
 
 def open_evidence(token: str, box: SecretBox, aad: bytes, clock: UtcClock) -> Receipt:
