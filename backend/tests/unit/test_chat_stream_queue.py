@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, DoneChunk
 
-from app.modules.ai.service import _pump_chat_chunks
+from app.modules.ai.chat_stream import _pump_chat_chunks
 
 
 def test_chat_producer_cancels_even_when_queue_is_full() -> None:

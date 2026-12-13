@@ -22,16 +22,8 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, Text
 from pydantic_ai.run import AgentRunResult
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui.vercel_ai.response_types import (
-    AbortChunk,
     BaseChunk,
     DataChunk,
-    DoneChunk,
-    ErrorChunk,
-    FinishChunk,
-    StartChunk,
-    TextDeltaChunk,
-    TextEndChunk,
-    TextStartChunk,
 )
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy import delete, exists, func, literal, or_, select, update
@@ -84,7 +76,6 @@ from app.auth.authorization import (
 )
 from app.auth.guard import enter_tenant_write_guard
 from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE
-from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
 from app.core.cancellation import await_completion
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
@@ -125,6 +116,7 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_key,
     update_tenant_ai_scene_route,
 )
+from app.modules.ai.chat_stream import analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
     PreparedResumeBatch,
     build_card_payload_from_row,
@@ -945,27 +937,6 @@ async def _append_messages_in_tx(
     await tenant_session.flush()
 
 
-async def _pump_chat_chunks(
-    stream: AsyncIterator[BaseChunk], queue: asyncio.Queue[BaseChunk | BaseException | None]
-) -> None:
-    """生产者被取消时由消费者观察任务终态，避免向无人读取的满队列写入取消异常。"""
-    task = asyncio.current_task()
-    try:
-        async for chunk in stream:
-            if task is not None and task.cancelling():
-                raise asyncio.CancelledError
-            await queue.put(chunk)
-    except BaseException as exc:
-        if task is not None and task.cancelling():
-            raise
-        await queue.put(exc)
-    else:
-        # 即使上游捕获取消后正常结束，也要保留取消终态。
-        if task is not None and task.cancelling():
-            raise asyncio.CancelledError
-        await queue.put(None)
-
-
 async def stream_ai_chat(
     *,
     platform_session_factory: async_sessionmaker[AsyncSession],
@@ -1409,180 +1380,6 @@ async def stream_ai_chat(
         return
         yield  # pragma: no cover
 
-    async def _guarded_event_stream() -> AsyncGenerator[BaseChunk]:
-        session_invalidated = asyncio.Event()
-        invalidation_errors: list[AppError] = []
-        stream_done = asyncio.Event()
-
-        def _trigger_session_invalidation(err: AppError) -> None:
-            if not invalidation_errors:
-                invalidation_errors.append(err)
-            session_invalidated.set()
-
-        def _on_session_changed_notify(raw_payload: str) -> None:
-            try:
-                parsed = json.loads(raw_payload)
-            except json.JSONDecodeError:
-                logger.warning("忽略无法解析的 session_changed 通知", extra={"session_id": str(session_id)})
-                return
-            if not isinstance(parsed, dict) or parsed.get("session_id") != str(session_id):
-                return
-            reason = str(parsed.get("reason") or "revoked")
-            if reason == "stale":
-                _trigger_session_invalidation(
-                    AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，已中止当前对话生成")
-                )
-            elif reason == "tenant_unavailable":
-                _trigger_session_invalidation(
-                    AppError(ErrorCode.TENANT_UNAVAILABLE, "当前工作区已不可用，已中止当前对话生成")
-                )
-            else:
-                _trigger_session_invalidation(
-                    AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，已中止当前对话生成")
-                )
-
-        # 以 session_changed LISTEN 通知为主通道，低频周期看门狗（5 秒）仅作断线兜底校准，避免高频占用平台连接池
-        watchdog_poll_seconds = 5.0
-
-        async def _periodic_session_watchdog() -> None:
-            while not stream_done.is_set() and not session_invalidated.is_set():
-                try:
-                    await verify_live_ai_session_state(deps, check_announcement_gate=False)
-                except AppError as exc:
-                    _trigger_session_invalidation(exc)
-                    return
-                except Exception:
-                    # 看门狗只是 LISTEN 主通道的兜底校准：单次校准失败记录后继续下一轮，不中断正在生成的对话
-                    logger.exception(
-                        "AI 对话会话看门狗校准失败",
-                        extra={"tenant_id": str(deps.tenant_id), "run_id": str(run_id), "session_id": str(session_id)},
-                    )
-                try:
-                    await asyncio.wait_for(stream_done.wait(), timeout=watchdog_poll_seconds)
-                    return
-                except TimeoutError:
-                    continue
-
-        if platform_listener is not None:
-            platform_listener.add_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
-
-        chunk_queue: asyncio.Queue[BaseChunk | BaseException | None] = asyncio.Queue(maxsize=32)
-
-        watchdog_task = asyncio.create_task(
-            _periodic_session_watchdog(),
-            name=f"ai-chat-session-watchdog-{run_id}",
-        )
-        producer_task = asyncio.create_task(
-            _pump_chat_chunks(event_stream, chunk_queue),
-            name=f"ai-chat-stream-producer-{run_id}",
-        )
-        invalid_wait_task = asyncio.create_task(
-            session_invalidated.wait(),
-            name=f"ai-chat-session-invalidated-{run_id}",
-        )
-        emitted_any = False
-        get_task: asyncio.Task[BaseChunk | BaseException | None] | None = None
-        interruption: BaseException | None = None
-
-        async def _close_stream() -> None:
-            try:
-                stream_done.set()
-                if platform_listener is not None:
-                    platform_listener.remove_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
-                pending: list[asyncio.Task[Any]] = [invalid_wait_task, watchdog_task, producer_task]
-                if get_task is not None:
-                    pending.append(get_task)
-                for bg_task in pending:
-                    if not bg_task.done():
-                        bg_task.cancel()
-                await asyncio.gather(*pending, return_exceptions=True)
-                if isinstance(interruption, asyncio.CancelledError | GeneratorExit):
-                    await _mark_run_terminated(AiRunStatus.STOPPED, "cancelled")
-                elif interruption is not None:
-                    await _mark_run_terminated(AiRunStatus.FAILED, "stream_failed")
-            finally:
-                await _release_lease()
-
-        try:
-            while True:
-                get_task = asyncio.create_task(chunk_queue.get())
-                done, _ = await asyncio.wait(
-                    {get_task, invalid_wait_task, producer_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if invalid_wait_task in done:
-                    if not get_task.done():
-                        get_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await get_task
-                    producer_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await producer_task
-                    await _mark_run_terminated(AiRunStatus.STOPPED, "session_invalidated")
-                    if emitted_any and invalidation_errors:
-                        err = invalidation_errors[0]
-                        err_payload = AiErrorPayload(code=err.code, message=err.message, detail=err.detail)
-                        yield DataChunk(
-                            type="data-ai-error",
-                            data=err_payload.model_dump(mode="json"),
-                        )
-                    break
-
-                # 上游可能自行取消且没有结束标记。先按序交付缓冲帧，再传播生产者的终态。
-                if producer_task in done and not get_task.done() and chunk_queue.empty():
-                    producer_task.result()
-                    break
-                item = await get_task
-                if item is None:
-                    break
-                if isinstance(item, BaseException):
-                    raise item
-                emitted_any = True
-                yield item
-        except BaseException as exc:
-            interruption = exc
-            raise
-        finally:
-            # 收尾在独立任务完成。已有取消由原调用栈传播，后续取消不得抢先中断收尾。
-            await await_completion(
-                _close_stream(),
-                cancel_sink=[interruption] if isinstance(interruption, asyncio.CancelledError) else None,
-            )
-
-    async def safe_stream() -> AsyncIterator[BaseChunk]:
-        # 只放行提交后由服务端生成的答案。工具参数、思考、原始文本和错误绝不进入浏览器。
-        async with contextlib.aclosing(_guarded_event_stream()) as chunks:
-            async for event in chunks:
-                if isinstance(event, StartChunk):
-                    yield StartChunk(message_id=str(run_id))
-                    yield DataChunk(type="data-analysis-progress", data={"stage": "reading"})
-                elif isinstance(event, DataChunk) and event.type == "data-analysis-proposal":
-                    yield DataChunk(
-                        type=event.type, data=AnalysisProposal.model_validate(event.data).model_dump(mode="json")
-                    )
-                elif isinstance(event, DataChunk) and event.type == "data-analysis-answer":
-                    checked = AnalysisAnswer.model_validate(event.data)
-                    yield TextStartChunk(id=str(run_id))
-                    for line in checked.text.splitlines(keepends=True):
-                        yield TextDeltaChunk(id=str(run_id), delta=line)
-                    yield TextEndChunk(id=str(run_id))
-                    yield event
-                elif (isinstance(event, DataChunk) and event.type == "data-ai-error") or isinstance(
-                    event, ErrorChunk | AbortChunk
-                ):
-                    message = "分析问答未完成，请检查权限或重新运行汇总节点"
-                    yield DataChunk(
-                        type="data-ai-error",
-                        data=AiErrorPayload(code=ErrorCode.AI_UNAVAILABLE, message=message).model_dump(mode="json"),
-                    )
-                    yield ErrorChunk(error_text=message)
-                    yield DoneChunk()
-                    return
-                elif isinstance(event, FinishChunk):
-                    yield FinishChunk()
-                elif isinstance(event, DoneChunk):
-                    yield DoneChunk()
-
     async def _finish_setup_failure(cancelled: bool) -> None:
         try:
             if cancelled:
@@ -1810,7 +1607,14 @@ async def stream_ai_chat(
             on_cancel=_on_cancel,
         )
 
-        return adapter.streaming_response(safe_stream() if turn else _guarded_event_stream())
+        chunks = guarded_event_stream(
+            event_stream,
+            deps=deps,
+            platform_listener=platform_listener,
+            terminate=_mark_run_terminated,
+            release_lease=_release_lease,
+        )
+        return adapter.streaming_response(analysis_event_stream(chunks, run_id=run_id) if turn else chunks)
     except BaseException as exc:
         # 响应尚未交给流，流的 finally 不会运行。只处理本次运行并立即交还租约。
         await await_completion(
