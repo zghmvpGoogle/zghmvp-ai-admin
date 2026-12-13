@@ -3,7 +3,7 @@ import { createStore } from 'zustand'
 import type { CanvasItem, DatasetItem, Edge, NodeResult, Parameter, Plan, Position } from '@/api/generated/model'
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
 import { formatNumber } from '@/lib/format'
-import { allowed, specFor, type Catalogue } from './schema'
+import { allowed, specFor, type Catalogue, type Spec } from './schema'
 import type { Alternative } from './proposal'
 
 export type Step = Plan['nodes'][number]
@@ -108,8 +108,7 @@ export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: str
   )
     return false
   const path = ancestors({ ...plan, edges }, source)
-  if (path.some((n) => n.id === target) || !path.some((n) => specFor(ctx.specs, n.type).privacy === 'source'))
-    return false
+  if (path.some((n) => n.id === target) || !path.some((n) => n.type === 'dataset' && n.config.dataset_id)) return false
   const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
   if (!allowed(spec, upstream, targetHandle)) return false
   const candidate = connect(plan, link, replacing)
@@ -193,7 +192,33 @@ export function updateNode(draft: Draft, node: Step, parameter?: Parameter, conn
     parameters,
   }
 }
-export function removeBranch({ plan, selected, parameters }: Draft): Draft {
+export function placeNode(draft: Draft, spec: Spec, point?: Position, dataset?: DatasetItem): Draft {
+  const { plan, selected, port } = draft
+  const source = spec.privacy === 'source'
+  let index = source ? 1 : plan.nodes.length + 1
+  const identifier = () => (source ? (index === 1 ? 'root' : `root_${String(index)}`) : `step_${String(index)}`)
+  while (plan.nodes.some((n) => n.id === identifier())) index++
+  const id = identifier()
+  // 和恢复个人草稿一样，未配置节点只保留空配置，正式保存时再校验完整契约。
+  const config = dataset ? { dataset_id: dataset.id } : {}
+  const node = { id, type: spec.type, config_version: spec.config_version, config } as Step
+  const input = spec.inputs[0]
+  const next = updateNode(
+    draft,
+    node,
+    undefined,
+    !point && selected && port && input && plan.edges.length < 128
+      ? { source: selected, sourceHandle: port, target: id, targetHandle: input.name }
+      : undefined,
+  )
+  if (point) next.plan.positions = { ...next.plan.positions, [id]: { x: Math.round(point.x), y: Math.round(point.y) } }
+  return next
+}
+export function unconfigured(node: Step) {
+  // 追加合并没有配置项，输出默认展示表格。
+  return node.type !== 'union' && node.type !== 'output' && !Object.keys(node.config).length
+}
+export function removeBranch({ plan, selected, parameters }: Draft) {
   const removed = new Set([selected])
   for (let size = 0; size < removed.size;) {
     size = removed.size
@@ -213,24 +238,54 @@ export function removeBranch({ plan, selected, parameters }: Draft): Draft {
     },
   }
 }
+export function missingPorts(plan: Plan, id: string, spec: Spec) {
+  const edges = incoming(plan, id)
+  return spec.inputs.filter(
+    (p) => p.required && edges.filter((e) => e.target_port === p.name).length < (p.multiple ? 2 : 1),
+  )
+}
 export function missingInputs(plan: Plan, specs: Catalogue): Issue[] {
   return plan.nodes.flatMap((n) => {
-    const issues = specFor(specs, n.type).inputs.flatMap((p) => {
-      const count = incoming(plan, n.id).filter((e) => e.target_port === p.name).length
-      return p.required && count < (p.multiple ? 2 : 1)
-        ? [{ node_id: n.id, port: p.name, code: p.multiple ? 'union_inputs' : 'required_input' }]
-        : []
-    })
+    const issues: Issue[] = missingPorts(plan, n.id, specFor(specs, n.type)).map((p) => ({
+      node_id: n.id,
+      port: p.name,
+      code: p.multiple ? 'union_inputs' : 'required_input',
+    }))
+    if (!issues.length && unconfigured(n)) issues.push({ node_id: n.id, code: 'pending_config' })
     if (n.type === 'lookup' && !plan.edges.some((e) => e.source === n.id))
       issues.push({ node_id: n.id, port: 'output', code: 'lookup_needs_protection' })
     return issues
   })
 }
+export function draftIssues(plan: Plan, specs: Catalogue, issues: Issue[]): Issue[] {
+  const local = missingInputs(plan, specs)
+  const unresolved = new Set(plan.nodes.filter(unconfigured).map((n) => n.id))
+  // 静态推导会移除空配置节点及其连线。端口是否缺线以工作副本为准。
+  const waiting = new Set(plan.edges.filter((e) => unresolved.has(e.source)).map((e) => e.target))
+  const remaining = issues.filter((issue) => {
+    if (issue.node_id && unresolved.has(issue.node_id)) return false
+    if (issue.node_id && waiting.has(issue.node_id) && ['required_input', 'union_inputs'].includes(issue.code))
+      return false
+    return !local.some((p) => p.node_id === issue.node_id && p.code === issue.code && p.port === issue.port)
+  })
+  for (const id of waiting) {
+    if (!local.some((p) => p.node_id === id)) local.push({ node_id: id, code: 'pending_upstream' })
+  }
+  return [...local, ...remaining]
+}
+export function describeIssue(plan: Plan, specs: Catalogue, issue: Issue) {
+  const node = plan.nodes.find((n) => n.id === issue.node_id)
+  if (!node) return issueMessage(issue)
+  const spec = specFor(specs, node.type)
+  const port = spec.inputs.find((p) => p.name === issue.port)
+  const message = issue.code === 'required_input' && port ? `请连接「${port.label}」端口` : issueMessage(issue)
+  return `${spec.label}（${node.id}）${message}`
+}
 export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
+  const issue = specs && missingInputs(plan, specs)[0]
+  if (issue) return describeIssue(plan, specs, issue)
   if (!SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: plan, parameters }).success)
     return '请检查必填项、代码长度与字段名。名称须以小写字母开头，仅含小写字母、数字和下划线，最多 63 位。'
-  const issue = specs && missingInputs(plan, specs)[0]
-  if (issue) return issueMessage(issue)
   for (const n of plan.nodes) {
     if (n.type === 'select_rename') {
       const names = Object.values(n.config.columns)
@@ -284,6 +339,8 @@ const aggregation = z.object({
 const rename = z.object({ columns: z.record(z.string(), z.string()) })
 const ratio = z.object({ alias: z.string() })
 const messages: Record<string, string> = {
+  pending_upstream: '请先完成上游节点配置',
+  pending_config: '请双击节点完成配置',
   required_input: '请连接标记的必填输入端口',
   union_inputs: '追加合并至少需要两个输入',
   union_schema: '追加的列名、顺序、类型与分类必须完全一致',

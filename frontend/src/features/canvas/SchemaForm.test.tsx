@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DatasetItem, Parameter } from '@/api/generated/model'
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
-import { draftOf, structure } from './model'
+import { draftOf, placeNode, structure } from './model'
+import { NodeEditor } from './NodeEditor'
 import { NodeLibrary } from './NodeLibrary'
 import { allowed, catalogue, createNode, initialValues, specFor, type Values } from './schema'
 import { SchemaForm } from './SchemaForm'
@@ -53,7 +54,9 @@ function Form({
         ? { ...person, grouped: true, personal: false }
         : person
       : main
-  const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source).config }))
+  const [values, change] = useState<Values>(() => ({
+    ...createNode(spec, 'node', dataset, { main: source, left: source, right: main }).config,
+  }))
   const [kind, setKind] = useState<Parameter['kind']>('dimension')
   return (
     <SchemaForm
@@ -108,7 +111,7 @@ describe('按节点目录生成表单', () => {
     const spec = specFor(specs, 'chart')
     expect(allowed(spec, main)).toBe(false)
     expect(allowed(spec, { ...main, grouped: true })).toBe(true)
-    expect(createNode(spec, 'chart', dataset, main).config).toMatchObject({
+    expect(createNode(spec, 'chart', dataset, { main }).config).toMatchObject({
       chart_type: 'bar',
       axis: 'department_name',
       measures: ['sales'],
@@ -131,6 +134,14 @@ describe('按节点目录生成表单', () => {
       pick: 'total',
     })
     expect(() => initialValues(spec, fields, dataset, { main })).toThrow('上游端口')
+  })
+  it('关联初始化分别使用实际连接的左右表，不能把左表列复制给右表', () => {
+    const spec = specFor(specs, 'join')
+    const right = { ...main, columns: ['region_key'], dimensions: ['region_key'], measures: [] }
+    expect(createNode(spec, 'pair', dataset, { main, left: main, right }).config).toMatchObject({
+      left_key: 'department_name',
+      right_key: 'region_key',
+    })
   })
   it('查维左键只提供主部门，查维列只能附加为分组标签', async () => {
     const user = userEvent.setup()
@@ -175,15 +186,42 @@ describe('按节点目录生成表单', () => {
     expect(screen.getByDisplayValue('condition')).toBeVisible()
     expect(screen.queryByText('筛选值')).toBeNull()
   })
-  it('目录按权限与弃用状态隐藏，按隐私状态禁用，支持搜索说明', async () => {
+  it('只读查看已连线的空配置时不显示默认筛选列与参数', async () => {
+    const root = placeNode(draftOf(), specFor(specs, 'dataset'), undefined, dataset)
+    const draft = placeNode({ ...root, port: 'output' }, specFor(specs, 'filter'))
+    const initial = draft.plan.nodes.at(-1)
+    if (!initial) throw new Error('未找到筛选节点')
+    const props = {
+      draft,
+      initial,
+      specs,
+      dataset,
+      datasets: [dataset],
+      schema: {},
+      results: {},
+      close: vi.fn(),
+      apply: vi.fn(),
+      pending: false,
+      issues: [],
+    }
+    const { rerender } = render(<NodeEditor {...props} readOnly />)
+    expect(await screen.findByText('该节点尚未配置。')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /筛选列|应用/ })).toBeNull()
+    expect(screen.queryByDisplayValue('condition')).toBeNull()
+    rerender(<NodeEditor {...props} readOnly={false} />)
+    expect(await screen.findByRole('button', { name: /筛选列/ })).toHaveTextContent('department_name')
+    expect(screen.getByDisplayValue('condition')).toBeVisible()
+  })
+  it('目录按权限与弃用状态隐藏，拖入不受选中节点影响，支持搜索说明', async () => {
     const user = userEvent.setup()
     const visible = catalogue(
       items.map((item) => ({ ...item, deprecated: item.type === 'sort', can_add: !item.author_only })),
     )
-    render(<NodeLibrary specs={visible} info={person} disabled={false} add={vi.fn()} />)
+    render(<NodeLibrary specs={visible} disabled={false} add={vi.fn()} />)
     expect(screen.queryByText('Python')).toBeNull()
     expect(screen.queryByText('排序')).toBeNull()
-    expect(screen.getByRole('button', { name: '筛选' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '筛选' })).toBeEnabled()
+    expect(allowed(specFor(specs, 'filter'), person)).toBe(false)
     expect(allowed(specFor(specs, 'filter'), { ...person, personal: false, grouped: true })).toBe(false)
     await user.type(screen.getByRole('textbox', { name: '搜索节点' }), '求和')
     expect(screen.getByRole('button', { name: '分组汇总' })).toBeEnabled()

@@ -2,17 +2,14 @@ import { Button, Input } from '@heroui/react'
 import { useState } from 'react'
 import { formatNumber } from '@/lib/format'
 import { icons } from './CanvasGraph'
-import type { Structure } from './model'
-import { allowed, type Catalogue, type Spec } from './schema'
+import type { Catalogue, Spec } from './schema'
 
 export function NodeLibrary({
   specs,
-  info,
   disabled,
   add,
 }: {
   specs: Catalogue
-  info?: Structure
   disabled: boolean
   add: (spec: Spec) => void
 }) {
@@ -58,11 +55,12 @@ export function NodeLibrary({
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(160px,100%),1fr))] gap-1">
               {items.map((spec) => {
                 const Icon = icons[spec.icon]
+                const enabled = !disabled && spec.can_add
                 return (
                   <div
                     className="grid min-w-0"
                     key={spec.type}
-                    draggable={!disabled && spec.can_add && !!info && allowed(spec, info)}
+                    draggable={enabled}
                     onDragStart={(e) => {
                       e.dataTransfer.setData('application/x-canvas-node', spec.type)
                     }}
@@ -72,7 +70,7 @@ export function NodeLibrary({
                       aria-describedby={`desc-${spec.type}`}
                       variant="ghost"
                       className="grid h-auto min-w-0 justify-items-start gap-0.5 px-2 py-1 text-start whitespace-normal"
-                      isDisabled={disabled || !spec.can_add || !info || !allowed(spec, info)}
+                      isDisabled={!enabled}
                       onPress={() => {
                         add(spec)
                       }}
