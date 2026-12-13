@@ -949,6 +949,33 @@ def test_r1_blockers_ssrf_password_redirect_pg_oid_and_conn_self_check(
                 # 单表读取上限：超过上限直接拒绝，不把整表读入内存（115 行 > 临时上限 100 行）
                 import app.engine.analytics.readonly_pg as readonly_pg
 
+                # 分批边界之前整列为空，后续批次才出现数值。含整除末批、非整除末批和恰好达到上限。
+                with monkeypatch.context() as batching:
+                    for batch_size in (23, 32):
+                        batching.setattr(readonly_pg, "_CONVERSION_BATCH_ROWS", batch_size)
+                        batched = extract_tables_from_readonly_pg(
+                            ro_conn,
+                            schema_name="public",
+                            allowed_tables=["sparse_sales", "empty_metrics"],
+                            table_specs=[
+                                PgTableExtractSpec(table_name="sparse_sales", columns=sparse_df.columns),
+                                PgTableExtractSpec(table_name="empty_metrics", columns=empty_df.columns),
+                            ],
+                            max_rows=115,
+                        )
+                        assert batched["sparse_sales"].schema == sparse_df.schema
+                        assert batched["sparse_sales"].sort("row_order").equals(sparse_df.sort("row_order"))
+                        assert batched["empty_metrics"].schema == empty_df.schema
+                        assert batched["empty_metrics"].height == 0
+                    with pytest.raises(DuckDBSourceError, match="超过单表读取上限 114 行"):
+                        extract_tables_from_readonly_pg(
+                            ro_conn,
+                            schema_name="public",
+                            allowed_tables=["sparse_sales"],
+                            table_specs=[PgTableExtractSpec(table_name="sparse_sales", columns=sparse_df.columns)],
+                            max_rows=114,
+                        )
+
                 original_cap = readonly_pg.MAX_SOURCE_TABLE_ROWS
                 monkeypatch.setattr(readonly_pg, "MAX_SOURCE_TABLE_ROWS", 100)
                 with pytest.raises(DuckDBSourceError, match="超过单表读取上限 100 行"):

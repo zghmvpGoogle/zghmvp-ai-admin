@@ -17,6 +17,7 @@ from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 
 # 限制单张表读入内存的行数，供分析取数使用。
 MAX_SOURCE_TABLE_ROWS: Final[int] = 500_000
+_CONVERSION_BATCH_ROWS: Final[int] = 16_384
 
 IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
 _RESERVED_INTERNAL_DB_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^(?:tenant|zghmvp_restore)_[a-z0-9_]+$")
@@ -172,6 +173,45 @@ def assert_readonly_external_pg_connection(pg_conn: psycopg.Connection[tuple[obj
         raise DuckDBSourceError(f"外部业务库连接安全自检失败：{exc}") from None
 
 
+def _read_pg_frame(
+    cur: psycopg.Cursor[tuple[object, ...]],
+    *,
+    table_name: str,
+    cols: list[str],
+    max_rows: int,
+    schema_only: bool,
+) -> pl.DataFrame:
+    description = cur.description or ()
+    col_oids = [int(description[idx].type_code) if idx < len(description) else None for idx in range(len(cols))]
+    known_types = all(oid in _PG_OID_TO_POLARS_DTYPE for oid in col_oids)
+    if schema_only and not known_types:
+        raise DuckDBSourceError("无法确定外表列类型，请检查列定义")
+    # 客户端游标已持有这一条查询的结果。只分批构造 Python 行，不重复查询或改变快照。
+    # 未映射 OID 依赖全列推断，不能用前一批的空值推断后续类型。
+    batch_size = min(_CONVERSION_BATCH_ROWS, max_rows + 1) if known_types else max_rows + 1
+    frames: list[pl.DataFrame] = []
+    total = 0
+    while True:
+        raw_rows = [] if schema_only else cur.fetchmany(batch_size)
+        total += len(raw_rows)
+        if cur.rowcount > max_rows or total > max_rows:
+            raise DuckDBSourceError(
+                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，请缩小业务表范围后再取数"
+            )
+        if raw_rows or not frames:
+            frames.append(
+                pl.DataFrame(
+                    [
+                        _build_column_series(col, [row[idx] for row in raw_rows], col_oids[idx])
+                        for idx, col in enumerate(cols)
+                    ]
+                )
+            )
+        if len(raw_rows) < batch_size:
+            break
+    return pl.concat(frames, rechunk=False)
+
+
 def extract_tables_from_readonly_pg(
     pg_conn: psycopg.Connection[tuple[object, ...]],
     *,
@@ -208,19 +248,12 @@ def extract_tables_from_readonly_pg(
         query += pg_sql.SQL(" LIMIT {}").format(pg_sql.Literal(0 if schema_only else max_rows + 1))
         with pg_conn.cursor() as cur:
             cur.execute(query)
-            description = cur.description or ()
-            col_oids = [int(description[idx].type_code) if idx < len(description) else None for idx in range(len(cols))]
-            if schema_only and any(oid not in _PG_OID_TO_POLARS_DTYPE for oid in col_oids):
-                raise DuckDBSourceError("无法确定外表列类型，请检查列定义")
-            raw_rows = [] if schema_only else cur.fetchmany(max_rows + 1)
-        if len(raw_rows) > max_rows:
-            raise DuckDBSourceError(
-                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，请缩小业务表范围后再取数"
+            extracted[spec.duckdb_table_name] = _read_pg_frame(
+                cur,
+                table_name=table_name,
+                cols=cols,
+                max_rows=max_rows,
+                schema_only=schema_only,
             )
-
-        series_list = [
-            _build_column_series(col, [row[idx] for row in raw_rows], col_oids[idx]) for idx, col in enumerate(cols)
-        ]
-        extracted[spec.duckdb_table_name] = pl.DataFrame(series_list)
 
     return extracted
