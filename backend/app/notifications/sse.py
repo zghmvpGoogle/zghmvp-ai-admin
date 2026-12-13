@@ -108,7 +108,7 @@ def get_sse_max_connections_per_account() -> int:
 
 
 # ---------------------------------------------------------------------------
-# SSE 事件信封与 7 种事件载荷（作为 OpenAPI components.schemas.SseEvent 联合类型导出）
+# SSE 事件信封与事件载荷（作为 OpenAPI components.schemas.SseEvent 联合类型导出）
 # ---------------------------------------------------------------------------
 
 

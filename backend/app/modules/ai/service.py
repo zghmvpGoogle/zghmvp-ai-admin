@@ -462,7 +462,7 @@ async def _purge_conversation_body_in_tx(
     del_res = await tenant_session.execute(delete(AiMessage).where(AiMessage.conversation_id == conv.id))
     purged_messages = int(getattr(del_res, "rowcount", 0) or 0)
     if conv.scene == AiScene.ANALYSIS_CHAT:
-        await analysis_service.proposals.purge_proposals(tenant_session, conv.id)
+        await analysis_service.purge_proposals(tenant_session, conv.id)
 
     void_reason = "conversation_deleted" if reason is AiConversationPurgeReason.USER_DELETED else "retention_purged"
     confs = list(
@@ -1024,9 +1024,7 @@ async def stream_ai_chat(
                 ):
                     raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
                 try:
-                    catalog, anchor, vocabulary = await analysis_service.proposals.proposal_input(
-                        fresh, t_sess, canvas_id, base
-                    )
+                    catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, t_sess, canvas_id, base)
                 except KeyError, ValueError:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
                 receipt = None
@@ -1053,7 +1051,7 @@ async def stream_ai_chat(
                 ):
                     current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=effective_clock())
                     if base is not None:
-                        latest = await analysis_service.proposals.proposal_input(current, ts, canvas_id, base)
+                        latest = await analysis_service.proposal_input(current, ts, canvas_id, base)
                         if (
                             latest != (catalog, anchor, vocabulary)
                             or current.grants.policy_version != fresh.grants.policy_version
@@ -1076,7 +1074,7 @@ async def stream_ai_chat(
                 anchor_port=base.anchor_port if base else None,
             )
             if base:
-                await analysis_service.proposals.node_input(fresh, t_sess, base, turn, secret_box, settings)
+                await analysis_service.node_input(fresh, t_sess, base, turn, secret_box, settings)
         await t_sess.rollback()
 
         # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
@@ -1469,9 +1467,7 @@ async def stream_ai_chat(
             checked = None
             if base and turn and turn.batch and result.output == turn.intent:
                 try:
-                    checked = await analysis_service.proposals.prepare_proposal(
-                        ctx, t_s, base, turn, secret_box, settings
-                    )
+                    checked = await analysis_service.prepare_proposal(ctx, t_s, base, turn, secret_box, settings)
                 except KeyError, ValueError:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
                 await turn.check()
@@ -1485,7 +1481,7 @@ async def stream_ai_chat(
             )
             if base and turn and checked:
                 try:
-                    proposal_id = await analysis_service.proposals.publish_proposal(
+                    proposal_id = await analysis_service.publish_proposal(
                         guard.ctx, t_s, conversation_id, run_id, base, turn, checked, end_now
                     )
                 except KeyError, ValueError:

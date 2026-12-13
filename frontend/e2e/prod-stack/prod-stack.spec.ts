@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
+import { clickSidebarMenuLink } from '../support/ui-helpers'
 import {
   BASE_URL,
   DEPLOY_DIR,
@@ -140,6 +141,17 @@ function assertSecurityHeaders(headers: Record<string, string | string[] | undef
   // server_tokens off -> Server 头不得包含版本号
   const server = h('server')
   expect(server, `${label} 泄露 Nginx 版本号：${server}`).not.toMatch(/nginx\/\d/i)
+}
+
+async function checkPageThemes(page: Page): Promise<void> {
+  const main = page.getByRole('main')
+  await expect(main).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: '切换至暗色模式' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'brand-dark')
+  await expect(main).toBeVisible()
+  await page.getByRole('button', { name: '切换至亮色模式' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'brand-light')
+  await expect(main).toBeVisible()
 }
 
 test.describe.serial('生产形态全链路安全与运维验收（C1）', () => {
@@ -433,20 +445,14 @@ test.describe.serial('生产形态全链路安全与运维验收（C1）', () =>
       await page.waitForURL(/\/platform/, { timeout: 20_000 })
     }
     await expect(page.locator('main')).toBeVisible({ timeout: 15_000 })
-    for (const platPath of ['/platform/tenants', '/platform/plans', '/platform/settings']) {
-      const link = page.locator(`a[href="${platPath}"]`).first()
-      await expect(link).toBeVisible({ timeout: 10_000 })
-      await link.click()
-      await page.waitForURL(new RegExp(platPath.replace(/\//g, '\\/')), { timeout: 15_000 })
-      await expect(page.locator('main')).toBeVisible({ timeout: 10_000 })
-      await page.waitForTimeout(300)
-      await page.evaluate(() => {
-        document.documentElement.classList.add('dark')
-      })
-      await page.waitForTimeout(200)
-      await page.evaluate(() => {
-        document.documentElement.classList.remove('dark')
-      })
+    for (const [group, title, pathname] of [
+      ['账号与租户', '租户管理', '/platform/tenants'],
+      ['账号与租户', '功能套餐', '/platform/plans'],
+      ['系统与 AI 配置', '系统参数', '/platform/settings'],
+    ] as const) {
+      await clickSidebarMenuLink(page, '平台管理导航', group, title)
+      await expect(page).toHaveURL((url) => url.pathname === pathname, { timeout: 15_000 })
+      await checkPageThemes(page)
     }
 
     // 通过顶栏工作区切换器进入租户 alpha 工作区（纯 SPA 导航，不重复触发冷启动 refresh）
@@ -455,33 +461,20 @@ test.describe.serial('生产形态全链路安全与运维验收（C1）', () =>
     await page.getByText('演练租户 Alpha').first().click()
     await page.waitForURL(/\/(?!select-tenant|login|platform)/, { timeout: 20_000 })
     await expect(page.locator('main')).toBeVisible({ timeout: 15_000 })
-    for (const tenantPath of ['/system/users', '/system/files', '/system/settings']) {
-      const link = page.locator(`a[href="${tenantPath}"]`).first()
-      await expect(link).toBeVisible({ timeout: 10_000 })
-      await link.click()
-      await page.waitForURL(new RegExp(tenantPath.replace(/\//g, '\\/')), { timeout: 15_000 })
-      await expect(page.locator('main')).toBeVisible({ timeout: 10_000 })
-      await page.waitForTimeout(300)
-      await page.evaluate(() => {
-        document.documentElement.classList.add('dark')
-      })
-      await page.waitForTimeout(200)
-      await page.evaluate(() => {
-        document.documentElement.classList.remove('dark')
-      })
+    for (const [group, title, pathname] of [
+      ['组织与人员', '用户管理', '/system/users'],
+      ['内容与文件', '文件管理', '/system/files'],
+      ['系统与 AI 配置', '系统参数', '/system/settings'],
+    ] as const) {
+      await clickSidebarMenuLink(page, '租户工作区导航', group, title)
+      await expect(page).toHaveURL((url) => url.pathname === pathname, { timeout: 15_000 })
+      await checkPageThemes(page)
     }
     // 点击顶栏「后台任务中心」抽屉 -> 「进入任务中心」进入 /tasks（亮暗双主题）
     await page.getByRole('button', { name: '后台任务中心' }).click()
     await page.getByRole('button', { name: '进入任务中心' }).click()
     await page.waitForURL(/\/tasks/, { timeout: 15_000 })
-    await expect(page.locator('main')).toBeVisible({ timeout: 10_000 })
-    await page.evaluate(() => {
-      document.documentElement.classList.add('dark')
-    })
-    await page.waitForTimeout(200)
-    await page.evaluate(() => {
-      document.documentElement.classList.remove('dark')
-    })
+    await checkPageThemes(page)
 
     expect(errors, `浏览器出现控制台错误或 CSP 违规：\n${errors.join('\n')}`).toEqual([])
   })

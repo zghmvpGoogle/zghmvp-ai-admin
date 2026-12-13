@@ -880,10 +880,6 @@ export function setDefaultSseClient(client: SseClient | null): void {
   defaultSseClient = client
 }
 
-export function getDefaultSseClient(): SseClient | null {
-  return defaultSseClient
-}
-
 export interface UseSseSubscriptionOptions {
   enabled?: boolean
   client?: SseClient | null

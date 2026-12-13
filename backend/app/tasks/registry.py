@@ -379,14 +379,8 @@ class TaskRegistry:
     def get_contract(self, name: str) -> TaskContract | None:
         return self._contracts.get(name)
 
-    def validate_payload(self, name: str, raw_payload: Mapping[str, object]) -> TaskPayload:
-        return self.get(name).parse_payload(raw_payload)
-
     def list_tasks(self) -> tuple[RegisteredTask, ...]:
         return tuple(self._tasks.values())
-
-    def list_contracts(self) -> tuple[TaskContract, ...]:
-        return tuple(self._contracts.values())
 
 
 DEFAULT_TASK_REGISTRY = TaskRegistry()

@@ -1,0 +1,767 @@
+"""正式画布与改图提案共用的数据授权、草稿校验与结构推导。内部实现不单独注册 AI 工具。"""
+
+import asyncio
+import re
+from time import monotonic
+from uuid import UUID
+
+import polars as pl
+import sqlalchemy as sa
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import TenantContext
+from app.auth.authorization import scope_filter_all
+from app.auth.object_access import (
+    ObjectAccessResult,
+    check_object_access,
+)
+from app.auth.permissions import (
+    ANALYSIS_CANVAS_EXECUTE,
+    ANALYSIS_CANVAS_MANAGE,
+    ANALYSIS_CANVAS_READ,
+    ANALYSIS_DATASET_MANAGE,
+    ANALYSIS_DATASET_READ,
+    ANALYSIS_PYTHON_AUTHOR,
+    ORG_DEPARTMENT_READ,
+    USER_EMPLOYEE_READ,
+)
+from app.core.config_registry import (
+    ANALYSIS_MAX_ROWS_KEY,
+    ANALYSIS_MEMORY_MB_KEY,
+    ANALYSIS_MIN_GROUP_SIZE_KEY,
+    ANALYSIS_PER_TENANT_KEY,
+    ANALYSIS_PER_USER_KEY,
+    ANALYSIS_SOURCE_MAX_ROWS_KEY,
+    ANALYSIS_THREADS_KEY,
+    ANALYSIS_TIMEOUT_SECONDS_KEY,
+)
+from app.core.config_store import get_tenant_config_value
+from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox
+from app.core.settings import Settings
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.object_grants import ObjectGrantObjectType
+from app.engine.analytics.combine import CombinationError
+from app.engine.analytics.execution import Execution
+from app.engine.analytics.facts import RunFacts
+from app.engine.analytics.graph import Issue, PlanGraph
+from app.engine.analytics.isolated_plan import Progress, run
+from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
+from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, registry
+from app.engine.analytics.plan import Parameter, Plan, State, digest
+from app.engine.analytics.python_sandbox import PersonReductionError
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
+from app.modules.analysis import runs
+from app.modules.analysis import schemas as dto
+from app.modules.analysis.schemas import (
+    Classification,
+    DatasetDefinition,
+    ExternalBinding,
+)
+from app.modules.data_sources.service import extract_analysis_columns
+
+DATASET_OBJECT = ObjectGrantObjectType.ANALYSIS_DATASET
+
+
+_READ = {
+    "employees": USER_EMPLOYEE_READ,
+    "departments": ORG_DEPARTMENT_READ,
+    "external": ANALYSIS_DATASET_READ,
+}
+
+
+# 人员键只用于去重，姓名、工号、联系方式等均不进入可选字段。
+BUILTIN_FIELDS: dict[str, dict[str, Classification]] = {
+    "employees": {"department_name": "dimension"},
+    "departments": {"name": "dimension"},
+}
+
+
+def has_permission(ctx: TenantContext, permission: str) -> bool:
+    return not ctx.is_support_session and ctx.grants.has_permission_anywhere(permission)
+
+
+def readable(ctx: TenantContext, definition: DatasetDefinition) -> bool:
+    if not has_permission(ctx, _READ[definition.kind]):
+        return False
+    if definition.kind == "employees" and not has_permission(ctx, ORG_DEPARTMENT_READ):
+        return False
+    if binding := definition.external:
+        if binding.employee_no_column and not has_permission(ctx, USER_EMPLOYEE_READ):
+            return False
+        if not has_permission(ctx, ORG_DEPARTMENT_READ):
+            return False
+    return True
+
+
+def external_fields_for_binding(binding: ExternalBinding) -> dict[str, Classification]:
+    if not binding.person_related:
+        return binding.columns
+    # 部门取自系统主部门，不信任外表自报的部门名称或其他维度。
+    return {**{k: v for k, v in binding.columns.items() if v == "measure"}, "department_name": "dimension"}
+
+
+def dimensions(fields: dict[str, Classification]) -> list[str]:
+    return [k for k, v in fields.items() if v == "dimension"]
+
+
+def _validate_keys(frame: pl.DataFrame, column: str, allowed: list[str]) -> None:
+    keys = frame[column].cast(pl.String)
+    if keys.null_count() or keys.str.strip_chars().eq("").any() or not keys.is_in(allowed).all():
+        raise AppError(ErrorCode.VALIDATION_FAILED, "存在无法映射的部门或工号，请核对整张表")
+
+
+def _integer(ctx: TenantContext, key: str) -> int:
+    value = get_tenant_config_value(key, ctx.tenant_id)
+    if type(value) is not int:
+        raise RuntimeError(f"分析配置 {key} 无效")
+    return value
+
+
+def analysis_limits(ctx: TenantContext) -> Limits:
+    def integer(key: str) -> int:
+        return _integer(ctx, key)
+
+    return Limits(
+        threshold=integer(ANALYSIS_MIN_GROUP_SIZE_KEY),
+        memory_mb=integer(ANALYSIS_MEMORY_MB_KEY),
+        threads=integer(ANALYSIS_THREADS_KEY),
+        timeout_seconds=integer(ANALYSIS_TIMEOUT_SECONDS_KEY),
+        max_rows=integer(ANALYSIS_MAX_ROWS_KEY),
+        source_max_rows=integer(ANALYSIS_SOURCE_MAX_ROWS_KEY),
+        per_user=integer(ANALYSIS_PER_USER_KEY),
+        per_tenant=integer(ANALYSIS_PER_TENANT_KEY),
+    )
+
+
+async def _with_department_labels(ctx: TenantContext, db: AsyncSession, frame: pl.DataFrame) -> pl.DataFrame:
+    """只在获授权的部门和上级间判重，短码只取决于部门编号，分区不依赖展示名。"""
+    if frame.is_empty():
+        return frame.with_columns(pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_NAME, DEPARTMENT_MATCH))
+    visible = (
+        sa.select(Department.id, Department.name, Department.parent_id)
+        .where(scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()))
+        .cte()
+    )
+    parent = visible.alias("parent")
+    unique = sa.func.count().over(partition_by=visible.c.name) == 1
+    qualified = visible.c.name + "（" + parent.c.name + "）"
+    labels = (
+        sa.select(
+            visible.c.id,
+            visible.c.name,
+            unique.label("plain"),
+            parent.c.id.is_not(None).label("parent_visible"),
+            sa.case((unique, visible.c.name), else_=sa.func.coalesce(qualified, visible.c.name)).label("label"),
+        )
+        .outerjoin(parent, visible.c.parent_id == parent.c.id)
+        .cte()
+    )
+    counted = sa.select(labels, sa.func.count().over(partition_by=labels.c.label).label("copies")).cte()
+    key = sa.cast(counted.c.id, sa.String)
+    suffix = sa.func.left(sa.func.encode(sa.func.sha256(sa.cast(key, sa.LargeBinary)), "hex"), 6)
+    label = sa.case(
+        (counted.c.plain | (counted.c.parent_visible & (counted.c.copies == 1)), counted.c.label),
+        else_=counted.c.label + " · " + suffix,
+    )
+    rows = await db.execute(sa.select(key, label, counted.c.name))
+    lookup = pl.DataFrame(
+        rows.all(), schema=dict.fromkeys((DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH), pl.String), orient="row"
+    )
+    try:
+        return frame.join(lookup, on=DEPARTMENT_KEY, how="left", validate="m:1")
+    except pl.exceptions.PolarsError as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "部门编号与展示名称映射无效") from exc
+
+
+async def external_view(
+    ctx: TenantContext,
+    db: AsyncSession,
+    binding: ExternalBinding,
+    box: SecretBox,
+    settings: Settings,
+    execution_permissions: tuple[str, ...] = (),
+    *,
+    structure_only: bool = False,
+) -> tuple[pl.DataFrame, frozenset[str]]:
+    """建集及执行共用整表核验，在同一份数据上完成范围裁剪，映射键不对外显示。"""
+    dept = binding.department_id_column
+    emp = binding.employee_no_column
+    if emp and (
+        DEPARTMENT_KEY in (emp, dept)
+        or binding.columns.get(DEPARTMENT_KEY) == "measure"
+        or DEPARTMENT_NAME in (emp, dept)
+        or binding.columns.get(DEPARTMENT_NAME) == "measure"
+    ):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "涉人外表字段与系统部门列冲突")
+    timeout = int(analysis_limits(ctx).timeout_seconds)
+    frame = await extract_analysis_columns(
+        db,
+        tenant_id=ctx.tenant_id,
+        source_id=binding.source_id,
+        secret_box=box,
+        settings=settings,
+        table=binding.table,
+        columns=[*binding.columns, *(k for k in (dept, emp) if k)],
+        timeout=timeout,
+        max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
+        schema_only=structure_only,
+    )
+    for col, kind in binding.columns.items():
+        if kind == "measure" and not frame.schema[col].is_numeric():
+            raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
+    if emp:
+        frame = frame.drop([k for k in (DEPARTMENT_KEY, DEPARTMENT_NAME) if k in frame.columns])
+    if structure_only:
+        return (
+            frame.with_columns(
+                pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH)
+            )
+            if emp
+            else frame.with_columns(pl.lit(None, dtype=pl.String).alias(ROW_DEPARTMENT))
+        ), frozenset()
+    if emp:
+        members = sa.select(Employee.employee_no).where(
+            Employee.employee_no.is_not(None),
+            Employee.employee_type == EmployeeType.MEMBER.value,
+            Employee.primary_department_id.is_not(None),
+        )
+        _validate_keys(frame, emp, [str(n) for n in await db.scalars(members)])
+        if dept:
+            pairs = await db.execute(members.add_columns(sa.cast(Employee.primary_department_id, sa.String)))
+            mapping = dict(pairs.all())
+            expected = frame[emp].cast(pl.String).replace_strict(mapping, return_dtype=pl.String)
+            if not expected.eq_missing(frame[dept].cast(pl.String)).all():
+                raise AppError(ErrorCode.VALIDATION_FAILED, "工号对应的主部门与部门列不一致")
+        permitted = (
+            members.add_columns(sa.cast(Employee.primary_department_id, sa.String))
+            .join(Department, Employee.primary_department_id == Department.id)
+            .where(
+                scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
+                scope_filter_all(
+                    ctx,
+                    (ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ, *execution_permissions),
+                    domain_column=Employee.primary_department_id,
+                    owner_column=Employee.id,
+                ),
+            )
+        )
+        keys = dict((await db.execute(permitted)).all())
+        employee_no = pl.col(emp).cast(pl.String)
+        frame = frame.filter(employee_no.is_in(list(keys)))
+        if dept:
+            # 部门列已与主部门逐行核对，沿用部门映射时的逐域交集。
+            visible = sa.select(sa.cast(Department.id, sa.String)).where(
+                scope_filter_all(
+                    ctx,
+                    (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *execution_permissions),
+                    domain_column=Department.id,
+                    owner_column=sa.null(),
+                )
+            )
+            frame = frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
+        frame = frame.with_columns(employee_no.replace_strict(keys, return_dtype=pl.String).alias(DEPARTMENT_KEY))
+        return await _with_department_labels(ctx, db, frame), frozenset(keys.values())
+    if not dept:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射")
+    departments = sa.select(sa.cast(Department.id, sa.String))
+    _validate_keys(frame, dept, [str(n) for n in await db.scalars(departments)])
+    visible = departments.where(
+        scope_filter_all(
+            ctx,
+            (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *execution_permissions),
+            domain_column=Department.id,
+            owner_column=sa.null(),
+        )
+    )
+    allowed = frozenset(str(key) for key in await db.scalars(visible))
+    department = pl.col(dept).cast(pl.String)
+    return frame.lazy().filter(department.is_in(list(allowed))).with_columns(
+        department.alias(ROW_DEPARTMENT)
+    ).collect(), allowed
+
+
+def _input(
+    ctx: TenantContext,
+    frame: pl.DataFrame,
+    fields: dict[str, Classification],
+    key: str | None,
+    allowed: frozenset[str],
+) -> tuple[View, Limits]:
+    measures = frozenset(k for k, v in fields.items() if v == "measure")
+    # 固定分区由定义决定，调用者无法用两套相邻的分区反推小组。
+    try:
+        return View(
+            "dataset",
+            frame,
+            measures,
+            tuple(dimensions(fields)),
+            key,
+            ctx.tenant_id,
+            DEPARTMENT_KEY if key else ROW_DEPARTMENT,
+            allowed,
+        ), analysis_limits(ctx)
+    except ValueError as exc:
+        # View 的校验错误只含固定描述，不包含列值。
+        raise AppError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
+    except pl.exceptions.PolarsError as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "数据集列结构或类型无效") from exc
+
+
+async def _load(
+    ctx: TenantContext,
+    db: AsyncSession,
+    dataset_id: UUID,
+    box: SecretBox,
+    settings: Settings,
+    execution_permissions: tuple[str, ...],
+    *,
+    structure_only: bool = False,
+) -> tuple[View, Limits]:
+    row = await db.get(AnalysisDataset, dataset_id)
+    if row is None or not has_permission(ctx, ANALYSIS_DATASET_READ):
+        raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
+    access = await check_object_access(
+        db,
+        ctx=ctx,
+        object_type=DATASET_OBJECT,
+        object_id=row.id,
+        owner_employee_id=row.owner_employee_id,
+        manage_permission=ANALYSIS_DATASET_MANAGE,
+    )
+    definition = DatasetDefinition.model_validate(row.definition)
+    kind = definition.kind
+    if not access.can_read or not readable(ctx, definition):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
+    if binding := definition.external:
+        frame, allowed = await external_view(
+            ctx, db, binding, box, settings, execution_permissions, structure_only=structure_only
+        )
+        external_fields = external_fields_for_binding(binding)
+        fields = list(external_fields)
+        if binding.employee_no_column:
+            fields.extend([binding.employee_no_column, DEPARTMENT_KEY, DEPARTMENT_MATCH])
+        else:
+            fields.append(ROW_DEPARTMENT)
+        return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column, allowed)
+
+    if structure_only:
+        schema = {k: pl.Float64 if v == "measure" else pl.String for k, v in BUILTIN_FIELDS[kind].items()}
+        key = None if kind == "departments" else "person_key"
+        if key:
+            schema[key] = pl.String
+            schema[DEPARTMENT_KEY] = pl.String
+            schema[DEPARTMENT_MATCH] = pl.String
+        else:
+            schema[ROW_DEPARTMENT] = pl.String
+        return _input(ctx, pl.DataFrame(schema=schema), BUILTIN_FIELDS[kind], key, frozenset())
+
+    permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
+    if kind == "departments":
+        stmt = sa.select(Department.name, sa.cast(Department.id, sa.String).label(ROW_DEPARTMENT)).where(
+            scope_filter_all(ctx, permissions, domain_column=Department.id, owner_column=sa.null())
+        )
+    else:
+        stmt = (
+            sa.select(
+                sa.cast(Employee.id, sa.String).label("person_key"),
+                sa.cast(Department.id, sa.String).label(DEPARTMENT_KEY),
+            )
+            .join(Department, Employee.primary_department_id == Department.id)
+            .where(
+                Employee.employee_type == EmployeeType.MEMBER.value,
+                scope_filter_all(
+                    ctx, permissions, domain_column=Employee.primary_department_id, owner_column=Employee.id
+                ),
+                scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
+            )
+        )
+    cap = analysis_limits(ctx).source_max_rows
+    result = await db.execute(stmt.limit(cap + 1))
+    frame = pl.DataFrame(result.all(), schema=list(result.keys()), orient="row")
+    if frame.height > cap:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析输入超过行数上限")
+    if not frame.height:
+        frame = frame.cast(
+            {k: (pl.Float64 if BUILTIN_FIELDS[kind].get(k) == "measure" else pl.String) for k in frame.columns}
+        )
+    if kind == "employees":
+        frame = await _with_department_labels(ctx, db, frame)
+    person = kind == "employees"
+    allowed = frozenset(frame[DEPARTMENT_KEY if person else ROW_DEPARTMENT].unique().to_list())
+    return _input(ctx, frame, BUILTIN_FIELDS[kind], "person_key" if person else None, allowed)
+
+
+# 画布定义含代码和协作者，不能作为通用助手工具注册。分析场景仅可使用结构化操作。
+CANVAS_OBJECT = ObjectGrantObjectType.ANALYSIS_CANVAS
+
+
+def require_permission(ctx: TenantContext, permission: str) -> None:
+    if not has_permission(ctx, permission):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "缺少分析操作权限")
+
+
+async def canvas_access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> ObjectAccessResult:
+    return await check_object_access(
+        db, ctx=ctx, object_type=CANVAS_OBJECT, object_id=row.id, owner_employee_id=row.created_by
+    )
+
+
+async def authorized_dependencies(
+    ctx: TenantContext, db: AsyncSession, ids: set[UUID], *, lock: bool = False
+) -> dict[UUID, bool]:
+    """全部授权后返回逐源涉人标记。读依赖共享锁，数据集改删仍取排他锁。"""
+    if lock:
+        await db.execute(
+            sa.select(AnalysisDataset.id)
+            .where(AnalysisDataset.id.in_(ids))
+            .order_by(AnalysisDataset.id)
+            .with_for_update(read=True)
+        )
+    personal = {}
+    for identifier in sorted(ids):
+        definition = await authorized_dependency(ctx, db, identifier)
+        if definition is None:
+            return {}
+        personal[identifier] = (
+            definition.external.person_related if definition.external else definition.kind == "employees"
+        )
+    return personal
+
+
+async def authorized_sources(
+    ctx: TenantContext,
+    db: AsyncSession,
+    ids: set[UUID],
+    box: SecretBox,
+    settings: Settings,
+    *,
+    structure_only: bool,
+    executing: bool,
+) -> dict[UUID, View]:
+    # 授权始终核对全图，实际读取按执行范围去重。
+    permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if executing else (ANALYSIS_CANVAS_READ,)
+    views = {}
+    for identifier in sorted(ids):
+        views[identifier], _ = await _load(
+            ctx, db, identifier, box, settings, permissions, structure_only=structure_only
+        )
+    return views
+
+
+async def authorized_dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> DatasetDefinition | None:
+    dataset = await db.get(AnalysisDataset, identifier)
+    if not dataset or not has_permission(ctx, ANALYSIS_DATASET_READ):
+        return None
+    definition = DatasetDefinition.model_validate(dataset.definition)
+    if (
+        readable(ctx, definition)
+        and (
+            await check_object_access(
+                db,
+                ctx=ctx,
+                object_type=DATASET_OBJECT,
+                object_id=identifier,
+                owner_employee_id=dataset.owner_employee_id,
+                manage_permission=ANALYSIS_DATASET_MANAGE,
+            )
+        ).can_read
+    ):
+        return definition
+    return None
+
+
+def node_types(ctx: TenantContext) -> dto.NodeTypes:
+    # 目录含表单模板和代码样例，仅供画布使用。分析 AI 单独投影允许外发的元数据。
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    return dto.NodeTypes(
+        items=registry.specs(
+            manage=has_permission(ctx, ANALYSIS_CANVAS_MANAGE), author=has_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+        )
+    )
+
+
+async def load_canvas(
+    ctx: TenantContext,
+    db: AsyncSession,
+    identifier: UUID,
+    version: int | None,
+    *,
+    write: bool = False,
+    owner: bool = False,
+) -> AnalysisCanvas:
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    row = await db.get(AnalysisCanvas, identifier, with_for_update=write)
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    access = await canvas_access(ctx, db, row)
+    if not access.can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    if (write and not access.can_edit) or (owner and not access.is_owner):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改画布")
+    if row.version != version:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布已变更，请刷新后重试")
+    return row
+
+
+def invalid_plan(issues: list[Issue]) -> AppError:
+    return AppError(
+        ErrorCode.VALIDATION_FAILED,
+        PersonReductionError.message
+        if any(issue.code == PersonReductionError.code for issue in issues)
+        else "画布校验失败，请检查标记的节点、端口或字段",
+        detail={"issues": [i.model_dump(mode="json") for i in issues]},
+    )
+
+
+def stored_plan(row: AnalysisCanvas) -> Plan:
+    try:
+        plan = Plan.model_validate(row.definition)
+        if not plan.dataset_ids or plan.dataset_ids != row.dataset_ids:
+            raise ValueError("数据集依赖不一致")
+        return plan
+    except ValueError as exc:
+        raise invalid_plan([Issue(code="invalid_definition")]) from exc
+
+
+def check_constants(plan: Plan, parameters: list[Parameter], name: str = "") -> None:
+    definition = plan.model_dump_json(exclude={"nodes": {"__all__": {"config": {"dataset_id"}}}})
+    if any(re.search(r"[0-9]{7,}|@", value) for value in (name, definition, *(p.name for p in parameters))):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
+
+
+# 个人副本可以包含未完成的表达式，不注册 AI 工具，也不进入共享画布响应。
+def draft_owner(ctx: TenantContext, canvas_id: UUID | None) -> tuple[sa.ColumnElement[bool], ...]:
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    return (
+        AnalysisDraft.account_id == ctx.require_human_account_id(),
+        AnalysisDraft.employee_id == ctx.employee_id,
+        AnalysisDraft.canvas_id == canvas_id,
+    )
+
+
+async def draft_base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftContent) -> AnalysisCanvas | None:
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    require_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    if not payload.canvas_id:
+        return None
+    # 草稿按自身修订号并发写入。正式版在核对后变化时，恢复和提交会重新检查基准版本。
+    row = await load_canvas(ctx, db, payload.canvas_id, payload.version)
+    if not (await canvas_access(ctx, db, row)).can_edit or not await authorized_dependencies(
+        ctx, db, stored_plan(row).dataset_ids
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑这份画布")
+    if not has_permission(ctx, ANALYSIS_PYTHON_AUTHOR) and any(
+        isinstance(n, PythonNode) for n in stored_plan(row).nodes
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "编辑包含 Python 的画布需要分析开发权限")
+    return row
+
+
+async def dataset_versions(db: AsyncSession, ids: set[UUID]) -> dict[UUID, int]:
+    rows = await db.execute(sa.select(AnalysisDataset.id, AnalysisDataset.version).where(AnalysisDataset.id.in_(ids)))
+    return dict(rows.all())
+
+
+async def check_draft_sources(
+    ctx: TenantContext, db: AsyncSession, versions: dict[UUID, int], *, lock: bool = False
+) -> None:
+    ids = set(versions)
+    if not ids:
+        return
+    if not await authorized_dependencies(ctx, db, ids, lock=lock):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "草稿数据集不可用")
+    if await dataset_versions(db, ids) != versions:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "草稿依赖的数据集已变更，请重新打开")
+
+
+type NodeLog = tuple[Node, int, int, bool, bool]
+
+
+async def evaluate(
+    graph: PlanGraph,
+    parameters: list[Parameter],
+    request: dto.Run | None,
+    views: dict[UUID, View],
+    limits: Limits,
+    schema_only: bool,
+    logs: list[NodeLog],
+    *,
+    execution: Execution | None = None,
+    tracker: runs.RunTracker | None = None,
+    issues: list[Issue] | None = None,
+    inference: runs.RunTracker | None = None,
+    other_sources: dict[UUID, bool] | None = None,
+) -> dto.AnalysisResult:
+    target = request.node_id if request else None
+    try:
+        deadline = monotonic() + limits.timeout_seconds
+        await asyncio.to_thread(
+            graph.validate,
+            views,
+            parameters,
+            request.parameters if request and not schema_only else None,
+            limits,
+            other_sources=other_sources,
+        )
+        if issues is not None and schema_only:
+            issues.extend(graph.issues)
+        elif graph.issues:
+            raise invalid_plan(graph.issues)
+        facts = None if schema_only else RunFacts(graph, limits.threshold)
+        outputs: dict[tuple[str, str], State] = {}
+        if inference:
+            if not schema_only or request is not None:
+                raise RuntimeError("隔离结构推导不允许传入运行请求")
+            if issues:
+                return dto.AnalysisResult(nodes=[])
+            job = Job(limits, deadline=deadline)
+
+            def infer(_progress: Progress) -> dict[tuple[str, str], State]:
+                return run(
+                    job,
+                    graph,
+                    views,
+                    digest(graph.plan.model_dump_json()),
+                    None,
+                    lambda *_: None,
+                    structure_parameters=parameters,
+                )
+
+            # 取消时等隔离进程退出再释放名额，不产生业务执行记录。
+            outputs = await inference.supervise(job, infer)
+        elif not schema_only:
+            if execution is None or request is None:
+                raise RuntimeError("运行缺少授权输入")
+            job = Job(limits, deadline=deadline)
+
+            def work(progress: Progress) -> dict[tuple[str, str], State]:
+                return run(job, graph, views, execution.scope, request.port, progress)
+
+            outputs = await tracker.supervise(job, work) if tracker else await asyncio.to_thread(work, lambda *_: None)
+        results = []
+        remaining_bytes = limits.output_bytes
+        for node in graph.order:
+            start = monotonic()
+            logs.append((node, 0, 0, False, False))
+            count = 0
+            for port in node.info.outputs:
+                address = (node.id, port.name)
+                if target == node.id and request and request.port and request.port != port.name:
+                    continue
+                if schema_only and address not in graph.states:
+                    continue
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("画布超时")
+                if target and target != node.id:
+                    continue
+                state = graph.states[address].shape if schema_only and not inference else outputs[address]
+                if monotonic() > deadline:
+                    raise TimeoutError("画布超时")
+                visible = state.visible(schema_only)
+                count += visible.height
+                logs[-1] = (node, int((monotonic() - start) * 1000), count, state.hidden, True)
+                if tracker:
+                    tracker.current = next(n for n in tracker.status.nodes if n.node_id == node.id)
+                if visible.height > limits.max_rows:
+                    raise LimitExceeded("预览超过行数上限，请指定筛选后的节点")
+                insight = await asyncio.to_thread(facts.capture, node, port.name, state) if facts else None
+                if isinstance(node, ChartNode) and facts:
+                    visible = facts.chart_data(node.id, port.name, visible.clear())
+                if monotonic() > deadline:
+                    raise TimeoutError("画布超时")
+                results.append(
+                    dto.NodeResult(
+                        insight=insight,
+                        node_id=node.id,
+                        port=port.name,
+                        columns={k: str(v) for k, v in visible.schema.items()},
+                        rows=visible.to_dicts(),
+                        suppressed=state.hidden and not schema_only,
+                        small_groups=0 if schema_only else state.small_groups,
+                        min_group_size=limits.threshold,
+                        dimensions=list(state.view.dimensions),
+                        schema_only=schema_only or state.view.person_key is not None,
+                        protected_display="—" if state.hidden and not schema_only else None,
+                    )
+                )
+                # Arrow 中的列名只占一次，转成逐行 JSON 后还需核对实际响应体积。
+                remaining_bytes -= len(results[-1].model_dump_json().encode())
+                if remaining_bytes < 0:
+                    raise LimitExceeded("分析响应超过字节上限")
+        result = dto.AnalysisResult(nodes=results)
+        result._facts = facts
+        return result
+    except CombinationError as exc:
+        raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
+    except WorkerCrashed as exc:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
+    except IsolationError as exc:
+        raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
+    except LimitExceeded as exc:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析超过资源上限，请缩小范围") from exc
+    except TimeoutError as exc:
+        raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
+    except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数、列结构或资源限制不符合要求") from exc
+
+
+_NODE = TypeAdapter[Node](Node)
+
+
+async def validate_candidate(
+    ctx: TenantContext,
+    db: AsyncSession,
+    payload: dto.DraftContent,
+    box: SecretBox,
+    settings: Settings,
+    *,
+    inference: runs.RunTracker | None = None,
+) -> tuple[AnalysisCanvas | None, Plan | None, dto.DraftValidation]:
+    row = await draft_base(ctx, db, payload)
+    issues = []
+    nodes: list[Node] = []
+    for item in payload.definition.nodes:
+        if item.type == "python":
+            require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+        try:
+            nodes.append(_NODE.validate_python(item.model_dump()))
+        except ValidationError as exc:
+            for error in exc.errors(include_input=False, include_context=False):
+                loc = error["loc"]
+                field = (
+                    str(loc[2]) if len(loc) > 2 and loc[1] == "config" and error["type"] != "extra_forbidden" else None
+                )
+                issues.append(Issue(code="invalid_config", node_id=item.id, field=field))
+    await check_draft_sources(ctx, db, payload.dataset_versions)
+    if not any(isinstance(n, DatasetNode) for n in nodes):
+        return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")], sql_pending=[])
+    # 不完整配置不进入受检计划。保留合法上游的结构，任何问题都阻断整图预览。
+    ids = {n.id for n in nodes}
+    plan = Plan(
+        schema_version=2,
+        nodes=nodes,
+        edges=[e for e in payload.definition.edges if e.source in ids and e.target in ids]
+        if issues
+        else payload.definition.edges,
+        positions=payload.definition.positions,
+    )
+    check_constants(plan, payload.parameters)
+    views = await authorized_sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
+    graph = PlanGraph(plan)
+    result = await evaluate(
+        graph, payload.parameters, None, views, analysis_limits(ctx), True, [], issues=issues, inference=inference
+    )
+    if inference:
+        # 手工搭图可暂留仅有结构的涉人分支。提案不得把未汇总的涉人端口当作输出。
+        connected = {(edge.source, edge.source_port) for edge in plan.edges}
+        for address, state in graph.states.items():
+            if state.person_related and not state.protected and address not in connected:
+                issues.append(Issue(code="person_needs_aggregate", node_id=address[0], port=address[1]))
+    validation = dto.DraftValidation(nodes=result.nodes, issues=issues, sql_pending=[])
+    validation._ports = graph.states
+    return row, plan, validation

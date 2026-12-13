@@ -7,13 +7,13 @@ import { Sparkline } from '@/components/charts/Sparkline'
 
 describe('<KpiCard> 统一 KPI 指标卡', () => {
   it('展示指标名称、经 lib/format.ts 格式化的大号 tabular-nums 数值、单位与辅助说明', () => {
-    render(<KpiCard label="参评人数" value={1248} unit="人" description="基于当前生效计算批次" />)
+    render(<KpiCard label="记录数" value={1248} unit="条" description="本次汇总" />)
 
-    expect(screen.getByText('参评人数')).toBeInTheDocument()
+    expect(screen.getByText('记录数')).toBeInTheDocument()
     const valueEl = screen.getByText('1,248')
     expect(valueEl).toHaveClass('tabular-nums')
-    expect(screen.getByText('人')).toBeInTheDocument()
-    expect(screen.getByText('基于当前生效计算批次')).toBeInTheDocument()
+    expect(screen.getByText('条')).toBeInTheDocument()
+    expect(screen.getByText('本次汇总')).toBeInTheDocument()
   })
 
   it('按百分比/数值格式展示环比涨跌，携带语义色、图标与无障碍方向文案，并支持反向语义', () => {

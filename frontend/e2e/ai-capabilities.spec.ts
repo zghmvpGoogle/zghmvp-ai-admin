@@ -309,6 +309,19 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
   await expect(page).not.toHaveURL(/\/select-tenant$/)
 }
 
+async function checkAnalysisPromptOptions(page: Page, workspace: 'platform' | 'tenant'): Promise<void> {
+  const trigger = page.getByTestId(`${workspace}-route-prompt-analysis_chat`)
+  await expect(trigger).toContainText('v3')
+  await trigger.click()
+  for (const version of ['v1', 'v2']) {
+    await expect(page.getByRole('option', { name: `${version} · 不支持代码起草` })).toBeDisabled()
+  }
+  await expect(page.getByRole('option', { name: /^v3/ })).toBeEnabled()
+  await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `${workspace}-analysis-prompt.png`) })
+  await page.keyboard.press('Escape')
+  await expect(trigger).toContainText('v3')
+}
+
 async function openAiSidebarIfClosed(page: Page): Promise<void> {
   const sidebar = page.getByTestId('ai-assistant-sidebar')
   if (!(await sidebar.isVisible())) {
@@ -564,6 +577,7 @@ test.describe
         await expect(page.getByTestId(`platform-scene-route-${scene}`)).toContainText('已保存默认路由')
       }
 
+      await checkAnalysisPromptOptions(page, 'platform')
       await page.getByTestId('platform-view-prompt-assistant_chat').click()
       await expect(page.getByTestId('prompt-readonly-content')).toBeVisible()
       await expect(page.getByRole('button', { name: /编辑提示词|发布提示词/ })).toHaveCount(0)
@@ -1321,6 +1335,10 @@ test.describe
       // 5B. 租户 AI 管理页：自有密钥不含 dev_local、提示词只读、用量与额度展示备切次数 >= 1
       await expect(page.getByTestId('tenant-ai-key-card-deepseek')).toBeVisible()
       await expect(page.getByTestId('tenant-ai-key-card-dev_local')).toHaveCount(0)
+      await page.getByRole('tab', { name: '场景模型路由' }).click()
+      await page.getByRole('button', { name: '切换至暗色模式' }).click()
+      await checkAnalysisPromptOptions(page, 'tenant')
+      await page.getByRole('button', { name: '切换至亮色模式' }).click()
 
       await page.getByRole('tab', { name: '提示词版本' }).click()
       await expect(page.getByTestId('tenant-prompt-card-assistant_chat')).toBeVisible()

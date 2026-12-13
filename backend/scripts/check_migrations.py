@@ -169,26 +169,22 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="检查 platform 与 tenant 迁移树")
     parser.add_argument(
         "--admin-url",
-        help="PostgreSQL 迁移管理库连接串，如 postgresql+psycopg://zghmvp_migrator:...@localhost:5432/postgres",
-    )
-    parser.add_argument(
-        "--migration-url",
-        help="迁移账号连接串别名（等价于 --admin-url，缺省也可读环境变量 MIGRATION_DATABASE_URL）",
+        help="PostgreSQL 迁移管理库连接串，缺省读取环境变量 MIGRATION_DATABASE_URL",
     )
     parser.add_argument("--probe-section", choices=SECTIONS, help=argparse.SUPPRESS)
     parser.add_argument("--probe-dir", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if args.probe_section:
-        raw_url = os.environ.get(_PROBE_URL_ENV) or args.migration_url or args.admin_url
+        raw_url = os.environ.get(_PROBE_URL_ENV) or args.admin_url
         if not raw_url or not args.probe_dir:
             raise ValueError("内部探针模式缺少连接串或探针目录")
         _run_isolation_probe(validate_admin_url(raw_url), args.probe_section, args.probe_dir)
         return
 
-    raw_admin = args.migration_url or args.admin_url or os.environ.get("MIGRATION_DATABASE_URL", "").strip()
+    raw_admin = args.admin_url or os.environ.get("MIGRATION_DATABASE_URL", "").strip()
     if not raw_admin:
-        parser.error("the following arguments are required: --admin-url")
+        parser.error("请提供 --admin-url 或设置 MIGRATION_DATABASE_URL")
 
     admin_url = validate_admin_url(raw_admin)
 

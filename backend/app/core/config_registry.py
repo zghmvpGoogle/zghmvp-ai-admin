@@ -1649,10 +1649,6 @@ for _cross_rule in (
     CONFIG_REGISTRY.register_cross_rule(_cross_rule)
 
 
-def register_config(declaration: ConfigDeclaration) -> ConfigDeclaration:
-    return CONFIG_REGISTRY.register(declaration)
-
-
 def get_config_declaration(name: str) -> ConfigDeclaration:
     return CONFIG_REGISTRY.get_declaration(name)
 

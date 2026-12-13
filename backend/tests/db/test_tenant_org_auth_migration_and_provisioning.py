@@ -2,14 +2,13 @@
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Iterator
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, delete, func, select, text
+from sqlalchemy import CheckConstraint, create_engine, delete, func, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -50,7 +49,6 @@ from app.db.tenant.rbac import (
     RoleScopeDepartment,
     TenantDataScopeType,
     TenantDenyRuleType,
-    TenantFieldPolicyLevel,
 )
 from app.modules.tenants.schemas import PROVISIONING_STEPS, TenantProvisionPayload
 from app.tenancy import (
@@ -109,7 +107,11 @@ def test_tenant_db_enums_match_permission_engine_verbatim() -> None:
     """租户库 ORM 枚举取值必须与权限纯引擎逐字一致。"""
     assert [m.value for m in TenantDataScopeType] == [m.value for m in DataScopeType]
     assert [m.value for m in TenantDenyRuleType] == [m.value for m in DenyRuleType]
-    assert [m.value for m in TenantFieldPolicyLevel] == [m.value for m in FieldPolicyLevel]
+    levels = ", ".join(f"'{level.value}'" for level in FieldPolicyLevel)
+    assert any(
+        isinstance(constraint, CheckConstraint) and str(constraint.sqltext) == f"level IN ({levels})"
+        for constraint in RoleFieldPolicy.metadata.tables["role_field_policies"].constraints
+    )
 
 
 def test_policy_version_initialized_and_single_row_enforced(org_auth_tenant_session: Session) -> None:
@@ -320,7 +322,7 @@ def test_roles_assignments_and_deny_rules_constraints(org_auth_tenant_session: S
             RoleFieldPolicy(
                 role_id=mgr_role.id,
                 field_key="user.employee.phone",
-                level=TenantFieldPolicyLevel.PLAIN.value,
+                level=FieldPolicyLevel.PLAIN.value,
             ),
         ]
     )
@@ -392,7 +394,7 @@ def test_roles_assignments_and_deny_rules_constraints(org_auth_tenant_session: S
                 department_id=None,
                 rule_type=TenantDenyRuleType.FIELD.value,
                 field_key="user.employee.phone",
-                denied_level=TenantFieldPolicyLevel.PLAIN.value,
+                denied_level=FieldPolicyLevel.PLAIN.value,
             ),
         ]
     )
@@ -426,14 +428,14 @@ def test_roles_assignments_and_deny_rules_constraints(org_auth_tenant_session: S
             rule_type=TenantDenyRuleType.FIELD.value,
             permission_code=perm.code,
             field_key="user.employee.phone",
-            denied_level=TenantFieldPolicyLevel.PLAIN.value,
+            denied_level=FieldPolicyLevel.PLAIN.value,
         ),
         # field 类型拒绝级别为 hide（仅允许 plain / mask）
         EmployeeDenyRule(
             employee_id=emp.id,
             rule_type=TenantDenyRuleType.FIELD.value,
             field_key="user.employee.phone",
-            denied_level=TenantFieldPolicyLevel.HIDE.value,
+            denied_level=FieldPolicyLevel.HIDE.value,
         ),
     ]
     for bad_rule in invalid_rules:
@@ -744,7 +746,3 @@ def test_provisioning_creates_root_dept_closure_and_admin_primary_dept_idempoten
 
     with temporary_platform_database(platform_admin_url) as (_db_name, p_db_url):
         asyncio.run(_run(p_db_url))
-
-
-def _unused_type_check(_fn: Callable[[AsyncSession], Awaitable[UUID]] | None = None) -> None:
-    _ = _fn

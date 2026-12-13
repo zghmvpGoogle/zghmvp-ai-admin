@@ -17,7 +17,7 @@ from app.engine.analytics.nodes import JoinNode, LookupNode, UnionNode
 from app.engine.analytics.plan import Plan, State
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 from app.modules.analysis.schemas import Run
-from app.modules.analysis.service import _evaluate
+from app.modules.analysis.validation import evaluate
 from tests.unit.test_analysis_plan import DOMAIN, LIMITS, source
 
 A, B = uuid4(), uuid4()
@@ -110,7 +110,7 @@ def execution_for(views: dict[UUID, View]) -> Execution:
 def execute(g: PlanGraph, left: View = TABLE, right: View = TABLE):
     views = {A: left, B: right}
     return asyncio.run(
-        _evaluate(g, [], Run(version=1, node_id=g.target), views, LIMITS, False, [], execution=execution_for(views))
+        evaluate(g, [], Run(version=1, node_id=g.target), views, LIMITS, False, [], execution=execution_for(views))
     ).nodes
 
 
@@ -222,7 +222,7 @@ def test_sources_and_ownership(kind: str) -> None:
 def test_fact_sources_follow_ports_and_ordinals(kind: str) -> None:
     views = {A: person() if kind == "lookup" else TABLE, B: TABLE}
     result = asyncio.run(
-        _evaluate(graph(kind), [], Run(version=1), views, LIMITS, False, [], execution=execution_for(views))
+        evaluate(graph(kind), [], Run(version=1), views, LIMITS, False, [], execution=execution_for(views))
     )
     assert result.facts.sources("combine") == (("a", "output"), ("b", "output"))
     if kind == "lookup":

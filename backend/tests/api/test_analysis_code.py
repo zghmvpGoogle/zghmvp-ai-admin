@@ -149,7 +149,7 @@ def test_code_drafts_and_authorization(platform_admin_url: str, tmp_path: Path) 
                     INSERT INTO analysis_runs(id,account_id,employee_id,active,cancel_requested,progress,expires_at)
                     SELECT gen_random_uuid(),account_id,employee_id,true,false,'{}',now()+interval '1 minute'
                     FROM analysis_proposals CROSS JOIN generate_series(1,2)""")
-                with patch("app.modules.analysis.service.run") as spawn:
+                with patch("app.modules.analysis.validation.run") as spawn:
                     busy = client.post(path, headers=author, json={"base": base, "action": "inspect"})
                     assert busy.json()["code"] == "ANALYSIS_USER_BUSY", busy.text
                     spawn.assert_not_called()
@@ -161,7 +161,7 @@ def test_code_drafts_and_authorization(platform_admin_url: str, tmp_path: Path) 
                     SELECT gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true,false,'{}',
                            now()+interval '1 minute'
                     FROM generate_series(1,6)""")
-                with patch("app.modules.analysis.service.run") as spawn:
+                with patch("app.modules.analysis.validation.run") as spawn:
                     busy = client.post(path, headers=author, json={"base": base, "action": "inspect"})
                     assert busy.json()["code"] == "ANALYSIS_TENANT_BUSY", busy.text
                     spawn.assert_not_called()

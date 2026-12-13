@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from contextvars import ContextVar
 from typing import Any, Final, cast
 
 import sentry_sdk
@@ -35,7 +34,6 @@ from app.core.request_id import get_request_id
 
 logger = logging.getLogger(__name__)
 
-_CURRENT_TENANT_TAG: ContextVar[str | None] = ContextVar("sentry_tenant_id_tag", default=None)
 
 _SENSITIVE_HEADER_NAMES: Final[frozenset[str]] = frozenset(
     {
@@ -47,11 +45,6 @@ _SENSITIVE_HEADER_NAMES: Final[frozenset[str]] = frozenset(
         "x-auth-token",
     }
 )
-
-
-def set_monitoring_tenant_id(tenant_id: str | None) -> None:
-    """绑定当前上下文的租户编号标签（仅存 UUID 字符串，绝不存编码或名称）。"""
-    _CURRENT_TENANT_TAG.set(tenant_id)
 
 
 def _scrub_request_block(request_data: dict[str, Any]) -> None:
@@ -171,9 +164,6 @@ def _scrub_event_common(event: Event) -> Event:
     req_id = get_request_id()
     if req_id and "request_id" not in tags:
         tags["request_id"] = req_id
-    tenant_tag = _CURRENT_TENANT_TAG.get()
-    if tenant_tag and "tenant_id" not in tags:
-        tags["tenant_id"] = tenant_tag
     if tags:
         event["tags"] = tags
 
@@ -302,5 +292,4 @@ __all__ = [
     "scrub_sentry_event",
     "scrub_sentry_span",
     "scrub_sentry_transaction",
-    "set_monitoring_tenant_id",
 ]

@@ -670,7 +670,16 @@ test.describe.serial('权限治理、高危审批与平台排障全栈端到端�
       // 3. 管理员在第二后端实例（secondaryBaseURL）停用王芳成员关系
       await loginWithPassword(admin2Page, seed.adminUsername, PASSWORDS.adminA)
       await enterTenantFromSelectPage(admin2Page, TENANT_ALPHA_CODE)
-      await admin2Page.goto('/system/users')
+      // 切换后立即直达员工页，第二实例首次加载页面模块后才会发出列表请求。
+      const [employees] = await Promise.all([
+        admin2Page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === '/api/v1/tenant/users/employees' &&
+            response.request().method() === 'GET',
+        ),
+        admin2Page.goto('/system/users'),
+      ])
+      expect(employees.status()).toBe(200)
       const admin2Grid = admin2Page.getByRole('grid', { name: '员工列表' })
       await expect(admin2Grid).toBeVisible()
       await admin2Grid.getByRole('row', { name: 'SUBJ_WF' }).getByRole('button', { name: '停用' }).click()
@@ -1085,7 +1094,7 @@ test.describe.serial('权限治理、高危审批与平台排障全栈端到端�
       await expect(saPage.getByRole('heading', { name: '我的排障授权' })).toBeVisible()
       await saPage.getByRole('button', { name: '进入排障' }).first().click()
 
-      // 3. 核验全局排障横幅、倒计时、菜单受限、手机号脱敏、写按钮隐藏与越权页面拦截
+      // 3. 核验全局排障横幅、倒计时、菜单受限、手机号脱敏与写按钮隐藏
       await expect(saPage.getByTestId('support-session-banner')).toBeVisible()
       await expect(saPage.getByTestId('support-session-countdown')).toBeVisible()
       const nav = saPage.getByRole('navigation', { name: '租户工作区导航' })
@@ -1103,15 +1112,7 @@ test.describe.serial('权限治理、高危审批与平台排障全栈端到端�
       await expect(saPage.getByRole('button', { name: '新建员工' })).toHaveCount(0)
       await expect(saPage.getByRole('button', { name: '导出' })).toHaveCount(0)
 
-      // 排障会话直达授权管理/审批/我的委托页均被拦截
-      for (const blockedPath of ['/system/approvals', '/system/groups', '/me/delegations']) {
-        await saPage.goto(blockedPath)
-        await expect(saPage.getByRole('heading', { name: '无权限访问' })).toBeVisible()
-      }
-
-      // 4. 回到用户管理页等待真实到期 -> 下一次页内刷新操作或 SSE 校准触发 support_access_ended 回选择页并提示“排障授权已结束”
-      await saPage.goto('/system/users')
-      await expect(saPage.getByRole('grid', { name: '员工列表' })).toBeVisible()
+      // 4. 在用户管理页等待真实到期，刷新操作或 SSE 校准应回到选择页并提示“排障授权已结束”
       await expect(async () => {
         if (!saPage.url().includes('/select-tenant')) {
           const refreshBtn = saPage.getByRole('button', { name: '刷新' })
@@ -1141,6 +1142,15 @@ test.describe.serial('权限治理、高危审批与平台排障全栈端到端�
       await saPage.goto('/platform/support-access')
       await saPage.getByRole('button', { name: '进入排障' }).first().click()
       await expect(saPage.getByTestId('support-session-banner')).toBeVisible()
+      await saPage.goto('/system/users')
+      await expect(saPage.getByRole('grid', { name: '员工列表' })).toBeVisible()
+
+      // 两次授权均仅可查看员工。在主动撤销前检查直达路由，避免多次整页加载与 18 秒到期竞争。
+      for (const blockedPath of ['/system/approvals', '/system/groups', '/me/delegations']) {
+        await saPage.goto(blockedPath)
+        await expect(saPage.getByRole('heading', { name: '无权限访问' })).toBeVisible()
+        await expect(saPage.getByTestId('support-session-banner')).toBeVisible()
+      }
       await saPage.goto('/system/users')
       await expect(saPage.getByRole('grid', { name: '员工列表' })).toBeVisible()
 

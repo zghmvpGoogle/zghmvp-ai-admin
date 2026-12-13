@@ -6,22 +6,20 @@
   app.tenancy.open_tenant_session(tenant_id) 核对租户实时状态与库版本并获取租户库会话。
 """
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from collections.abc import Generator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import AppEnv
 from app.tasks.registry import TaskError, TaskNonRetryableError
-from app.tenancy import TenantEnginePool, TenantUnavailableReason, open_tenant_session
+from app.tenancy import TenantEnginePool, TenantUnavailableReason
 
 
 class TenantTaskFailureReason(StrEnum):
@@ -160,83 +158,3 @@ def _translate_tenant_access_error(exc: AppError) -> TaskError:
         reason=None,
         failure_reason=TenantTaskFailureReason.TENANT_DATABASE_VERIFICATION_FAILED,
     )
-
-
-def _resolve_runtime_dependencies(
-    platform_session_factory: async_sessionmaker[AsyncSession] | None,
-    engine_pool: TenantEnginePool | None,
-) -> tuple[async_sessionmaker[AsyncSession], TenantEnginePool | None]:
-    runtime = _CURRENT_TASK_RUNTIME.get()
-    resolved_factory = (
-        platform_session_factory
-        if platform_session_factory is not None
-        else (runtime.platform_session_factory if runtime is not None else None)
-    )
-    if resolved_factory is None:
-        raise RuntimeError("任务运行上下文未绑定平台库会话工厂")
-    resolved_pool = engine_pool if engine_pool is not None else (runtime.engine_pool if runtime is not None else None)
-    return resolved_factory, resolved_pool
-
-
-@asynccontextmanager
-async def open_tenant_task_session(
-    tenant_id: UUID,
-    *,
-    platform_session_factory: async_sessionmaker[AsyncSession] | None = None,
-    engine_pool: TenantEnginePool | None = None,
-    auto_commit: bool = True,
-) -> AsyncGenerator[AsyncSession]:
-    """为租户任务打开经状态与库版本核对的租户库 AsyncSession。
-
-    - 租户维护中：抛出可重试的 TenantTaskMaintenanceError，由 Procrastinate 按任务声明重试；
-    - 租户停用 / 到期 / 不存在 / 未就绪 / 库校验失败：抛出不可重试的 TenantTaskUnavailableError，立即失败；
-    - 租户已就绪：提供租户库会话并在正常退出时自动提交，异常时回滚。
-    """
-    resolved_factory, resolved_pool = _resolve_runtime_dependencies(platform_session_factory, engine_pool)
-
-    async with AsyncExitStack() as stack:
-        platform_session = await stack.enter_async_context(resolved_factory())
-        try:
-            tenant_session = await stack.enter_async_context(
-                open_tenant_session(
-                    tenant_id,
-                    platform_session=platform_session,
-                    engine_pool=resolved_pool,
-                )
-            )
-        except AppError as exc:
-            raise _translate_tenant_access_error(exc) from None
-
-        if platform_session.in_transaction():
-            await platform_session.rollback()
-
-        await ensure_tenant_config_loaded(tenant_id, tenant_session=tenant_session)
-        if tenant_session.in_transaction():
-            await tenant_session.rollback()
-
-        try:
-            yield tenant_session
-        except BaseException:
-            if tenant_session.in_transaction():
-                await tenant_session.rollback()
-            raise
-        else:
-            if auto_commit and tenant_session.in_transaction():
-                await tenant_session.commit()
-
-
-async def run_tenant_task_context[T](
-    tenant_id: UUID,
-    body: Callable[[AsyncSession], Awaitable[T]],
-    *,
-    platform_session_factory: async_sessionmaker[AsyncSession] | None = None,
-    engine_pool: TenantEnginePool | None = None,
-) -> T:
-    """在已核对状态与库版本的租户库会话内执行任务体并提交。"""
-    async with open_tenant_task_session(
-        tenant_id,
-        platform_session_factory=platform_session_factory,
-        engine_pool=engine_pool,
-        auto_commit=True,
-    ) as tenant_session:
-        return await body(tenant_session)

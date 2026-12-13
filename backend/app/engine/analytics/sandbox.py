@@ -220,10 +220,6 @@ def _compile(node: dict[str, Any], view: View) -> str:
     )
 
 
-def aggregate(sql: str, view: View, limits: Limits) -> pl.DataFrame:
-    return aggregate_with_protection(sql, view, limits)[0]
-
-
 def _partition_counts(con: duckdb.DuckDBPyConnection, view: View, threshold: int) -> tuple[int, int]:
     if not view.person_key or view.frame.is_empty():
         raise ValueError("仅可对非空涉人输入计算分区")

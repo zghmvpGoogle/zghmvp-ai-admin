@@ -1026,51 +1026,6 @@ async def probe_provider_connection(
         await http_client.aclose()
 
 
-async def build_scene_model(
-    *,
-    platform_session_factory: async_sessionmaker[AsyncSession],
-    tenant_id: UUID,
-    account_id: UUID,
-    employee_id: UUID,
-    run_id: UUID,
-    scene: AiScene,
-    app_env: AppEnv,
-    secret_box: SecretBox,
-    conversation_id: UUID | None = None,
-    engine_pool: TenantEnginePool | None = None,
-    clock: Callable[[], datetime] | None = None,
-    inner_model_builder: InnerModelBuilder | None = None,
-    inner_transport: httpx.AsyncBaseTransport | None = None,
-) -> GatewayModel:
-    """解析场景路由并返回绑定当前租户与运行上下文的 GatewayModel。"""
-    now = (clock or (lambda: datetime.now(UTC)))()
-    async with (
-        platform_session_factory() as p_sess,
-        open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
-    ):
-        route = await resolve_scene_route(
-            p_sess,
-            t_sess,
-            tenant_id=tenant_id,
-            scene=scene,
-            app_env=app_env,
-            secret_box=secret_box,
-        )
-    return GatewayModel(
-        route=route,
-        platform_session_factory=platform_session_factory,
-        tenant_id=tenant_id,
-        account_id=account_id,
-        employee_id=employee_id,
-        run_id=run_id,
-        conversation_id=conversation_id,
-        engine_pool=engine_pool,
-        clock=clock,
-        inner_model_builder=inner_model_builder,
-        inner_transport=inner_transport,
-    )
-
-
 __all__ = [
     "CONNECTION_TEST_READ_TIMEOUT_SECONDS",
     "CONNECT_TIMEOUT_SECONDS",
@@ -1080,7 +1035,6 @@ __all__ = [
     "InnerModelBuilder",
     "ResolvedModelTarget",
     "ResolvedSceneRoute",
-    "build_scene_model",
     "get_scene_model_timeout_seconds",
     "probe_provider_connection",
     "resolve_scene_route",

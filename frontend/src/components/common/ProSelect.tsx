@@ -9,7 +9,7 @@ import {
   useFilter,
   type Key,
 } from '@heroui/react'
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode, useMemo, useRef, useState } from 'react'
 
 const EMPTY_OPTION_SENTINEL = '__pro_select_empty__'
 
@@ -87,6 +87,8 @@ export function ProSelect({
   'data-testid': testId,
 }: ProSelectProps) {
   const { contains } = useFilter({ sensitivity: 'base' })
+  const popover = useRef<HTMLDivElement>(null)
+  const [popoverKey, setPopoverKey] = useState(0)
 
   const emptySentinel = useMemo(() => resolveEmptySentinel(options), [options])
   const hasEmptyOption = useMemo(() => options.some((opt) => opt.value === ''), [options])
@@ -172,6 +174,10 @@ export function ProSelect({
       placeholder={placeholder}
       value={selectedKey}
       onChange={handleSelectionChange}
+      onOpenChange={(open) => {
+        // 退出动画还未结束就重新打开时，复用旧弹层会丢失焦点，导致 Escape 无效。
+        if (open && popover.current) setPopoverKey((key) => key + 1)
+      }}
       onClear={() => {
         onChange('')
       }}
@@ -196,6 +202,8 @@ export function ProSelect({
       </Select.Trigger>
 
       <Select.Popover
+        key={popoverKey}
+        ref={popover}
         className={`min-w-[var(--trigger-width)] rounded-lg border border-separator bg-overlay shadow-overlay ${popoverClassName}`.trim()}
       >
         {isSearchable ? (

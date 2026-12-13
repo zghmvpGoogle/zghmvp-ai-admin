@@ -6,19 +6,12 @@ import { SessionType, type ListMyTenantsParams } from '@/api/generated/model'
 import {
   getChangePasswordMutationKey,
   getChangePasswordUrl,
-  getEnterPlatformMutationKey,
-  getEnterPlatformUrl,
-  getEnterTenantMutationKey,
-  getEnterTenantUrl,
   getListMyTenantsQueryKey,
   getListMyTenantsUrl,
   getLoginMutationKey,
   getLoginUrl,
   type ChangePasswordMutationVariables,
   type changePasswordResponseSuccess,
-  type enterPlatformResponseSuccess,
-  type EnterTenantMutationVariables,
-  type enterTenantResponseSuccess,
   type listMyTenantsResponseSuccess,
   type LoginMutationVariables,
   type loginResponseSuccess,
@@ -42,28 +35,6 @@ export function useChangePasswordMutation(manager: SessionManager) {
     mutationKey: getChangePasswordMutationKey(),
     mutationFn: ({ data }: ChangePasswordMutationVariables) =>
       manager.apiFetch<changePasswordResponseSuccess>(getChangePasswordUrl(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      }),
-  })
-}
-
-export function useEnterPlatformMutation(manager: SessionManager) {
-  return useMutation({
-    mutationKey: getEnterPlatformMutationKey(),
-    mutationFn: () =>
-      manager.apiFetch<enterPlatformResponseSuccess>(getEnterPlatformUrl(), {
-        method: 'POST',
-      }),
-  })
-}
-
-export function useEnterTenantMutation(manager: SessionManager) {
-  return useMutation({
-    mutationKey: getEnterTenantMutationKey(),
-    mutationFn: ({ data }: EnterTenantMutationVariables) =>
-      manager.apiFetch<enterTenantResponseSuccess>(getEnterTenantUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),

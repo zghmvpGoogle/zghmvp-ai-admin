@@ -208,17 +208,6 @@ class GrantsCache:
             self._misses += 1
             return (kv, None, ep)
 
-    def lookup(
-        self,
-        tenant_id: UUID,
-        employee_id: UUID,
-        *,
-        now: datetime | None = None,
-    ) -> tuple[int, EffectiveGrants | None, int]:
-        """兼容既有签名的原子查询入口，返回 (known_version, raw | None, epoch)。"""
-        kv, entry, ep = self.lookup_entry(tenant_id, employee_id, now=now)
-        return (kv, entry.raw if entry is not None else None, ep)
-
     def store(
         self,
         tenant_id: UUID,

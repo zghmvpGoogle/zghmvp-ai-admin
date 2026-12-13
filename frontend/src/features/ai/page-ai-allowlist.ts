@@ -8,8 +8,6 @@
 
 export const PAGE_AI_COMPONENT_NAMES = ['AiFilter', 'AiSummary', 'AiFill', 'AiWritingAssist'] as const
 
-export type PageAiComponentName = (typeof PAGE_AI_COMPONENT_NAMES)[number]
-
 /** 唯一允许导入页面级 AI 组件的业务源码文件（相对 frontend/src/） */
 export const PAGE_AI_ALLOWED_IMPORTERS: readonly string[] = [
   'features/users/components/UsersPage.tsx',

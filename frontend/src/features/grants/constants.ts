@@ -1,8 +1,6 @@
 import {
   DelegationDisplayStatus,
   FieldPolicyLevel,
-  TemplateDepartmentMode,
-  TemplateItemType,
   TemporaryGrantSourceType,
   TemporaryGrantStatus,
 } from '@/api/generated/model'
@@ -67,14 +65,4 @@ export const SUPPRESSION_REASON_LABELS: Readonly<Record<string, string>> = {
   employee_deny: '被成员拒绝规则压降',
   role_deny: '被角色拒绝规则压降',
   plan_cap: '被套餐上限压降',
-}
-
-export const TEMPLATE_ITEM_TYPE_LABELS: Readonly<Record<TemplateItemType, string>> = {
-  [TemplateItemType.role]: '角色分配',
-  [TemplateItemType.group]: '加入用户组',
-}
-
-export const TEMPLATE_DEPT_MODE_LABELS: Readonly<Record<TemplateDepartmentMode, string>> = {
-  [TemplateDepartmentMode.target_primary]: '目标员工主部门',
-  [TemplateDepartmentMode.fixed]: '指定部门',
 }

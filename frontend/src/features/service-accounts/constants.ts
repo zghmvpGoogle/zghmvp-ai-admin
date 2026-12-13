@@ -9,7 +9,6 @@ export const SERVICE_ACCOUNT_PERMISSIONS = {
 } as const
 
 export const SERVICE_ACCOUNT_DEFAULT_PAGE = 1
-export const SERVICE_ACCOUNT_DEFAULT_PAGE_SIZE = 20
 export const SERVICE_ACCOUNT_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const
 export const MAX_ACTIVE_KEYS_PER_ACCOUNT = 10
 

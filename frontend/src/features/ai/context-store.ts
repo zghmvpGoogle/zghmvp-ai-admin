@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo } from 'react'
-import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 
 import type { AiChatContext, AiChatContextSelected, AiContextRouteName } from '@/api/generated/model'
@@ -157,8 +156,4 @@ export function useAiPageContext({
       store.getState().clearPageContext(ownerToken)
     }
   }, [ownerToken, store])
-}
-
-export function useAiSidebarOpen(store: AiPageContextStore = aiPageContextStore): boolean {
-  return useStore(store, (state) => state.sidebarOpen)
 }

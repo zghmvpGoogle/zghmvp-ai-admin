@@ -41,14 +41,6 @@ class TenantDataScopeType(StrEnum):
     CUSTOM_DEPARTMENTS = "custom_departments"
 
 
-class TenantFieldPolicyLevel(StrEnum):
-    """角色敏感字段策略级别（与 app.auth.field_policy.FieldPolicyLevel 逐字一致）。"""
-
-    PLAIN = "plain"
-    MASK = "mask"
-    HIDE = "hide"
-
-
 class TenantDenyRuleType(StrEnum):
     """成员拒绝规则类型（与 app.auth.permission_engine.DenyRuleType 逐字一致）。"""
 

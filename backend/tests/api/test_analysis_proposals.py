@@ -14,7 +14,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app.main import create_app
-from app.modules.analysis import service
+from app.modules.analysis import validation
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -138,7 +138,7 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                 response = client.post(chat, headers=headers, json=query)
                 assert "data-analysis-proposal" in response.text, response.text
                 assert all(key not in repr(requests) for key in [*sources, "保密来源", "department_name"])
-                with patch.object(service, "run", wraps=service.run) as isolated:
+                with patch.object(validation, "run", wraps=validation.run) as isolated:
                     review = client.post(path, headers=headers, json=inspect)
                 assert review.status_code == 200, review.text
                 assert review.json()["state"] == "ready"
@@ -171,7 +171,7 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                                 "THEN %s ELSE %s END WHERE employee_type='member'",
                                 (tenant.departments[small], tenant.departments["finance"]),
                             )
-                        with patch.object(service, "_load", wraps=service._load) as load:
+                        with patch.object(validation, "_load", wraps=validation._load) as load:
                             again = client.post(path, headers=headers, json=inspect)
                         assert again.json() == review.json()
                         assert len(load.await_args_list) == 2

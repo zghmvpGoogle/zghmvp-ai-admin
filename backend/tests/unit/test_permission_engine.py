@@ -47,10 +47,10 @@ from app.auth.permission_engine import (
     RoleAssignment,
     RoleDefinition,
     RoleInheritanceCycleError,
-    _assignment_coverage,
     _ReadOnlyPolicyAdapter,
     build_scope_filter,
     evaluate_effective_grants,
+    role_coverage_for_department,
 )
 from app.db.tenant.employees import Employee
 
@@ -541,7 +541,7 @@ def test_strict_enum_validation_custom_departments_and_exhaustive_dispatch() -> 
     with pytest.raises(ValueError, match="不支持策略级别"):
         apply_field_value(FIELD_EMPLOYEE_PHONE, "13800138001", FieldPolicyLevel.PLAIN, catalog=restricted_catalog)
 
-    # 4. _assignment_coverage 穷尽分派，绕过 __post_init__ 的非法 scope 必须抛错而非落入 SELF
+    # 4. role_coverage_for_department 穷尽分派，绕过 __post_init__ 的非法 scope 必须抛错而非落入 SELF
     corrupted_role = object.__new__(RoleDefinition)
     object.__setattr__(corrupted_role, "role_id", "bad")
     object.__setattr__(corrupted_role, "code", "bad")
@@ -551,7 +551,7 @@ def test_strict_enum_validation_custom_departments_and_exhaustive_dispatch() -> 
     object.__setattr__(corrupted_role, "scope_department_ids", frozenset())
     object.__setattr__(corrupted_role, "field_policies", MappingProxyType({}))
     with pytest.raises(InvalidAuthorizationDataError, match="不支持的数据范围类型"):
-        _assignment_coverage(RoleAssignment("alice", "bad", "sales_1"), corrupted_role, depts)
+        role_coverage_for_department("sales_1", corrupted_role, depts)
 
 
 def test_no_global_merged_structure_casbin_readonly_and_phone_masking() -> None:

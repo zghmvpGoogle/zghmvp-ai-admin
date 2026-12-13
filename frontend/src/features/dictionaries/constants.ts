@@ -27,13 +27,3 @@ export const DICTIONARY_COLOR_OPTIONS: ReadonlyArray<{
   { value: DictionaryItemColor.warning, label: '警告黄', chipTone: 'warning' },
   { value: DictionaryItemColor.danger, label: '危险红', chipTone: 'danger' },
 ]
-
-export const DICTIONARY_FIELD_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  code_taken: '该字典类型编码已存在',
-  name_taken: '该字典类型名称已存在',
-  value_taken: '同一字典类型下已存在相同字典项值',
-  label_taken: '同一字典类型下已存在相同显示名称',
-  builtin_readonly: '系统内置字典对象不可修改或删除',
-  item_limit_exceeded: '单个字典类型最多支持 500 个字典项',
-  item_set_mismatch: '字典项列表已变化，请刷新后重新排序',
-}

@@ -404,7 +404,6 @@ async def _serialize_approvals(
     is_viewer_platform_admin: bool = False,
     is_viewer_tenant_admin: bool = False,
     now: datetime,
-    include_detail: bool = False,
 ) -> list[ApprovalDetail]:
     if not rows:
         return []
@@ -681,7 +680,6 @@ async def create_platform_approval(
                 viewer_surface=ApprovalScope.PLATFORM,
                 is_viewer_platform_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         eligible_approvers = [
@@ -802,7 +800,6 @@ async def get_platform_approval(
             viewer_surface=ApprovalScope.PLATFORM,
             is_viewer_platform_admin=True,
             now=now,
-            include_detail=True,
         )
     )[0]
 
@@ -1231,7 +1228,6 @@ async def approve_platform_approval(
                 viewer_surface=ApprovalScope.PLATFORM,
                 is_viewer_platform_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         await platform_session.commit()
@@ -1360,7 +1356,6 @@ async def reject_platform_approval(
                 viewer_surface=ApprovalScope.PLATFORM,
                 is_viewer_platform_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         if approval.scope == ApprovalScope.PLATFORM.value:
@@ -1516,7 +1511,6 @@ async def cancel_platform_approval(
                 viewer_surface=ApprovalScope.PLATFORM,
                 is_viewer_platform_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         await platform_session.commit()
@@ -1901,7 +1895,6 @@ async def create_tenant_approval(
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         initiator_name = detail_out.initiator.display_name or detail_out.initiator.username or "租户管理员"
@@ -2127,7 +2120,6 @@ async def get_tenant_approval(
             tenant_session=tenant_session,
             is_viewer_tenant_admin=is_t_admin,
             now=now,
-            include_detail=True,
         )
     )[0]
 
@@ -2309,7 +2301,6 @@ async def approve_tenant_approval(
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         await platform_session.commit()
@@ -2481,7 +2472,6 @@ async def reject_tenant_approval(
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         if approval.initiator_employee_id is not None:
@@ -2620,7 +2610,6 @@ async def cancel_tenant_approval(
                 tenant_session=tenant_session,
                 is_viewer_tenant_admin=True,
                 now=now,
-                include_detail=True,
             )
         )[0]
         await tenant_session.commit()

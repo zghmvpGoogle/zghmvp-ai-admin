@@ -42,7 +42,7 @@ async def review_proposal(
     settings: SettingsDep,
     clock: ClockDep,
 ) -> dto.ProposalReview:
-    return await service.proposals.review_proposal(ctx, db, platform, conversation_id, payload, box, settings, clock)
+    return await service.review_proposal(ctx, db, platform, conversation_id, payload, box, settings, clock)
 
 
 @router.get(

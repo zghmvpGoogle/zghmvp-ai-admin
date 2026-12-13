@@ -417,7 +417,7 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
       ),
       http.get('*/api/v1/me/notifications', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
       http.get('*/api/v1/me/announcements', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
-      http.get('*/api/v1/tasks/me', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+      http.get('*/api/v1/me/tasks', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
     )
 
     const { sseStream } = mountApp('/messages')
@@ -532,7 +532,7 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
       ),
       http.get('*/api/v1/me/notifications', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
       http.get('*/api/v1/me/announcements', () => HttpResponse.json({ items: [], total: 2, page: 1, page_size: 1 })),
-      http.get('*/api/v1/tasks/me', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+      http.get('*/api/v1/me/tasks', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
     )
 
     const { sseStream } = mountApp('/messages')
@@ -600,6 +600,8 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
   it('消息中心支持通知/公告页签与全部标为已读；通知偏好卡片支持切换 normal/silent 站内开关', async () => {
     const user = userEvent.setup()
     let notifReadAt: string | null = null
+    const preferenceReads: boolean[] = []
+    const preferenceUpdates: NotificationPreferenceItem[][] = []
     let prefs: NotificationPreferenceItem[] = [
       { level: NotificationLevel.normal, channel: 'in_app', enabled: true },
       { level: NotificationLevel.silent, channel: 'in_app', enabled: true },
@@ -662,9 +664,13 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
           page_size: 20,
         }),
       ),
-      http.get('*/api/v1/me/notifications/preferences', () => HttpResponse.json({ items: prefs })),
-      http.put('*/api/v1/me/notifications/preferences', async ({ request }) => {
+      http.get('*/api/v1/me/notification-preferences', () => {
+        preferenceReads.push(prefs.some((item) => item.level === NotificationLevel.normal && item.enabled))
+        return HttpResponse.json({ items: prefs })
+      }),
+      http.put('*/api/v1/me/notification-preferences', async ({ request }) => {
         const body = (await request.json()) as { items: NotificationPreferenceItem[] }
+        preferenceUpdates.push(body.items)
         prefs = prefs.map((existing) => {
           const updated = body.items.find(
             (candidate) => candidate.level === existing.level && candidate.channel === existing.channel,
@@ -673,7 +679,7 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
         })
         return HttpResponse.json({ items: prefs })
       }),
-      http.get('*/api/v1/tasks/me', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+      http.get('*/api/v1/me/tasks', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
     )
 
     const { queryClient, sessionManager, sseStream } = mountApp('/messages')
@@ -694,9 +700,16 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
     )
 
     const normalSwitch = await screen.findByRole('switch', { name: '开关普通站内通知' })
+    await waitFor(() => {
+      expect(preferenceReads).toEqual([true])
+    })
     expect(normalSwitch).toBeChecked()
     await user.click(normalSwitch)
     expect(await screen.findByText('普通站内通知已关闭')).toBeInTheDocument()
+    expect(preferenceUpdates).toEqual([[{ level: NotificationLevel.normal, channel: 'in_app', enabled: false }]])
+    expect(preferenceReads).toEqual([true, false])
+    expect(screen.getByRole('switch', { name: '开关普通站内通知' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: '开关静默站内通知' })).toBeChecked()
     expect(screen.getByText(/钉钉工作通知/)).toBeInTheDocument()
 
     sseStream.close()

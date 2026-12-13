@@ -184,6 +184,12 @@ _PATTERNS: dict[Intent, str] = {
 }
 
 
+_GUIDANCE = (
+    "请按当前可见示例提问。只读时可询问画布结构、可用字段、节点类型或本次汇总结果。"
+    "有编辑权限时还可请求改图提案或起草 SQL、公式。起草 Python 需要分析开发权限。"
+)
+
+
 def parse_question(question: str) -> tuple[Intent, Comparison | None]:
     text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question)).rstrip("?。!.！")
     text = re.sub(r"^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?", "", text)
@@ -196,7 +202,7 @@ def parse_question(question: str) -> tuple[Intent, Comparison | None]:
     for intent, pattern in _PATTERNS.items():
         if re.fullmatch(pattern, text):
             return intent, None
-    raise AppError(ErrorCode.VALIDATION_FAILED, "请询问画布结构、可用字段、节点类型或本次汇总结果，不要包含筛选条件")
+    raise AppError(ErrorCode.VALIDATION_FAILED, _GUIDANCE + "请去掉代码和筛选条件。")
 
 
 DESCRIBE = "analysis_describe"
@@ -401,7 +407,7 @@ class AnalysisTurn:
         ):
             return "提案已通过结构校验，请查看差异。"
         if output == "clarify":
-            return "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
+            return _GUIDANCE
         if (
             self.intent in PROPOSAL_INTENTS
             or output != self.intent

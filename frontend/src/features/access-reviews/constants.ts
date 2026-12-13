@@ -15,7 +15,6 @@ export const ACCESS_REVIEW_PERMISSIONS = {
 } as const
 
 export const ACCESS_REVIEW_DEFAULT_PAGE = 1
-export const ACCESS_REVIEW_DEFAULT_PAGE_SIZE = 20
 export const ACCESS_REVIEW_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const
 
 export interface AccessReviewStatusMeta {

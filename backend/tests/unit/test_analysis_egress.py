@@ -227,7 +227,10 @@ def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
         Catalog.model_validate({"source": "rows", "datasets": (), "types": (), "nodes": {}, "edges": ()})
     facts = Facts(node="N2", suppressed=True, items=())
     turn = AnalysisTurn("facts", Catalog(datasets=(), types=(), nodes={}, edges=()), facts, AsyncMock(), retry_limit=0)
-    assert turn.answer("clarify") == "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
+    assert turn.answer("clarify") == (
+        "请按当前可见示例提问。只读时可询问画布结构、可用字段、节点类型或本次汇总结果。"
+        "有编辑权限时还可请求改图提案或起草 SQL、公式。起草 Python 需要分析开发权限。"
+    )
     turn.returned.add("analysis_read_facts")
     answer = turn.answer("facts")
     assert "保护" in answer

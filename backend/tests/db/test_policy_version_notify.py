@@ -163,7 +163,7 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                 cache.begin_calibration()
                 cache.finish_calibration(ready_versions={tenant_id: 3})
                 cache.set_connected(True)
-                _, _, ep = cache.lookup(tenant_id, emp_id)
+                _, _, ep = cache.lookup_entry(tenant_id, emp_id)
                 assert cache.store(tenant_id, emp_id, 3, sample_grants, epoch=ep) is True
                 assert len(cache) == 1
 
@@ -199,7 +199,7 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                     assert got_commit == [{"tenant_id": str(tenant_id), "policy_version": 4}]
 
                     # 预热版本 4 的缓存项供后续回滚测试检验
-                    _, _, ep4 = cache.lookup(tenant_id, emp_id)
+                    _, _, ep4 = cache.lookup_entry(tenant_id, emp_id)
                     assert cache.store(tenant_id, emp_id, 4, sample_grants, epoch=ep4) is True
                     assert len(cache) == 1
 
@@ -275,7 +275,7 @@ def test_inv12_commit_rollback_savepoint_and_notify_failure_degradation(
                     assert got_sp_outer == [{"tenant_id": str(tenant_id), "policy_version": 5}]
 
                     # === 4b. B6 关键不变式：外层无 bump、仅在内层 SAVEPOINT 内 bump 并释放，随后根事务提交 ===
-                    _, _, ep5 = cache.lookup(tenant_id, emp_id)
+                    _, _, ep5 = cache.lookup_entry(tenant_id, emp_id)
                     assert cache.store(tenant_id, emp_id, 5, sample_grants, epoch=ep5) is True
                     assert len(cache) == 1
 

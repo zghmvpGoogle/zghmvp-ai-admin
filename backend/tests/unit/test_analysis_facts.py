@@ -14,7 +14,7 @@ from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.nodes import ChartConfig, ChartNode, Node, RatioConfig, RatioNode
 from app.engine.analytics.plan import Plan, State, step
 from app.modules.analysis.schemas import Run
-from app.modules.analysis.service import _evaluate
+from app.modules.analysis.validation import evaluate
 from tests.unit.test_analysis_graph import OUT, PUBLIC, ROOT, check, link
 from tests.unit.test_analysis_plan import AGG, LIMITS, PY, SQL, source
 
@@ -167,7 +167,7 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         threshold=threshold,
         mode="preview",
     )
-    result = asyncio.run(_evaluate(graph, [], request, views, limits, False, [], execution=execution))
+    result = asyncio.run(evaluate(graph, [], request, views, limits, False, [], execution=execution))
     (chart,) = result.nodes
     assert chart.insight
     assert chart.insight.node_ids == ["agg"]
@@ -186,7 +186,7 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         assert chart.insight.text == "甲的people最高，为 7"
         assert {r["people"] for r in chart.rows} == {5, 7}
         assert chart.rows[0]["department_name"] in ("甲", "乙")
-    schema = asyncio.run(_evaluate(graph, [], request, views, LIMITS, True, []))
+    schema = asyncio.run(evaluate(graph, [], request, views, LIMITS, True, []))
     assert schema.nodes[0].insight is None
     with pytest.raises(ValueError, match="未运行"):
         _ = schema.facts

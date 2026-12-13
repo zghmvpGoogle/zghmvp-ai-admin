@@ -3,7 +3,7 @@ import { join, relative, resolve } from 'node:path'
 
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -16,6 +16,7 @@ import {
   type CurrentSessionResponse,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
+import { createAppRouter } from '@/app/router'
 import { AiFill } from '@/features/ai/components/AiFill'
 import { AiFilter } from '@/features/ai/components/AiFilter'
 import { AiSummary } from '@/features/ai/components/AiSummary'
@@ -26,6 +27,7 @@ import {
   GLOBAL_AI_SIDEBAR_COMPONENT_NAMES,
   PAGE_AI_ALLOWED_IMPORTERS,
   PAGE_AI_COMPONENT_NAMES,
+  SIGNED_FORBIDDEN_PAGE_AI_ROUTES,
 } from '@/features/ai/page-ai-allowlist'
 import { AnnouncementEditorPage } from '@/features/announcements/components/AnnouncementEditorPage'
 import { PlatformLayout } from '@/features/platform/components/PlatformLayout'
@@ -91,7 +93,7 @@ function makePlatformSession(permissions: string[]): CurrentSessionResponse {
   }
 }
 
-function buildManager(session: CurrentSessionResponse) {
+function buildManager(session: CurrentSessionResponse | null) {
   const queryClient = createAppQueryClient()
   const store = createSessionStore()
   const manager = createSessionManager({
@@ -100,8 +102,10 @@ function buildManager(session: CurrentSessionResponse) {
     lockProvider: createInMemoryLockProvider(),
     broadcastChannel: createNoopChannel(),
   })
-  store.getState().setAccessToken('test-token', 3600)
-  store.getState().setSession(session)
+  if (session) {
+    store.getState().setAccessToken('test-token', 3600)
+    store.getState().setSession(session)
+  }
   store.getState().setInitialized(true)
   setDefaultApiRuntime(manager.apiRuntime)
   return { manager, queryClient }
@@ -403,6 +407,84 @@ describe('禁止页面与平台端机器防线（静态扫描 + 渲染校验）(
     expect(violations).toEqual([])
   })
 
+  const titles = {
+    '/platform/admins': '平台管理员',
+    '/platform/plans': '功能套餐',
+    '/platform/tenants': '租户管理',
+    '/platform/ai-providers': 'AI 供应商与模型',
+    '/platform/announcements/new': '公告内容',
+    '/login': '账号登录',
+    '/change-password': '首次登录修改密码',
+    '/select-tenant': '选择工作区',
+    '/profile': '个人中心',
+    '/system/settings': '系统参数',
+    '/system/dictionaries': '数据字典类型',
+    '/system/audit': /^审计日志 · /,
+    '/system/roles': '角色权限',
+  }
+
+  for (const [group, paths] of Object.entries(SIGNED_FORBIDDEN_PAGE_AI_ROUTES)) {
+    it.each(paths)('%s 实际页面禁止挂载页面级 AI', async (path) => {
+      const session =
+        group === 'platform'
+          ? makePlatformSession([
+              AI_PERMISSIONS.assistantUse,
+              'platform:admin:read',
+              'platform:plan:read',
+              'platform:tenant:read',
+              'platform:ai:read',
+              'platform:announcement:read',
+              'platform:announcement:draft:edit',
+            ])
+          : group === 'tenantForbidden'
+            ? makeTenantSession([
+                AI_PERMISSIONS.assistantUse,
+                'setting:config:read',
+                'role:role:read',
+                'dictionary:type:read',
+                'audit:log:read',
+                'user:employee:read',
+                'announcement:draft:edit',
+              ])
+            : path === '/login'
+              ? null
+              : {
+                  ...makePlatformSession([]),
+                  session_type: SessionType.pending_tenant,
+                  password_change_required: path === '/change-password',
+                  menus: [],
+                }
+      const { manager, queryClient } = buildManager(session)
+      const router = createAppRouter({
+        queryClient,
+        sessionManager: manager,
+        history: createMemoryHistory({ initialEntries: [path] }),
+      })
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      )
+      try {
+        if (group === 'public') {
+          await screen.findByText(titles[path])
+        } else {
+          await within(await screen.findByRole('main')).findByText(titles[path])
+        }
+        expect(router.state.location.pathname).toBe(path)
+        expect(screen.queryAllByTestId(/^ai-(filter|summary|fill|writing)-/)).toHaveLength(0)
+        if (group !== 'tenantForbidden') {
+          expect(screen.queryByTestId('ai-assistant-toggle-btn')).not.toBeInTheDocument()
+          expect(screen.queryByTestId('ai-assistant-sidebar')).not.toBeInTheDocument()
+        }
+      } finally {
+        unmount()
+        manager.dispose()
+        queryClient.clear()
+      }
+    })
+  }
+
   it('PlatformLayout 绝不挂载全局 AI 助手侧栏与按钮；AnnouncementEditorPage 在 platform 或已发布态绝不渲染页面级 AI', async () => {
     const platformSession = makePlatformSession([
       AI_PERMISSIONS.assistantUse,
@@ -411,15 +493,7 @@ describe('禁止页面与平台端机器防线（静态扫描 + 渲染校验）(
     ])
     const { manager: platformManager, queryClient: platformQc } = buildManager(platformSession)
 
-    server.use(
-      http.get('/api/v1/platform/notifications/unread-summary', () =>
-        HttpResponse.json({ unread_count: 0, urgent_pending_count: 0 }),
-      ),
-      http.get('/api/v1/platform/tasks/summary', () =>
-        HttpResponse.json({ running_count: 0, recent_finished_count: 0 }),
-      ),
-      http.get('/api/v1/platform/announcements/target-options', () => HttpResponse.json({ items: [] })),
-    )
+    server.use(http.get('/api/v1/platform/announcements/target-options', () => HttpResponse.json({ items: [] })))
 
     const { unmount } = renderWithRouter(
       <QueryClientProvider client={platformQc}>
@@ -475,11 +549,6 @@ describe('禁止页面与平台端机器防线（静态扫描 + 渲染校验）(
     }
 
     server.use(
-      http.get('/api/v1/tenant/notifications/unread-summary', () =>
-        HttpResponse.json({ unread_count: 0, urgent_pending_count: 0 }),
-      ),
-      http.get('/api/v1/tenant/tasks/summary', () => HttpResponse.json({ running_count: 0, recent_finished_count: 0 })),
-      http.get('/api/v1/tenant/announcements/pending', () => HttpResponse.json({ items: [] })),
       http.get('/api/v1/tenant/announcements/target-options', () => HttpResponse.json({ items: [] })),
       http.get(`/api/v1/tenant/announcements/${publishedDetail.id}`, () => HttpResponse.json(publishedDetail)),
     )

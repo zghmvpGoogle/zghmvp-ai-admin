@@ -249,7 +249,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                 with (
                     patch("app.engine.analytics.plan.compute", side_effect=AssertionError("结构阶段执行了 Python")),
                     patch(
-                        "app.modules.analysis.service._with_department_labels",
+                        "app.modules.analysis.validation._with_department_labels",
                         side_effect=AssertionError("结构阶段读取了部门"),
                     ),
                     patch(
@@ -257,7 +257,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         side_effect=AssertionError("结构阶段计算了分区"),
                     ),
                     patch(
-                        "app.modules.analysis.service._validate_keys",
+                        "app.modules.analysis.validation._validate_keys",
                         side_effect=AssertionError("结构阶段读取了外表行"),
                     ),
                 ):

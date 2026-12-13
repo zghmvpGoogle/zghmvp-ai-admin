@@ -183,7 +183,7 @@ function registerBaseHandlers(permissions: string[]) {
       }),
     ),
     http.get('*/api/v1/me/announcements', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 1 })),
-    http.get('*/api/v1/tasks/me', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+    http.get('*/api/v1/me/tasks', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
   )
 }
 

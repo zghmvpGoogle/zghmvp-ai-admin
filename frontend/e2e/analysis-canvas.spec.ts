@@ -117,6 +117,14 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const option = page.getByRole('option', { name: /解读本次汇总结果/ })
     await option.click()
     await expect(history).toContainText(/\d{2}:09/)
+    // 关闭后立即重开，覆盖上一次退出动画尚未结束时的键盘操作。
+    for (let count = 0; count < 2; count++) {
+      await history.click()
+      await page.keyboard.press('Escape')
+      await expect(history).toHaveAttribute('aria-expanded', 'false')
+    }
+    await expect(option).toBeHidden()
+    await expect(history).toBeFocused()
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
       await history.click()
