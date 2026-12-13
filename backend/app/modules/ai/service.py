@@ -10,6 +10,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -17,7 +18,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai.run import AgentRunResult
 from pydantic_ai.ui.vercel_ai.response_types import (
     BaseChunk,
@@ -36,7 +37,6 @@ from app.ai.agent import (
     deserialize_run_usage,
     load_agent_runtime_params,
 )
-from app.ai.analysis import PROPOSAL_INTENTS, QUESTIONS, AnalysisTurn, parse_question
 from app.ai.egress import project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
 from app.ai.prompts import get_prompt_version
@@ -46,7 +46,6 @@ from app.ai.protocol import (
     AiConfirmationCardPayload,
     AiContextSummaryPayload,
     AiErrorPayload,
-    AnalysisAnswer,
     AnalysisProposal,
     build_adapter_request_data,
     build_chat_stream_example,
@@ -64,7 +63,6 @@ from app.ai.tools.registry import (
     get_record_summary_spec,
     get_registered_tool,
     get_writing_assist_spec,
-    verify_live_ai_session_state,
 )
 from app.auth.authorization import (
     TenantContext,
@@ -73,7 +71,7 @@ from app.auth.authorization import (
     refresh_tenant_grants,
 )
 from app.auth.guard import enter_tenant_write_guard
-from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE
+from app.auth.permissions import AI_ASSISTANT_USE
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
 from app.core.cancellation import await_completion
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
@@ -92,7 +90,6 @@ from app.db.ai_enums import (
     AiScene,
 )
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
-from app.db.tenant.ai import AnalysisProposal as ProposalRow
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.admin_service import (
     SeedDevAiResult,
@@ -114,6 +111,7 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_key,
     update_tenant_ai_scene_route,
 )
+from app.modules.ai.analysis_chat import AnalysisChat, prepare_analysis_chat
 from app.modules.ai.chat_settlement import ChatRunSettlement
 from app.modules.ai.chat_stream import ChatStreamingResponse, analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
@@ -942,32 +940,27 @@ async def stream_ai_chat(
     effective_clock = clock if clock is not None else (lambda: datetime.now(UTC))
     now = effective_clock().astimezone(UTC)
 
-    analysis_request = payload if isinstance(payload, AnalysisChatRequest) else None
-    scene = AiScene.ANALYSIS_CHAT if analysis_request is not None else AiScene.ASSISTANT_CHAT
-    # 固定场景只接受服务端构造的单条消息，不进入审批续跑分支。
-    if isinstance(payload, AnalysisChatRequest):
-        payload = AiChatStreamRequest(
-            messages=[{"id": str(uuid4()), "role": "user", "parts": [{"type": "text", "text": "分析问答"}]}]
-        )
-    # 1) 校验页面语境路由名（不合法立即返回 422 ai_context_route_unknown）
-    context_summary, context_suffix = _build_context_instruction_suffix(payload.context)
-
-    # 2) 判断普通对话还是审批续跑
-    is_resume = (
-        payload.trigger == "resume-approval"
-        or len(payload.messages) == 0
-        or str(payload.messages[-1].get("role") or "") == "assistant"
-    )
     user_title_candidate: str | None = None
     clean_user_message: dict[str, Any] | None = None
-    if not is_resume:
-        user_title_candidate, clean_user_message = _extract_and_validate_latest_user_message(payload.messages)
+    if isinstance(payload, AnalysisChatRequest):
+        # 分析问答的输入只来自服务器解析出的受控意图，不解析助手消息或进入审批续跑。
+        scene = AiScene.ANALYSIS_CHAT
+        context_summary, context_suffix = None, ""
+        is_resume = False
+        trigger = "submit-message"
+    else:
+        scene = AiScene.ASSISTANT_CHAT
+        context_summary, context_suffix = _build_context_instruction_suffix(payload.context)
+        trigger = payload.trigger
+        is_resume = (
+            trigger == "resume-approval" or not payload.messages or payload.messages[-1].get("role") == "assistant"
+        )
+        if not is_resume:
+            user_title_candidate, clean_user_message = _extract_and_validate_latest_user_message(payload.messages)
 
-    # 3) 流前校验会话归属、暂停态、路由、限流并原子占用会话租约
     run_id = uuid4()
     runtime_params = load_agent_runtime_params(ctx.tenant_id, scene)
-    turn: AnalysisTurn | None = None
-    base = None
+    analysis: AnalysisChat | None = None
     lease_until = now + timedelta(seconds=runtime_params.run_timeout_seconds + _CONVERSATION_LEASE_BUFFER_SECONDS)
 
     settlement = ChatRunSettlement(
@@ -980,6 +973,23 @@ async def stream_ai_chat(
         clock=effective_clock,
     )
 
+    actor_account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
+    initial_deps = AiRunDeps(
+        tenant_id=ctx.tenant_id,
+        account_id=actor_account_id,
+        employee_id=employee_id,
+        session_id=session_id,
+        session_version=session_version,
+        tenant_context=ctx,
+        platform_session_factory=platform_session_factory,
+        run_id=run_id,
+        scene=scene,
+        conversation_id=conversation_id,
+        engine_pool=engine_pool,
+        storage_root=storage_root,
+        clock=effective_clock,
+        is_support_session=ctx.is_support_session,
+    )
     extra_tools_by_name = {t.name: t for t in extra_tools}
 
     async with (
@@ -996,78 +1006,28 @@ async def stream_ai_chat(
             or conv.deleted_at is not None
         ):
             raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
-        canvas_id = conv.canvas_id
-        if analysis_request is not None:
-            fresh = await refresh_tenant_grants(ctx, t_sess, platform_session=p_sess, now=now)
-            intent, comparison = parse_question(analysis_request.question)
-            token = analysis_request.evidence if intent == "facts" else None
-            anchor = None
-            if intent in PROPOSAL_INTENTS:
-                base = analysis_request.proposal
-                if not base:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先选择提案数据集")
-                if await t_sess.scalar(
-                    select(ProposalRow.id).where(
-                        ProposalRow.conversation_id == conversation_id, ProposalRow.turn_id == base.turn_id
-                    )
-                ):
-                    raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
-                try:
-                    catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, t_sess, canvas_id, base)
-                except KeyError, ValueError:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
-                receipt = None
-            else:
-                catalog, receipt = await analysis_service.analysis_snapshot(
-                    fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
-                )
-            if intent == "facts":
-                if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
-                if receipt is None:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中汇总节点")
-            user_title_candidate = QUESTIONS[intent]
-            assert clean_user_message is not None
-            clean_user_message["parts"] = [{"type": "text", "text": user_title_candidate}]
-
-            async def recheck() -> None:
-                await verify_live_ai_session_state(deps)
-                async with (
-                    platform_session_factory() as ps,
-                    open_tenant_session(
-                        ctx.tenant_id, platform_session=ps, engine_pool=engine_pool, now=effective_clock()
-                    ) as ts,
-                ):
-                    current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=effective_clock())
-                    if base is not None:
-                        latest = await analysis_service.proposal_input(current, ts, canvas_id, base)
-                        if (
-                            latest != (catalog, anchor, vocabulary)
-                            or current.grants.policy_version != fresh.grants.policy_version
-                        ):
-                            raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
-                        return
-                    snapshot = await analysis_service.analysis_snapshot(
-                        current, ts, canvas_id, token=token, box=secret_box, clock=effective_clock
-                    )
-                    if snapshot != (catalog, receipt):
-                        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
-
-            turn = AnalysisTurn(
-                intent,
-                catalog,
-                receipt.facts if receipt else None,
-                recheck,
+        if isinstance(payload, AnalysisChatRequest):
+            analysis = await prepare_analysis_chat(
+                p_sess,
+                t_sess,
+                deps=initial_deps,
+                request=payload,
+                canvas_id=conv.canvas_id,
+                now=now,
+                secret_box=secret_box,
+                settings=settings,
                 retry_limit=runtime_params.read_tool_retries,
-                anchor=anchor,
-                anchor_port=base.anchor_port if base else None,
             )
-            if base:
-                await analysis_service.node_input(fresh, t_sess, base, turn, secret_box, settings)
+            user_title_candidate = analysis.question
+            clean_user_message = {
+                "id": str(uuid4()),
+                "role": "user",
+                "parts": [{"type": "text", "text": analysis.question}],
+            }
         await t_sess.rollback()
 
         # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
-        if not is_resume and turn is None:
+        if not is_resume and analysis is None:
             async with t_sess.begin():
                 await converge_stale_paused_runs_in_tx(
                     t_sess,
@@ -1115,7 +1075,6 @@ async def stream_ai_chat(
         # 结束前面的只读隐式事务，再开启短写事务
         await p_sess.rollback()
         await t_sess.rollback()
-        actor_account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
         async with p_sess.begin():
             await check_and_record_user_rate_limit(
                 p_sess,
@@ -1128,6 +1087,8 @@ async def stream_ai_chat(
         await settlement.claim_lease(p_sess, t_sess, now=now, lease_until=lease_until)
 
     settlement.started_mono = time.monotonic()
+    turn = analysis.turn if analysis else None
+    base = analysis.base if analysis else None
 
     def _tool_lookup(name: str) -> RegisteredAiTool | None:
         if name in extra_tools_by_name:
@@ -1142,18 +1103,12 @@ async def stream_ai_chat(
         total_elapsed = settlement.elapsed_ms()
         answer = None
         proposal_event = None
-        if turn is not None:
-            await turn.check()
-            answer = AnalysisAnswer(
-                run_id=run_id,
-                text=turn.answer(
-                    result.output,
-                    comparison=comparison,
-                    aliases=receipt.aliases if receipt else (),
-                    groups=receipt.groups if receipt else (),
-                ),
-                node_code=turn.facts.node if turn.facts else None,
-                suppressed=bool(turn.facts and turn.facts.suppressed),
+        if analysis is not None:
+            answer, turn_new_messages = await analysis.reply(run_id, result.output)
+        else:
+            all_msgs = result.all_messages()
+            turn_new_messages = (
+                all_msgs[len(stored_history) :] if len(all_msgs) >= len(stored_history) else result.new_messages()
             )
         async with (
             platform_session_factory() as p_s,
@@ -1184,19 +1139,6 @@ async def stream_ai_chat(
                     raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
                 proposal_event = AnalysisProposal(
                     proposal_id=proposal_id, turn_id=base.turn_id, base_version=base.draft.version
-                )
-            # 1) 持久化本轮新增模型消息（含经适配器入参的本轮用户消息与助手回复）与 UI 消息
-            if turn is not None and answer is not None:
-                # 不存储原问题、工具载荷、模型文本或旧数值。历史只回放受控意图和结构答复。
-                safe_reply = "历史汇总不保留数值，请重新运行节点查看。" if turn.facts else answer.text
-                turn_new_messages: list[ModelMessage] = [
-                    ModelRequest(parts=[UserPromptPart(QUESTIONS[turn.intent])]),
-                    ModelResponse(parts=[TextPart(safe_reply)]),
-                ]
-            else:
-                all_msgs = result.all_messages()
-                turn_new_messages = (
-                    all_msgs[len(stored_history) :] if len(all_msgs) >= len(stored_history) else result.new_messages()
                 )
             await _append_messages_in_tx(
                 t_s,
@@ -1256,24 +1198,6 @@ async def stream_ai_chat(
                 )
 
                 # 事务 2：原子消费已批准凭证、实时重算有效权限与套餐权限码、校验参数与目标版本
-                def _make_check_deps(fresh_tctx: TenantContext) -> AiRunDeps:
-                    return AiRunDeps(
-                        tenant_id=ctx.tenant_id,
-                        account_id=actor_account_id,
-                        employee_id=employee_id,
-                        session_id=session_id,
-                        session_version=session_version,
-                        tenant_context=fresh_tctx,
-                        platform_session_factory=platform_session_factory,
-                        run_id=run_id,
-                        scene=AiScene.ASSISTANT_CHAT,
-                        conversation_id=conversation_id,
-                        engine_pool=engine_pool,
-                        storage_root=storage_root,
-                        clock=effective_clock,
-                        is_support_session=ctx.is_support_session,
-                    )
-
                 async with t_sess.begin():
                     settlement.resume = await consume_and_verify_resume_batch(
                         p_sess,
@@ -1283,7 +1207,7 @@ async def stream_ai_chat(
                         session_version=session_version,
                         claim=claim,
                         stored_history=stored_history,
-                        deps_factory=_make_check_deps,
+                        deps_factory=lambda fresh: replace(initial_deps, tenant_context=fresh),
                         now=now,
                         tool_lookup=_tool_lookup,
                     )
@@ -1337,31 +1261,19 @@ async def stream_ai_chat(
                 adapter_request_data = build_adapter_request_data(
                     conversation_id=conversation_id,
                     messages=[clean_user_message],
-                    trigger=payload.trigger,
+                    trigger=trigger,
                 )
 
         # 4) 组装 GatewayModel、权限过滤 FunctionToolset、智能体与 AI SDK v7 协议适配器
         prompt_ver = get_prompt_version(scene, route.prompt_version)
         full_instructions = prompt_ver.instructions + context_suffix
 
-        deps = AiRunDeps(
-            tenant_id=ctx.tenant_id,
-            account_id=actor_account_id,
-            employee_id=employee_id,
-            session_id=session_id,
-            session_version=session_version,
+        deps = replace(
+            initial_deps,
             tenant_context=effective_ctx,
-            platform_session_factory=platform_session_factory,
-            run_id=run_id,
-            scene=scene,
             analysis=turn,
-            conversation_id=conversation_id,
-            engine_pool=engine_pool,
-            storage_root=storage_root,
-            clock=effective_clock,
-            is_support_session=ctx.is_support_session,
             confirmation_outcomes=settlement.outcomes,
-            approved_confirmations=(settlement.resume.approved_confirmations if settlement.resume is not None else {}),
+            approved_confirmations=settlement.resume.approved_confirmations if settlement.resume else {},
         )
         gateway_model = GatewayModel(
             route=route,
