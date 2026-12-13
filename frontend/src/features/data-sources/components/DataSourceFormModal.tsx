@@ -68,6 +68,8 @@ interface FormFieldErrors {
   schema_name?: string
   username?: string
   password?: string
+  // 编辑时的跨字段校验只在连接目标仍有变化时生效，独立保留服务端字段错误。
+  targetPassword?: string
   allowed_tables?: string
 }
 
@@ -163,7 +165,7 @@ function DataSourceFormModalContent({
     if (mode === 'create' && !password) {
       errors.password = '请输入只读数据库密码'
     } else if (mode === 'edit' && requiresPasswordOnEdit && !password.trim()) {
-      errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
+      errors.targetPassword = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
     }
 
     return errors
@@ -479,7 +481,7 @@ function DataSourceFormModalContent({
                   : `留空保留原加密密码（${target.password_masked}）`
                 : '服务端以 AES-256-GCM 加密存库'
             }
-            error={fieldErrors.password}
+            error={(requiresPasswordOnEdit && fieldErrors.targetPassword) || fieldErrors.password}
           >
             <Input
               id="ds-password-input"
@@ -497,7 +499,7 @@ function DataSourceFormModalContent({
               onChange={(event) => {
                 invalidatePreview()
                 setPassword(event.target.value)
-                setSaveFields((prev) => ({ ...prev, password: undefined }))
+                setSaveFields((prev) => ({ ...prev, password: undefined, targetPassword: undefined }))
               }}
             />
           </FormField>

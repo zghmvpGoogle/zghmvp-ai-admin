@@ -244,12 +244,19 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     await user.type(hostInput, '10.0.10.99')
 
     await user.click(within(dialog).getByRole('button', { name: '测试连接' }))
-    expect(
-      await within(dialog).findByText('修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码'),
-    ).toBeInTheDocument()
+    const passwordError = '修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码'
+    expect(await within(dialog).findByText(passwordError)).toBeInTheDocument()
     expect(previewCalled).toBe(false)
 
     await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
+    expect(patchCalled).toBe(false)
+    expect(within(dialog).getByText(passwordError)).toBeInTheDocument()
+    await user.clear(hostInput)
+    await user.type(hostInput, makeDataSourceItem().host)
+    await user.click(within(dialog).getByRole('button', { name: '测试连接' }))
+    expect(await within(dialog).findByText('只读连接测试通过')).toBeInTheDocument()
+    expect(previewCalled).toBe(true)
+    expect(within(dialog).queryByText(passwordError)).not.toBeInTheDocument()
     expect(patchCalled).toBe(false)
   })
 
