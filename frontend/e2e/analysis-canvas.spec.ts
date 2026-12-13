@@ -4,7 +4,7 @@ import { startFullstackEnv } from './support/fullstack-harness'
 import { clickSidebarMenuLink, selectProOptionByText } from './support/ui-helpers'
 
 test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布局', async ({ browser }, testInfo) => {
-  // 包含临时租户开通、刷新恢复草稿、两次候选预览与亮暗多视口验收。
+  // 包含临时租户开通、刷新恢复草稿、单源和多源候选预览与亮暗多视口验收。
   test.setTimeout(420_000)
   const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_canvas', startWorker: true })
   const ctx = await browser.newContext({
@@ -58,6 +58,11 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '部门')
     await button('保存').click()
     await expect(page.locator('tbody')).toContainText('部门概况')
+    await button('新建数据集').click()
+    await dialog.getByLabel('数据集名称').fill('部门对照')
+    await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '部门')
+    await button('保存').click()
+    await expect(page.locator('tbody')).toContainText('部门对照')
     await button('新建数据集').click()
     await dialog.getByLabel('数据集名称').fill('员工分布')
     await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '员工')
@@ -181,7 +186,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await selectProOptionByText(page, dialog.getByRole('button', { name: /图表类型/ }), '折线图')
     await expect(dialog.getByRole('button', { name: /横轴或分类维度/ })).toContainText('name')
     await button('应用').click()
-    await library.getByText('部门概况').click()
+    await library.getByRole('button', { name: '部门概况', exact: true }).click()
     await add('SQL')
     await expect(dialog.locator('.monaco-editor').first()).toBeVisible({ timeout: 20000 })
     await expect
@@ -241,7 +246,8 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('运行').click()
     await expect(split.getByText('等待中')).toBeVisible()
     cancelling = true
-    await button('取消运行').click()
+    // 短作业可能在按钮布局稳定前完成，出现等待状态时立即用键盘取消。
+    await button('取消运行').press('Enter')
     await expect(button('配置节点')).toBeEnabled()
     await button('配置节点').click()
     await expect(dialog).toBeVisible()
@@ -363,6 +369,50 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(panel).not.toContainText('department_key')
     await expect(panel).not.toContainText('person_key')
     await expect(panel.locator('table')).toHaveCount(0)
+    const addSource = async (name: string) => {
+      await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), name)
+      await button('应用').click()
+      await expect(library.getByRole('button', { name, exact: true })).toBeVisible()
+    }
+    for (const [operation, left] of [
+      ['关联', '部门概况'],
+      ['查维', '员工分布'],
+    ] as const) {
+      await button('新建').click()
+      await addSource('部门对照')
+      await addSource(left)
+      if (operation === '查维') {
+        await expect(library.getByRole('button', { name: '关联', exact: true })).toBeDisabled()
+        await expect(library.getByRole('button', { name: '追加合并' })).toBeDisabled()
+      }
+      await add(operation)
+      await expect(dialog.getByRole('button', { name: /左表( |$)/ })).toContainText(left)
+      await selectProOptionByText(page, dialog.getByRole('button', { name: /右表( |$)/ }), '部门对照')
+      await expect(dialog.getByRole('button', { name: /右表唯一键/ })).toContainText('name')
+      await shot(`${operation}输入`)
+      await button('应用').click()
+      const combined = page.locator('.react-flow__node').filter({ hasText: operation })
+      for (const port of ['left', 'right']) await expect(combined.locator(`[data-handleid="${port}"]`)).toHaveCount(1)
+      if (operation === '查维') {
+        await expect(library.getByRole('button', { name: '输出', exact: true })).toBeDisabled()
+        await add('分组汇总')
+        await expect(dialog.getByText('仅按部门汇总')).toBeVisible()
+        await button('应用').click()
+      }
+      await button('预览节点').click()
+      await expect(panel).toContainText('候选预览')
+      if (operation === '关联') await expect(panel.locator('tbody')).toContainText(department)
+      else await expect(panel).toContainText('个分组人数不足 5，已隐藏')
+      await button('保存画布').click()
+      await dialog.getByLabel('画布名称').fill(`${operation}验证`)
+      await button('保存').click()
+      await expect(page.getByText('版本 1', { exact: true })).toBeVisible()
+      await button('运行画布').click()
+      if (operation === '关联') await expect(panel.locator('tbody')).toContainText(department)
+      else await expect(panel).toContainText('个分组人数不足 5，已隐藏')
+      await expect(panel).not.toContainText('_system_department')
+      await shot(`${operation}结果`)
+    }
     expect(errors).toEqual([])
   } catch (error) {
     await shot('失败')

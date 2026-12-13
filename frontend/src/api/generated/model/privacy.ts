@@ -14,4 +14,6 @@ export const Privacy = {
   protect: 'protect',
   post: 'post',
   display: 'display',
+  combine: 'combine',
+  lookup: 'lookup',
 } as const;

@@ -152,6 +152,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                             "node_id",
                             "node_type",
                             "run_id",
+                            "dataset_ids",
                             "status",
                             "duration_ms",
                             "error_code",
@@ -159,6 +160,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                             "suppressed",
                             "sha256",
                         }
+                        assert record["dataset_ids"] == dataset
                         assert record["row_count"] == 0
                         assert not record["sha256"]
                 success = client.post(execute, headers=owner, json={"version": 1}).json()["status"]

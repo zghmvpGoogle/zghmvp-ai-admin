@@ -24,7 +24,7 @@ class Receipt(BaseModel):
 
 
 def binding(
-    ctx: TenantContext, canvas_id: UUID, version: int, dataset_id: UUID, dataset_version: int, threshold: int
+    ctx: TenantContext, canvas_id: UUID, version: int, dataset_versions: dict[UUID, int], threshold: int
 ) -> bytes:
     grants = ctx.grants.raw
     # 除策略版本外绑定实际逐域授权，覆盖临时授权到期和套餐变化。
@@ -41,8 +41,7 @@ def binding(
             ctx.session_version,
             str(canvas_id),
             version,
-            str(dataset_id),
-            dataset_version,
+            [(str(key), value) for key, value in sorted(dataset_versions.items())],
             threshold,
             ctx.grants.policy_version,
             sorted(ctx.plan_permissions),

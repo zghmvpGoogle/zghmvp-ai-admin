@@ -5,13 +5,13 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DraftPlan } from './draftPlan';
+import type { DraftWriteDatasetVersions } from './draftWriteDatasetVersions';
 import type { Parameter } from './parameter';
 
 export interface DraftWrite {
   canvas_id?: string | null;
   version?: number | null;
-  /** @minimum 1 */
-  dataset_version: number;
+  dataset_versions: DraftWriteDatasetVersions;
   definition: DraftPlan;
   /** @maxItems 32 */
   parameters?: Parameter[];

@@ -54,35 +54,54 @@ async def proposal_input(
     if lock and canvas_id:
         await db.get(AnalysisCanvas, canvas_id, with_for_update={"read": True})
     await service._base(ctx, db, draft)
+    # 与正式保存、自动保存保持相同锁序：画布、按编号排序的数据集、个人草稿。
+    versions = base.dataset_versions
+    await service._check_draft_sources(ctx, db, versions, lock=lock)
     query = sa.select(AnalysisDraft.revision).where(*service._owner(ctx, canvas_id))
     revision = await db.scalar(query.with_for_update(read=True) if lock else query)
     if revision != base.draft_revision:
         raise _conflict()
-    row = await db.get(AnalysisDataset, base.dataset_id, with_for_update={"read": True} if lock else None)
-    if not row or not await service._dependency(ctx, db, base.dataset_id):
-        raise AppError(ErrorCode.PERMISSION_DENIED, "数据集不可用")
-    service._check_version(row, draft.dataset_version)
-    definition = dto.DatasetDefinition.model_validate(row.definition)
-    binding = definition.external
-    fields = service._external_fields(binding) if binding else service._FIELDS[definition.kind]
-    protected = binding.person_related if binding else definition.kind == "employees"
-    columns = {f"F{i}": name for i, name in enumerate(fields, 1)}
-    dataset = Dataset(code="D1", columns={k: fields[v] for k, v in columns.items()}, protected=protected)
+    columns: dict[str, str] = {}
+    datasets = []
     graph = draft.definition
     refs = {n.id: f"N{i}" for i, n in enumerate(graph.nodes, 1)}
     if base.anchor and base.anchor not in refs:
         raise _conflict()
+    roots: dict[UUID, list[str]] = {key: [] for key in versions}
     if graph.nodes:
         plan = Plan.model_validate(graph.model_dump())
-        if plan.root.config.dataset_id != base.dataset_id:
+        if plan.dataset_ids != versions.keys():
             raise _conflict()
         if base.anchor and not any(
             p.name == base.anchor_port for n in plan.nodes if n.id == base.anchor for p in n.info.outputs
         ):
             raise _conflict()
+        for node in plan.nodes:
+            if node.type == "dataset":
+                roots[node.config.dataset_id].append(refs[node.id])
+    for index, key in enumerate([base.dataset_id, *sorted(versions.keys() - {base.dataset_id})], 1):
+        row = await db.get(AnalysisDataset, key)
+        if not row or row.version != versions[key]:
+            raise _conflict()
+        definition = dto.DatasetDefinition.model_validate(row.definition)
+        binding = definition.external
+        fields = service._external_fields(binding) if binding else service._FIELDS[definition.kind]
+        code = f"D{index}"
+        names = {f"F{i}": name for i, name in enumerate(fields, 1)}
+        columns.update({f"{code}.{ref}": name for ref, name in names.items()})
+        if index == 1:
+            columns.update(names)
+        datasets.append(
+            Dataset(
+                code=code,
+                columns={k: fields[v] for k, v in names.items()},
+                protected=binding.person_related if binding else definition.kind == "employees",
+                roots=tuple(roots[key]),
+            )
+        )
     catalog = Catalog.model_validate(
         {
-            "datasets": (dataset,),
+            "datasets": tuple(datasets),
             "types": tuple(
                 s.type for s in service.node_types(ctx).items if s.can_add and s.type not in {"sql", "python"}
             ),
@@ -92,7 +111,11 @@ async def proposal_input(
     )
     columns["M1"] = "total"
     parameters = {f"P{i}": p.name for i, p in enumerate(draft.parameters, 1)}
-    return catalog, refs.get(base.anchor or ""), proposal.Vocabulary(columns, parameters, protected)
+    return (
+        catalog,
+        refs.get(base.anchor or ""),
+        proposal.Vocabulary(columns, parameters, any(d.protected for d in datasets)),
+    )
 
 
 async def _validate(
@@ -105,9 +128,11 @@ async def _validate(
     protected: bool,
 ) -> tuple[Plan, dto.DraftValidation]:
     graph = proposal.replay(base.draft.definition, changes)
-    candidate = base.draft.model_copy(update={"definition": graph})
+    candidate = dto.DraftContent.model_validate(
+        {**base.draft.model_dump(), "definition": graph, "dataset_versions": base.dataset_versions}
+    )
     _, plan, stats = await service._candidate(ctx, db, candidate, box, settings, proposal=True)
-    if not plan or stats.issues or plan.root.config.dataset_id != base.dataset_id:
+    if not plan or stats.issues or plan.dataset_ids != base.dataset_versions.keys():
         raise _conflict()
     if protected and not any(n.info.privacy == "protect" for n in plan.nodes):
         raise _conflict()
@@ -302,10 +327,16 @@ async def review_proposal(
     return response
 
 
-async def link_save(ctx: TenantContext, db: AsyncSession, payload: dto.CanvasSave, canvas: AnalysisCanvas) -> None:
-    row = await db.scalar(
-        sa.select(AnalysisProposal).where(*_owner(ctx), AnalysisProposal.id == payload.proposal_id).with_for_update()
+async def lock_for_save(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> AnalysisProposal | None:
+    # 与审阅一致，提案先于画布上锁，避免提交与并发审阅互等。
+    return await db.scalar(
+        sa.select(AnalysisProposal).where(*_owner(ctx), AnalysisProposal.id == identifier).with_for_update()
     )
+
+
+async def link_save(
+    ctx: TenantContext, db: AsyncSession, payload: dto.CanvasSave, canvas: AnalysisCanvas, row: AnalysisProposal | None
+) -> None:
     if not row:
         # 会话变更和未知编号统一处理，不读取或披露其他会话的提案。
         await write_tenant_audit(

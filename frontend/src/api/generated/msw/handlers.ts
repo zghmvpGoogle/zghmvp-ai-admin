@@ -5665,6 +5665,199 @@ export const responseExamples = {
           "can_add": true
         },
         {
+          "label": "关联",
+          "category": "组合数据",
+          "description": "在同一部门内按等值匹配，右表键须唯一",
+          "icon": "join",
+          "privacy": "combine",
+          "transform": "join",
+          "inputs": [
+            {
+              "name": "left",
+              "label": "左表",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            },
+            {
+              "name": "right",
+              "label": "右表",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "join",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "left_key": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "左表匹配列",
+                "type": "string",
+                "x-port": "left",
+                "x-role": "columns",
+                "x-widget": "column"
+              },
+              "right_key": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "右表唯一键",
+                "type": "string",
+                "x-port": "right",
+                "x-role": "columns",
+                "x-widget": "column"
+              },
+              "how": {
+                "default": "inner",
+                "enum": [
+                  "inner",
+                  "left"
+                ],
+                "title": "关联方式",
+                "type": "string",
+                "x-labels": {
+                  "inner": "内连接",
+                  "left": "左连接"
+                }
+              }
+            },
+            "required": [
+              "left_key",
+              "right_key"
+            ],
+            "title": "JoinConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "追加合并",
+          "category": "组合数据",
+          "description": "按输入顺序追加全部行，列名、顺序、类型与分类须相同",
+          "icon": "union",
+          "privacy": "combine",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "追加表",
+              "kind": "table",
+              "required": true,
+              "multiple": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "union",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "严格追加所有行，无可切换的集合运算。",
+            "properties": {},
+            "title": "UnionConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "查维",
+          "category": "组合数据",
+          "description": "仅按主部门匹配。查维列只能作为部门分组标签，下一步须保护汇总",
+          "icon": "lookup",
+          "privacy": "lookup",
+          "transform": "lookup",
+          "inputs": [
+            {
+              "name": "left",
+              "label": "左表",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            },
+            {
+              "name": "right",
+              "label": "右表",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "lookup",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "left_key": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "左表匹配列",
+                "type": "string",
+                "x-port": "left",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "right_key": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "右表唯一键",
+                "type": "string",
+                "x-port": "right",
+                "x-role": "columns",
+                "x-widget": "column"
+              }
+            },
+            "required": [
+              "left_key",
+              "right_key"
+            ],
+            "title": "LookupConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
           "label": "分组汇总",
           "category": "统计计算",
           "description": "分组计数、求和或求平均",

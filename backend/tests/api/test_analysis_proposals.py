@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo
@@ -13,6 +14,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app.main import create_app
+from app.modules.analysis import service
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -23,6 +25,176 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import (
 from tests.api.test_analysis_chat import ANALYSIS, CHAT
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import GOLDEN_ACCOUNT_PASSWORD, build_golden_sample, cleanup_golden_sample
+
+
+@pytest.mark.parametrize(
+    ("kind", "question"),
+    [
+        ("join", "关联已选数据集"),
+        ("union", "追加合并已选数据集"),
+        ("lookup", "查维后按部门统计人数"),
+        ("filtered_lookup", "查维后按部门统计人数"),
+    ],
+)
+def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: str, question: str) -> None:
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        settings = _build_settings(url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        filtered = kind == "filtered_lookup"
+        if filtered:
+            kind = "lookup"
+        config = {"type": kind}
+        if kind != "union":
+            config.update(left_key="D1.F1", right_key="D2.F1")
+        if kind == "join":
+            config["how"] = "left"
+        operations = [
+            {"op": "add_node", "node": "N3", "config": config},
+            *[
+                {
+                    "op": "add_edge",
+                    "source": f"N{i + 1}",
+                    "target": "N3",
+                    "target_port": "main" if kind == "union" else port,
+                    "ordinal": i if kind == "union" else 0,
+                }
+                for i, port in enumerate(("left", "right"))
+            ],
+        ]
+        if kind == "lookup":
+            operations.extend(
+                [
+                    {
+                        "op": "add_node",
+                        "node": "N4",
+                        "config": {"type": "aggregate", "groups": ["D1.F1"], "operation": "distinct_person"},
+                    },
+                    {"op": "add_edge", "source": "N3", "target": "N4"},
+                ]
+            )
+        if filtered:
+            operations[2]["source"] = "N5"
+            operations.extend(
+                [
+                    {
+                        "op": "add_node",
+                        "node": "N5",
+                        "config": {"type": "filter", "column": "D2.F1", "op": "ne", "parameter": "P1"},
+                    },
+                    {"op": "add_edge", "source": "N2", "target": "N5"},
+                ]
+            )
+        requests: list[str] = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            requests.append(repr(messages))
+            if info.function_tools:
+                return ModelResponse(parts=[ToolCallPart("analysis_propose", {"operations": operations})])
+            return ModelResponse(parts=[TextPart(kind)])
+
+        app = create_app(settings=settings)
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        try:
+            with TestClient(app) as client:
+                headers = _auth(
+                    _login_tenant(
+                        client,
+                        username=tenant.initial_admin_username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tenant.tenant_id,
+                    )
+                )
+                sources = []
+                for index, source in enumerate(("employees" if kind == "lookup" else "departments", "departments")):
+                    data = client.post(
+                        ANALYSIS + "/datasets",
+                        headers=headers,
+                        json={"name": f"保密来源{index}", "definition": {"kind": source}},
+                    )
+                    assert data.status_code == 200, data.text
+                    sources.append(data.json()["id"])
+                roots = [
+                    {"id": f"source{i}", "type": "dataset", "config_version": 1, "config": {"dataset_id": key}}
+                    for i, key in enumerate(sources)
+                ]
+                base = {
+                    "dataset_id": sources[0],
+                    "workspace_id": str(uuid4()),
+                    "revision": str(uuid4()),
+                    "turn_id": str(uuid4()),
+                    "draft": {
+                        "dataset_versions": dict.fromkeys(sources, 1),
+                        "parameters": [{"name": "excluded", "kind": "dimension"}] if filtered else [],
+                        "definition": {"schema_version": 2, "nodes": roots, "edges": []},
+                    },
+                }
+                cid = client.post(CHAT, headers=headers, json={}).json()["conversation_id"]
+                chat = f"{CHAT}/{cid}/chat"
+                path = f"{ANALYSIS}/proposals/{cid}"
+                query = {"question": question, "proposal": base}
+                inspect = {"action": "inspect", "base": base}
+                response = client.post(chat, headers=headers, json=query)
+                assert "data-analysis-proposal" in response.text, response.text
+                assert all(key not in repr(requests) for key in [*sources, "保密来源", "department_name"])
+                with patch.object(service, "run", wraps=service.run) as isolated:
+                    review = client.post(path, headers=headers, json=inspect)
+                assert review.status_code == 200, review.text
+                assert review.json()["state"] == "ready"
+                assert review.json()["output_count"] == (5 if filtered else 4 if kind == "lookup" else 3)
+                isolated.assert_called_once()
+                assert [p.name for p in isolated.call_args.kwargs["structure_parameters"]] == (
+                    ["excluded"] if filtered else []
+                )
+                views = isolated.call_args.args[2]
+                assert {str(key) for key in views} == set(sources)
+                assert all(v.frame.is_empty() for v in views.values())
+                if filtered:
+                    # 同一份模型提案排除销售一部。把两人小组在命中和未命中的部门间移动，
+                    # 审阅统计与候选预览均不得暴露小组位置。
+                    local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+                    plan = review.json()["candidate"]
+                    target = next(n["id"] for n in plan["nodes"] if n["type"] == "aggregate")
+                    preview = {
+                        **base["draft"],
+                        "definition": plan,
+                        "node_id": target,
+                        "port": "output",
+                        "values": {"excluded": "销售一部"},
+                    }
+                    for small in ("sales_1", "sales_2"):
+                        with local.begin() as db:
+                            db.exec_driver_sql(
+                                "UPDATE employees SET primary_department_id=CASE WHEN id IN "
+                                "(SELECT id FROM employees WHERE employee_type='member' ORDER BY id LIMIT 2) "
+                                "THEN %s ELSE %s END WHERE employee_type='member'",
+                                (tenant.departments[small], tenant.departments["finance"]),
+                            )
+                        with patch.object(service, "_load", wraps=service._load) as load:
+                            again = client.post(path, headers=headers, json=inspect)
+                        assert again.json() == review.json()
+                        assert len(load.await_args_list) == 2
+                        assert all(call.kwargs["structure_only"] for call in load.await_args_list)
+                        result = client.post(ANALYSIS + "/draft/preview", headers=headers, json=preview)
+                        assert result.status_code == 200, result.text
+                        (summary,) = result.json()["nodes"]
+                        assert summary["suppressed"]
+                        assert summary["small_groups"] == 1
+                        assert summary["rows"] == [{"department_name": None, "total": None}]
+                # 先令原提案失效，再验证连线缺失时不会发布新提案。
+                changed = {"id": sources[1], "version": 1, "name": "对照改名", "definition": {"kind": "departments"}}
+                assert client.post(ANALYSIS + "/datasets", headers=headers, json=changed).status_code == 200
+                assert client.post(path, headers=headers, json=inspect).json()["state"] == "conflict"
+                base["turn_id"] = str(uuid4())
+                base["draft"]["dataset_versions"][sources[1]] = 2
+                operations.pop(2)
+                invalid = client.post(chat, headers=headers, json=query)
+                assert invalid.status_code == 200, invalid.text
+                assert "data-analysis-proposal" not in invalid.text
+                assert client.post(path, headers=headers, json=inspect).status_code == 404
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
 
 
 def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_path: Path) -> None:
@@ -80,7 +252,8 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                     "workspace_id": str(uuid4()),
                     "revision": str(uuid4()),
                     "turn_id": str(uuid4()),
-                    "draft": {"dataset_version": 1, "definition": {"schema_version": 2, "nodes": [], "edges": []}},
+                    "initial_version": 1,
+                    "draft": {"dataset_versions": {}, "definition": {"schema_version": 2, "nodes": [], "edges": []}},
                 }
                 query = {"question": "按部门统计人数", "proposal": base}
                 chat = f"{CHAT}/{cid}/chat"

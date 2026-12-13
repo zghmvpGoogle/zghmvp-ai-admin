@@ -9,8 +9,9 @@ from uuid import UUID, uuid4
 import polars as pl
 from pydantic import Field
 
+from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.nodes import ChartNode, Node, Scalar
-from app.engine.analytics.plan import Plan, State, digest
+from app.engine.analytics.plan import State, digest
 from app.engine.analytics.registry import Strict
 
 type Kind = Literal["value", "maximum", "minimum", "suppressed", "empty", "unavailable"]
@@ -60,17 +61,25 @@ class _Table:
 class RunFacts:
     """生命周期限一次执行。按列保留可见汇总，按需签发单元格引用，避免逐行复制业务数据。"""
 
-    def __init__(self, plan: Plan, threshold: int) -> None:
+    def __init__(self, graph: PlanGraph, threshold: int) -> None:
+        plan = graph.plan
         if threshold < 5:
             raise ValueError("保护阈值不能低于 5")
         self.run_id = uuid4()
         self.plan_digest = digest(plan.model_dump_json())
         self._threshold = threshold
         self._nodes = {node.id: node for node in plan.nodes}
-        self._sources = {edge.target: edge.source for edge in plan.edges}
+        # 复用校验器按目标端口和序号排列的输入，保留同一节点的多个输出。
+        self._sources: dict[str, tuple[Address, ...]] = {
+            node.id: tuple((edge.source, edge.source_port) for edge in graph.inputs[node.id]) for node in graph.order
+        }
         self._tables: dict[tuple[str, str], _Table] = {}
         self._issued: dict[str, Fact] = {}
-        self._origins: dict[tuple[str, str], str] = {}
+        self._origins: dict[Address, tuple[str, ...]] = {}
+
+    def sources(self, node_id: str) -> tuple[Address, ...]:
+        """本次执行范围内的直接上游，顺序与算子实际输入一致。"""
+        return self._sources[node_id]
 
     @property
     def issued(self) -> tuple[Fact, ...]:
@@ -89,11 +98,15 @@ class RunFacts:
         if (
             key in self._origins
             or self._nodes.get(node.id) != node
-            or node.id not in self._sources
+            or not self._sources.get(node.id)
             or port not in {p.name for p in node.info.outputs}
         ):
             raise ValueError("证据来源无效或重复")
-        self._origins[key] = self._sources[node.id] if node.info.privacy == "display" else node.id
+        self._origins[key] = (
+            tuple(dict.fromkeys(source for source, _ in self.sources(node.id)))
+            if node.info.privacy == "display"
+            else (node.id,)
+        )
         if state.hidden:
             fact = self._issue(
                 Fact(
@@ -194,4 +207,4 @@ class RunFacts:
             group = " · ".join("（空）" if v is None else str(v) for v in labels)
             relation = {"maximum": "最高", "minimum": "最低", "value": ""}[fact.kind]
             text = f"{group + '的' if group else ''}{metric}{relation + '，' if relation else ''}为 {fact.value:,}"
-        return Sentence(text=text, node_ids=[self._origins[fact.node_id, fact.port]])
+        return Sentence(text=text, node_ids=list(self._origins[fact.node_id, fact.port]))

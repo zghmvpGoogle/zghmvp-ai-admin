@@ -13,6 +13,8 @@ export interface ProposalBase {
   revision: string;
   draft_revision?: string | null;
   dataset_id: string;
+  /** 仅空画布预选数据集的版本 */
+  initial_version?: number | null;
   anchor?: string | null;
   anchor_port?: ProposalBaseAnchorPort;
   draft: DraftContent;

@@ -36,13 +36,14 @@ export async function captureBase(
   if (editor.store.getState().revision !== revision) throw new Error('草稿已变化')
   return {
     dataset_id: dataset.id,
+    initial_version: current.plan.nodes.length ? undefined : dataset.version,
     workspace_id: workspaceId,
     turn_id: turnId,
     revision,
     draft_revision: draftRevision,
     anchor: current.selected || undefined,
     anchor_port: anchorPort(current, editor),
-    draft: contentOf(current, dataset.version, saved),
+    draft: contentOf(current, Object.fromEntries(editor.datasets.map((d) => [d.id, d.version])), saved),
   }
 }
 
@@ -53,7 +54,11 @@ export function isCurrent(editor: ProposalEditor, base: ProposalBase) {
     state.revision === base.revision &&
     state.saved?.id === base.draft.canvas_id &&
     state.saved?.version === base.draft.version &&
-    editor.datasets.some((d) => d.id === base.dataset_id && d.version === base.draft.dataset_version)
+    (base.initial_version == null ||
+      editor.datasets.some((d) => d.id === base.dataset_id && d.version === base.initial_version)) &&
+    Object.entries(base.draft.dataset_versions).every(([id, version]) =>
+      editor.datasets.some((d) => d.id === id && d.version === version),
+    )
   )
 }
 

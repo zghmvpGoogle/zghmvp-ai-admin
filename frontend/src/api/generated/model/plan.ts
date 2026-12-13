@@ -9,6 +9,8 @@ import type { ChartNode } from './chartNode';
 import type { DatasetNode } from './datasetNode';
 import type { Edge } from './edge';
 import type { FilterNode } from './filterNode';
+import type { JoinNode } from './joinNode';
+import type { LookupNode } from './lookupNode';
 import type { OutputNode } from './outputNode';
 import type { PlanPositions } from './planPositions';
 import type { PythonNode } from './pythonNode';
@@ -17,6 +19,7 @@ import type { SelectNode } from './selectNode';
 import type { SortNode } from './sortNode';
 import type { SplitNode } from './splitNode';
 import type { SqlNode } from './sqlNode';
+import type { UnionNode } from './unionNode';
 
 export interface Plan {
   positions?: PlanPositions;
@@ -27,5 +30,5 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | FilterNode | SplitNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
+  nodes: (DatasetNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

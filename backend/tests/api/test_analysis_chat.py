@@ -278,6 +278,10 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     json={"name": "部门范围", "definition": {"kind": "departments"}, "grants": grants},
                 )
                 assert dataset.status_code == 200, dataset.text
+                dimension = {"name": "对照部门", "definition": {"kind": "departments"}, "grants": grants}
+                second = client.post(ANALYSIS + "/datasets", headers=owner, json=dimension)
+                assert second.status_code == 200, second.text
+                second_id = second.json()["id"]
                 plan = {
                     "schema_version": 2,
                     "nodes": [
@@ -287,6 +291,8 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                             "config_version": 1,
                             "config": {"dataset_id": dataset.json()["id"]},
                         },
+                        {"type": "dataset", "id": "other", "config_version": 1, "config": {"dataset_id": second_id}},
+                        {"type": "union", "id": "combined", "config_version": 1, "config": {}},
                         {
                             "type": "aggregate",
                             "id": "result",
@@ -297,12 +303,23 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     "edges": [
                         {
                             "id": "e",
-                            "source": "root",
+                            "source": "combined",
                             "target": "result",
                             "source_port": "output",
                             "target_port": "main",
                             "ordinal": 0,
-                        }
+                        },
+                        *[
+                            {
+                                "id": f"e{i}",
+                                "source": source,
+                                "target": "combined",
+                                "source_port": "output",
+                                "target_port": "main",
+                                "ordinal": i,
+                            }
+                            for i, source in enumerate(("root", "other"))
+                        ],
                     ],
                 }
                 canvas = client.post(
@@ -325,7 +342,7 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     json={
                         "canvas_id": cid,
                         "version": 2,
-                        "dataset_version": 1,
+                        "dataset_versions": {dataset.json()["id"]: 1, second_id: 1},
                         "definition": plan,
                         "node_id": "result",
                         "port": "output",
@@ -361,7 +378,21 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                 expired = ask(scoped["evidence"])
                 assert expired.status_code == 422, expired.text
                 assert "已过期" in expired.text
+                # 只改变第二入口的版本，排除策略版本或过期时间使凭据失效的影响。
+                current = execute(manager)["evidence"]
+                with local.begin() as db:
+                    db.execute(text("UPDATE analysis_datasets SET version=2 WHERE id=:id"), {"id": second_id})
+                assert ask(current).status_code == 422
+                fresh = execute(manager)["evidence"]
+                revoked = {**dimension, "id": second_id, "version": 2, "grants": []}
+                assert client.post(ANALYSIS + "/datasets", headers=owner, json=revoked).status_code == 200
+                assert client.get(path, headers=manager).status_code == 404
+                assert ask(fresh).status_code == 404
+                assert client.post(path + "/chat", headers=manager, json={"question": "画布结构"}).status_code == 404
                 assert len(requests) == 2
+                restored = {**dimension, "id": second_id, "version": 3}
+                assert client.post(ANALYSIS + "/datasets", headers=owner, json=restored).status_code == 200
+                assert client.get(path, headers=manager).status_code == 200
                 with local.begin() as db:
                     db.execute(
                         text(

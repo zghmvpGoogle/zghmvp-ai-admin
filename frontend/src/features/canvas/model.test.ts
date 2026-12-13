@@ -3,7 +3,7 @@ import type { CanvasItem, DatasetItem, NodeResult, PythonNode } from '@/api/gene
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
 import { catalogue, specFor } from './schema'
-import { applyReviewed, captureBase, difference } from './proposal'
+import { applyReviewed, captureBase, difference, isCurrent } from './proposal'
 import {
   address,
   ancestors,
@@ -39,7 +39,7 @@ const dataset: DatasetItem = {
   can_edit: true,
 }
 const person = { ...dataset, person_related: true }
-const ctx = { specs, dataset, schema: {} }
+const ctx = { specs, datasets: [dataset], schema: {} }
 const link = (source: string, target: string, sourceHandle = 'output') => ({
   source,
   target,
@@ -109,6 +109,32 @@ const item: CanvasItem = {
 const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
 describe('端口图画布', () => {
+  it('提案随第二入口升版或失权失效，不能压入历史', async () => {
+    const store = createWorkspace()
+    const second = { ...dataset, id: '00000000-0000-4000-b000-000000000002', version: 7 }
+    const current = updateNode(root, {
+      type: 'dataset',
+      config_version: 1,
+      id: 'dim',
+      config: { dataset_id: second.id },
+    })
+    store.setState({ draftReady: true, current })
+    const editor = { store, specs, datasets: [dataset, second], blocked: false, flush: () => Promise.resolve(null) }
+    const base = await captureBase(editor, dataset)
+    expect(base.draft.dataset_versions).toEqual({ [dataset.id]: dataset.version, [second.id]: 7 })
+    expect(isCurrent(editor, base)).toBe(true)
+    for (const datasets of [[dataset], [dataset, { ...second, version: 8 }]]) {
+      expect(
+        applyReviewed({ ...editor, datasets }, base, {
+          state: 'accepted',
+          proposal_id: 'p',
+          operation_count: 1,
+          candidate: current.plan,
+        }),
+      ).toBe(false)
+    }
+    expect(store.getState().past).toHaveLength(0)
+  })
   it('切换所选节点和端口后仍可应用提案，撤销恢复应用前的选择', async () => {
     const store = createWorkspace()
     store.setState({ draftReady: true, current: split })
@@ -132,6 +158,8 @@ describe('端口图画布', () => {
     store.setState({ draftReady: true })
     const editor = { store, specs, datasets: [dataset], blocked: false, flush: () => Promise.resolve(null) }
     const base = await captureBase(editor, dataset)
+    expect(base.initial_version).toBe(dataset.version)
+    expect(base.draft.dataset_versions).toEqual({})
     const empty = store.getState().current
     const review = {
       state: 'accepted',
@@ -164,7 +192,7 @@ describe('端口图画布', () => {
     expect(canConnect(fork.plan, link('root', 'script'), ctx)).toBe(false)
     expect(canConnect(fork.plan, link('split', 'script', 'main'), ctx, 'edge_3')).toBe(false)
     expect(canConnect(fork.plan, link('split', 'root', 'matched'), ctx)).toBe(false)
-    expect(canConnect(fork.plan, link('root', 'split'), { ...ctx, dataset: person }, 'edge_1')).toBe(false)
+    expect(canConnect(fork.plan, link('root', 'split'), { ...ctx, datasets: [person] }, 'edge_1')).toBe(false)
     expect(canConnect(fork.plan, link('root', 'script'), ctx, 'edge_3')).toBe(true)
     const moved = connect(fork.plan, link('root', 'script'), 'edge_3')
     expect(moved.edges).toHaveLength(3)
@@ -183,7 +211,7 @@ describe('端口图画布', () => {
     })
     const displayed = add(grouped, out)
     const sorted = add(displayed, { id: 'sort', type: 'sort', config_version: 1, config: { column: 'people' } })
-    const secure = { ...ctx, dataset: person }
+    const secure = { ...ctx, datasets: [person] }
     expect(canConnect(sorted.plan, link('root', 'out'), secure, 'edge_2')).toBe(false)
     expect(canConnect(displayed.plan, link('root', 'out'), secure, 'edge_2')).toBe(true)
     const target = add(grouped, {
@@ -229,6 +257,39 @@ describe('端口图画布', () => {
     expect(removed.plan.edges.map((e) => e.ordinal)).toEqual([0])
     expect(removed.plan.nodes.map((n) => n.id)).toEqual(['root', 'out'])
   })
+  it('依端口区分来源，查维列只能作部门标签，禁止直接展示和反接', () => {
+    const dim = {
+      ...dataset,
+      id: '42d8d8c6-f8ae-4130-91f9-0e41799841d5',
+      columns: { key: 'dimension', level: 'dimension', score: 'measure' } as const,
+      group_by: ['key', 'level'],
+    }
+    const second = updateNode(root, { type: 'dataset', config_version: 1, id: 'dim', config: { dataset_id: dim.id } })
+    const multi = updateNode(second, {
+      id: 'pair',
+      type: 'lookup',
+      config_version: 1,
+      config: { left_key: 'department_name', right_key: 'key' },
+    })
+    const pair = { ...ctx, datasets: [person, dim] }
+    const left = { ...link('root', 'pair'), targetHandle: 'left' }
+    const right = { ...link('dim', 'pair'), targetHandle: 'right' }
+    expect(canConnect(multi.plan, left, pair)).toBe(true)
+    expect(canConnect(multi.plan, { ...left, targetHandle: 'right' }, pair)).toBe(false)
+    expect(canConnect(multi.plan, right, pair)).toBe(true)
+    const plan = connect(connect(multi.plan, right), left)
+    expect(missingInputs(plan, specs)[0]?.code).toBe('lookup_needs_protection')
+    expect(structure(plan, 'pair', pair.datasets, {}, specs)).toMatchObject({
+      personal: true,
+      dimensions: ['department_name', 'level', 'right_score'],
+      measures: ['score'],
+    })
+    expect(canConnect(updateNode({ ...multi, plan }, out).plan, link('pair', 'out'), pair)).toBe(false)
+    const union = add(second, { id: 'union', type: 'union', config_version: 1, config: {} })
+    expect(validateDraft(union, specs)).toContain('至少需要两个输入')
+    expect(canConnect(union.plan, link('root', 'union'), pair)).toBe(false)
+    expect(canConnect(union.plan, link('root', 'union'), { ...ctx, datasets: [dataset, dim] })).toBe(true)
+  })
   it('共享参数仅在最后一次引用移除时删除', () => {
     const other = add(
       { ...split, selected: 'root' },
@@ -238,8 +299,8 @@ describe('端口图画布', () => {
     expect(removeBranch(split).parameters).toEqual([])
   })
   it('按端口复用列结构，保留涉人来源，代码列由服务端推导', () => {
-    expect(structure(fork.plan, 'total', dataset, {}, specs).measures).toEqual(['total', 'people'])
-    expect(structure(fork.plan, 'script', dataset, {}, specs).columns).toEqual([])
+    expect(structure(fork.plan, 'total', [dataset], {}, specs).measures).toEqual(['total', 'people'])
+    expect(structure(fork.plan, 'script', [dataset], {}, specs).columns).toEqual([])
     const result: NodeResult = {
       node_id: 'script',
       port: 'output',
@@ -252,23 +313,23 @@ describe('端口图画布', () => {
       small_groups: 2,
       min_group_size: 8,
     }
-    expect(structure(fork.plan, 'script', dataset, { [address('script', 'output')]: result }, specs).measures).toEqual([
-      'avg',
-    ])
+    expect(
+      structure(fork.plan, 'script', [dataset], { [address('script', 'output')]: result }, specs).measures,
+    ).toEqual(['avg'])
     expect(protection(result)).toBe('2 个分组人数不足 8，已隐藏')
     expect(
-      structure(fork.plan, 'split', dataset, { [address('split', 'unmatched')]: result }, specs, 'matched').measures,
+      structure(fork.plan, 'split', [dataset], { [address('split', 'unmatched')]: result }, specs, 'matched').measures,
     ).toEqual(['score'])
     const afterGroup = add(aggregate, python)
-    expect(structure(afterGroup.plan, python.id, dataset, {}, specs).grouped).toBe(false)
+    expect(structure(afterGroup.plan, python.id, [dataset], {}, specs).grouped).toBe(false)
     const transformed = add(add(root, python), out)
-    expect(structure(transformed.plan, 'out', dataset, {}, specs).grouped).toBe(false)
-    expect(structure(transformed.plan, 'out', person, {}, specs)).toMatchObject({
+    expect(structure(transformed.plan, 'out', [dataset], {}, specs).grouped).toBe(false)
+    expect(structure(transformed.plan, 'out', [person], {}, specs)).toMatchObject({
       grouped: true,
       personRelated: true,
       personal: false,
     })
-    expect(structure(add(root, out).plan, 'out', person, {}, specs).personal).toBe(true)
+    expect(structure(add(root, out).plan, 'out', [person], {}, specs).personal).toBe(true)
   })
   it('未确认草稿和改过代码的草稿不可执行', () => {
     expect(needsConfirmation(python, item)).toBe(true)

@@ -16,6 +16,9 @@ def test_privacy_and_contract() -> None:
         "dataset": "source",
         "filter": "row_filter",
         "split": "row_filter",
+        "join": "combine",
+        "lookup": "lookup",
+        "union": "combine",
         "aggregate": "protect",
         "sql": "protect",
         "python": "protect",
@@ -30,15 +33,20 @@ def test_privacy_and_contract() -> None:
     for spec in specs:
         assert spec.can_add
         assert spec.config_version == 1
-        assert [p.name for p in spec.inputs] == ([] if spec.privacy == "source" else ["main"])
+        assert [p.name for p in spec.inputs] == (
+            [] if spec.privacy == "source" else ["left", "right"] if spec.type in {"join", "lookup"} else ["main"]
+        )
+        assert all(p.multiple == (spec.type == "union") for p in spec.inputs)
         assert [p.name for p in spec.outputs] == (["matched", "unmatched"] if spec.type == "split" else ["output"])
         schema = spec.config_schema
         assert schema["additionalProperties"] is False
+        if spec.type in {"lookup", "join"}:
+            assert schema["properties"]["left_key"]["x-role"] == ("dimensions" if spec.type == "lookup" else "columns")
         assert not {"id", "type"}.intersection(schema["properties"])
         for model in [schema, *schema.get("$defs", {}).values()]:
             for field in model.get("properties", {}).values():
                 if field.get("x-widget") in {"column", "columns", "mapping"}:
-                    assert field["x-port"] == "main"
+                    assert field["x-port"] in {p.name for p in spec.inputs}
     assert not any(s.can_add for s in registry.specs(manage=False, author=True))
     assert [s.type for s in registry.specs(manage=True, author=False) if not s.can_add] == ["python"]
 

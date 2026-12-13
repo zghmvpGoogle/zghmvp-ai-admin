@@ -229,7 +229,13 @@ def test_view_validation_fails_with_accurate_fixed_message(collision: bool) -> N
         {"department_name": ["内部名称", "内部名称"], "department_key": ["one", "two"], "person": [1, 2]}
     )
     with pytest.raises(AppError) as failure:
-        _input(ctx, frame, {"department_name": "dimension"}, "person" if collision else "department_key", None)
+        _input(
+            ctx,
+            frame,
+            {"department_name": "dimension"},
+            "person" if collision else "department_key",
+            frozenset({"one", "two"}),
+        )
     assert failure.value.code == ErrorCode.VALIDATION_FAILED
     expected = "部门编号与展示名称不一致" if collision else "涉人视图的部门分区与公开列冲突"
     assert failure.value.message == expected

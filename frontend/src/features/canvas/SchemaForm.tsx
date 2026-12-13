@@ -89,20 +89,22 @@ export function SchemaForm(props: Props) {
           )
         }
         case 'columns': {
-          if (s.personal) return <p key={key}>仅按部门汇总</p>
+          const choices = s.personal ? s.dimensions.filter((c) => c !== 'department_name') : s[f['x-role'] ?? 'columns']
+          if (s.personal && !choices.length) return <p key={key}>仅按部门汇总</p>
           const selected = z.array(z.string()).parse(value ?? [])
           return (
             <div key={key} className="grid gap-2">
-              <span>{label}</span>
+              <span>{s.personal ? '按主部门汇总，可附加部门标签' : label}</span>
               <div className="flex flex-wrap gap-3">
-                {s[f['x-role'] ?? 'columns'].map((c) => (
+                {choices.map((c) => (
                   <ProCheckbox
                     key={c}
                     label={c}
                     checked={selected.includes(c)}
                     className="break-all"
                     onChange={(checked) => {
-                      set(checked ? [...selected, c] : selected.filter((v) => v !== c))
+                      const next = checked ? [...selected, c] : selected.filter((v) => v !== c)
+                      set(s.personal ? ['department_name', ...next.filter((v) => choices.includes(v))] : next)
                     }}
                   />
                 ))}

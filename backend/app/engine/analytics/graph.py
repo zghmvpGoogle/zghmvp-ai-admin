@@ -8,10 +8,22 @@ from uuid import UUID
 
 import polars as pl
 
-from app.engine.analytics.nodes import AggregateNode, ChartNode, DatasetNode, Node, PythonNode, Scalar, SqlNode
+from app.engine.analytics.combine import CombinationError, check_lookup_key, combine
+from app.engine.analytics.nodes import (
+    AggregateNode,
+    ChartNode,
+    DatasetNode,
+    JoinNode,
+    LookupNode,
+    Node,
+    PythonNode,
+    Scalar,
+    SqlNode,
+    UnionNode,
+)
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
 from app.engine.analytics.registry import Strict
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
 
 type Address = tuple[str, str]
 
@@ -35,6 +47,7 @@ class PortState:
     protected: bool
     shape: State
     lookup_pending: bool = False
+    lookup_node: str | None = None
 
     @property
     def hidden(self) -> bool:
@@ -43,15 +56,20 @@ class PortState:
     @classmethod
     def source(cls, identifier: UUID, view: View) -> PortState:
         person = view.person_key is not None
+        identity = DEPARTMENT_KEY if person else ROW_DEPARTMENT
+        internal = {identity, view.person_key, DEPARTMENT_MATCH} if person else {identity}
         if (
             not identifier
+            or view.lookup is not None
             or view.department_domain is None
-            or not view.department_identity
-            or (person and view.department_identity != DEPARTMENT_KEY)
+            or view.department_identity != identity
+            or view.frame.schema.get(identity) != pl.String
+            or (person and view.frame.schema.get(DEPARTMENT_MATCH) != pl.String)
+            or not internal.isdisjoint(view.dimensions)
+            or not internal.isdisjoint(view.measures)
             or (person and (not view.person_key or view.person_key not in view.frame.columns))
             or not set(view.dimensions).isdisjoint(view.measures)
-            or set(view.frame.columns)
-            != set(view.dimensions) | view.measures | ({view.person_key, DEPARTMENT_KEY} if person else set())
+            or set(view.frame.columns) != set(view.dimensions) | view.measures | internal
             or any(not view.frame.schema[k].is_numeric() for k in view.measures)
         ):
             raise ValueError("数据集列分类不完整")
@@ -76,7 +94,7 @@ class PortState:
             self,
             grain="group" if state.grouped else "record",
             protected=state.person_aggregate,
-            department_key=None if state.grouped and not self.person_related else self.department_key,
+            department_key=state.view.department_identity,
             shape=state,
             lookup_pending=self.lookup_pending and not state.person_aggregate,
         )
@@ -98,10 +116,11 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
                 return "regroup_forbidden", None
         elif privacy not in {"protect", "display"}:
             return "person_needs_aggregate", None
-        elif (
-            isinstance(node, AggregateNode | PythonNode) and tuple(node.config.groups) != upstream.shape.view.dimensions
-        ):
-            return "partition_not_department", "groups"
+        elif isinstance(node, AggregateNode | PythonNode):
+            try:
+                upstream.shape.view.partition(node.config.groups)
+            except ValueError:
+                return "partition_not_department", "groups"
     if node.info.requires_grouped and upstream.grain != "group":
         return "requires_grouped", None
     return None
@@ -116,12 +135,13 @@ class Combination:
     requires_protection: bool
 
     def propagate(self, left: PortState, shape: State) -> PortState:
-        """查维在固定分区内附加属性，不能引入分组维度或替换人员标识。"""
+        """查维只给固定分区附加标签，不得扩大度量白名单或替换人员标识。"""
         if left.person_related != self.person_related or not left.sources <= self.sources:
             raise ValueError("组合来源不一致")
         if self.requires_protection and (
             shape.view.person_key != left.shape.view.person_key
-            or shape.view.dimensions != left.shape.view.dimensions
+            or shape.view.dimensions != left.shape.view.dimensions + shape.view.lookup_labels
+            or shape.view.measures != left.shape.view.measures
             or shape.grouped
         ):
             raise ValueError("查维必须保留人员键和固定部门分区")
@@ -129,7 +149,7 @@ class Combination:
 
 
 def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[PortState]) -> Combination:
-    """第六部分的组合契约。执行器还须求授权域交集、附加部门等值条件并验证基数。"""
+    """静态和执行阶段共同核对输入身份、来源与分类。"""
     if len(inputs) < 2 or any(
         not s.sources
         or not s.department_key
@@ -154,7 +174,8 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
         for other in inputs[1:]:
             view = other.shape.view
             if (
-                list(view.frame.schema.items()) != list(first.frame.schema.items())
+                list(view.frame.drop(ROW_DEPARTMENT, strict=False).schema.items())
+                != list(first.frame.drop(ROW_DEPARTMENT, strict=False).schema.items())
                 or view.measures != first.measures
                 or view.dimensions != first.dimensions
             ):
@@ -162,6 +183,25 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
     elif kind != "join" or len(inputs) != 2:
         raise ValueError("关联需要两个输入")
     return Combination(sources, False, kind == "join", False, False)
+
+
+def combine_ports(node: JoinNode | UnionNode | LookupNode, inputs: list[PortState], limits: Limits) -> PortState:
+    try:
+        rules = combination_rules(node.type, inputs)
+    except ValueError as exc:
+        code = (
+            "invalid_lookup"
+            if isinstance(node, LookupNode)
+            else "person_combination"
+            if any(s.person_related for s in inputs)
+            else "union_schema"
+            if isinstance(node, UnionNode) and all(s.department_key for s in inputs)
+            else "missing_department"
+        )
+        raise CombinationError(code) from exc
+    shape = combine(node, [s.shape for s in inputs], limits)
+    port = rules.propagate(inputs[0], shape)
+    return replace(port, lookup_node=node.id) if isinstance(node, LookupNode) else port
 
 
 class PlanGraph:
@@ -179,9 +219,20 @@ class PlanGraph:
                 self.issues.append(Issue(code="duplicate_node", node_id=identifier))
         for identifier in sorted(plan.positions.keys() - nodes.keys()):
             self.issues.append(Issue(code="unknown_position", node_id=identifier, field="positions"))
-        roots = [n for n in plan.nodes if isinstance(n, DatasetNode)]
-        if len(roots) != 1:
+        if not plan.dataset_ids:
             self.issues.append(Issue(code="source_count"))
+        for node in plan.nodes:
+            if isinstance(node, LookupNode):
+                try:
+                    check_lookup_key(node.config.left_key)
+                except CombinationError as exc:
+                    self.issues.append(Issue(code=exc.code, node_id=node.id, field=exc.field))
+                children = [nodes.get(e.target) for e in plan.edges if e.source == node.id]
+                # 查维端口预览只传祖先闭包，子进程中目标节点没有后继且只能返回零行结构。
+                if (not children and target != node.id) or any(
+                    not child or child.info.privacy != "protect" for child in children
+                ):
+                    self.issues.append(Issue(code="lookup_needs_protection", node_id=node.id, port="output"))
         if target is not None and target not in nodes:
             self.issues.append(Issue(code="unknown_target", node_id=target))
             self._structural = self.issues.copy()
@@ -247,6 +298,8 @@ class PlanGraph:
                 indices = occupied[node.id, port.name]
                 if port.required and not indices:
                     self.issues.append(Issue(code="required_input", node_id=node.id, port=port.name))
+                elif isinstance(node, UnionNode) and len(indices) < 2:
+                    self.issues.append(Issue(code="union_inputs", node_id=node.id, port=port.name))
                 elif sorted(indices) != list(range(len(indices))):
                     self.issues.append(Issue(code="ordinal", node_id=node.id, port=port.name))
 
@@ -273,12 +326,32 @@ class PlanGraph:
                 self.issues.append(Issue(code="unreachable", node_id=ready.id))
             self.order.append(ready)
 
+    @property
+    def input_ids(self) -> set[UUID]:
+        return {node.config.dataset_id for node in self.order if isinstance(node, DatasetNode)}
+
     def validate(
-        self, sources: dict[UUID, View], parameters: list[Parameter], values: dict[str, Scalar] | None, limits: Limits
+        self,
+        sources: dict[UUID, View],
+        parameters: list[Parameter],
+        values: dict[str, Scalar] | None,
+        limits: Limits,
+        *,
+        other_sources: dict[UUID, bool] | None = None,
     ) -> None:
         self.issues = self._structural.copy()
         self.states.clear()
         self.params.clear()
+        roots = [n for n in self.plan.nodes if isinstance(n, DatasetNode)]
+        # 预览旁支只用授权元数据检查全图涉人入口数，不读取实际表。
+        personal = {**(other_sources or {}), **{k: bool(v.person_key) for k, v in sources.items()}}
+        if self.plan.dataset_ids != personal.keys() or not self.input_ids <= sources.keys():
+            self.issues.append(Issue(code="unknown_state"))
+            return
+        person_roots = [n for n in roots if personal[n.config.dataset_id]]
+        if len(person_roots) > 1:
+            self.issues.append(Issue(code="person_sources", node_id=person_roots[1].id))
+            return
         try:
             self.params = bind(self.order, parameters, values, partial=self.target is not None)
         except ValueError:
@@ -304,6 +377,16 @@ class PlanGraph:
                     self.states[node.id, port.name] = source
                 continue
             incoming = self.inputs[node.id]
+            if isinstance(node, JoinNode | UnionNode | LookupNode):
+                try:
+                    inputs = [self.states[e.source, e.source_port] for e in incoming]
+                    self.states[node.id, "output"] = combine_ports(node, inputs, limits)
+                except CombinationError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                except KeyError, ValueError, pl.exceptions.PolarsError:
+                    self.issues.append(issue)
+                continue
             if len(incoming) != 1:
                 self.issues.append(issue)
                 continue

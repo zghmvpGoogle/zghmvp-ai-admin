@@ -1198,6 +1198,71 @@ def _verify_canvas(
         "is_recipe": True,
         "parameters": [{"name": "minimum", "kind": "number"}],
     }
+    # 额外入口不在所选节点的祖先中，仍须随配方一同重新授权。
+    second = client.post(datasets, headers=admin, json={**data, "name": "销售对照"}).json()["id"]
+    second_root = {**root, "id": "other", "config": {"dataset_id": second}}
+    union = {"type": "union", "id": "combined", "config_version": 1, "config": {}}
+    multi = {
+        **recipe,
+        "definition": {
+            "schema_version": 2,
+            "nodes": [root, second_root, condition, union],
+            "edges": [
+                {**link, "target": "filtered"},
+                {**link, "id": "one", "source": "filtered", "target": "combined"},
+                {**link, "id": "two", "source": "other", "target": "combined", "ordinal": 1},
+            ],
+        },
+    }
+    saved_multi = client.post(canvases, headers=admin, json=multi)
+    assert saved_multi.status_code == 200, saved_multi.text
+    multi_id = saved_multi.json()["id"]
+    multi_url = canvases + "/" + multi_id
+    assert client.put(multi_url + "/grants", headers=admin, json={"version": 1, "grants": grants}).status_code == 200
+    run_multi = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "combined"}
+    response = client.post(multi_url + "/execute", headers=runners[1], json=run_multi)
+    assert response.status_code == 200, response.text
+    assert sorted(row["sales_actual"] for row in response.json()["nodes"][0]["rows"]) == [10000, 60000, 125000, 125000]
+    assert "_system_department" not in response.text
+    assert client.delete(datasets + "/" + second + "?version=1", headers=admin).json()["code"] == "VALIDATION_FAILED"
+    with database.begin() as c:
+        ids = c.execute(
+            text("SELECT dataset_id::text FROM analysis_canvas_datasets WHERE canvas_id=:id"), {"id": multi_id}
+        ).scalars()
+        assert set(ids) == {dataset, second}
+        audit = c.execute(
+            text("SELECT detail FROM tenant_audit_events WHERE action='analysis_recipe.execute' AND target_id=:id"),
+            {"id": multi_id},
+        ).scalar_one()
+        assert audit["dataset_ids"] == ",".join(sorted([dataset, second]))
+    preview_multi = client.post(
+        api + "/draft/preview",
+        headers=runners[1],
+        json={
+            "definition": multi["definition"],
+            "parameters": multi["parameters"],
+            "dataset_versions": {dataset: 1, second: 1},
+            "values": run_multi["parameters"],
+            "node_id": "combined",
+            "port": "output",
+        },
+    )
+    assert preview_multi.status_code == 200, preview_multi.text
+    assert preview_multi.json()["nodes"] == response.json()["nodes"]
+    revoke_other = {**data, "id": second, "version": 1, "grants": []}
+    assert client.post(datasets, headers=admin, json=revoke_other).status_code == 200
+    assert client.get(multi_url, headers=runners[1]).status_code == 404
+    assert multi_id not in client.get(canvases, headers=runners[1]).text
+    for action in ["execute", "schema"]:
+        assert (
+            client.post(
+                multi_url + "/" + action, headers=runners[1], json={**run_multi, "node_id": "filtered"}
+            ).status_code
+            == 403
+        )
+    assert client.post(canvases, headers=admin, json={**recipe, "id": multi_id, "version": 2}).status_code == 200
+    assert client.delete(datasets + "/" + second + "?version=2", headers=admin).status_code == 200
+    assert client.delete(multi_url + "?version=3", headers=admin).status_code == 200
     unsafe = client.post(canvases, headers=admin, json={**recipe, "name": "客户 13800138000"})
     assert unsafe.json()["code"] == "VALIDATION_FAILED"
     split = {**condition, "type": "split"}
@@ -1221,7 +1286,7 @@ def _verify_canvas(
     assert ports["unmatched"]
     assert all(value < 90000 for value in ports["unmatched"])
     draft = {
-        "dataset_version": 1,
+        "dataset_versions": {dataset: 1},
         "definition": split_recipe["definition"],
         "parameters": recipe["parameters"],
         "node_id": "filtered",
@@ -1267,7 +1332,7 @@ def _verify_canvas(
     assert client.post(canvases, headers=admin, json=body).json()["code"] == "OBJECT_VERSION_CONFLICT"
     assert client.post(url + "/execute", headers=admin, json={"version": 3}).status_code == 403
     pending = {
-        "dataset_version": 1,
+        "dataset_versions": {dataset: 1},
         "canvas_id": body["id"],
         "version": 3,
         "definition": body["definition"],
@@ -1326,7 +1391,7 @@ def _verify_canvas(
                 "AND detail->>'node_id'='py'"
             )
         ).scalar_one()
-        assert confirmation == {"dataset_id": dataset, "version": 4, "node_id": "py", "sha256": digest(code)}
+        assert confirmation == {"dataset_ids": dataset, "version": 4, "node_id": "py", "sha256": digest(code)}
         log = c.execute(
             text("SELECT detail FROM tenant_audit_events WHERE action='analysis_python.execute'")
         ).scalar_one()

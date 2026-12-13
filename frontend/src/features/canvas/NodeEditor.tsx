@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useController, useForm } from 'react-hook-form'
+import { formatNumber } from '@/lib/format'
 import type { DatasetItem, Parameter, Position } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
@@ -9,6 +10,8 @@ import { SchemaForm } from './SchemaForm'
 import { specFor, type Catalogue } from './schema'
 import {
   canConnect,
+  connect,
+  issueMessage,
   locate,
   address,
   disconnect,
@@ -26,6 +29,7 @@ interface Props {
   draft: Draft
   initial: Step
   dataset: DatasetItem
+  datasets: DatasetItem[]
   schema: Results
   results: Results
   close: () => void
@@ -40,6 +44,7 @@ export function NodeEditor({
   draft,
   initial,
   dataset,
+  datasets,
   schema,
   results,
   apply,
@@ -52,16 +57,23 @@ export function NodeEditor({
   const existing = draft.plan.nodes.some((n) => n.id === initial.id)
   const original = incoming(draft.plan, initial.id)[0]
   const selected = draft.plan.nodes.find((n) => n.id === draft.selected)
-  const [parent, setParent] = useState(() =>
-    existing
-      ? original
-        ? address(original.source, original.source_port)
-        : ''
-      : selected
-        ? address(selected.id, draft.port ?? specFor(specs, selected.type).primary)
-        : '',
-  )
-  const [source = '', sourceHandle] = parent.split(':')
+  const spec = specFor(specs, initial.type)
+  const [plan, setPlan] = useState(() => {
+    if (existing) return draft.plan
+    const next = { ...draft.plan, nodes: [...draft.plan.nodes, initial] }
+    const input = spec.inputs[0]
+    return selected && input
+      ? connect(next, {
+          source: selected.id,
+          sourceHandle: draft.port ?? specFor(specs, selected.type).primary,
+          target: initial.id,
+          targetHandle: input.name,
+        })
+      : next
+  })
+  const edges = incoming(plan, initial.id)
+  const first = edges[0]
+  const parent = first ? address(first.source, first.source_port) : ''
   const [point, move] = useState(() =>
     existing
       ? locate(draft.plan, initial.id)
@@ -69,14 +81,18 @@ export function NodeEditor({
         ? { x: Math.round(dropPoint.x), y: Math.round(dropPoint.y) }
         : null,
   )
-  const s = structure(draft.plan, source, dataset, schema, specs, sourceHandle)
+  const upstream = (edge?: typeof first) =>
+    edge ? structure(plan, edge.source, datasets, schema, specs, edge.source_port) : structure(plan, '', [], {}, specs)
+  const s = upstream(first)
+  const inputs = {
+    main: s,
+    ...Object.fromEntries(spec.inputs.map((p) => [p.name, upstream(edges.find((e) => e.target_port === p.name))])),
+  }
   const { control } = useForm<{ node: Step }>({ defaultValues: { node: initial } })
   const { field } = useController({ control, name: 'node' })
   const n = field.value
-  const spec = specFor(specs, n.type)
   const fields = spec.form.properties
   const code = Object.values(fields).some((f) => f['x-widget'] === 'code')
-  const targetHandle = spec.inputs[0]?.name
   const output =
     results[parent] ??
     (original && parent === address(original.source, original.source_port)
@@ -110,13 +126,12 @@ export function NodeEditor({
       fail('同名参数的类型必须相同')
       return
     }
-    const next = updateNode(
-      draft,
-      n,
-      parameter,
-      source && sourceHandle && targetHandle ? { source, sourceHandle, target: n.id, targetHandle } : undefined,
-    )
-    if (!parent && original) next.plan = disconnect(next.plan, original.id)
+    if (!existing && (spec.privacy === 'combine' || spec.privacy === 'lookup') && edges.length < 2) {
+      fail('请选择两个输入，或先在画布添加另一个数据集')
+      return
+    }
+    const next = updateNode(draft, n, parameter)
+    next.plan.edges = plan.edges
     if (point) next.plan.positions = { ...next.plan.positions, [n.id]: point }
     apply(next)
   }
@@ -130,33 +145,77 @@ export function NodeEditor({
       large={code}
     >
       {spec.deprecated && <p>{spec.deprecated_message}</p>}
-      {existing && targetHandle && !readOnly && (
-        <ProSelect
-          label="上游节点"
-          searchable
-          value={parent}
-          options={[
-            { value: '', label: '断开连线' },
-            ...draft.plan.nodes.flatMap((step) => {
+      {issues.map((i) => (
+        <p key={`${i.code}-${i.port ?? ''}`} className="text-sm text-danger">
+          {issueMessage(i)}
+        </p>
+      ))}
+      {(existing || spec.inputs.length > 1 || spec.inputs[0]?.multiple) &&
+        spec.inputs.flatMap((port) => {
+          const linked = edges.filter((e) => e.target_port === port.name)
+          const slots = port.multiple ? [...linked, ...(readOnly ? [] : [undefined])] : [linked[0]]
+          return slots.map((edge, index) => {
+            const label = port.multiple
+              ? `追加表 ${formatNumber(index + 1)}`
+              : spec.inputs.length > 1
+                ? port.label
+                : '上游节点'
+            const options = draft.plan.nodes.flatMap((step) => {
               const from = specFor(specs, step.type)
+              const title =
+                step.type === 'dataset' ? datasets.find((d) => d.id === step.config.dataset_id)?.name : from.label
               return from.outputs
                 .filter(
                   (p) =>
-                    (original?.source === step.id && original.source_port === p.name) ||
+                    (edge?.source === step.id && edge.source_port === p.name) ||
                     canConnect(
-                      draft.plan,
-                      { source: step.id, sourceHandle: p.name, target: n.id, targetHandle },
-                      { dataset, schema, specs },
-                      original?.id,
+                      plan,
+                      { source: step.id, sourceHandle: p.name, target: n.id, targetHandle: port.name },
+                      { datasets, schema, specs },
+                      edge?.id,
                     ),
                 )
-                .map((p) => ({ value: address(step.id, p.name), label: `${from.label} · ${step.id} · ${p.label}` }))
-            }),
-          ]}
-          onChange={setParent}
-        />
+                .map((p) => ({
+                  value: address(step.id, p.name),
+                  label: `${title ?? '数据集不可用'} · ${step.id} · ${p.label}`,
+                }))
+            })
+            if (port.multiple && !edge && linked.length >= 2 && !options.length) return null
+            return (
+              <ProSelect
+                key={edge?.id ?? port.name}
+                label={label}
+                searchable
+                disabled={readOnly}
+                placeholder="选择上游节点"
+                value={edge ? address(edge.source, edge.source_port) : ''}
+                options={edge ? [{ value: '', label: '断开连线' }, ...options] : options}
+                onChange={(value) => {
+                  if (!value) {
+                    if (edge) setPlan(disconnect(plan, edge.id))
+                    return
+                  }
+                  const [source, sourceHandle] = value.split(':')
+                  if (!source || !sourceHandle) return
+                  setPlan(connect(plan, { source, sourceHandle, target: n.id, targetHandle: port.name }, edge?.id))
+                  if (n.type === 'join' || n.type === 'lookup') {
+                    const sourceInfo = structure(plan, source, datasets, schema, specs, sourceHandle)
+                    const key = port.name === 'right' ? 'right_key' : 'left_key'
+                    const columns = sourceInfo[fields[key]?.['x-role'] ?? 'columns']
+                    field.onChange({
+                      ...n,
+                      config: { ...n.config, [key]: columns.includes(n.config[key]) ? n.config[key] : columns[0] },
+                    })
+                  }
+                }}
+              />
+            )
+          })
+        })}
+      {(spec.privacy === 'combine' || spec.privacy === 'lookup') && (
+        <p className="text-xs text-muted">{spec.description}</p>
       )}
-      {parent && (
+      {parent && spec.inputs.length === 1 && (
         <p className="text-xs wrap-anywhere text-muted">
           上游字段 ·{' '}
           {s.columns.map((k) => (s.types?.[k] ? `${k} (${s.types[k]})` : k)).join('、') || '结构待确定，请检查上游配置'}
@@ -173,7 +232,7 @@ export function NodeEditor({
           fields={fields}
           values={{ ...n.config }}
           invalidFields={issues.flatMap((i) => (i.field ? [i.field] : []))}
-          inputs={{ main: s }}
+          inputs={inputs}
           dataset={dataset}
           kind={kind}
           setKind={setKind}

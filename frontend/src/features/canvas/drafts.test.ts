@@ -22,7 +22,8 @@ const plan: Plan = {
   schema_version: 2,
   edges: [],
 }
-const draft = contentOf({ plan, selected: 'root', parameters: [] }, 1)
+const first = '00000000-0000-4000-b000-000000000001'
+const draft = contentOf({ plan, selected: 'root', parameters: [] }, { [first]: 1 })
 function response(content: DraftContent | null, revision: string | null, conflict = false) {
   return {
     status: 200 as const,
@@ -32,6 +33,18 @@ function response(content: DraftContent | null, revision: string | null, conflic
 }
 
 describe('工作副本', () => {
+  it('只提交全部已选入口的版本，切换选中节点不会丢失第二个来源', () => {
+    const second = '00000000-0000-4000-b000-000000000002'
+    const two: Plan = {
+      ...plan,
+      nodes: [...plan.nodes, { id: 'other', type: 'dataset', config_version: 1, config: { dataset_id: second } }],
+    }
+    const current = { plan: two, selected: 'root', parameters: [] }
+    const versions = { [first]: 1, [second]: 7 }
+    expect(contentOf(current, { ...versions, unused: 2 }).dataset_versions).toEqual(versions)
+    expect(contentOf({ ...current, selected: 'other' }, versions).dataset_versions).toEqual(versions)
+    expect(() => contentOf(current, { [first]: 1 })).toThrow('不可用')
+  })
   afterEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()

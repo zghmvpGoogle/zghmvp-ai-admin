@@ -18,14 +18,24 @@ export function indexResults(result: AnalysisResult): Results {
   return Object.fromEntries(result.nodes.map((n) => [address(n.node_id, n.port), n]))
 }
 
-export function contentOf(current: Draft, datasetVersion: number, saved?: CanvasItem): DraftContent {
+type Versions = DraftContent['dataset_versions']
+
+export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem): DraftContent {
   const { plan, parameters } = current
+  const selected: Versions = {}
+  for (const node of plan.nodes) {
+    if (node.type !== 'dataset' || !node.config.dataset_id) continue
+    const id = node.config.dataset_id
+    const version = versions[id]
+    if (version === undefined) throw new Error('草稿依赖的数据集不可用，请重新打开')
+    selected[id] = version
+  }
   return {
     canvas_id: saved?.id,
     version: saved?.version,
     definition: { ...plan, nodes: plan.nodes.map((n) => ({ ...n, config: { ...n.config } })) },
     parameters,
-    dataset_version: datasetVersion,
+    dataset_versions: selected,
   }
 }
 
@@ -146,7 +156,7 @@ export function useDraftSession(
   store: Store,
   canRead: boolean,
   editable: boolean,
-  version: number | undefined,
+  versions: Versions | undefined,
   dirty: boolean,
   execute: boolean,
 ) {
@@ -168,26 +178,26 @@ export function useDraftSession(
   // 离开画布页时立即处理最后一次编辑。切换租户或退出时，队列会在发送前检查会话代次。
   useEffect(() => session.sendPending, [session])
   useEffect(() => {
-    if (!draftReady || !editable || conflict || draftError || (dirty && !version)) {
+    if (!draftReady || !editable || conflict || draftError || (dirty && !versions)) {
       session.cancelPending()
       return
     }
-    const content = dirty && version ? contentOf(store.getState().current, version, saved) : null
+    const content = dirty && versions ? contentOf(store.getState().current, versions, saved) : null
     if (dirty) store.setState({ draftStatus: '正在保存个人草稿…' })
     session.schedule(content, plan)
-  }, [draftReady, editable, conflict, draftError, dirty, plan, parameters, version, saved, session, store])
+  }, [draftReady, editable, conflict, draftError, dirty, plan, parameters, versions, saved, session, store])
   useEffect(() => {
     store.setState({ results: {}, schema: {} })
-  }, [store, version, execute])
+  }, [store, versions, execute])
   useEffect(() => {
-    if (conflict || !version || !plan.nodes.length) return
+    if (conflict || !versions || !plan.nodes.length) return
     const controller = new AbortController()
     const { signal } = controller
     const validate = async () => {
       const response =
         saved && !dirty
           ? await deriveAnalysisSchema(saved.id, { version: saved.version }, { signal })
-          : await validateAnalysisDraft(contentOf({ plan, parameters, selected: '' }, version, saved), { signal })
+          : await validateAnalysisDraft(contentOf({ plan, parameters, selected: '' }, versions, saved), { signal })
       if (signal.aborted || plan !== store.getState().current.plan) return
       if (response.status !== 200) throw new Error('无法推导列结构')
       const result = response.data
@@ -207,6 +217,6 @@ export function useDraftSession(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [conflict, dirty, plan, parameters, saved, store, version, execute])
+  }, [conflict, dirty, plan, parameters, saved, store, versions, execute])
   return session
 }

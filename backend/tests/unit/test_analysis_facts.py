@@ -27,7 +27,7 @@ PLAN = Plan(schema_version=2, nodes=[ROOT, AGG, CHART], edges=[link("root", "agg
 
 
 def test_records_do_not_issue_facts() -> None:
-    facts = RunFacts(PLAN, 5)
+    facts = RunFacts(PlanGraph(PLAN), 5)
     for state in (source(5), replace(source(5), grouped=True), State(PUBLIC)):
         for node in (ROOT, OUT, PY):
             assert facts.capture(node, "output", state) is None
@@ -42,7 +42,7 @@ def test_hidden_has_only_scope_and_threshold(node: Node) -> None:
     plan = Plan(schema_version=2, nodes=[ROOT, node], edges=[link("root", node.id)])
     limits = replace(LIMITS, threshold=8)
     state = step(node, source(9), {}, limits)
-    facts = RunFacts(plan, limits.threshold)
+    facts = RunFacts(PlanGraph(plan), limits.threshold)
     sentence = facts.capture(node, "output", state)
     assert sentence
     assert sentence.text == "1 个分组人数不足 8，已隐藏"
@@ -60,7 +60,7 @@ def test_hidden_has_only_scope_and_threshold(node: Node) -> None:
 
 
 def test_template_can_only_describe_issued_fact_in_same_run() -> None:
-    facts = RunFacts(PLAN, 5)
+    facts = RunFacts(PlanGraph(PLAN), 5)
     state = step(AGG, source(7), {}, LIMITS)
     card = facts.capture(AGG, "output", state)
     high = facts.issued[0]
@@ -91,7 +91,7 @@ def test_template_can_only_describe_issued_fact_in_same_run() -> None:
             facts.render_sentence(template, refs)
     with pytest.raises(ValueError, match="extra_forbidden"):
         SentenceRequest.model_validate({"template": "maximum", "fact_refs": [high.ref], "value": 140})
-    next_run = RunFacts(PLAN, 5)
+    next_run = RunFacts(PlanGraph(PLAN), 5)
     assert next_run.capture(AGG, "output", state) == card
     with pytest.raises(ValueError, match="不属于本次执行"):
         next_run.render_sentence("maximum", [high.ref])
@@ -122,7 +122,7 @@ def test_chart_requires_real_dimensions_and_unique_metrics(config: dict[str, obj
 def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None:
     request = Run(version=1, node_id="chart")
     graph = PlanGraph(PLAN, request.node_id)
-    view = source(7).view
+    views = {ROOT.config.dataset_id: source(7).view}
     limits = replace(LIMITS, threshold=threshold)
     execution = Execution(
         tenant=uuid4(),
@@ -130,14 +130,13 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         employee=uuid4(),
         policy=1,
         config=(1, 1),
-        datasets={ROOT.config.dataset_id: (1, view)},
+        dataset_versions={ROOT.config.dataset_id: 1},
+        views=views,
         values=request.parameters,
         threshold=threshold,
         mode="preview",
     )
-    result = asyncio.run(
-        _evaluate(graph, [], request, {ROOT.config.dataset_id: view}, limits, False, [], execution=execution)
-    )
+    result = asyncio.run(_evaluate(graph, [], request, views, limits, False, [], execution=execution))
     (chart,) = result.nodes
     assert chart.insight
     assert chart.insight.node_ids == ["agg"]
@@ -156,7 +155,7 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         assert chart.insight.text == "甲的people最高，为 7"
         assert {r["people"] for r in chart.rows} == {5, 7}
         assert chart.rows[0]["department_name"] in ("甲", "乙")
-    schema = asyncio.run(_evaluate(graph, [], request, {ROOT.config.dataset_id: source(7).view}, LIMITS, True, []))
+    schema = asyncio.run(_evaluate(graph, [], request, views, LIMITS, True, []))
     assert schema.nodes[0].insight is None
     with pytest.raises(ValueError, match="未运行"):
         _ = schema.facts
@@ -170,18 +169,18 @@ def test_safe_derivations_empty_null_zero_and_nonfinite() -> None:
         config=RatioConfig(numerator="total", denominator="people", alias="avg"),
     )
     plan = Plan(schema_version=2, nodes=[ROOT, AGG, ratio], edges=[link("root", "agg"), link("agg", "ratio")])
-    facts = RunFacts(plan, 5)
+    facts = RunFacts(PlanGraph(plan), 5)
     state = step(ratio, step(AGG, source(6), {}, LIMITS), {}, LIMITS)
     facts.capture(ratio, "output", state)
     assert facts.point("ratio", "output", "avg", 0).value == 20
     for values, kind in [([], "empty"), ([None], "unavailable"), ([0], "value")]:
-        facts = RunFacts(PLAN, 5)
+        facts = RunFacts(PlanGraph(PLAN), 5)
         frame = pl.DataFrame({"score": values}, schema={"score": pl.Float64})
         facts.capture(AGG, "output", State(replace(PUBLIC, frame=frame), grouped=True))
         (fact,) = facts.issued
         assert fact.kind == kind
         assert fact.value == (0 if kind == "value" else None)
     with pytest.raises(ValueError, match="非有限"):
-        RunFacts(PLAN, 5).capture(
+        RunFacts(PlanGraph(PLAN), 5).capture(
             AGG, "output", State(replace(PUBLIC, frame=pl.DataFrame({"score": [float("inf")]})), grouped=True)
         )

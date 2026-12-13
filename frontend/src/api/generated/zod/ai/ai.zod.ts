@@ -1031,10 +1031,12 @@ export const StreamAnalysisChatParams = zod.object({
 export const streamAnalysisChatBodyQuestionMin = 1;
 export const streamAnalysisChatBodyQuestionMax = 500;
 
+export const streamAnalysisChatBodyProposalOneInitialVersionOneMin = 1;
+
 export const streamAnalysisChatBodyProposalOneAnchorOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const streamAnalysisChatBodyProposalOneDraftVersionOneMin = 1;
 
-export const streamAnalysisChatBodyProposalOneDraftDatasetVersionMin = 1;
+export const streamAnalysisChatBodyProposalOneDraftDatasetVersionsMinOne = 1;
 
 export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1068,12 +1070,13 @@ export const StreamAnalysisChatBody = zod.object({
   "revision": zod.uuid(),
   "draft_revision": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_id": zod.uuid(),
+  "initial_version": zod.union([zod.int().min(streamAnalysisChatBodyProposalOneInitialVersionOneMin),zod.null()]).optional().describe('仅空画布预选数据集的版本'),
   "anchor": zod.union([zod.string().regex(streamAnalysisChatBodyProposalOneAnchorOneRegExp),zod.null()]).optional(),
   "anchor_port": zod.union([zod.enum(['output', 'matched', 'unmatched']),zod.null()]).optional(),
   "draft": zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(streamAnalysisChatBodyProposalOneDraftVersionOneMin),zod.null()]).optional(),
-  "dataset_version": zod.int().min(streamAnalysisChatBodyProposalOneDraftDatasetVersionMin),
+  "dataset_versions": zod.record(zod.string(), zod.int().min(streamAnalysisChatBodyProposalOneDraftDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
 

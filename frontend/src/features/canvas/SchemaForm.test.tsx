@@ -27,19 +27,30 @@ const dataset: DatasetItem = {
   filterable: [],
   can_edit: true,
 }
-const main = structure(draftOf().plan, '', dataset, {}, specs)
-const person = structure(draftOf().plan, '', { ...dataset, person_related: true }, {}, specs)
+const main = structure(draftOf().plan, '', [dataset], {}, specs)
+const person = structure(draftOf().plan, '', [{ ...dataset, person_related: true }], {}, specs)
 function Form({
   type,
   personal = false,
+  lookup = false,
   invalidFields,
 }: {
   type: string
   personal?: boolean
+  lookup?: boolean
   invalidFields?: string[]
 }) {
   const spec = specFor(specs, type)
-  const source = personal ? person : main
+  const source = lookup
+    ? {
+        ...person,
+        lookupPending: true,
+        dimensions: ['department_name', 'level'],
+        columns: [...person.columns, 'level'],
+      }
+    : personal
+      ? person
+      : main
   const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source).config }))
   const [kind, setKind] = useState<Parameter['kind']>('dimension')
   return (
@@ -47,7 +58,7 @@ function Form({
       spec={spec}
       fields={spec.form.properties}
       invalidFields={invalidFields}
-      inputs={{ main: source }}
+      inputs={{ main: source, left: source, right: main }}
       dataset={dataset}
       kind={kind}
       setKind={setKind}
@@ -102,6 +113,23 @@ describe('按节点目录生成表单', () => {
       pick: 'total',
     })
     expect(() => initialValues(spec, fields, dataset, { main })).toThrow('上游端口')
+  })
+  it('查维左键只提供主部门，查维列只能附加为分组标签', async () => {
+    const user = userEvent.setup()
+    const form = render(<Form type="lookup" personal />)
+    const key = screen.getByRole('button', { name: /左表匹配列/ })
+    expect(key).toHaveTextContent('department_name')
+    await user.click(key)
+    expect(await screen.findByRole('option', { name: /department_name/ })).toBeVisible()
+    expect(screen.queryByRole('option', { name: /sales|cost/ })).toBeNull()
+    form.unmount()
+    render(<Form type="aggregate" lookup />)
+    expect(screen.getByText('按主部门汇总，可附加部门标签')).toBeVisible()
+    expect(screen.queryByRole('checkbox', { name: /department_name|sales/ })).toBeNull()
+    const label = screen.getByRole('checkbox', { name: 'level' })
+    await user.click(label)
+    expect(label).toBeChecked()
+    expect(screen.queryByText('度量列')).toBeNull()
   })
   it('涉人汇总固定部门和去重人数，嵌套配置行可增删', async () => {
     const user = userEvent.setup()

@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from threading import Timer
 from time import monotonic
 from typing import Any
@@ -14,6 +14,10 @@ import polars as pl
 from app.engine.analytics.arrow import ArrowStreamAdapter
 from app.engine.analytics.privacy import suppressed
 
+# 前导下划线不属于画布公开列名，避免与任意已获批的非涉人外表列冲突。
+ROW_DEPARTMENT = "_system_department"
+# 查维使用授权的部门原名，展示名可能带有用于区分同名部门的附加信息。
+DEPARTMENT_MATCH = "_department_match"
 DEPARTMENT_KEY = "department_key"
 DEPARTMENT_NAME = "department_name"
 
@@ -26,19 +30,69 @@ class View:
     # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
     dimensions: tuple[str, ...]
     person_key: str | None
-    # 在取数服务核验逐行映射后写入。身份列可在取数投影时移除，不作为用户列。
+    # 在取数服务核验逐行映射后写入。授权部门范围独立于表内实际出现的部门。
     department_domain: UUID | None = None
     department_identity: str | None = None
+    authorized_departments: frozenset[str] | None = None
+    # 维表独立于人员明细。前两列是系统部门编号与授权原名，其余为可选标签。
+    lookup: pl.DataFrame | None = None
+    lookup_source: InitVar[View | None] = None
 
-    def __post_init__(self) -> None:
+    @property
+    def lookup_labels(self) -> tuple[str, ...]:
+        return tuple(self.lookup.columns[2:]) if self.lookup is not None else ()
+
+    def label_columns(self, names: list[str]) -> list[pl.Expr]:
+        if self.lookup is None:
+            return []
+        return [pl.lit(None, dtype=self.lookup.schema[k]).alias(k) for k in self.lookup_labels if k in names]
+
+    def attach_labels(self, frame: pl.DataFrame, groups: list[str], *, hidden: bool) -> pl.DataFrame:
+        """仅对放行的部门结果匹配标签。隐藏和零行结构只补列类型。"""
+        labels = [k for k in self.lookup_labels if k in groups]
+        if self.lookup is None or not labels:
+            return frame
+        if hidden or frame.is_empty():
+            return frame.with_columns(self.label_columns(labels))
+        mapping = (
+            self.frame.select(DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME)
+            .unique()
+            .join(
+                self.lookup.select(DEPARTMENT_KEY, DEPARTMENT_MATCH, *labels),
+                on=[DEPARTMENT_KEY, DEPARTMENT_MATCH],
+                how="left",
+                validate="1:1",
+            )
+        )
+        return (
+            frame.drop(labels)
+            .join(
+                mapping.select(DEPARTMENT_NAME, *labels),
+                on=DEPARTMENT_NAME,
+                how="left",
+                validate="1:1",
+                maintain_order="left",
+            )
+            .select(frame.columns)
+        )
+
+    def __post_init__(self, lookup_source: View | None) -> None:
         if self.person_key is None:
             return
         if (
-            self.dimensions != (DEPARTMENT_NAME,)
+            self.dimensions != (DEPARTMENT_NAME, *self.lookup_labels)
+            or not set(self.lookup_labels).isdisjoint(
+                {self.person_key, DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME} | self.measures
+            )
             or self.person_key in (DEPARTMENT_KEY, DEPARTMENT_NAME)
             or self.measures.intersection({self.person_key, DEPARTMENT_KEY, DEPARTMENT_NAME})
         ):
             raise ValueError("涉人视图的部门分区与公开列冲突")
+        if lookup_source is not None:
+            # 只有同一个已验证的明细帧可复用分区证明。查维阶段不再扫描人员数据。
+            if self.frame is not lookup_source.frame or self.person_key != lookup_source.person_key:
+                raise ValueError("查维不得替换涉人明细")
+            return
         for name in (DEPARTMENT_KEY, DEPARTMENT_NAME):
             if (
                 self.frame.schema.get(name) != pl.String
@@ -47,15 +101,16 @@ class View:
                 raise ValueError("部门编号和展示名称不能为空")
         if self.frame.is_empty():
             return
-        # 标签也用于图表和透视分类，必须与主部门一一对应。
-        pairs = self.frame.select(DEPARTMENT_KEY, DEPARTMENT_NAME).unique()
-        if any(pairs[col].n_unique() != pairs.height for col in pairs.columns):
+        # 编号与展示名一一对应，原名由编号唯一确定。附加标签不参与分区。
+        match = [DEPARTMENT_MATCH] if DEPARTMENT_MATCH in self.frame.columns else []
+        pairs = self.frame.select(DEPARTMENT_KEY, DEPARTMENT_NAME, *match).unique()
+        if any(pairs[col].n_unique() != pairs.height for col in (DEPARTMENT_KEY, DEPARTMENT_NAME)):
             raise ValueError("部门编号与展示名称不一致")
 
     def partition(self, groups: list[str]) -> list[str]:
         _require(len(groups) == len(set(groups)) and set(groups) <= set(self.dimensions))
         if self.person_key:
-            _require(groups == [DEPARTMENT_NAME])
+            _require(groups and groups[0] == DEPARTMENT_NAME)
             return [DEPARTMENT_KEY]
         return groups
 
@@ -119,7 +174,14 @@ def _compile(node: dict[str, Any], view: View) -> str:
     items = node["select_list"]
     _require([_column(x) for x in items[: len(groups)]] == groups and len(items) > len(groups))
     # 先按编号分区，只投影已验证唯一的标签。
-    parts = [f'first("{DEPARTMENT_NAME}") AS "{DEPARTMENT_NAME}"'] if view.person_key else [_quote(g) for g in groups]
+    parts = [
+        f"NULL AS {_quote(g)}"
+        if g in view.lookup_labels
+        else f"first({_quote(g)}) AS {_quote(g)}"
+        if view.person_key
+        else _quote(g)
+        for g in groups
+    ]
     for index, item in enumerate(items[len(groups) :]):
         _require(
             item["class"] == "FUNCTION"
@@ -145,6 +207,8 @@ def _compile(node: dict[str, Any], view: View) -> str:
                 and view.frame.schema[col].is_numeric()
             )
             expression = f"{fn}({_quote(col)})"
+        if view.lookup is not None:
+            _require(f"metric_{index}" not in groups and "persons" not in groups)
         parts.append(f"{expression} AS metric_{index}")
     if view.person_key:
         parts.append(f"count(distinct {_quote(view.person_key)}) AS persons")
@@ -179,7 +243,7 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
     _quote(view.name)
     names = view.frame.columns
     _require(len({n.lower() for n in names}) == len(names))
-    _require(set(view.dimensions) <= set(names) - view.measures)
+    _require(set(view.dimensions) - set(view.lookup_labels) <= set(names) - view.measures)
     _require(view.measures.issubset(names))
     if view.person_key is not None:
         _require(view.person_key in names)
@@ -205,7 +269,8 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
             parsed = con.execute("SELECT json_serialize_sql(?)", [sql]).fetchall()[0]
             tree = json.loads(parsed[0])
             _require(not tree["error"] and len(tree["statements"]) == 1)
-            query = _compile(tree["statements"][0]["node"], view)
+            statement = tree["statements"][0]["node"]
+            query = _compile(statement, view)
             if monotonic() >= deadline:
                 raise TimeoutError("分析查询超时")
             con.register("approved_data", ArrowStreamAdapter(view.frame))
@@ -232,6 +297,9 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
                 result = result.drop("persons")
             if hide:
                 result = result.clear(1)
+            if view.lookup is not None:
+                groups = [_column(item) for item in statement["group_expressions"]]
+                result = view.attach_labels(result, groups, hidden=hide)
             return result.with_columns(pl.lit(hide).alias("suppressed")), small_groups
         except duckdb.InterruptException:
             raise TimeoutError("分析查询超时") from None

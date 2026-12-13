@@ -5,6 +5,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
+from app.db.audit_partitioning import APP_RUNTIME_ROLE
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.plan import Plan
 from tests.conftest import ALEMBIC_INI, temporary_tenant_database
@@ -58,8 +59,37 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
             "FROM analysis_canvases ORDER BY id"
         )
         before = db.exec_driver_sql(preserved).all()
+        command.upgrade(cfg, "a456789abcde")
+        db.exec_driver_sql("""
+            INSERT INTO analysis_drafts(revision,account_id,employee_id,canvas_id,content)
+            SELECT gen_random_uuid(),e.account_id,e.id,c.id,jsonb_build_object(
+                'canvas_id',c.id,'version',c.version,'definition',c.definition,'dataset_version',7
+            ) FROM analysis_canvases c JOIN employees e ON e.id=c.created_by
+        """)
+        drafts = db.exec_driver_sql("SELECT revision,content FROM analysis_drafts ORDER BY revision").all()
+        command.upgrade(cfg, "ade912340009")
+        # 独立升级连接可能未配置默认授权，依赖表必须显式授予运行角色读写权限。
+        db.exec_driver_sql(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM {APP_RUNTIME_ROLE}")
         command.upgrade(cfg, "head")
-        assert db.exec_driver_sql(preserved).all() == before
+        for privilege in ("SELECT", "INSERT", "DELETE"):
+            assert db.exec_driver_sql(
+                "SELECT has_table_privilege(%s, 'public.analysis_canvas_datasets', %s)", (APP_RUNTIME_ROLE, privilege)
+            ).scalar_one()
+        for revision, content in drafts:
+            identifier = content["definition"]["nodes"][0]["config"]["dataset_id"]
+            content["dataset_versions"] = {identifier: content.pop("dataset_version")}
+            assert (
+                db.exec_driver_sql("SELECT content FROM analysis_drafts WHERE revision=%s", (revision,)).scalar_one()
+                == content
+            )
+        assert (
+            db.exec_driver_sql(
+                preserved.replace(
+                    "FROM analysis_canvases", "FROM analysis_canvases JOIN analysis_canvas_datasets ON canvas_id=id"
+                )
+            ).all()
+            == before
+        )
         assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 3
         definitions = db.exec_driver_sql("SELECT definition FROM analysis_canvases").scalars().all()
         assert len(definitions) == 3
