@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from types import TracebackType
+from unittest.mock import Mock, patch
 
 import httpx2 as httpx
 import pytest
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
 import tests.conftest as conftest_mod
+from app.auth.policy_runtime import PolicyRuntime
 from app.core.deps import PlatformSessionDep
 from app.core.errors import ERROR_CODE_STATUS, AppError, ErrorCode, ErrorResponse, register_error_handlers
 from app.core.logging import JsonLogFormatter, RequestIdLogFilter
@@ -31,6 +33,7 @@ from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.settings import Settings
 from app.db.platform.session import create_platform_engine
 from app.main import create_app
+from app.tenancy import dispose_all_tenant_engines
 from tests.conftest import ALEMBIC_INI, BACKEND_DIR, require_test_pg_admin_url, temporary_platform_database
 
 
@@ -384,3 +387,25 @@ def test_missing_test_pg_admin_url_fails_fast_even_for_unit_subset(monkeypatch: 
     combined = f"{result.stdout}\n{result.stderr}"
     assert "TEST_POSTGRES_ADMIN_URL" in combined
     assert "skipped" not in combined.lower()
+
+
+def test_startup_failure_releases_listener_and_engines(test_settings: Settings) -> None:
+    """监听已启动、SSE 尚未就绪时的失败也必须退出所有后台资源。"""
+    engine = create_platform_engine(test_settings.platform_database_url.get_secret_value())
+    unsubscribe = Mock()
+    with (
+        patch("app.main.create_platform_engine", return_value=engine),
+        patch("app.main.bind_error_monitoring_to_config_store", return_value=unsubscribe),
+        patch("app.main.SseHub.start", side_effect=RuntimeError("启动被中断")),
+        patch("app.main.SseHub.aclose") as close_hub,
+        patch("app.main.PolicyRuntime.aclose", autospec=True, side_effect=PolicyRuntime.aclose) as close_runtime,
+        patch("app.main.dispose_all_tenant_engines", wraps=dispose_all_tenant_engines) as close_tenants,
+        patch.object(type(engine), "dispose", autospec=True, side_effect=type(engine).dispose) as close_engine,
+    ):
+        with pytest.raises(RuntimeError, match="启动被中断"), TestClient(create_app(settings=test_settings)):
+            pytest.fail("启动失败时不得进入服务期")
+        close_hub.assert_awaited_once()
+        close_runtime.assert_awaited_once()
+        unsubscribe.assert_called_once_with()
+        close_tenants.assert_awaited_once()
+        close_engine.assert_any_await(engine)
