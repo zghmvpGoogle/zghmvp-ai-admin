@@ -28862,6 +28862,74 @@
         "x-permission": "audit:log:read"
       }
     },
+    "/api/v1/tenant/analysis/proposals/{conversation_id}": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "核对本人画布提案并记录决定",
+        "operationId": "reviewAnalysisProposal",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalReview"
+                },
+                "example": {
+                  "proposal_id": "00000000-0000-0000-0000-000000000001",
+                  "state": "expired",
+                  "candidate": null,
+                  "operation_count": 2,
+                  "output_count": 0,
+                  "column_count": 0
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
     "/api/v1/tenant/analysis/datasets": {
       "get": {
         "tags": [
@@ -29077,6 +29145,1250 @@
         "x-permission": "analysis:dataset:manage"
       }
     },
+    "/api/v1/tenant/analysis/node-types": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看分析节点目录与配置结构",
+        "operationId": "listAnalysisNodeTypes",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeTypes"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "label": "读取数据集",
+                      "category": "数据来源",
+                      "description": "选择已获授权的数据集",
+                      "icon": "database",
+                      "privacy": "source",
+                      "transform": "identity",
+                      "inputs": [],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "dataset",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "dataset_id": {
+                            "format": "uuid",
+                            "title": "数据集",
+                            "type": "string",
+                            "x-widget": "dataset"
+                          }
+                        },
+                        "required": [
+                          "dataset_id"
+                        ],
+                        "title": "DatasetConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "筛选",
+                      "category": "整理数据",
+                      "description": "按条件或配方参数保留行",
+                      "icon": "funnel",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "filter",
+                      "config_schema": {
+                        "$defs": {
+                          "Scalar": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "boolean"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "properties": {
+                          "column": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "筛选列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "op": {
+                            "default": "eq",
+                            "enum": [
+                              "eq",
+                              "ne",
+                              "gt",
+                              "ge",
+                              "lt",
+                              "le"
+                            ],
+                            "title": "比较方式",
+                            "type": "string",
+                            "x-labels": {
+                              "eq": "等于",
+                              "ge": "大于等于",
+                              "gt": "大于",
+                              "le": "小于等于",
+                              "lt": "小于",
+                              "ne": "不等于"
+                            }
+                          },
+                          "parameter": {
+                            "anyOf": [
+                              {
+                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "参数名",
+                            "x-column": "column",
+                            "x-initial": "condition",
+                            "x-literal": "value",
+                            "x-port": "main",
+                            "x-widget": "param"
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/Scalar"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "筛选值",
+                            "x-visible-if": {
+                              "parameter": {
+                                "empty": true
+                              }
+                            },
+                            "x-widget": "number"
+                          }
+                        },
+                        "required": [
+                          "column"
+                        ],
+                        "title": "ConditionConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "条件分流",
+                      "category": "整理数据",
+                      "description": "将行分到匹配与未匹配两个端口，空值归入未匹配",
+                      "icon": "split",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "matched",
+                          "label": "匹配",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        },
+                        {
+                          "name": "unmatched",
+                          "label": "未匹配",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "split",
+                      "config_schema": {
+                        "$defs": {
+                          "Scalar": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "boolean"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "properties": {
+                          "column": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "筛选列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "op": {
+                            "default": "eq",
+                            "enum": [
+                              "eq",
+                              "ne",
+                              "gt",
+                              "ge",
+                              "lt",
+                              "le"
+                            ],
+                            "title": "比较方式",
+                            "type": "string",
+                            "x-labels": {
+                              "eq": "等于",
+                              "ge": "大于等于",
+                              "gt": "大于",
+                              "le": "小于等于",
+                              "lt": "小于",
+                              "ne": "不等于"
+                            }
+                          },
+                          "parameter": {
+                            "anyOf": [
+                              {
+                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "参数名",
+                            "x-column": "column",
+                            "x-initial": "condition",
+                            "x-literal": "value",
+                            "x-port": "main",
+                            "x-widget": "param"
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/Scalar"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "筛选值",
+                            "x-visible-if": {
+                              "parameter": {
+                                "empty": true
+                              }
+                            },
+                            "x-widget": "number"
+                          }
+                        },
+                        "required": [
+                          "column"
+                        ],
+                        "title": "ConditionConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "关联",
+                      "category": "组合数据",
+                      "description": "在同一部门内按等值匹配，右表键须唯一",
+                      "icon": "join",
+                      "privacy": "combine",
+                      "transform": "join",
+                      "inputs": [
+                        {
+                          "name": "left",
+                          "label": "左表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        },
+                        {
+                          "name": "right",
+                          "label": "右表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "join",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "left_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "左表匹配列",
+                            "type": "string",
+                            "x-port": "left",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "right_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "右表唯一键",
+                            "type": "string",
+                            "x-port": "right",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "how": {
+                            "default": "inner",
+                            "enum": [
+                              "inner",
+                              "left"
+                            ],
+                            "title": "关联方式",
+                            "type": "string",
+                            "x-labels": {
+                              "inner": "内连接",
+                              "left": "左连接"
+                            }
+                          }
+                        },
+                        "required": [
+                          "left_key",
+                          "right_key"
+                        ],
+                        "title": "JoinConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "追加合并",
+                      "category": "组合数据",
+                      "description": "按输入顺序追加全部行，列名、顺序、类型与分类须相同",
+                      "icon": "union",
+                      "privacy": "combine",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "追加表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": true
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "union",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "严格追加所有行，无可切换的集合运算。",
+                        "properties": {},
+                        "title": "UnionConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "查维",
+                      "category": "组合数据",
+                      "description": "仅按主部门匹配。查维列只能作为部门分组标签，下一步须保护汇总",
+                      "icon": "lookup",
+                      "privacy": "lookup",
+                      "transform": "lookup",
+                      "inputs": [
+                        {
+                          "name": "left",
+                          "label": "左表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        },
+                        {
+                          "name": "right",
+                          "label": "右表",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "lookup",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "left_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "左表匹配列",
+                            "type": "string",
+                            "x-port": "left",
+                            "x-role": "dimensions",
+                            "x-widget": "column"
+                          },
+                          "right_key": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "右表唯一键",
+                            "type": "string",
+                            "x-port": "right",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          }
+                        },
+                        "required": [
+                          "left_key",
+                          "right_key"
+                        ],
+                        "title": "LookupConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "分组汇总",
+                      "category": "统计计算",
+                      "description": "分组计数、求和或求平均",
+                      "icon": "sigma",
+                      "privacy": "protect",
+                      "transform": "aggregate",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "aggregate",
+                      "config_schema": {
+                        "$defs": {
+                          "Measure": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "enum": [
+                                  "count",
+                                  "distinct_person",
+                                  "sum",
+                                  "avg"
+                                ],
+                                "title": "汇总方式",
+                                "type": "string",
+                                "x-initial": "count",
+                                "x-labels": {
+                                  "avg": "平均值",
+                                  "count": "计数",
+                                  "distinct_person": "去重人数",
+                                  "sum": "求和"
+                                },
+                                "x-person-initial": "distinct_person",
+                                "x-person-options": [
+                                  "distinct_person"
+                                ]
+                              },
+                              "column": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "default": null,
+                                "title": "度量列",
+                                "x-all-rows-if": {
+                                  "op": "count"
+                                },
+                                "x-port": "main",
+                                "x-role": "measures",
+                                "x-visible-if": {
+                                  "op": [
+                                    "count",
+                                    "sum",
+                                    "avg"
+                                  ]
+                                },
+                                "x-widget": "column"
+                              },
+                              "alias": {
+                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "title": "输出列名",
+                                "type": "string",
+                                "x-initial": "total"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "alias"
+                            ],
+                            "title": "Measure",
+                            "type": "object"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "properties": {
+                          "groups": {
+                            "items": {
+                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 8,
+                            "title": "分组维度（留空汇总全部）",
+                            "type": "array",
+                            "x-person-initial": [
+                              "department_name"
+                            ],
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "columns"
+                          },
+                          "measures": {
+                            "items": {
+                              "$ref": "#/$defs/Measure"
+                            },
+                            "maxItems": 32,
+                            "minItems": 1,
+                            "title": "度量",
+                            "type": "array",
+                            "x-widget": "table"
+                          },
+                          "display": {
+                            "default": "table",
+                            "enum": [
+                              "table",
+                              "chart",
+                              "pivot"
+                            ],
+                            "title": "默认展示",
+                            "type": "string",
+                            "x-labels": {
+                              "chart": "图表",
+                              "pivot": "透视表",
+                              "table": "表格"
+                            },
+                            "x-widget": "display"
+                          }
+                        },
+                        "required": [
+                          "measures"
+                        ],
+                        "title": "AggregateConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "计算比值",
+                      "category": "统计计算",
+                      "description": "计算两个汇总值的比值",
+                      "icon": "divide",
+                      "privacy": "post",
+                      "transform": "ratio",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 2,
+                      "requires_grouped": true,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "post_calc",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "numerator": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "分子",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "column"
+                          },
+                          "denominator": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "分母",
+                            "type": "string",
+                            "x-index": 1,
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "column"
+                          },
+                          "alias": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "比值列名",
+                            "type": "string",
+                            "x-initial": "ratio"
+                          }
+                        },
+                        "required": [
+                          "numerator",
+                          "denominator",
+                          "alias"
+                        ],
+                        "title": "RatioConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "选列与改名",
+                      "category": "整理数据",
+                      "description": "选择保留的列并命名",
+                      "icon": "columns",
+                      "privacy": "post",
+                      "transform": "rename",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "select_rename",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "columns": {
+                            "maxProperties": 64,
+                            "minProperties": 1,
+                            "patternProperties": {
+                              "^[a-z][a-z0-9_]{0,62}$": {
+                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "type": "string"
+                              }
+                            },
+                            "title": "选择列",
+                            "type": "object",
+                            "x-port": "main",
+                            "x-widget": "mapping"
+                          }
+                        },
+                        "required": [
+                          "columns"
+                        ],
+                        "title": "SelectConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "排序",
+                      "category": "整理数据",
+                      "description": "按一列升序或降序排列",
+                      "icon": "order",
+                      "privacy": "post",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "sort",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "排序列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "columns",
+                            "x-widget": "column"
+                          },
+                          "descending": {
+                            "default": false,
+                            "title": "降序",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "column"
+                        ],
+                        "title": "SortConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "公式",
+                      "category": "计算",
+                      "description": "用受限表达式新增一列，涉人数据须先保护汇总",
+                      "icon": "braces",
+                      "privacy": "post",
+                      "transform": "formula",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "formula",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "alias": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "新列名称",
+                            "type": "string",
+                            "x-initial": "calculated"
+                          },
+                          "expression": {
+                            "description": "支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+                            "maxLength": 1024,
+                            "minLength": 1,
+                            "title": "公式",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "formula"
+                          }
+                        },
+                        "required": [
+                          "alias",
+                          "expression"
+                        ],
+                        "title": "FormulaConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "SQL",
+                      "category": "代码",
+                      "description": "编写受限聚合查询",
+                      "icon": "query",
+                      "privacy": "protect",
+                      "transform": "sql",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "sql",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code_source": {
+                            "default": "user",
+                            "enum": [
+                              "user",
+                              "ai_draft"
+                            ],
+                            "title": "代码来源",
+                            "type": "string",
+                            "x-hidden": true,
+                            "x-initial": "user"
+                          },
+                          "sql": {
+                            "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
+                            "maxLength": 8192,
+                            "minLength": 1,
+                            "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
+                            "title": "SQL 查询",
+                            "type": "string",
+                            "x-initial": "SELECT count(*) FROM dataset",
+                            "x-language": "sql",
+                            "x-person-initial": "SELECT department_name, count(*) FROM dataset GROUP BY department_name",
+                            "x-port": "main",
+                            "x-widget": "code"
+                          }
+                        },
+                        "required": [
+                          "sql"
+                        ],
+                        "title": "SqlConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "Python",
+                      "category": "代码",
+                      "description": "用受限表达式进行计算",
+                      "icon": "braces",
+                      "privacy": "protect",
+                      "transform": "python",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 1,
+                      "requires_grouped": false,
+                      "author_only": true,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "python",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "description": "使用 compute(df) 返回逐行变换后的数据。",
+                            "maxLength": 4096,
+                            "minLength": 1,
+                            "title": "Python 代码",
+                            "type": "string",
+                            "x-initial": "def compute(df):\n    return df.with_columns((pl.col(\"{measure}\") * 2).alias(\"twice\"))",
+                            "x-language": "python",
+                            "x-person-description": "每组只返回一个数值字典，不能输出人员明细。",
+                            "x-person-initial": "def compute(df):\n    return {\"average\": df[\"{measure}\"].mean()}",
+                            "x-port": "main",
+                            "x-widget": "code"
+                          },
+                          "code_source": {
+                            "enum": [
+                              "user",
+                              "ai_draft"
+                            ],
+                            "title": "代码来源",
+                            "type": "string",
+                            "x-hidden": true,
+                            "x-initial": "user"
+                          },
+                          "groups": {
+                            "items": {
+                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 8,
+                            "title": "分组维度（留空汇总全部）",
+                            "type": "array",
+                            "x-person-initial": [
+                              "department_name"
+                            ],
+                            "x-port": "main",
+                            "x-requires-person": true,
+                            "x-role": "dimensions",
+                            "x-widget": "columns"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "code_source"
+                        ],
+                        "title": "PythonConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "输出",
+                      "category": "展示",
+                      "description": "选择表格、图表或透视表",
+                      "icon": "chart",
+                      "privacy": "display",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "output",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "display": {
+                            "default": "table",
+                            "enum": [
+                              "table",
+                              "chart",
+                              "pivot"
+                            ],
+                            "title": "默认展示",
+                            "type": "string",
+                            "x-labels": {
+                              "chart": "图表",
+                              "pivot": "透视表",
+                              "table": "表格"
+                            },
+                            "x-widget": "display"
+                          }
+                        },
+                        "title": "OutputConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "图表展示",
+                      "category": "展示",
+                      "description": "用汇总结果绘制柱状图、折线图、饼图或表格",
+                      "icon": "chart",
+                      "privacy": "display",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 1,
+                      "requires_grouped": true,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "chart",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "chart_type": {
+                            "default": "bar",
+                            "enum": [
+                              "bar",
+                              "line",
+                              "pie",
+                              "table"
+                            ],
+                            "title": "图表类型",
+                            "type": "string",
+                            "x-labels": {
+                              "bar": "柱状图",
+                              "line": "折线图",
+                              "pie": "饼图",
+                              "table": "表格"
+                            }
+                          },
+                          "axis": {
+                            "anyOf": [
+                              {
+                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "横轴或分类维度",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "column"
+                          },
+                          "measures": {
+                            "items": {
+                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 32,
+                            "minItems": 1,
+                            "title": "数值度量（饼图只选一项）",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "columns"
+                          }
+                        },
+                        "required": [
+                          "measures"
+                        ],
+                        "title": "ChartConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/analysis/canvases": {
       "get": {
         "tags": [
@@ -29204,19 +30516,23 @@
                   "name": "部门分析",
                   "definition": {
                     "positions": {},
-                    "schema_version": 1,
+                    "schema_version": 2,
+                    "edges": [],
                     "nodes": [
                       {
+                        "config_version": 1,
                         "id": "root",
                         "type": "dataset",
-                        "dataset_id": "00000000-0000-0000-0000-000000000002"
+                        "config": {
+                          "dataset_id": "00000000-0000-4000-8000-000000000002"
+                        }
                       }
-                    ],
-                    "edges": []
+                    ]
                   },
                   "is_recipe": false,
                   "parameters": [],
-                  "id": "00000000-0000-0000-0000-000000000001",
+                  "python_provenance": {},
+                  "id": "00000000-0000-4000-8000-000000000001",
                   "version": 1,
                   "updated_at": "2026-12-12T00:00:00Z",
                   "confirmations": {},
@@ -29442,6 +30758,411 @@
         "x-permission": "analysis:python:author"
       }
     },
+    "/api/v1/tenant/analysis/draft": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看本人的工作副本，失去编辑权时仅返回丢弃所需的修订号",
+        "operationId": "getAnalysisDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                },
+                "example": {
+                  "draft": null,
+                  "revision": null,
+                  "conflict": false,
+                  "unavailable": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "保存本人的工作副本",
+        "operationId": "saveAnalysisDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                },
+                "example": {
+                  "draft": null,
+                  "revision": null,
+                  "conflict": false,
+                  "unavailable": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "丢弃本人的指定工作副本",
+        "operationId": "discardAnalysisDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Revision"
+            }
+          },
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                },
+                "example": {
+                  "draft": null,
+                  "revision": null,
+                  "conflict": false,
+                  "unavailable": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/draft/validate": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "校验候选并推导可确定的端口结构",
+        "operationId": "validateAnalysisDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftValidation"
+                },
+                "example": {
+                  "nodes": [],
+                  "status": null,
+                  "issues": [],
+                  "sql_pending": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看本人分析节点运行状态",
+        "operationId": "getAnalysisRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                },
+                "example": {
+                  "run_id": "00000000-0000-0000-0000-000000000001",
+                  "state": "queued",
+                  "nodes": [],
+                  "error_code": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/runs/{run_id}/cancel": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "取消本人发起的分析",
+        "operationId": "cancelAnalysisRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                },
+                "example": {
+                  "run_id": "00000000-0000-0000-0000-000000000001",
+                  "state": "queued",
+                  "nodes": [],
+                  "error_code": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/draft/preview": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "按端口预览通过校验的结构化候选",
+        "operationId": "previewAnalysisDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
+                },
+                "example": {
+                  "nodes": [],
+                  "status": null,
+                  "candidate": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/schema": {
       "post": {
         "tags": [
@@ -29485,7 +31206,8 @@
                   "$ref": "#/components/schemas/AnalysisResult"
                 },
                 "example": {
-                  "nodes": []
+                  "nodes": [],
+                  "status": null
                 }
               }
             }
@@ -29502,7 +31224,7 @@
           }
         },
         "x-route-category": "tenant",
-        "x-permission": "analysis:canvas:execute"
+        "x-permission": "analysis:canvas:read"
       }
     },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/execute": {
@@ -29548,7 +31270,8 @@
                   "$ref": "#/components/schemas/AnalysisResult"
                 },
                 "example": {
-                  "nodes": []
+                  "nodes": [],
+                  "status": null
                 }
               }
             }
@@ -30981,7 +32704,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "获取全部 5 个 AI 场景的平台默认主备路由",
+        "summary": "获取全部 AI 场景的平台默认主备路由",
         "operationId": "listPlatformAiSceneRoutes",
         "responses": {
           "200": {
@@ -31461,7 +33184,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本）",
+        "summary": "获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本）",
         "operationId": "getTenantAiSettings",
         "responses": {
           "200": {
@@ -32159,6 +33882,454 @@
         },
         "x-route-category": "tenant",
         "x-permission": "ai:usage:read"
+      }
+    },
+    "/api/v1/tenant/ai/analysis/conversations": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "创建本人分析会话",
+        "operationId": "createAnalysisConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisConversationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAiConversationResponse"
+                },
+                "example": {
+                  "conversation_id": "00000000-0000-4000-8000-000000000603",
+                  "created_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      },
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "查询本人当前画布的分析会话或全部分析会话的清理列表",
+        "operationId": "listAnalysisConversations",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "cleanup",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "仅列出本人的全部分析会话编号和时间，不读取画布或正文",
+              "default": false,
+              "title": "Cleanup"
+            },
+            "description": "仅列出本人的全部分析会话编号和时间，不读取画布或正文"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiConversationListResponse"
+                },
+                "example": {
+                  "items": [],
+                  "total": 0,
+                  "page": 1,
+                  "page_size": 20
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/analysis/conversations/{conversation_id}": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "查看本人分析会话",
+        "operationId": "getAnalysisConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiConversationDetailResponse"
+                },
+                "example": {
+                  "conversation_id": "00000000-0000-4000-8000-000000000603",
+                  "title": "解释当前画布结构",
+                  "created_at": "2026-12-06T08:00:00Z",
+                  "last_message_at": "2026-12-06T08:00:00Z",
+                  "has_pending_confirmation": false,
+                  "messages": [],
+                  "pending_confirmations": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "删除本人分析会话正文",
+        "operationId": "deleteAnalysisConversation",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
+    "/api/v1/tenant/ai/analysis/conversations/{conversation_id}/chat": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "分析画布问答与改动提案流",
+        "operationId": "streamAnalysisChat",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AI SDK v7 进度和已核验答案",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "data: {\"type\":\"data-analysis-progress\",\"data\":{\"stage\":\"reading\"}}\n\ndata: [DONE]\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PLAN_LIMIT_EXCEEDED",
+                  "message": "本月平台 AI 额度已用尽",
+                  "detail": {
+                    "quota": "ai_monthly_tokens",
+                    "limit": 5000000,
+                    "used": 5000000
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_CONVERSATION_BUSY",
+                  "message": "该会话已有回复正在进行中",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "请求过于频繁，请稍后重试",
+                  "detail": {
+                    "retry_after_seconds": 30
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AI_UNAVAILABLE",
+                  "message": "AI 服务暂时不可用，请稍后重试",
+                  "detail": {
+                    "reason": "route_not_configured"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
       }
     },
     "/api/v1/tenant/ai/conversations": {
@@ -33988,8 +36159,64 @@
         "title": "AddUserGroupMembersRequest",
         "description": "批量添加用户组成员请求体。"
       },
+      "AggregateConfig": {
+        "properties": {
+          "groups": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "分组维度（留空汇总全部）",
+            "x-person-initial": [
+              "department_name"
+            ],
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "columns"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/Measure"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "度量",
+            "x-widget": "table"
+          },
+          "display": {
+            "type": "string",
+            "enum": [
+              "table",
+              "chart",
+              "pivot"
+            ],
+            "title": "默认展示",
+            "default": "table",
+            "x-labels": {
+              "chart": "图表",
+              "pivot": "透视表",
+              "table": "表格"
+            },
+            "x-widget": "display"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "measures"
+        ],
+        "title": "AggregateConfig"
+      },
       "AggregateNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -34000,41 +36227,17 @@
             "const": "aggregate",
             "title": "Type"
           },
-          "groups": {
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
-            },
-            "type": "array",
-            "maxItems": 8,
-            "title": "Groups"
-          },
-          "measures": {
-            "items": {
-              "$ref": "#/components/schemas/Measure"
-            },
-            "type": "array",
-            "maxItems": 32,
-            "minItems": 1,
-            "title": "Measures"
-          },
-          "display": {
-            "type": "string",
-            "enum": [
-              "table",
-              "chart",
-              "pivot"
-            ],
-            "title": "Display",
-            "default": "table"
+          "config": {
+            "$ref": "#/components/schemas/AggregateConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "measures"
+          "config"
         ],
         "title": "AggregateNode"
       },
@@ -34933,10 +37136,11 @@
           "record_summary",
           "announcement_draft",
           "form_fill",
-          "assistant_chat"
+          "assistant_chat",
+          "analysis_chat"
         ],
         "title": "AiScene",
-        "description": "AI 业务场景代码（五场景）。"
+        "description": "AI 业务场景代码（六场景）。"
       },
       "AiSceneUsageItem": {
         "properties": {
@@ -35217,6 +37421,64 @@
         ],
         "title": "AllowedIntRange"
       },
+      "AnalysisChatRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalBase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8192,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AnalysisChatRequest"
+      },
+      "AnalysisConversationRequest": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AnalysisConversationRequest"
+      },
       "AnalysisResult": {
         "properties": {
           "nodes": {
@@ -35225,6 +37487,16 @@
             },
             "type": "array",
             "title": "Nodes"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -37155,6 +39427,13 @@
             "maxItems": 32,
             "title": "Parameters"
           },
+          "python_provenance": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PythonProvenance"
+            },
+            "type": "object",
+            "title": "Python Provenance"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -37197,6 +39476,7 @@
         "required": [
           "name",
           "definition",
+          "python_provenance",
           "id",
           "version",
           "updated_at",
@@ -37246,6 +39526,40 @@
             "type": "array",
             "maxItems": 32,
             "title": "Parameters"
+          },
+          "sql_confirmations": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Sql Confirmations"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision"
           },
           "id": {
             "anyOf": [
@@ -37377,6 +39691,92 @@
           "next_step"
         ],
         "title": "ChangePasswordResponse"
+      },
+      "ChartConfig": {
+        "properties": {
+          "chart_type": {
+            "type": "string",
+            "enum": [
+              "bar",
+              "line",
+              "pie",
+              "table"
+            ],
+            "title": "图表类型",
+            "default": "bar",
+            "x-labels": {
+              "bar": "柱状图",
+              "line": "折线图",
+              "pie": "饼图",
+              "table": "表格"
+            }
+          },
+          "axis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "横轴或分类维度",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "column"
+          },
+          "measures": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "数值度量（饼图只选一项）",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "measures"
+        ],
+        "title": "ChartConfig"
+      },
+      "ChartNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "chart",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChartConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "ChartNode"
       },
       "CollaboratorGrantItem": {
         "properties": {
@@ -37520,6 +39920,79 @@
         ],
         "title": "CompleteMultipartUploadResponse",
         "description": "合并分片完成并落盘为 StoredFile 的响应。"
+      },
+      "ConditionConfig": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "筛选列",
+            "x-port": "main",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "ge",
+              "lt",
+              "le"
+            ],
+            "title": "比较方式",
+            "default": "eq",
+            "x-labels": {
+              "eq": "等于",
+              "ge": "大于等于",
+              "gt": "大于",
+              "le": "小于等于",
+              "lt": "小于",
+              "ne": "不等于"
+            }
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "参数名",
+            "x-column": "column",
+            "x-initial": "condition",
+            "x-literal": "value",
+            "x-port": "main",
+            "x-widget": "param"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scalar"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "筛选值",
+            "x-visible-if": {
+              "parameter": {
+                "empty": true
+              }
+            },
+            "x-widget": "number"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "ConditionConfig"
       },
       "ConfigCategory": {
         "type": "string",
@@ -39712,6 +42185,22 @@
         ],
         "title": "DatasetChange"
       },
+      "DatasetConfig": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "数据集",
+            "x-widget": "dataset"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "DatasetConfig"
+      },
       "DatasetDefinition": {
         "properties": {
           "schema_version": {
@@ -39891,6 +42380,11 @@
       },
       "DatasetNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -39901,18 +42395,17 @@
             "const": "dataset",
             "title": "Type"
           },
-          "dataset_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Dataset Id"
+          "config": {
+            "$ref": "#/components/schemas/DatasetConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "dataset_id"
+          "config"
         ],
         "title": "DatasetNode"
       },
@@ -40991,24 +43484,457 @@
         "title": "DismissNotificationBannerResponse",
         "description": "收起横幅通知响应（重复收起返回原收起时间）。"
       },
-      "Edge": {
+      "DraftContent": {
         "properties": {
-          "source": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Source"
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
           },
-          "target": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Target"
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_versions": {
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Dataset Versions"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DraftPlan"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Parameters"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "dataset_versions",
+          "definition"
+        ],
+        "title": "DraftContent"
+      },
+      "DraftNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Type"
+          },
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "config_version",
+          "config"
+        ],
+        "title": "DraftNode"
+      },
+      "DraftPlan": {
+        "properties": {
+          "positions": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Position"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Positions"
+          },
+          "schema_version": {
+            "type": "integer",
+            "const": 2,
+            "title": "Schema Version"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "title": "Edges"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/DraftNode"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Nodes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schema_version",
+          "edges",
+          "nodes"
+        ],
+        "title": "DraftPlan"
+      },
+      "DraftPreview": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_versions": {
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Dataset Versions"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DraftPlan"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Parameters"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Port"
+          },
+          "values": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Scalar"
+              }
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_versions",
+          "definition",
+          "node_id",
+          "port"
+        ],
+        "title": "DraftPreview"
+      },
+      "DraftResponse": {
+        "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "conflict": {
+            "type": "boolean",
+            "title": "Conflict"
+          },
+          "unavailable": {
+            "type": "boolean",
+            "title": "Unavailable",
+            "description": "副本依赖不可用或权限已变更，仅可按修订号丢弃"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "draft",
+          "revision",
+          "conflict",
+          "unavailable"
+        ],
+        "title": "DraftResponse"
+      },
+      "DraftResult": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeResult"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidate": {
+            "type": "boolean",
+            "const": true,
+            "title": "Candidate",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "nodes"
+        ],
+        "title": "DraftResult"
+      },
+      "DraftValidation": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeResult"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "sql_pending": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "title": "Sql Pending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nodes",
+          "issues",
+          "sql_pending"
+        ],
+        "title": "DraftValidation"
+      },
+      "DraftWrite": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_versions": {
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Dataset Versions"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/DraftPlan"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Parameters"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_versions",
+          "definition"
+        ],
+        "title": "DraftWrite"
+      },
+      "Edge": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Source"
+          },
+          "source_port": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Source Port"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Target"
+          },
+          "target_port": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Target Port"
+          },
+          "ordinal": {
+            "type": "integer",
+            "exclusiveMaximum": 128.0,
+            "minimum": 0.0,
+            "title": "Ordinal"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
           "source",
-          "target"
+          "source_port",
+          "target",
+          "target_port",
+          "ordinal"
         ],
         "title": "Edge"
       },
@@ -42010,6 +44936,11 @@
           "MULTIPART_UPLOAD_STATE_CONFLICT",
           "VALIDATION_FAILED",
           "ANALYSIS_TIMEOUT",
+          "ANALYSIS_CANCELLED",
+          "ANALYSIS_ISOLATION",
+          "ANALYSIS_LIMIT",
+          "ANALYSIS_USER_BUSY",
+          "ANALYSIS_TENANT_BUSY",
           "EXPORT_ROW_LIMIT_EXCEEDED",
           "RATE_LIMITED",
           "INTERNAL_ERROR"
@@ -42721,6 +45652,11 @@
       },
       "FilterNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -42731,55 +45667,76 @@
             "const": "filter",
             "title": "Type"
           },
-          "column": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Column"
-          },
-          "op": {
-            "type": "string",
-            "enum": [
-              "eq",
-              "ne",
-              "gt",
-              "ge",
-              "lt",
-              "le"
-            ],
-            "title": "Op",
-            "default": "eq"
-          },
-          "parameter": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,62}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parameter"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Scalar"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "config": {
+            "$ref": "#/components/schemas/ConditionConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "column"
+          "config"
         ],
         "title": "FilterNode"
+      },
+      "FormulaConfig": {
+        "properties": {
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "新列名称",
+            "x-initial": "calculated"
+          },
+          "expression": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "公式",
+            "description": "支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+            "x-port": "main",
+            "x-widget": "formula"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "alias",
+          "expression"
+        ],
+        "title": "FormulaConfig"
+      },
+      "FormulaNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "formula",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/FormulaConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "FormulaNode"
       },
       "GrantCopyCreatedCounts": {
         "properties": {
@@ -43253,6 +46210,146 @@
           }
         }
       },
+      "Issue": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Id"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "Issue"
+      },
+      "JoinConfig": {
+        "properties": {
+          "left_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "左表匹配列",
+            "x-port": "left",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "right_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "右表唯一键",
+            "x-port": "right",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "how": {
+            "type": "string",
+            "enum": [
+              "inner",
+              "left"
+            ],
+            "title": "关联方式",
+            "default": "inner",
+            "x-labels": {
+              "inner": "内连接",
+              "left": "左连接"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_key",
+          "right_key"
+        ],
+        "title": "JoinConfig"
+      },
+      "JoinNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "join",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/JoinConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "JoinNode"
+      },
       "JsonValue": {},
       "LinkTarget": {
         "type": "string",
@@ -43446,6 +46543,64 @@
         ],
         "title": "LoginResponse"
       },
+      "LookupConfig": {
+        "properties": {
+          "left_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "左表匹配列",
+            "x-port": "left",
+            "x-role": "dimensions",
+            "x-widget": "column"
+          },
+          "right_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "右表唯一键",
+            "x-port": "right",
+            "x-role": "columns",
+            "x-widget": "column"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_key",
+          "right_key"
+        ],
+        "title": "LookupConfig"
+      },
+      "LookupNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "lookup",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/LookupConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "LookupNode"
+      },
       "MarkNotificationsReadRequest": {
         "properties": {
           "ids": {
@@ -43510,7 +46665,18 @@
               "sum",
               "avg"
             ],
-            "title": "Op"
+            "title": "汇总方式",
+            "x-initial": "count",
+            "x-labels": {
+              "avg": "平均值",
+              "count": "计数",
+              "distinct_person": "去重人数",
+              "sum": "求和"
+            },
+            "x-person-initial": "distinct_person",
+            "x-person-options": [
+              "distinct_person"
+            ]
           },
           "column": {
             "anyOf": [
@@ -43522,12 +46688,26 @@
                 "type": "null"
               }
             ],
-            "title": "Column"
+            "title": "度量列",
+            "x-all-rows-if": {
+              "op": "count"
+            },
+            "x-port": "main",
+            "x-role": "measures",
+            "x-visible-if": {
+              "op": [
+                "count",
+                "sum",
+                "avg"
+              ]
+            },
+            "x-widget": "column"
           },
           "alias": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Alias"
+            "title": "输出列名",
+            "x-initial": "total"
           }
         },
         "additionalProperties": false,
@@ -44592,9 +47772,25 @@
       },
       "NodeResult": {
         "properties": {
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence",
+            "description": "本次受保护汇总的短时分析凭据"
+          },
           "node_id": {
             "type": "string",
             "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "title": "Port"
           },
           "columns": {
             "additionalProperties": {
@@ -44654,11 +47850,22 @@
               }
             ],
             "title": "Protected Display"
+          },
+          "insight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sentence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "node_id",
+          "port",
           "columns",
           "rows",
           "suppressed",
@@ -44669,6 +47876,222 @@
           "protected_display"
         ],
         "title": "NodeResult"
+      },
+      "NodeSpec": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Label"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Category"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "icon": {
+            "type": "string",
+            "enum": [
+              "database",
+              "funnel",
+              "sigma",
+              "divide",
+              "columns",
+              "order",
+              "chart",
+              "query",
+              "braces",
+              "split",
+              "join",
+              "union",
+              "lookup"
+            ],
+            "title": "Icon"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/Privacy"
+          },
+          "transform": {
+            "type": "string",
+            "enum": [
+              "identity",
+              "aggregate",
+              "ratio",
+              "rename",
+              "formula",
+              "sql",
+              "python",
+              "join",
+              "lookup"
+            ],
+            "title": "Transform",
+            "default": "identity"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/Port"
+            },
+            "type": "array",
+            "title": "Inputs",
+            "default": [
+              {
+                "name": "main",
+                "label": "输入",
+                "kind": "table",
+                "required": true,
+                "multiple": false
+              }
+            ]
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/Port"
+            },
+            "type": "array",
+            "title": "Outputs",
+            "default": [
+              {
+                "name": "output",
+                "label": "输出",
+                "kind": "table",
+                "required": false,
+                "multiple": true
+              }
+            ]
+          },
+          "min_measures": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Min Measures",
+            "default": 0
+          },
+          "requires_grouped": {
+            "type": "boolean",
+            "title": "Requires Grouped",
+            "default": false
+          },
+          "author_only": {
+            "type": "boolean",
+            "title": "Author Only",
+            "default": false
+          },
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version",
+            "default": 1
+          },
+          "deprecated": {
+            "type": "boolean",
+            "title": "Deprecated",
+            "default": false
+          },
+          "deprecated_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deprecated Message"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "config_schema": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config Schema"
+          },
+          "can_add": {
+            "type": "boolean",
+            "title": "Can Add"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label",
+          "category",
+          "description",
+          "icon",
+          "privacy",
+          "type",
+          "config_schema",
+          "can_add"
+        ],
+        "title": "NodeSpec"
+      },
+      "NodeStatus": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "state",
+          "duration_ms"
+        ],
+        "title": "NodeStatus"
+      },
+      "NodeTypes": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NodeSpec"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "NodeTypes"
       },
       "NotificationItem": {
         "properties": {
@@ -45066,8 +48489,36 @@
         "title": "OpsOpenAlertRead",
         "description": "当前未恢复的平台运维告警条目。"
       },
+      "OutputConfig": {
+        "properties": {
+          "display": {
+            "type": "string",
+            "enum": [
+              "table",
+              "chart",
+              "pivot"
+            ],
+            "title": "默认展示",
+            "default": "table",
+            "x-labels": {
+              "chart": "图表",
+              "pivot": "透视表",
+              "table": "表格"
+            },
+            "x-widget": "display"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OutputConfig"
+      },
       "OutputNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -45078,22 +48529,17 @@
             "const": "output",
             "title": "Type"
           },
-          "display": {
-            "type": "string",
-            "enum": [
-              "table",
-              "chart",
-              "pivot"
-            ],
-            "title": "Display",
-            "default": "table"
+          "config": {
+            "$ref": "#/components/schemas/OutputConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
-          "type"
+          "type",
+          "config"
         ],
         "title": "OutputNode"
       },
@@ -45533,9 +48979,16 @@
           },
           "schema_version": {
             "type": "integer",
-            "const": 1,
-            "title": "Schema Version",
-            "default": 1
+            "const": 2,
+            "title": "Schema Version"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "title": "Edges"
           },
           "nodes": {
             "items": {
@@ -45545,6 +48998,18 @@
                 },
                 {
                   "$ref": "#/components/schemas/FilterNode"
+                },
+                {
+                  "$ref": "#/components/schemas/SplitNode"
+                },
+                {
+                  "$ref": "#/components/schemas/JoinNode"
+                },
+                {
+                  "$ref": "#/components/schemas/UnionNode"
+                },
+                {
+                  "$ref": "#/components/schemas/LookupNode"
                 },
                 {
                   "$ref": "#/components/schemas/AggregateNode"
@@ -45559,6 +49024,9 @@
                   "$ref": "#/components/schemas/SortNode"
                 },
                 {
+                  "$ref": "#/components/schemas/FormulaNode"
+                },
+                {
                   "$ref": "#/components/schemas/SqlNode"
                 },
                 {
@@ -45566,20 +49034,29 @@
                 },
                 {
                   "$ref": "#/components/schemas/OutputNode"
+                },
+                {
+                  "$ref": "#/components/schemas/ChartNode"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "aggregate": "#/components/schemas/AggregateNode",
+                  "chart": "#/components/schemas/ChartNode",
                   "dataset": "#/components/schemas/DatasetNode",
                   "filter": "#/components/schemas/FilterNode",
+                  "formula": "#/components/schemas/FormulaNode",
+                  "join": "#/components/schemas/JoinNode",
+                  "lookup": "#/components/schemas/LookupNode",
                   "output": "#/components/schemas/OutputNode",
                   "post_calc": "#/components/schemas/RatioNode",
                   "python": "#/components/schemas/PythonNode",
                   "select_rename": "#/components/schemas/SelectNode",
                   "sort": "#/components/schemas/SortNode",
-                  "sql": "#/components/schemas/SqlNode"
+                  "split": "#/components/schemas/SplitNode",
+                  "sql": "#/components/schemas/SqlNode",
+                  "union": "#/components/schemas/UnionNode"
                 }
               }
             },
@@ -45587,21 +49064,14 @@
             "maxItems": 64,
             "minItems": 1,
             "title": "Nodes"
-          },
-          "edges": {
-            "items": {
-              "$ref": "#/components/schemas/Edge"
-            },
-            "type": "array",
-            "maxItems": 63,
-            "title": "Edges"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "nodes",
-          "edges"
+          "schema_version",
+          "edges",
+          "nodes"
         ],
         "title": "Plan"
       },
@@ -46447,7 +49917,7 @@
             },
             "type": "array",
             "title": "Items",
-            "description": "全部 5 个 AI 场景的默认路由配置"
+            "description": "全部 AI 场景的默认路由配置"
           }
         },
         "type": "object",
@@ -46455,7 +49925,7 @@
           "items"
         ],
         "title": "PlatformAiSceneRoutesResponse",
-        "description": "平台 5 场景默认路由列表响应。"
+        "description": "平台各场景默认路由列表响应。"
       },
       "PlatformAiTenantUsageItem": {
         "properties": {
@@ -47180,6 +50650,43 @@
         ],
         "title": "PlatformSettingsResponse"
       },
+      "Port": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Name"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "const": "table",
+            "title": "Kind",
+            "default": "table"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "multiple": {
+            "type": "boolean",
+            "title": "Multiple",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "label"
+        ],
+        "title": "Port"
+      },
       "Position": {
         "properties": {
           "x": {
@@ -47323,6 +50830,18 @@
         ],
         "title": "PreviewEmployeeTransferResponse",
         "description": "跨部门调岗影响预览响应（原主部门域角色分配列表与默认回收配置）。"
+      },
+      "Privacy": {
+        "type": "string",
+        "enum": [
+          "source",
+          "row_filter",
+          "protect",
+          "post",
+          "display",
+          "combine",
+          "lookup"
+        ]
       },
       "ProfileAccountInfo": {
         "properties": {
@@ -47568,6 +51087,199 @@
         ],
         "title": "ProfileWorkspaceTenantInfo"
       },
+      "ProposalBase": {
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Turn Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          },
+          "revision": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Revision"
+          },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision"
+          },
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "initial_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Version",
+            "description": "仅空画布预选数据集的版本"
+          },
+          "anchor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor"
+          },
+          "anchor_port": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "output",
+                  "matched",
+                  "unmatched"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Port"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/DraftContent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "turn_id",
+          "workspace_id",
+          "revision",
+          "dataset_id",
+          "draft"
+        ],
+        "title": "ProposalBase"
+      },
+      "ProposalRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "inspect",
+              "accept",
+              "applied_local",
+              "reject",
+              "cancel"
+            ],
+            "title": "Action"
+          },
+          "base": {
+            "$ref": "#/components/schemas/ProposalBase"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "base"
+        ],
+        "title": "ProposalRequest"
+      },
+      "ProposalReview": {
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Proposal Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "accepted",
+              "applied_local",
+              "rejected",
+              "conflict",
+              "expired",
+              "cancelled"
+            ],
+            "title": "State"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operation_count": {
+            "type": "integer",
+            "title": "Operation Count"
+          },
+          "output_count": {
+            "type": "integer",
+            "title": "Output Count",
+            "default": 0
+          },
+          "column_count": {
+            "type": "integer",
+            "title": "Column Count",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "state",
+          "operation_count"
+        ],
+        "title": "ProposalReview"
+      },
       "ProvisioningStepKey": {
         "type": "string",
         "enum": [
@@ -47657,8 +51369,63 @@
         "title": "PublishAnnouncementResponse",
         "description": "公告发布受理响应。"
       },
+      "PythonConfig": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Python 代码",
+            "description": "使用 compute(df) 返回逐行变换后的数据。",
+            "x-initial": "def compute(df):\n    return df.with_columns((pl.col(\"{measure}\") * 2).alias(\"twice\"))",
+            "x-language": "python",
+            "x-person-description": "每组只返回一个数值字典，不能输出人员明细。",
+            "x-person-initial": "def compute(df):\n    return {\"average\": df[\"{measure}\"].mean()}",
+            "x-port": "main",
+            "x-widget": "code"
+          },
+          "code_source": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ai_draft"
+            ],
+            "title": "代码来源",
+            "x-hidden": true,
+            "x-initial": "user"
+          },
+          "groups": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "分组维度（留空汇总全部）",
+            "x-person-initial": [
+              "department_name"
+            ],
+            "x-port": "main",
+            "x-requires-person": true,
+            "x-role": "dimensions",
+            "x-widget": "columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "code_source"
+        ],
+        "title": "PythonConfig"
+      },
       "PythonNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -47669,42 +51436,103 @@
             "const": "python",
             "title": "Type"
           },
-          "code": {
-            "type": "string",
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Code"
-          },
-          "code_source": {
-            "type": "string",
-            "enum": [
-              "user",
-              "ai_draft"
-            ],
-            "title": "Code Source"
-          },
-          "groups": {
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
-            },
-            "type": "array",
-            "maxItems": 8,
-            "title": "Groups"
+          "config": {
+            "$ref": "#/components/schemas/PythonConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "code",
-          "code_source"
+          "config"
         ],
         "title": "PythonNode"
       },
+      "PythonProvenance": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "author_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Author Account Id"
+          },
+          "code_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Code Sha256"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ai_draft"
+            ],
+            "title": "Origin"
+          },
+          "migrated": {
+            "type": "boolean",
+            "title": "Migrated",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "author_account_id",
+          "code_sha256",
+          "origin"
+        ],
+        "title": "PythonProvenance"
+      },
+      "RatioConfig": {
+        "properties": {
+          "numerator": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "分子",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "column"
+          },
+          "denominator": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "分母",
+            "x-index": 1,
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "column"
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "比值列名",
+            "x-initial": "ratio"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "numerator",
+          "denominator",
+          "alias"
+        ],
+        "title": "RatioConfig"
+      },
       "RatioNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -47715,30 +51543,17 @@
             "const": "post_calc",
             "title": "Type"
           },
-          "numerator": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Numerator"
-          },
-          "denominator": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Denominator"
-          },
-          "alias": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Alias"
+          "config": {
+            "$ref": "#/components/schemas/RatioConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "numerator",
-          "denominator",
-          "alias"
+          "config"
         ],
         "title": "RatioNode"
       },
@@ -48511,6 +52326,11 @@
             "minimum": 1.0,
             "title": "Version"
           },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
           "node_id": {
             "anyOf": [
               {
@@ -48522,6 +52342,18 @@
               }
             ],
             "title": "Node Id"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
           },
           "parameters": {
             "patternProperties": {
@@ -48540,6 +52372,54 @@
           "version"
         ],
         "title": "Run"
+      },
+      "RunState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "skipped"
+        ]
+      },
+      "RunStatus": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeStatus"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "nodes"
+        ],
+        "title": "RunStatus"
       },
       "SaveAiConfirmationDecisionRequest": {
         "properties": {
@@ -48643,18 +52523,8 @@
         ],
         "title": "SecretSettingState"
       },
-      "SelectNode": {
+      "SelectConfig": {
         "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Id"
-          },
-          "type": {
-            "type": "string",
-            "const": "select_rename",
-            "title": "Type"
-          },
           "columns": {
             "patternProperties": {
               "^[a-z][a-z0-9_]{0,62}$": {
@@ -48665,17 +52535,70 @@
             "type": "object",
             "maxProperties": 64,
             "minProperties": 1,
-            "title": "Columns"
+            "title": "选择列",
+            "x-port": "main",
+            "x-widget": "mapping"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "id",
-          "type",
           "columns"
         ],
+        "title": "SelectConfig"
+      },
+      "SelectNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "select_rename",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/SelectConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
         "title": "SelectNode"
+      },
+      "Sentence": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "node_ids"
+        ],
+        "title": "Sentence"
       },
       "ServiceAccountDetail": {
         "properties": {
@@ -49590,8 +53513,36 @@
         "title": "SodRuleListResponse",
         "description": "职责分离规则分页结果。"
       },
+      "SortConfig": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "排序列",
+            "x-port": "main",
+            "x-role": "columns",
+            "x-widget": "column"
+          },
+          "descending": {
+            "type": "boolean",
+            "title": "降序",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "SortConfig"
+      },
       "SortNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -49602,28 +53553,92 @@
             "const": "sort",
             "title": "Type"
           },
-          "column": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Column"
-          },
-          "descending": {
-            "type": "boolean",
-            "title": "Descending",
-            "default": false
+          "config": {
+            "$ref": "#/components/schemas/SortConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "column"
+          "config"
         ],
         "title": "SortNode"
       },
+      "SplitNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "split",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConditionConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "SplitNode"
+      },
+      "SqlConfig": {
+        "properties": {
+          "code_source": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ai_draft"
+            ],
+            "title": "代码来源",
+            "default": "user",
+            "x-hidden": true,
+            "x-initial": "user"
+          },
+          "sql": {
+            "type": "string",
+            "maxLength": 8192,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
+            "title": "SQL 查询",
+            "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
+            "x-initial": "SELECT count(*) FROM dataset",
+            "x-language": "sql",
+            "x-person-initial": "SELECT department_name, count(*) FROM dataset GROUP BY department_name",
+            "x-port": "main",
+            "x-widget": "code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sql"
+        ],
+        "title": "SqlConfig"
+      },
       "SqlNode": {
         "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
@@ -49634,20 +53649,17 @@
             "const": "sql",
             "title": "Type"
           },
-          "sql": {
-            "type": "string",
-            "maxLength": 8192,
-            "minLength": 1,
-            "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
-            "title": "Sql"
+          "config": {
+            "$ref": "#/components/schemas/SqlConfig"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "config_version",
           "id",
           "type",
-          "sql"
+          "config"
         ],
         "title": "SqlNode"
       },
@@ -50810,7 +54822,7 @@
             },
             "type": "array",
             "title": "Scene Routes",
-            "description": "全部 5 个 AI 场景的当前生效路由"
+            "description": "全部 AI 场景的当前生效路由"
           },
           "prompt_versions": {
             "items": {
@@ -52281,6 +56293,44 @@
         ],
         "title": "UnbanPlatformAccountRequest",
         "description": "解封平台账号请求体。"
+      },
+      "UnionConfig": {
+        "properties": {},
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UnionConfig",
+        "description": "严格追加所有行，无可切换的集合运算。"
+      },
+      "UnionNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "union",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/UnionConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "UnionNode"
       },
       "UpdateAnnouncementCollaboratorsRequest": {
         "properties": {
@@ -54986,12 +59036,155 @@
         "title": "AiErrorPayload",
         "type": "object"
       },
+      "AnalysisAnswer": {
+        "properties": {
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "node_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Code"
+          },
+          "suppressed": {
+            "default": false,
+            "title": "Suppressed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "text"
+        ],
+        "title": "AnalysisAnswer",
+        "type": "object"
+      },
+      "AnalysisAnswerPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-answer",
+            "default": "data-analysis-answer",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisAnswer"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisAnswerPart",
+        "type": "object"
+      },
+      "AnalysisProgress": {
+        "properties": {
+          "stage": {
+            "enum": [
+              "checking",
+              "reading"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "AnalysisProgress",
+        "type": "object"
+      },
+      "AnalysisProgressPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-progress",
+            "default": "data-analysis-progress",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisProgress"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisProgressPart",
+        "type": "object"
+      },
+      "AnalysisProposal": {
+        "properties": {
+          "proposal_id": {
+            "format": "uuid",
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "turn_id",
+          "base_version"
+        ],
+        "title": "AnalysisProposal",
+        "type": "object"
+      },
+      "AnalysisProposalPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-proposal",
+            "default": "data-analysis-proposal",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisProposal"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisProposalPart",
+        "type": "object"
+      },
       "AiDataPart": {
         "discriminator": {
           "mapping": {
             "data-ai-confirmation": "#/components/schemas/AiConfirmationDataPart",
             "data-ai-context": "#/components/schemas/AiContextDataPart",
-            "data-ai-error": "#/components/schemas/AiErrorDataPart"
+            "data-ai-error": "#/components/schemas/AiErrorDataPart",
+            "data-analysis-answer": "#/components/schemas/AnalysisAnswerPart",
+            "data-analysis-progress": "#/components/schemas/AnalysisProgressPart",
+            "data-analysis-proposal": "#/components/schemas/AnalysisProposalPart"
           },
           "propertyName": "type"
         },
@@ -55004,6 +59197,15 @@
           },
           {
             "$ref": "#/components/schemas/AiErrorDataPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisProgressPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisProposalPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisAnswerPart"
           }
         ]
       }

@@ -1,22 +1,17 @@
 """仅解释 compute 的白名单表达式，不编译用户代码，不向表达式提供 Python 对象或导入能力。"""
 
 import ast
-import io
-import json
-import math
 import operator
-import os
 import re
-import resource
-import subprocess
-import sys
 from collections.abc import Callable
-from pathlib import Path
-from threading import Thread
-from time import sleep
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 import polars as pl
+from pydantic import Field
+
+from app.engine.analytics.isolation import Job, Pipe
+from app.engine.analytics.registry import Strict
 
 if TYPE_CHECKING:
     from app.engine.analytics.sandbox import Limits
@@ -29,7 +24,13 @@ _OPS: dict[type[ast.operator], Callable[[pl.Expr, pl.Expr], pl.Expr]] = {
     ast.Mult: operator.mul,
     ast.Div: operator.truediv,
 }
-_REDUCERS = {"mean": pl.Expr.mean, "sum": pl.Expr.sum, "median": pl.Expr.median, "std": pl.Expr.std, "var": pl.Expr.var}
+_PERSON_REDUCERS = {"mean": pl.Expr.mean, "sum": pl.Expr.sum}
+_REDUCERS = {**_PERSON_REDUCERS, "median": pl.Expr.median, "std": pl.Expr.std, "var": pl.Expr.var}
+
+
+class PersonReductionError(ValueError):
+    code = "person_reduction_forbidden"
+    message = "涉人 Python 汇总仅支持 mean 和 sum，请移除 median、std 或 var 后重新校验"
 
 
 def _identifier(value: object) -> str:
@@ -50,6 +51,8 @@ def _expression(node: ast.expr, arg: str, measures: set[str], person: bool) -> p
         case ast.UnaryOp(op=ast.USub(), operand=a):
             return -parse(a)
         case ast.Call(func=ast.Attribute(value=base, attr=fn), args=[], keywords=[]) if fn in _REDUCERS:
+            if person and fn not in _PERSON_REDUCERS:
+                raise PersonReductionError(PersonReductionError.message)
             return _REDUCERS[fn](_column(base, arg, measures))
         case ast.Call(func=ast.Attribute(value=base, attr=fn), args=[], keywords=[]) if fn in ("abs", "sqrt"):
             return parse(base).abs() if fn == "abs" else parse(base).sqrt()
@@ -132,93 +135,60 @@ def expressions(code: str, measures: set[str], person: bool) -> dict[str, pl.Exp
     return {key: _expression(expr, arg, measures, person).cast(pl.Float64).alias(key) for key, expr in pairs.items()}
 
 
-def _check_rss(limit: int) -> None:
-    if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss > limit:
-        os._exit(72)
+class PythonRequest(Strict):
+    code: str = Field(max_length=4096)
+    groups: list[str]
+    measures: set[str]
+    person: bool
+    rows: int = Field(ge=1, le=10000)
+    source_rows: int = Field(ge=1, le=500000)
 
 
-def _monitor(limit: int) -> None:
-    while True:
-        _check_rss(limit)
-        sleep(0.01)
-
-
-def _restrict_io(event: str, _args: tuple[object, ...]) -> None:
-    # 表达式解释器之外的第二道防线，依赖加载完成后禁止新建文件、套接字与进程。
-    if event in {"open", "import"} or event.startswith(("socket.", "os.", "subprocess.", "ctypes.")):
-        raise PermissionError("分析进程禁止访问外部资源")
-
-
-def _worker() -> None:
-    meta = json.loads(sys.stdin.buffer.readline())
-    cpu = meta["cpu"]
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-    cap = meta["memory"]
-    if sys.platform == "darwin":
-        # Darwin 不支持降低地址空间硬限制，按字节检查进程峰值常驻内存。
-        Thread(target=_monitor, args=(cap,), daemon=True).start()
-    else:
-        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
-    frame = pl.read_ipc(io.BytesIO(sys.stdin.buffer.read()))
-    sys.addaudithook(_restrict_io)
-    groups = meta["groups"]
-    person = meta["person"]
-    exprs = list(expressions(meta["code"], set(meta["measures"]), person).values())
+def worker(pipe: Pipe) -> None:
+    meta = PythonRequest.model_validate_json(pipe.receive())
+    frame = pipe.read_frame(meta.source_rows)
+    groups, person = meta.groups, meta.person
+    exprs = list(expressions(meta.code, meta.measures, person).values())
     if person:
         # 每个表达式必须先归约为标量，禁止取下标、拼接、返回序列。
         query = frame.lazy().group_by(groups).agg(exprs) if groups else frame.lazy().select(exprs)
     else:
         query = frame.lazy().with_columns(exprs)
     result = query.collect()
-    if result.height > meta["rows"] or result.width > 64:
+    if result.width > 64:
         raise ValueError(_ERROR)
-    output = io.BytesIO()
-    result.write_ipc(output)
-    if sys.platform == "darwin":
-        _check_rss(cap)
-    sys.stdout.buffer.write(output.getvalue())
+    pipe.write_frame(result, meta.rows)
 
 
 def compute(
-    code: str, frame: pl.DataFrame, groups: list[str], measures: set[str], person: bool, limits: Limits
+    code: str,
+    frame: pl.DataFrame,
+    groups: list[str],
+    measures: set[str],
+    person: bool,
+    limits: Limits,
+    *,
+    job: Job | None = None,
 ) -> pl.DataFrame:
     names = expressions(code, measures, person)
     if set(names).intersection(groups) or (not person and frame.height > limits.max_rows):
         raise ValueError(_ERROR)
-    cap = limits.memory_mb * 1024**2
-    if frame.estimated_size() > cap // 3:
-        raise ValueError("Python 节点输入超过内存上限")
-    meta = {
-        "code": code,
-        "groups": groups,
-        "measures": sorted(measures),
-        "person": person,
-        "rows": limits.max_rows,
-        "memory": cap,
-        "cpu": max(1, math.ceil(limits.timeout_seconds)),
-    }
-    stream = io.BytesIO()
-    frame.write_ipc(stream)
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-B", str(Path(__file__).resolve())],
-            input=json.dumps(meta).encode() + b"\n" + stream.getvalue(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env={"POLARS_MAX_THREADS": "1"},
-            cwd="/",
-            timeout=limits.timeout_seconds,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise TimeoutError("Python 节点运行超时") from None
-    if proc.returncode:
-        raise ValueError("Python 节点运行失败或超过资源上限")
-    result = pl.read_ipc(io.BytesIO(proc.stdout))
+    meta = PythonRequest(
+        code=code,
+        groups=groups,
+        measures=measures,
+        person=person,
+        rows=limits.max_rows,
+        source_rows=limits.source_max_rows,
+    )
+    with nullcontext(job) if job else Job(limits) as active, active.process("python") as pipe:
+        pipe.send(meta.model_dump_json().encode())
+        pipe.write_frame(frame, limits.source_max_rows)
+        result = pipe.read_frame(limits.max_rows)
+    if set(result.columns) != set(names).union(groups if person else frame.columns):
+        raise ValueError(_ERROR)
+    if not person and result.height != frame.height:
+        raise ValueError(_ERROR)
     if any(not result.schema[k].is_numeric() or not result[k].is_finite().all() for k in names):
         raise ValueError(_ERROR)
     return result
-
-
-if __name__ == "__main__":
-    _worker()

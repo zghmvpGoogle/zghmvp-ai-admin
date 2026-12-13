@@ -7,6 +7,7 @@ import { ResultPanel } from './ResultPanel'
 
 const result: NodeResult = {
   node_id: 'out',
+  port: 'output',
   columns: { metric: 'Float64' },
   dimensions: [],
   rows: [{ metric: 12345 }],
@@ -16,7 +17,7 @@ const result: NodeResult = {
   small_groups: 0,
   min_group_size: 5,
 }
-const node = { id: 'out', type: 'output' } as const
+const node = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 
 const groupedResult: NodeResult = {
   ...result,
@@ -37,7 +38,7 @@ describe('画布结果展示边界', () => {
   ])('禁用无效的默认透视并在原表保留每行，组件单独使用也拒绝绘制 · $message', ({ grouped, data, message }) => {
     const { rerender } = render(
       <ResultPanel
-        node={{ ...node, display: 'pivot' }}
+        node={{ ...node, config: { display: 'pivot' } }}
         result={data}
         personal={false}
         grouped={grouped}
@@ -87,6 +88,34 @@ describe('画布结果展示边界', () => {
     expect(screen.getByText('100')).toBeVisible()
     await user.click(screen.getByText('下一页'))
     expect(screen.getByText('150')).toBeVisible()
+  })
+  it('空结果只提示无数据', () => {
+    render(
+      <ResultPanel
+        node={node}
+        result={{ ...result, rows: [] }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('无数据')
+    expect(screen.queryByText(/已隐藏/)).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+  it('同名部门的标签在表格和透视中可区分', () => {
+    const rows = ['销售部（华东区）', '销售部（华西区）'].map((department_name) => ({ department_name, people: 5 }))
+    const data = {
+      ...result,
+      columns: { department_name: 'String', people: 'Int64' },
+      dimensions: ['department_name'],
+      rows,
+    }
+    render(<ResultPanel node={node} result={data} personal={false} grouped disabled={false} run={vi.fn()} />)
+    for (const row of rows) expect(screen.getByText(row.department_name)).toBeVisible()
+    expect(screen.getAllByText('5')).toHaveLength(2)
+    expect(pivotIssue(data, true)).toBeUndefined()
   })
   it('三种展示均先处理小样本保护，不把任何数值传入图表', async () => {
     const user = userEvent.setup()

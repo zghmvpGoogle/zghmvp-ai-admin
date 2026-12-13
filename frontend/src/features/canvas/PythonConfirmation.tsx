@@ -42,7 +42,7 @@ export function PythonConfirmation({
     >
       <p>请核对版本 {formatNumber(item.version)} 的代码。确认后，获授权的协作者即可运行。</p>
       <PythonEditor
-        value={node.code}
+        value={node.config.code}
         readOnly
         onChange={() => undefined}
         onReady={() => {

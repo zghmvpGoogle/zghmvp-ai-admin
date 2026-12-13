@@ -12,7 +12,7 @@
   --eclipse: oklch(0.18 0 0);
 
   /* 画布与文字层级 */
-  --background: oklch(0.9702 0 0); /* #F5F5F5 净浅灰工作区画布 */
+  --background: oklch(1 0 0); /* #FFFFFF 纯白工作区 */
   --foreground: var(--eclipse); /* ≈ rgba(0, 0, 0, 0.88) 主文本（对比度 18.81:1 / 白底） */
   --muted: oklch(0.47 0 0); /* 次级说明文本（对比度 6.83:1 / 白底，6.26:1 / 浅灰底） */
 

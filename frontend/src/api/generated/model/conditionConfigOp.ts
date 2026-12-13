@@ -5,10 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type FilterNodeOp = typeof FilterNodeOp[keyof typeof FilterNodeOp];
+export type ConditionConfigOp = typeof ConditionConfigOp[keyof typeof ConditionConfigOp];
 
 
-export const FilterNodeOp = {
+export const ConditionConfigOp = {
   eq: 'eq',
   ne: 'ne',
   gt: 'gt',

@@ -700,14 +700,14 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="flex size-8 items-center justify-center rounded-md bg-accent-soft text-accent-soft-foreground"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-soft-foreground"
           >
             <Sparkles className="size-4" />
           </span>
           <div>
             <h1 className="text-base font-semibold text-foreground">AI 管理</h1>
             <p className="text-xs text-muted">
-              管理本单位核准供应商自有密钥、5 类 AI 场景模型路由、提示词版本查阅及月度额度与用量统计。
+              管理本单位核准供应商自有密钥、各场景模型路由、提示词版本查阅及月度额度与用量统计。
             </p>
           </div>
         </div>
@@ -736,7 +736,10 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
         }}
       >
         <Tabs.ListContainer>
-          <Tabs.List aria-label="租户 AI 管理页签">
+          <Tabs.List
+            aria-label="租户 AI 管理页签"
+            className="max-sm:[&_[role=tab]]:px-1.5 max-sm:[&_[role=tab]]:text-xs"
+          >
             {canReadSettings ? (
               <Tabs.Tab id="keys">
                 自有密钥

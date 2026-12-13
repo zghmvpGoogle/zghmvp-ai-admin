@@ -893,7 +893,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="flex size-8 items-center justify-center rounded-md bg-accent-soft text-accent-soft-foreground"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-soft-foreground"
           >
             <Sparkles className="size-4" />
           </span>
@@ -1009,7 +1009,7 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
           {routesQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted">
               <Spinner size="sm" />
-              <span>正在加载 5 个场景的默认路由…</span>
+              <span>正在加载各场景的默认路由…</span>
             </div>
           ) : routesQuery.isError ? (
             <Alert status="danger">

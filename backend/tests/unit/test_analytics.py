@@ -1,9 +1,11 @@
 """分析沙箱与互补抑制。"""
 
+from dataclasses import replace
+
 import polars as pl
 import pytest
 
-from app.engine.analytics.sandbox import Limits, View, aggregate
+from app.engine.analytics.sandbox import Limits, View, aggregate, aggregate_with_protection
 
 LIMITS = Limits(5, 128, 1, 5, 100)
 
@@ -15,6 +17,7 @@ def view(n: int) -> View:
             {
                 "person": list(range(n + 5)) * 2,
                 "department_name": (["a"] * n + ["b"] * 5) * 2,
+                "department_key": (["id_a"] * n + ["id_b"] * 5) * 2,
                 "score": [20] * (n + 5) * 2,
             }
         ),
@@ -34,6 +37,8 @@ def test_protection(sql: str) -> None:
     "sql",
     [
         "select person from external",
+        "select department_key,count(*) from external group by department_key",
+        "select department_name,count(department_key) from external group by department_name",
         "select count(*) from external",
         "select department_name,count(*) from external where score > 0 group by department_name",
         "select count(*) from duckdb_settings()",
@@ -55,8 +60,29 @@ def test_reject(sql: str) -> None:
         aggregate(sql, view(5), LIMITS)
 
 
+def test_department_identity_required() -> None:
+    v = view(5)
+    for bad in [
+        v.frame.drop("department_key"),
+        *[v.frame.with_columns(pl.lit(value).alias("department_key")) for value in (None, " ", "same")],
+    ]:
+        with pytest.raises(ValueError, match="部门"):
+            aggregate(
+                "select department_name,count(*) from external group by department_name", replace(v, frame=bad), LIMITS
+            )
+
+
+def test_empty_total_and_validation() -> None:
+    public = View("departments", pl.DataFrame(schema={"name": pl.String}), frozenset(), ("name",), None)
+    result, small = aggregate_with_protection("select count(*) from departments", public, LIMITS)
+    assert result.is_empty()
+    assert small == 0
+    assert result.schema == {"metric_0": pl.Int64, "suppressed": pl.Boolean}
+    with pytest.raises(ValueError, match="分析"):
+        aggregate("select count(secret) from departments", public, LIMITS)
+
+
 def test_distinct_count_limits_and_non_person_union() -> None:
-    from dataclasses import replace
 
     sql = "select department_name,count(*) from employees group by department_name"
     employees = replace(view(5), name="employees", frame=view(5).frame.drop("score"), measures=frozenset())

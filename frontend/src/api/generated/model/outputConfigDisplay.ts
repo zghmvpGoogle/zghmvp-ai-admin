@@ -5,10 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type OutputNodeDisplay = typeof OutputNodeDisplay[keyof typeof OutputNodeDisplay];
+export type OutputConfigDisplay = typeof OutputConfigDisplay[keyof typeof OutputConfigDisplay];
 
 
-export const OutputNodeDisplay = {
+export const OutputConfigDisplay = {
   table: 'table',
   chart: 'chart',
   pivot: 'pivot',

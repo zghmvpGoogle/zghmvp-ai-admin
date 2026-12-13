@@ -5,25 +5,31 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AggregateNode } from './aggregateNode';
+import type { ChartNode } from './chartNode';
 import type { DatasetNode } from './datasetNode';
 import type { Edge } from './edge';
 import type { FilterNode } from './filterNode';
+import type { FormulaNode } from './formulaNode';
+import type { JoinNode } from './joinNode';
+import type { LookupNode } from './lookupNode';
 import type { OutputNode } from './outputNode';
 import type { PlanPositions } from './planPositions';
 import type { PythonNode } from './pythonNode';
 import type { RatioNode } from './ratioNode';
 import type { SelectNode } from './selectNode';
 import type { SortNode } from './sortNode';
+import type { SplitNode } from './splitNode';
 import type { SqlNode } from './sqlNode';
+import type { UnionNode } from './unionNode';
 
 export interface Plan {
   positions?: PlanPositions;
-  schema_version?: 1;
+  schema_version: 2;
+  /** @maxItems 128 */
+  edges: Edge[];
   /**
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | FilterNode | AggregateNode | RatioNode | SelectNode | SortNode | SqlNode | PythonNode | OutputNode)[];
-  /** @maxItems 63 */
-  edges: Edge[];
+  nodes: (DatasetNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | AggregateNode | RatioNode | SelectNode | SortNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

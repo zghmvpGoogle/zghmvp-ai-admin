@@ -118,7 +118,11 @@ class AiConversation(TenantBase):
     __table_args__ = (
         CheckConstraint("(active_run_id IS NULL) = (active_run_lease_until IS NULL)", name="active_lease_pair"),
         CheckConstraint("(body_purged_at IS NULL) = (purge_reason IS NULL)", name="purge_pair"),
-        Index("ix_ai_conversations_account_deleted_last", "account_id", "deleted_at", "last_message_at"),
+        CheckConstraint(
+            "(scene::text = 'assistant_chat' AND canvas_id IS NULL) OR scene::text = 'analysis_chat'",
+            name="chat_scene",
+        ),
+        Index("ix_ai_conversations_owner_scene", "account_id", "employee_id", "scene", "canvas_id", "last_message_at"),
         Index("ix_ai_conversations_purge_last", "body_purged_at", "last_message_at"),
     )
 
@@ -134,6 +138,8 @@ class AiConversation(TenantBase):
         ForeignKey("employees.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    scene: Mapped[AiScene] = mapped_column(Enum(AiScene, name="ai_scene", values_callable=_enum_values))
+    canvas_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     title: Mapped[str | None] = mapped_column(String(60), nullable=True)
     active_run_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     active_run_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -223,6 +229,32 @@ class AiRun(TenantBase):
     finish_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AnalysisProposal(TenantBase):
+    __tablename__ = "analysis_proposals"
+    __table_args__ = (UniqueConstraint("conversation_id", "turn_id"),)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("ai_runs.id"), unique=True)
+    conversation_id: Mapped[UUID] = mapped_column(ForeignKey("ai_conversations.id"))
+    turn_id: Mapped[UUID]
+    account_id: Mapped[UUID]
+    employee_id: Mapped[UUID]
+    session_id: Mapped[UUID]
+    session_version: Mapped[int]
+    policy_version: Mapped[int]
+    canvas_id: Mapped[UUID | None]
+    base_version: Mapped[int | None]
+    base_digest: Mapped[str] = mapped_column(String(64))
+    candidate_digest: Mapped[str] = mapped_column(String(64))
+    operations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    # 独立于会话正文与操作清理，防止换节点、另存或删历史后伪装为手写。
+    code_fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
+    state: Mapped[str] = mapped_column(String(20))
+    decision_id: Mapped[UUID | None]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    saved_canvas_id: Mapped[UUID | None]
+    saved_version: Mapped[int | None]
 
 
 class AiConfirmation(TenantBase):
@@ -357,4 +389,5 @@ __all__ = [
     "AiRun",
     "AiTenantKey",
     "AiTenantSceneRoute",
+    "AnalysisProposal",
 ]

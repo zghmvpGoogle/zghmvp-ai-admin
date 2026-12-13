@@ -1,11 +1,11 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Building2, Lock, LogOut, Moon, PanelLeftClose, PanelLeftOpen, Sun, Sparkles, X } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { Building2, Lock, LogOut, Moon, Sun, Sparkles, X } from 'lucide-react'
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
-import { SidebarTreeMenu } from '@/components/common/SidebarTreeMenu'
+import { useWorkspaceNavigation } from '@/components/common/useWorkspaceNavigation'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
 import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantToggleButton'
 import { AnnouncementGateBootHold } from '@/features/notifications/components/AnnouncementGateBootHold'
@@ -20,6 +20,7 @@ import { TaskIndicator } from '@/features/tasks/components/TaskIndicator'
 import { isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
+const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
 const BRAND_LIGHT = 'brand-light'
 const BRAND_DARK = 'brand-dark'
 type BrandTheme = typeof BRAND_LIGHT | typeof BRAND_DARK
@@ -96,29 +97,9 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const router = useRouter()
   const pathname = useLocation({ select: (location) => location.pathname })
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false
-    }
-    return window.matchMedia('(max-width: 639px)').matches
-  })
   const [theme, setTheme] = useState<BrandTheme>(readDocumentTheme)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return
-    }
-    const mediaQuery = window.matchMedia('(max-width: 639px)')
-    const handleChange = (event: MediaQueryListEvent) => {
-      setSidebarCollapsed(event.matches)
-    }
-    mediaQuery.addEventListener('change', handleChange)
-    return () => {
-      mediaQuery.removeEventListener('change', handleChange)
-    }
-  }, [])
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -137,6 +118,15 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   }, [])
 
   const menus: readonly SessionMenuItem[] = session?.menus ?? []
+  const { navigationToggle, navigationSidebar } = useWorkspaceNavigation({
+    workspace: 'tenant',
+    menus,
+    pathname,
+    ariaLabel: '租户工作区导航',
+    onNavigate: (path) => {
+      void router.navigate({ href: path })
+    },
+  })
   const permissions: readonly string[] = session?.permissions ?? []
   const tenantName = session?.tenant?.name ?? '单位工作区'
   const employeeName = session?.employee?.display_name ?? session?.account.display_name ?? '成员'
@@ -200,21 +190,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
       <PageWatermark sessionManager={sessionManager} />
       <header className="sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-1.5 border-b border-separator bg-surface px-2 sm:gap-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            aria-label={sidebarCollapsed ? '展开侧边导航' : '收起侧边导航'}
-            onPress={() => {
-              setSidebarCollapsed((prev) => !prev)
-            }}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="size-4" aria-hidden="true" />
-            ) : (
-              <PanelLeftClose className="size-4" aria-hidden="true" />
-            )}
-          </Button>
+          {navigationToggle}
 
           <div className="hidden min-w-0 items-center gap-2 sm:flex sm:gap-2.5">
             <span
@@ -324,29 +300,13 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
       <ReminderHost workspace="tenant" sessionManager={sessionManager} />
 
       <div className={`flex min-h-0 flex-1 ${analysis ? 'flex-wrap' : ''}`}>
-        <aside
-          aria-label="租户工作区侧栏"
-          className={`shrink-0 border-r border-separator bg-surface duration-200 motion-reduce:transition-none max-sm:transition-none sm:transition-[width] ${
-            sidebarCollapsed ? 'w-[56px]' : 'w-[204px]'
-          }`}
-        >
-          <SidebarTreeMenu
-            workspace="tenant"
-            menus={menus}
-            pathname={pathname}
-            collapsed={sidebarCollapsed}
-            ariaLabel="租户工作区导航"
-            onNavigate={(path) => {
-              void router.navigate({ href: path })
-            }}
-          />
-        </aside>
+        {navigationSidebar}
 
         <main
           id="main-content"
           tabIndex={-1}
           key={workspaceInstanceKey}
-          className="@container min-w-0 flex-1 bg-background p-4 outline-none"
+          className="@container min-w-0 flex-1 bg-background p-3 outline-none sm:p-4"
         >
           {logoutError !== null ? (
             <div className="mb-3">
@@ -405,10 +365,23 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
         {analysis ? (
           analysisOpen && (
             <AnalysisConversationSlot
+              key={`analysis:${workspaceInstanceKey}`}
               close={() => {
                 setAnalysisOpen(false)
               }}
-            />
+            >
+              {!isSupportSession &&
+              session?.tenant &&
+              permissions.includes('ai:assistant:use') &&
+              permissions.includes('analysis:canvas:read') &&
+              permissions.includes('analysis:dataset:read') ? (
+                <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
+                  <AnalysisChatPanel sessionManager={sessionManager} tenant={session.tenant.tenant_id} />
+                </Suspense>
+              ) : (
+                <p className="text-sm text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
+              )}
+            </AnalysisConversationSlot>
           )
         ) : (
           <AiAssistantSidebar sessionManager={sessionManager} />
@@ -419,7 +392,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
 }
 
 // 分析场景占用全局助手槽位，不向通用助手传递画布、代码或运行结果。
-function AnalysisConversationSlot({ close }: { close: () => void }) {
+function AnalysisConversationSlot({ close, children }: { close: () => void; children: ReactNode }) {
   return (
     <aside
       aria-label="分析对话"
@@ -434,8 +407,7 @@ function AnalysisConversationSlot({ close }: { close: () => void }) {
           <X size={16} />
         </Button>
       </div>
-      <p className="text-sm text-muted">选中画布上的节点，即可从这一步继续分析。当前可在节点库中手动添加步骤。</p>
-      <p className="mt-auto text-sm text-muted">分析对话暂未开放</p>
+      {children}
     </aside>
   )
 }

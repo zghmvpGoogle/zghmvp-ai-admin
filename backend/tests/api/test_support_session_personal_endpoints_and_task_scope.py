@@ -33,6 +33,7 @@ from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.core.task_types import TaskStatus, TaskVisibility
+from app.db.ai_enums import AiScene
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus, PlatformAdmin, PlatformAdminStatus
 from app.db.platform.auth_sessions import ServerSession
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
@@ -255,6 +256,7 @@ async def _seed(
             )
             t_sess.add(
                 AiConversation(
+                    scene=AiScene.ASSISTANT_CHAT,
                     id=zhang_conv_id,
                     account_id=zhang.account_id,
                     employee_id=zhang_emp_id,
@@ -511,6 +513,9 @@ def test_support_session_ai_conversation_service_rejects_list_and_detail(w: _Wor
                 with pytest.raises(AppError) as exc_list:
                     await ai_service.list_ai_conversations(t_sess, ctx=sup_ctx)
                 assert exc_list.value.code is ErrorCode.PERMISSION_DENIED
+                with pytest.raises(AppError) as analysis:
+                    await ai_service.list_ai_conversations(t_sess, ctx=sup_ctx, scene=AiScene.ANALYSIS_CHAT)
+                assert analysis.value.code is ErrorCode.PERMISSION_DENIED
                 with pytest.raises(AppError) as exc_get:
                     await ai_service.get_ai_conversation(t_sess, ctx=sup_ctx, conversation_id=w.zhang_conv_id)
                 assert exc_get.value.code is ErrorCode.PERMISSION_DENIED

@@ -4,22 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { AggregateNodeDisplay } from './aggregateNodeDisplay';
-import type { Measure } from './measure';
+import type { AggregateConfig } from './aggregateConfig';
 
 export interface AggregateNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'aggregate';
-  /**
-     * @maxItems 8
-     * @items.pattern ^[a-z][a-z0-9_]{0,62}$
-     */
-  groups?: string[];
-  /**
-     * @minItems 1
-     * @maxItems 32
-     */
-  measures: Measure[];
-  display?: AggregateNodeDisplay;
+  config: AggregateConfig;
 }

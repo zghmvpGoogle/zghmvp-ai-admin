@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query
 
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
     ANALYSIS_CANVAS_EXECUTE,
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
@@ -22,6 +23,26 @@ from app.modules.analysis.schemas import DatasetChange, DatasetList, DatasetRena
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
+
+
+@router.post(
+    "/proposals/{conversation_id}",
+    operation_id="reviewAnalysisProposal",
+    summary="核对本人画布提案并记录决定",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(dto.ProposalReview(proposal_id=UUID(int=1), state="expired", operation_count=2)),
+)
+async def review_proposal(
+    conversation_id: UUID,
+    payload: dto.ProposalRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> dto.ProposalReview:
+    return await service.proposals.review_proposal(ctx, db, platform, conversation_id, payload, box, settings, clock)
 
 
 @router.get(
@@ -90,6 +111,17 @@ async def delete_dataset(
     return await service.change(ctx, db, platform, dataset_id, version, None, clock)
 
 
+@router.get(
+    "/node-types",
+    operation_id="listAnalysisNodeTypes",
+    summary="查看分析节点目录与配置结构",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(service.NODE_TYPES_EXAMPLE),
+)
+async def list_node_types(ctx: TenantContextDep) -> dto.NodeTypes:
+    return service.node_types(ctx)
+
+
 _CANVAS_CHANGE = dto.CanvasChange(id=UUID(int=1), version=1)
 
 
@@ -112,15 +144,27 @@ async def list_canvases(ctx: TenantContextDep, db: TenantWriteSession, platform:
     responses=contract_examples(
         dto.CanvasItem.model_validate(
             {
-                "id": UUID(int=1),
+                "id": UUID(int=1, version=4),
                 "version": 1,
                 "name": "部门分析",
                 "updated_at": "2026-12-12T00:00:00Z",
-                "definition": {"nodes": [{"id": "root", "type": "dataset", "dataset_id": UUID(int=2)}], "edges": []},
+                "definition": {
+                    "schema_version": 2,
+                    "nodes": [
+                        {
+                            "id": "root",
+                            "type": "dataset",
+                            "config_version": 1,
+                            "config": {"dataset_id": UUID(int=2, version=4)},
+                        }
+                    ],
+                    "edges": [],
+                },
                 "grants": [],
                 "can_edit": True,
                 "is_owner": True,
                 "confirmations": {},
+                "python_provenance": {},
             }
         )
     ),
@@ -205,11 +249,124 @@ async def confirm_python(
     return await service.modify_canvas(ctx, db, platform, canvas_id, payload, clock, node_id)
 
 
+_EMPTY = dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
+
+
+@router.get(
+    "/draft",
+    operation_id="getAnalysisDraft",
+    summary="查看本人的工作副本，失去编辑权时仅返回丢弃所需的修订号",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_EMPTY),
+)
+async def get_draft(
+    ctx: TenantContextDep, db: TenantWriteSession, platform: PlatformSessionDep, canvas_id: UUID | None = None
+) -> dto.DraftResponse:
+    return await service.get_draft(ctx, db, platform, canvas_id)
+
+
+@router.put(
+    "/draft",
+    operation_id="saveAnalysisDraft",
+    summary="保存本人的工作副本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_EMPTY),
+)
+async def save_draft(
+    payload: dto.DraftWrite,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.DraftResponse:
+    return await service.save_draft(ctx, db, platform, clock, payload)
+
+
+@router.delete(
+    "/draft",
+    operation_id="discardAnalysisDraft",
+    summary="丢弃本人的指定工作副本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_EMPTY),
+)
+async def discard_draft(
+    revision: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    canvas_id: UUID | None = None,
+) -> dto.DraftResponse:
+    return await service.discard_draft(ctx, db, platform, clock, canvas_id, revision)
+
+
+@router.post(
+    "/draft/validate",
+    operation_id="validateAnalysisDraft",
+    summary="校验候选并推导可确定的端口结构",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(dto.DraftValidation(nodes=[], issues=[], sql_pending=[])),
+)
+async def validate_draft(
+    payload: dto.DraftContent,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.DraftValidation:
+    return await service.validate_draft(ctx, db, platform, payload, box, settings)
+
+
+_STATUS = dto.RunStatus(run_id=UUID(int=1), state="queued", nodes=[])
+
+
+@router.get(
+    "/runs/{run_id}",
+    operation_id="getAnalysisRun",
+    summary="查看本人分析节点运行状态",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_STATUS),
+)
+async def get_run(run_id: UUID, ctx: TenantContextDep, db: TenantWriteSession) -> dto.RunStatus:
+    return await service.run_status(ctx, db, run_id, cancel=False)
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    operation_id="cancelAnalysisRun",
+    summary="取消本人发起的分析",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_STATUS),
+)
+async def cancel_run(run_id: UUID, ctx: TenantContextDep, db: TenantWriteSession) -> dto.RunStatus:
+    return await service.run_status(ctx, db, run_id, cancel=True)
+
+
+@router.post(
+    "/draft/preview",
+    operation_id="previewAnalysisDraft",
+    summary="按端口预览通过校验的结构化候选",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(dto.DraftResult(nodes=[])),
+)
+async def preview_draft(
+    payload: dto.DraftPreview,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.DraftResult:
+    return await service.preview_draft(ctx, db, platform, payload, box, settings, clock)
+
+
 @router.post(
     "/canvases/{canvas_id}/schema",
     operation_id="deriveAnalysisSchema",
     summary="推导节点列结构",
-    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
     responses=contract_examples(dto.AnalysisResult(nodes=[])),
 )
 async def schema_canvas(
@@ -220,8 +377,9 @@ async def schema_canvas(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    clock: ClockDep,
 ) -> dto.AnalysisResult:
-    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, schema_only=True)
+    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=True)
 
 
 @router.post(
@@ -239,5 +397,6 @@ async def execute_canvas(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    clock: ClockDep,
 ) -> dto.AnalysisResult:
-    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, schema_only=False)
+    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=False)

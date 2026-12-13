@@ -165,6 +165,54 @@ def _decide_response(
     tool_results = _extract_tool_messages(msg_list)
     output_tool = _find_structured_output_tool(tool_list)
 
+    if user_text.startswith('[{"source":"intent","intent":'):
+        intent = json.loads(user_text)[0]["intent"]
+        for kind in ("python", "sql", "formula"):
+            tool = f"analysis_draft_{kind}"
+            if not _has_tool_named(tool_list, tool):
+                continue
+            context = json.loads(user_text)[1]
+            measure = next((k for k, t in context["columns"].items() if t == "number"), None)
+            codes = {
+                "sql_count": "SELECT F1, count(*) FROM dataset GROUP BY F1",
+                "sql_avg": f"SELECT avg({measure}) FROM dataset",
+                "python_double": f'def compute(df): return df.with_columns((pl.col("{measure}") * 2).alias("result"))',
+                "python_mean": f'def compute(df): return {{"result": df["{measure}"].mean()}}',
+                "formula_double": f"{measure} * 2",
+                "formula_null": f"coalesce({measure}, 0)",
+                "formula_year": "year(F1)",
+                "formula_length": "length(F1)",
+            }
+            return 200, None, [_make_tool_call(tool, {"code": codes[intent]})]
+        if _has_tool_named(tool_list, "analysis_propose"):
+            source = json.loads(user_text)[1]["datasets"][0]
+            operation = "distinct_person" if source["protected"] else "count"
+            operations = [
+                {"op": "add_node", "node": "N1", "config": {"type": "dataset", "dataset": "D1"}},
+                {
+                    "op": "add_node",
+                    "node": "N2",
+                    "config": {"type": "aggregate", "groups": ["F1"], "operation": operation},
+                },
+                {"op": "add_edge", "source": "N1", "target": "N2"},
+            ]
+            if intent == "bar":
+                operations.extend(
+                    [
+                        {
+                            "op": "add_node",
+                            "node": "N3",
+                            "config": {"type": "chart", "chart_type": "bar", "axis": "F1", "measures": ["M1"]},
+                        },
+                        {"op": "add_edge", "source": "N2", "target": "N3"},
+                    ]
+                )
+            return 200, None, [_make_tool_call("analysis_propose", {"operations": operations})]
+        name = "analysis_read_facts" if intent == "facts" else "analysis_describe"
+        if _has_tool_named(tool_list, name):
+            return 200, None, [_make_tool_call(name, {})]
+        return 200, intent, None
+
     # 1) 场景标记：主用429（同用户消息首次请求返回 429，第二次成功）
     if "【模拟:主用429】" in user_text:
         marker_key = f"429:{user_text}"

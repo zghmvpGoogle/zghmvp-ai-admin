@@ -57,6 +57,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "data_source_id",
         "dataset_id",
         "canvas_id",
+        "run_id",
         "node_id",
         "delegation_id",
         "department_id",
@@ -195,7 +196,15 @@ def _build_minimal_payload(
             "version": 1,
             "name": "跨租户改写",
             "definition": {
-                "nodes": [{"id": "root", "type": "dataset", "dataset_id": tenant_b_ids["dataset_id"]}],
+                "schema_version": 2,
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "dataset",
+                        "config_version": 1,
+                        "config": {"dataset_id": tenant_b_ids["dataset_id"]},
+                    }
+                ],
                 "edges": [],
             },
         },
@@ -334,6 +343,14 @@ def _build_minimal_payload(
         "disableDataSource": {"expected_version": 1},
         "testDataSourceConnection": {},
     }
+    if op_id in {"saveAnalysisDraft", "validateAnalysisDraft", "previewAnalysisDraft"}:
+        return {
+            "canvas_id": tenant_b_ids["canvas_id"],
+            "version": 1,
+            "dataset_versions": {tenant_b_ids["dataset_id"]: 1},
+            "definition": custom["saveAnalysisCanvas"]["definition"],
+            **({"node_id": "root", "port": "output"} if op_id == "previewAnalysisDraft" else {}),
+        }
     if op_id in custom:
         return custom[op_id]
     return {}
@@ -545,11 +562,13 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     json={
                         "name": "乙方专属画布",
                         "definition": {
+                            "schema_version": 2,
                             "nodes": [
                                 {
                                     "id": "root",
                                     "type": "dataset",
-                                    "dataset_id": tb_dataset_id,
+                                    "config_version": 1,
+                                    "config": {"dataset_id": tb_dataset_id},
                                 }
                             ],
                             "edges": [],
@@ -558,8 +577,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert canvas.status_code == 200, canvas.text
                 tb_canvas_id = canvas.json()["id"]
+                execution = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{tb_canvas_id}/execute", headers=tb_headers, json={"version": 1}
+                )
+                assert execution.status_code == 200, execution.text
+                tb_run_id = execution.json()["status"]["run_id"]
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
+                    "run_id": tb_run_id,
                     "node_id": "root",
                     "dataset_id": tb_dataset_id,
                     "announcement_id": tb_ann_id,
@@ -607,6 +632,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_review,
                     canary_ds,
                     tb_canvas_id,
+                    tb_run_id,
                     "乙方专属画布",
                     tb_dataset_id,
                     canary_dataset,
@@ -637,6 +663,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 required_query_params: dict[str, dict[str, str]] = {
                     "deleteAnalysisDataset": {"version": "1"},
                     "deleteAnalysisCanvas": {"version": "1"},
+                    "discardAnalysisDraft": {"revision": tenant_b_ids["canvas_id"]},
                     "listAnnouncementTargetOptions": {"type": "department"},
                     "listTenantAuditEvents": {
                         "occurred_from": "2026-12-01T00:00:00Z",
@@ -690,11 +717,16 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
 
                         if op_id in {
                             "saveAnalysisCanvas",
+                            "saveAnalysisDraft",
+                            "validateAnalysisDraft",
+                            "previewAnalysisDraft",
                             "getAnalysisCanvas",
                             "grantAnalysisCanvas",
                             "deleteAnalysisCanvas",
                             "deriveAnalysisSchema",
                             "executeAnalysisCanvas",
+                            "getAnalysisRun",
+                            "cancelAnalysisRun",
                             "confirmAnalysisPython",
                             "saveAnalysisDataset",
                             "renameAnalysisDataset",

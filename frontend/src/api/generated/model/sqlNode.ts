@@ -4,15 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { SqlConfig } from './sqlConfig';
 
 export interface SqlNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'sql';
-  /**
-     * @minLength 1
-     * @maxLength 8192
-     * @pattern ^[a-zA-Z0-9_"(),* \t\r\n]+$
-     */
-  sql: string;
+  config: SqlConfig;
 }

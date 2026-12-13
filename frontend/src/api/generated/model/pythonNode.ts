@@ -4,21 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { PythonNodeCodeSource } from './pythonNodeCodeSource';
+import type { PythonConfig } from './pythonConfig';
 
 export interface PythonNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'python';
-  /**
-     * @minLength 1
-     * @maxLength 4096
-     */
-  code: string;
-  code_source: PythonNodeCodeSource;
-  /**
-     * @maxItems 8
-     * @items.pattern ^[a-z][a-z0-9_]{0,62}$
-     */
-  groups?: string[];
+  config: PythonConfig;
 }

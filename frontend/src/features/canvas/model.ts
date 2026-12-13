@@ -1,117 +1,239 @@
 import { z } from 'zod'
 import { createStore } from 'zustand'
-import type { CanvasItem, DatasetItem, NodeResult, Parameter, Plan, Position } from '@/api/generated/model'
+import type { CanvasItem, DatasetItem, Edge, NodeResult, Parameter, Plan, Position } from '@/api/generated/model'
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
 import { formatNumber } from '@/lib/format'
+import { allowed, specFor, type Catalogue } from './schema'
+import type { Alternative } from './proposal'
 
 export type Step = Plan['nodes'][number]
-export type Kind = Step['type']
 export type Display = 'table' | 'chart' | 'pivot'
 export type Results = Record<string, NodeResult | undefined>
-export const labels = {
-  dataset: '读取数据集',
-  filter: '筛选',
-  aggregate: '分组汇总',
-  post_calc: '计算比值',
-  select_rename: '选列与改名',
-  sort: '排序',
-  output: '输出',
-  sql: 'SQL',
-  python: 'Python',
-} satisfies Record<Kind, string>
 export const modes = { table: '表格', chart: '图表', pivot: '透视表' }
 export const parameterLabels = { department: '部门', dimension: '维度文本', number: '数值' }
 export const keyPattern = /^[a-z][a-z0-9_]{0,62}$/
 const position = z.object({ x: z.number().int(), y: z.number().int() })
+export const issueList = z.array(
+  z.object({
+    code: z.string(),
+    node_id: z.string().nullish(),
+    edge_id: z.string().nullish(),
+    source_node_id: z.string().nullish(),
+    port: z.string().nullish(),
+    field: z.string().nullish(),
+  }),
+)
+export type Issue = z.infer<typeof issueList>[number]
 export interface Draft {
   plan: Plan
   parameters: Parameter[]
   selected: string
+  port?: string
 }
 export function draftOf(item?: CanvasItem): Draft {
-  const plan = item?.definition ?? { schema_version: 1, nodes: [], edges: [] }
+  const plan: Plan = item?.definition ?? { schema_version: 2, nodes: [], edges: [] }
   return { plan, parameters: item?.parameters ?? [], selected: plan.nodes.at(-1)?.id ?? '' }
 }
-export function pathTo(plan: Plan, id: string): Step[] {
-  const path: Step[] = []
-  const seen = new Set<string>()
-  let current: string | undefined = id
-  while (current) {
-    if (seen.has(current)) throw new Error('画布不允许循环连线')
-    seen.add(current)
-    const node = plan.nodes.find((n) => n.id === current)
+export function address(id: string, port: string) {
+  return `${id}:${port}`
+}
+export function incoming(plan: Plan, id: string) {
+  return plan.edges
+    .filter((e) => e.target === id)
+    .sort((a, b) => a.target_port.localeCompare(b.target_port) || a.ordinal - b.ordinal)
+}
+export function ancestors(plan: Plan, id: string) {
+  const nodes = new Map<string, Step>()
+  const active = new Set<string>()
+  function visit(key: string) {
+    if (nodes.has(key)) return
+    if (active.has(key)) throw new Error('画布不允许循环连线')
+    const node = plan.nodes.find((n) => n.id === key)
     if (!node) throw new Error('找不到上游节点')
-    path.unshift(node)
-    current = plan.edges.find((e) => e.target === current)?.source
+    active.add(key)
+    for (const e of incoming(plan, key)) visit(e.source)
+    active.delete(key)
+    nodes.set(key, node)
   }
-  return path
+  if (id) visit(id)
+  return [...nodes.values()]
 }
-export function canConnect(plan: Plan, source: string, target: string) {
-  return (
-    plan.nodes.some((n) => n.id === source) &&
-    plan.nodes.some((n) => n.id === target && n.type !== 'dataset') &&
-    !plan.edges.some((e) => e.source === source && e.target === target) &&
-    !pathTo(plan, source).some((n) => n.id === target)
+// 工作副本经 JSONB 往返后属性次序可能改变。端口、参数与选列顺序仍参与比较。
+function canonical(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || _key === 'columns') return value
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+}
+export function fingerprint(plan: Plan, id: string) {
+  return JSON.stringify(
+    ancestors(plan, id).map((n) => [n, incoming(plan, n.id)]),
+    canonical,
   )
-}
-export function reconnect(plan: Plan, source: string, target: string): Plan {
-  if (!canConnect(plan, source, target)) throw new Error('连线重复或将形成环')
-  return { ...plan, edges: [...plan.edges.filter((e) => e.target !== target), { source, target }] }
 }
 export function locate(plan: Plan, id: string): Position {
   const saved = plan.positions?.[id]
   if (saved) return position.parse(saved)
-  const depth = pathTo(plan, id).length
-  const lane = plan.nodes.filter((n) => pathTo(plan, n.id).length === depth).findIndex((n) => n.id === id)
-  return { x: (depth - 1) * 266, y: lane * 124 }
+  const depth = ancestors(plan, id).length
+  const lane = plan.nodes.filter((n) => ancestors(plan, n.id).length === depth).findIndex((n) => n.id === id)
+  return { x: (depth - 1) * 280, y: lane * 202 }
 }
-export function updateNode(draft: Draft, node: Step, parameter?: Parameter): Draft {
+export interface Link {
+  source: string
+  target: string
+  sourceHandle?: string | null
+  targetHandle?: string | null
+}
+export interface Context {
+  specs: Catalogue
+  datasets: DatasetItem[]
+  schema: Results
+}
+export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: string) {
+  const { source, target, sourceHandle, targetHandle } = link
+  const from = plan.nodes.find((n) => n.id === source),
+    to = plan.nodes.find((n) => n.id === target)
+  if (!from || !to || !sourceHandle || !targetHandle || source === target) return false
+  const output = specFor(ctx.specs, from.type).outputs.find((p) => p.name === sourceHandle)
+  const spec = specFor(ctx.specs, to.type),
+    input = spec.inputs.find((p) => p.name === targetHandle)
+  if (!output || !input || output.kind !== input.kind) return false
+  const edges = plan.edges.filter((e) => e.id !== replacing)
+  if (
+    edges.length >= 128 ||
+    edges.some(
+      (e) =>
+        e.target === target &&
+        e.target_port === targetHandle &&
+        (!input.multiple || (e.source === source && e.source_port === sourceHandle)),
+    )
+  )
+    return false
+  const path = ancestors({ ...plan, edges }, source)
+  if (path.some((n) => n.id === target) || !path.some((n) => specFor(ctx.specs, n.type).privacy === 'source'))
+    return false
+  const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
+  if (!allowed(spec, upstream, targetHandle)) return false
+  const candidate = connect(plan, link, replacing)
+  // 改接可能令整段下游失去保护汇总。只复用上游未变化的结构。
+  for (const n of candidate.nodes) {
+    if (n.id === target || !ancestors(candidate, n.id).some((a) => a.id === target)) continue
+    for (const e of incoming(candidate, n.id)) {
+      const state = structure(candidate, e.source, ctx.datasets, {}, ctx.specs, e.source_port)
+      const next = specFor(ctx.specs, n.type)
+      if (
+        ((next.privacy === 'combine' || next.privacy === 'lookup' || state.lookupPending) &&
+          !allowed(next, state, e.target_port)) ||
+        (state.personRelated && next.privacy === 'row_filter') ||
+        (state.personal && next.privacy === 'post') ||
+        (state.personRelated && state.grouped && next.privacy === 'protect') ||
+        (next.requires_grouped && !state.grouped)
+      )
+        return false
+    }
+  }
+  return true
+}
+function normalize(edges: Edge[]) {
+  return edges.map((e) => ({
+    ...e,
+    ordinal: edges.filter(
+      (other) => other.target === e.target && other.target_port === e.target_port && other.ordinal < e.ordinal,
+    ).length,
+  }))
+}
+export function disconnect(plan: Plan, id: string): Plan {
+  return { ...plan, edges: normalize(plan.edges.filter((e) => e.id !== id)) }
+}
+export function connect(plan: Plan, link: Link, replacing?: string): Plan {
+  const { source, target, sourceHandle, targetHandle } = link
+  if (!sourceHandle || !targetHandle) throw new Error('请选择连接端口')
+  const original = plan.edges.find((e) => e.id === replacing)
+  const edges = plan.edges.filter((e) => e.id !== replacing)
+  let i = 1
+  while (edges.some((e) => e.id === `edge_${String(i)}`)) i++
+  const ordinal =
+    original?.target === target && original.target_port === targetHandle
+      ? original.ordinal
+      : edges.filter((e) => e.target === target && e.target_port === targetHandle).length
+  const edge = {
+    id: original?.id ?? `edge_${String(i)}`,
+    source,
+    source_port: sourceHandle,
+    target,
+    target_port: targetHandle,
+    ordinal,
+  }
+  return {
+    ...plan,
+    edges: normalize(original ? plan.edges.map((e) => (e.id === original.id ? edge : e)) : [...edges, edge]),
+  }
+}
+function usesParameter(nodes: Step[], name: string) {
+  return nodes.some((n) => 'parameter' in n.config && n.config.parameter === name)
+}
+export function updateNode(draft: Draft, node: Step, parameter?: Parameter, connection?: Link): Draft {
   const { plan, selected } = draft
   const exists = plan.nodes.some((n) => n.id === node.id)
   const nodes = exists ? plan.nodes.map((n) => (n.id === node.id ? node : n)) : [...plan.nodes, node]
-  const edges = exists || node.type === 'dataset' ? plan.edges : [...plan.edges, { source: selected, target: node.id }]
   const positions = { ...plan.positions }
   if (!exists) {
-    const parent = selected ? locate(plan, selected) : null
-    const point = parent ? { x: parent.x + 266, y: parent.y } : { x: 0, y: 0 }
+    const parent = selected && node.type !== 'dataset' ? locate(plan, selected) : null
+    const point = parent ? { x: parent.x + 280, y: parent.y } : { x: 0, y: 0 }
     const occupied = plan.nodes.map((n) => locate(plan, n.id))
-    while (occupied.some((p) => Math.abs(p.x - point.x) < 232 && Math.abs(p.y - point.y) < 102)) point.y += 124
+    while (occupied.some((p) => Math.abs(p.x - point.x) < 232 && Math.abs(p.y - point.y) < 182)) point.y += 202
     positions[node.id] = point
   }
-  const parameters = draft.parameters.filter(
-    (p) => p.name !== parameter?.name && nodes.some((n) => n.type === 'filter' && n.parameter === p.name),
-  )
+  const parameters = draft.parameters.filter((p) => p.name !== parameter?.name && usesParameter(nodes, p.name))
   if (parameter) parameters.push(parameter)
-  return { selected: node.id, plan: { ...plan, nodes, edges, positions }, parameters }
+  const next = { ...plan, nodes, positions }
+  return {
+    selected: node.id,
+    plan: connection
+      ? connect(next, connection, incoming(plan, node.id).find((e) => e.target_port === connection.targetHandle)?.id)
+      : next,
+    parameters,
+  }
 }
 export function removeBranch({ plan, selected, parameters }: Draft): Draft {
-  const nodes = plan.nodes.filter((n) => !pathTo(plan, n.id).some((p) => p.id === selected))
-  const ids = new Set(nodes.map((n) => n.id))
+  const removed = new Set([selected])
+  for (let size = 0; size < removed.size;) {
+    size = removed.size
+    for (const edge of plan.edges)
+      if (removed.has(edge.source) && incoming(plan, edge.target).every((e) => removed.has(e.source)))
+        removed.add(edge.target)
+  }
+  const nodes = plan.nodes.filter((n) => !removed.has(n.id))
   return {
-    selected: plan.edges.find((e) => e.target === selected)?.source ?? '',
-    parameters: parameters.filter((p) => nodes.some((n) => n.type === 'filter' && n.parameter === p.name)),
+    selected: incoming(plan, selected)[0]?.source ?? nodes[0]?.id ?? '',
+    parameters: parameters.filter((p) => usesParameter(nodes, p.name)),
     plan: {
       ...plan,
       nodes,
-      edges: plan.edges.filter((e) => ids.has(e.target)),
-      positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => ids.has(id))),
+      edges: normalize(plan.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target))),
+      positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => !removed.has(id))),
     },
   }
 }
-export function validateDraft({ plan, parameters }: Draft) {
+export function missingInputs(plan: Plan, specs: Catalogue): Issue[] {
+  return plan.nodes.flatMap((n) => {
+    const issues = specFor(specs, n.type).inputs.flatMap((p) => {
+      const count = incoming(plan, n.id).filter((e) => e.target_port === p.name).length
+      return p.required && count < (p.multiple ? 2 : 1)
+        ? [{ node_id: n.id, port: p.name, code: p.multiple ? 'union_inputs' : 'required_input' }]
+        : []
+    })
+    if (n.type === 'lookup' && !plan.edges.some((e) => e.source === n.id))
+      issues.push({ node_id: n.id, port: 'output', code: 'lookup_needs_protection' })
+    return issues
+  })
+}
+export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
   if (!SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: plan, parameters }).success)
     return '请检查必填项、代码长度与字段名。名称须以小写字母开头，仅含小写字母、数字和下划线，最多 63 位。'
-  const roots = plan.nodes.filter((n) => n.type === 'dataset')
-  if (
-    roots.length !== 1 ||
-    new Set(plan.nodes.map((n) => n.id)).size !== plan.nodes.length ||
-    plan.edges.length !== plan.nodes.length - 1 ||
-    plan.nodes.some((n) => pathTo(plan, n.id)[0] !== roots[0])
-  )
-    return '每个节点都需连接到同一数据集'
+  const issue = specs && missingInputs(plan, specs)[0]
+  if (issue) return issueMessage(issue)
   for (const n of plan.nodes) {
     if (n.type === 'select_rename') {
-      const names = Object.values(n.columns)
+      const names = Object.values(n.config.columns)
       if (
         !names.length ||
         new Set(names).size !== names.length ||
@@ -119,111 +241,284 @@ export function validateDraft({ plan, parameters }: Draft) {
       )
         return '请选择列并填写互不重复的有效列名'
     }
+    if (n.type === 'chart' && n.config.chart_type === 'pie' && n.config.measures.length !== 1)
+      return '饼图只能展示一个度量'
     if (n.type === 'aggregate') {
-      const names = [...(n.groups ?? []), ...n.measures.map((m) => m.alias)]
-      if (new Set(names).size !== names.length || n.measures.some((m) => ['sum', 'avg'].includes(m.op) && !m.column))
+      const names = [...(n.config.groups ?? []), ...n.config.measures.map((m) => m.alias)]
+      if (
+        new Set(names).size !== names.length ||
+        n.config.measures.some((m) => ['sum', 'avg'].includes(m.op) && !m.column)
+      )
         return '请选择度量，分组与输出列不能重名'
     }
-    if (n.type === 'filter' && !n.parameter && (n.value == null || n.value === '')) return '请填写筛选值或参数名'
+    if (
+      (n.type === 'filter' || n.type === 'split') &&
+      !n.config.parameter &&
+      (n.config.value == null || n.config.value === '')
+    )
+      return '请填写筛选值或参数名'
   }
 }
 export function protection(result: NodeResult) {
   return `${formatNumber(result.small_groups)} 个分组人数不足 ${formatNumber(result.min_group_size)}，已隐藏`
 }
+export function savedPythonPending(item?: CanvasItem) {
+  return !!item?.definition.nodes.some((node) => node.type === 'python' && !item.confirmations[node.id])
+}
 export function needsConfirmation(node: Step, item?: CanvasItem) {
   return (
     node.type === 'python' &&
-    node.code_source === 'ai_draft' &&
+    (node.config.code_source === 'ai_draft' ||
+      !!item?.definition.nodes.some((n) => n.type === 'python' && n.id === node.id)) &&
     (!item?.confirmations[node.id] ||
-      JSON.stringify(item.definition.nodes.find((n) => n.id === node.id)) !== JSON.stringify(node))
+      JSON.stringify(
+        item.definition.nodes.find((n) => n.id === node.id),
+        canonical,
+      ) !== JSON.stringify(node, canonical))
   )
 }
-export function structure(plan: Plan, id: string, dataset: DatasetItem, schema: Results) {
-  const path = pathTo(plan, id)
-  let columns = Object.keys(dataset.columns),
-    dimensions = dataset.group_by
-  let grouped = false
-  for (const node of path) {
-    const result = schema[node.id]
-    if (node.type === 'aggregate' || node.type === 'sql' || (node.type === 'python' && dataset.person_related))
-      grouped = true
+const aggregation = z.object({
+  groups: z.array(z.string()).default([]),
+  measures: z.array(z.object({ alias: z.string() })),
+})
+const rename = z.object({ columns: z.record(z.string(), z.string()) })
+const ratio = z.object({ alias: z.string() })
+const messages: Record<string, string> = {
+  required_input: '请连接标记的必填输入端口',
+  union_inputs: '追加合并至少需要两个输入',
+  union_schema: '追加的列名、顺序、类型与分类必须完全一致',
+  union_limit: '追加后的行数超出限额，请先筛选',
+  missing_department: '请选择保留部门归属的同域明细表',
+  person_sources: '一张画布只能有一个涉人入口',
+  person_combination: '涉人数据不能关联或追加，请在汇总前使用查维',
+  invalid_lookup: '左表须为涉人明细，右表须为非涉人部门表',
+  lookup_key: '查维只能用左表的主部门匹配',
+  lookup_needs_protection: '查维的每条分支都须直接连接保护汇总',
+  partition_not_department: '涉人数据只能按主部门汇总',
+  person_reduction_forbidden: '涉人 Python 汇总仅支持 mean 和 sum，请移除 median、std 或 var 后重新校验',
+  join_key: '请选择对应输入表中的匹配列',
+  join_type: '左右匹配列类型须一致',
+  duplicate_right_key: '右表匹配列不能为空，且在同一部门内必须唯一',
+  join_cardinality: '匹配结果行数异常，请检查右表唯一键',
+  join_columns: '输出列过多或重名，请先选列或改名',
+  ordinal: '请检查输入顺序',
+}
+export function issueMessage(issue: Issue) {
+  return messages[issue.code] ?? '请检查端口或配置'
+}
+export interface Structure {
+  columns: string[]
+  dimensions: string[]
+  measures: string[]
+  personal: boolean
+  grouped: boolean
+  personRelated: boolean
+  lookupPending: boolean
+  owned: boolean
+  types?: NodeResult['columns']
+}
+export function structure(
+  plan: Plan,
+  id: string,
+  datasets: DatasetItem[],
+  schema: Results,
+  specs: Catalogue,
+  port?: string,
+): Structure {
+  const memo = new Map<string, Structure>()
+  function infer(key: string, channel?: string): Structure {
+    const node = plan.nodes.find((n) => n.id === key)
+    const dataset =
+      node?.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : !key ? datasets[0] : undefined
+    const person = !!dataset?.person_related
+    const empty: Structure = {
+      columns: Object.keys(dataset?.columns ?? {}),
+      dimensions: dataset?.group_by ?? [],
+      measures: [],
+      personal: person,
+      personRelated: person,
+      grouped: false,
+      lookupPending: false,
+      owned: !!dataset,
+    }
+    empty.measures = empty.columns.filter((k) => !empty.dimensions.includes(k))
+    if (!node) return empty
+    const spec = specFor(specs, node.type)
+    const addr = address(key, channel ?? spec.primary)
+    const cached = memo.get(addr)
+    if (cached) return cached
+    const edges = incoming(plan, key)
+    const inputs = edges.map((e) => infer(e.source, e.source_port))
+    const first = inputs[0] ?? empty
+    let { columns, dimensions } = first
+    const personRelated = first.personRelated || inputs.some((i) => i.personRelated)
+    const grouped = spec.privacy === 'protect' ? spec.transform !== 'python' || personRelated : first.grouped
+    const owned = first.owned && spec.privacy !== 'protect' && inputs.every((i) => i.owned)
+    const result = schema[addr]
     if (result) {
       columns = Object.keys(result.columns)
       dimensions = result.dimensions
-      continue
+    } else
+      switch (spec.transform) {
+        case 'join':
+        case 'lookup': {
+          const right = inputs[1]
+          if (right && (node.type === 'join' || node.type === 'lookup')) {
+            const extra = right.columns.filter((k) => k !== node.config.right_key)
+            const name = (k: string) => (first.columns.includes(k) ? `right_${k}` : k)
+            columns = [...columns, ...extra.map(name)]
+            dimensions = [
+              ...dimensions,
+              ...extra.filter((k) => node.type === 'lookup' || right.dimensions.includes(k)).map(name),
+            ]
+          }
+          break
+        }
+        case 'aggregate': {
+          const config = aggregation.safeParse(node.config)
+          dimensions = config.success ? config.data.groups : []
+          columns = config.success ? [...dimensions, ...config.data.measures.map((m) => m.alias)] : []
+          break
+        }
+        case 'formula':
+        case 'ratio': {
+          const parsed = ratio.safeParse(node.config)
+          columns = parsed.success ? [...columns, parsed.data.alias] : []
+          break
+        }
+        case 'rename': {
+          const mapping = rename.safeParse(node.config).data?.columns ?? {}
+          dimensions = dimensions.flatMap((k) => (mapping[k] ? [mapping[k]] : []))
+          columns = Object.values(mapping)
+          break
+        }
+        case 'sql':
+        case 'python':
+          columns = []
+          dimensions = []
+          break
+      }
+    const state = {
+      columns,
+      dimensions,
+      measures: columns.filter((c) => !dimensions.includes(c)),
+      personal: personRelated && !grouped,
+      grouped,
+      personRelated,
+      lookupPending: spec.privacy === 'lookup',
+      owned,
+      types: result?.columns,
     }
-    if (node.type === 'aggregate') {
-      dimensions = node.groups ?? []
-      columns = [...dimensions, ...node.measures.map((m) => m.alias)]
-    }
-    if (node.type === 'post_calc') columns = [...columns, node.alias]
-    if (node.type === 'select_rename') {
-      dimensions = dimensions.flatMap((k) => (typeof node.columns[k] === 'string' ? [node.columns[k]] : []))
-      columns = Object.values(node.columns).filter((v) => typeof v === 'string')
-    }
-    if (node.type === 'sql' || node.type === 'python') {
-      columns = []
-      dimensions = []
-    }
+    memo.set(addr, state)
+    return state
   }
-  const personal = dataset.person_related && !grouped
-  const measures = columns.filter((c) => !dimensions.includes(c))
-  return {
-    columns,
-    dimensions,
-    measures,
-    personal,
-    grouped,
-    personRelated: dataset.person_related,
-    types: schema[id]?.columns,
-  }
+  return infer(id, port)
 }
-export type Structure = ReturnType<typeof structure>
-
 interface Workspace {
+  workspaceId: string
+  revision: string
+  comparison?: Alternative
+  branch?: Alternative
+  proposalId?: string
+  draftStatus: string
+  draftReady: boolean
+  draftUnavailable: boolean
+  draftError: string
+  conflict: boolean
+  validationError: string
+  sqlPending?: string[]
   current: Draft
   past: Draft[]
   future: Draft[]
   saved?: CanvasItem
   schema: Results
   results: Results
-  select: (id: string) => void
-  edit: (draft: Draft) => void
+  issues: Issue[]
+  select: (id: string, port?: string) => void
+  edit: (draft: Draft, proposalId?: string) => void
   undo: () => void
   redo: () => void
   open: (item?: CanvasItem, keepHistory?: boolean) => void
 }
 // 每次挂载独立持有。历史只含定义，不保存结果、运行参数值和确认凭据。
+function invalidate(s: Workspace, current: Draft) {
+  const schema = Object.fromEntries(
+    Object.entries(s.schema).filter(([, result]) => {
+      if (!result || JSON.stringify(current.parameters) !== JSON.stringify(s.current.parameters)) return false
+      const id = result.node_id
+      return (
+        current.plan.nodes.some((n) => n.id === id) && fingerprint(current.plan, id) === fingerprint(s.current.plan, id)
+      )
+    }),
+  )
+  return {
+    current,
+    schema,
+    sqlPending: undefined,
+    issues: [],
+    results: {},
+    validationError: '',
+    comparison: undefined,
+    proposalId: undefined,
+    revision: crypto.randomUUID(),
+  }
+}
 export function createWorkspace() {
   return createStore<Workspace>((set) => ({
     current: draftOf(),
+    workspaceId: crypto.randomUUID(),
+    revision: crypto.randomUUID(),
+    draftStatus: '',
+    draftError: '',
+    validationError: '',
+    conflict: false,
+    draftReady: false,
+    draftUnavailable: false,
     past: [],
     future: [],
     schema: {},
     results: {},
-    select: (id) => {
-      set((s) => ({ current: { ...s.current, selected: id } }))
+    issues: [],
+    select: (id, port) => {
+      set((s) => ({ current: { ...s.current, selected: id, port } }))
     },
-    edit: (current) => {
-      set((s) => ({ current, past: [...s.past.slice(-49), s.current], future: [], results: {} }))
+    edit: (current, proposalId) => {
+      set((s) => ({ ...invalidate(s, current), proposalId, past: [...s.past.slice(-49), s.current], future: [] }))
     },
     undo: () => {
       set((s) => {
         const current = s.past.at(-1)
-        return current ? { current, past: s.past.slice(0, -1), future: [s.current, ...s.future], results: {} } : s
+        return current ? { ...invalidate(s, current), past: s.past.slice(0, -1), future: [s.current, ...s.future] } : s
       })
     },
     redo: () => {
       set((s) => {
         const current = s.future[0]
-        return current ? { current, past: [...s.past, s.current], future: s.future.slice(1), results: {} } : s
+        return current ? { ...invalidate(s, current), past: [...s.past, s.current], future: s.future.slice(1) } : s
       })
     },
     open: (saved, keepHistory = false) => {
       set((s) => {
         const current = draftOf(saved)
-        if (keepHistory) current.selected = s.current.selected
-        return { saved, current, ...(keepHistory ? {} : { past: [], future: [] }), schema: {}, results: {} }
+        if (keepHistory) {
+          current.selected = s.current.selected
+          current.port = s.current.port
+        }
+        return {
+          saved,
+          current,
+          workspaceId: crypto.randomUUID(),
+          revision: crypto.randomUUID(),
+          proposalId: undefined,
+          comparison: undefined,
+          branch: undefined,
+          ...(keepHistory ? {} : { past: [], future: [] }),
+          schema: {},
+          sqlPending: undefined,
+          results: {},
+          issues: [],
+          validationError: '',
+        }
       })
     },
   }))

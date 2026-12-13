@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 # 显式业务工具模块清单：架构测试断言与实际存在的 app/modules/*/tools.py 完全一致
 TOOL_MODULES: Final[tuple[str, ...]] = (
+    "app.modules.analysis.tools",
     "app.modules.users.tools",
     "app.modules.announcements.tools",
 )
@@ -601,6 +602,14 @@ def _make_pydantic_tool(
             validated_params, _normalized_dict, args_hash = canonicalize_tool_args(spec.params_model, raw_kwargs)
         except (ValidationError, ValueError) as exc:
             if spec.risk is ToolRisk.READ_ONLY:
+                if deps.scene is AiScene.ANALYSIS_CHAT:
+                    await _record_tool_audit(
+                        deps,
+                        tool_name=spec.name,
+                        args_hash=hashlib.sha256(b"{}").hexdigest(),
+                        result_status="validation_failed",
+                    )
+                    raise ModelRetry("工具参数无效，请使用空参数重试") from None
                 raise ModelRetry(f"工具「{spec.title}」参数校验失败，请修正后重试：{exc}") from None
             if ctx.tool_call_id:
                 deps.confirmation_outcomes[ctx.tool_call_id] = (
@@ -679,6 +688,11 @@ def _make_pydantic_tool(
                 return {"ok": False, "message": "写入执行超时，请刷新页面核对草稿实际状态"}
             return "工具执行超时，请缩小查询范围后重试"
         except AppError as exc:
+            if deps.scene is AiScene.ANALYSIS_CHAT:
+                await _record_tool_audit(
+                    deps, tool_name=spec.name, args_hash=args_hash, result_status=exc.code.value.lower()
+                )
+                raise AppError(exc.code, "分析工具不可用") from None
             if spec.risk is ToolRisk.READ_ONLY:
                 if exc.code in {ErrorCode.NOT_FOUND, ErrorCode.PERMISSION_DENIED}:
                     await _record_tool_audit(
@@ -780,6 +794,8 @@ def _make_pydantic_tool(
             result_status="ok",
             confirmation_id=confirmation_id_str,
         )
+        if deps.analysis is not None:
+            deps.analysis.returned.add(spec.name)
         return projected_dict
 
     is_write = spec.risk is ToolRisk.CONFIRM_WRITE

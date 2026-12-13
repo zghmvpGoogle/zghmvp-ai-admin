@@ -39,11 +39,14 @@ interface ViewportCase {
   readonly openAiSidebar?: boolean
 }
 
+const PHONE = { label: '390x844', width: 390, height: 844 }
+
 const VIEWPORTS: readonly ViewportCase[] = [
   { label: '1440x900', width: 1440, height: 900 },
   { label: '1280x800+AI', width: 1280, height: 800, openAiSidebar: true },
   { label: '1024x768', width: 1024, height: 768 },
   { label: '768x900', width: 768, height: 900 },
+  PHONE,
 ]
 
 const MODAL_VIEWPORTS: readonly ViewportCase[] = [
@@ -51,6 +54,7 @@ const MODAL_VIEWPORTS: readonly ViewportCase[] = [
   { label: '1280x800', width: 1280, height: 800 },
   { label: '1024x768', width: 1024, height: 768 },
   { label: '768x900', width: 768, height: 900 },
+  PHONE,
 ]
 
 const PLATFORM_ROUTES: readonly string[] = [
@@ -90,6 +94,8 @@ const TENANT_ROUTES: readonly string[] = [
   '/system/settings',
   '/system/ai-settings',
   '/system/files',
+  '/analysis/datasets',
+  '/analysis/data-sources',
   '/system/audit',
   '/messages',
   '/tasks',
@@ -414,7 +420,10 @@ async function inspectPageLayoutGeometry(page: Page): Promise<LayoutGeometryRepo
       if (children.length >= 2) {
         const leftRect = children[0].getBoundingClientRect()
         const rightRect = children[children.length - 1].getBoundingClientRect()
-        if (leftRect.width > 0 && rightRect.width > 0 && leftRect.right > rightRect.left + 1) {
+        // 工作区选择页允许换行，只有两个方向都相交才属于遮挡。
+        const sameRow = Math.min(leftRect.bottom, rightRect.bottom) > Math.max(leftRect.top, rightRect.top)
+        const stacked = location.pathname === '/select-tenant' && !sameRow
+        if (!stacked && leftRect.width > 0 && rightRect.width > 0 && leftRect.right > rightRect.left + 1) {
           headerOverlap = `header children overlap: left.right=${String(Math.round(leftRect.right))} > right.left=${String(Math.round(rightRect.left))}`
         }
       }
@@ -448,7 +457,7 @@ async function inspectPageLayoutGeometry(page: Page): Promise<LayoutGeometryRepo
         )
       }
 
-      // 跳过表格内部横向滚动容器与侧边悬浮抽屉，仅检测主壳体与页面级按钮是否裁切出视口右侧
+      // 跳过表格内部横向滚动容器与单独检查的 AI 助手，检测页面级按钮是否被视口裁切。
       const insideTableScroll = btn.closest('table') !== null || btn.closest('[role="grid"]') !== null
       const insideFixedOverlay = btn.closest('[data-testid="ai-assistant-sidebar"]') !== null
       if (!insideTableScroll && !insideFixedOverlay && rect.right > innerWidth + 2) {
@@ -469,6 +478,13 @@ async function inspectPageLayoutGeometry(page: Page): Promise<LayoutGeometryRepo
   })
 }
 
+async function assertWorkspaceLayout(page: Page, route: string, viewport: ViewportCase): Promise<void> {
+  // 视口已缩小时，上一帧的桌面侧栏可能仍占宽。等导航切换完成，再按原阈值测量。
+  const name = viewport.width < 640 ? '打开导航菜单' : '侧边导航'
+  await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
+  await assertCleanLayout(page, route, viewport.label)
+}
+
 async function assertCleanLayout(page: Page, routeLabel: string, viewportLabel: string): Promise<void> {
   const report = await inspectPageLayoutGeometry(page)
   const ctx = `[${routeLabel} @ ${viewportLabel}]`
@@ -486,8 +502,12 @@ async function assertDialogCenteredAndBounded(page: Page, dialogLabel: string, v
 
   const dialog = dialogs.last()
   await expect(dialog, `[${dialogLabel} @ ${viewport.label}] 弹窗应可见`).toBeVisible({ timeout: 10_000 })
-  // 等待 HeroUI 弹窗入场缩放动画完成（250ms）后再读取精确边界框
-  await page.waitForTimeout(300)
+  // 等待弹窗和外层容器实际完成入场缩放，避免高负载时量到动画中的边界。
+  await dialog.evaluate(async (element) => {
+    for (let current: Element | null = element; current; current = current.parentElement) {
+      await Promise.all(current.getAnimations().map((animation) => animation.finished))
+    }
+  })
 
   const box = await dialog.boundingBox()
   expect(box, `[${dialogLabel} @ ${viewport.label}] 无法获取弹窗 boundingBox`).not.toBeNull()
@@ -528,8 +548,8 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
   let adminUsername = ''
   let adminPasswordChanged = false
 
-  test('1. 公共页面与全站 15 个平台管理路由在 4 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
-    test.setTimeout(180_000)
+  test('1. 公共页面与全站 15 个平台管理路由在 5 档视口下零溢出、零挤压、零报错', async ({ browser, fullstack }) => {
+    test.setTimeout(360_000)
 
     const seed = await fullstack.seedOrgAuthGoldenSample({
       alphaCode: TENANT_ALPHA_CODE,
@@ -573,7 +593,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         await assertCleanLayout(page, '/select-tenant', vp.label)
       }
 
-      // 3) 进入平台工作区并遍历全部 14 个平台管理路由
+      // 3) 进入平台工作区并遍历全部 15 个平台管理路由
       await page.setViewportSize({ width: 1440, height: 900 })
       await page.getByRole('button', { name: /进入平台管理/ }).click()
       await expect(page).toHaveURL(/\/platform\//, { timeout: 15_000 })
@@ -593,8 +613,7 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         await waitForPageSettled(page, { expectRows })
         for (const vp of MODAL_VIEWPORTS) {
           await page.setViewportSize({ width: vp.width, height: vp.height })
-          await page.waitForTimeout(120)
-          await assertCleanLayout(page, route, vp.label)
+          await assertWorkspaceLayout(page, route, vp)
           await inspectAndAssertTableActions(page, route, vp.label, {
             expectRows,
             expectStickyOverflow:
@@ -604,7 +623,25 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         }
       }
 
-      // 4) 验证平台核心弹窗（开通租户、新建套餐、新增平台模型）在 4 档视口下均严格居中且受限高保护
+      await page.goto('/platform/announcements')
+      await page.setViewportSize({ width: 768, height: 900 })
+      await page.getByRole('button', { name: '侧边导航', expanded: true }).click()
+      await expect(page.getByRole('button', { name: '侧边导航', expanded: false })).toBeVisible()
+      const keyword = page.getByRole('textbox', { name: '搜索公告标题' })
+      await expect(keyword).toBeVisible()
+      await expect
+        .poll(() =>
+          keyword.evaluate((input) => {
+            const search = input.closest('form')?.querySelector('button[type="submit"]')
+            if (!search) throw new Error('缺少查询按钮')
+            const field = input.getBoundingClientRect()
+            const button = search.getBoundingClientRect()
+            return field.right < button.left || field.bottom < button.top
+          }),
+        )
+        .toBe(true)
+
+      // 4) 验证平台核心弹窗（开通租户、新建套餐、新增平台模型）在 5 档视口下均严格居中且受限高保护
       await page.goto('/platform/tenants')
       await waitForPageSettled(page)
       for (const vp of MODAL_VIEWPORTS) {
@@ -652,12 +689,11 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
     }
   })
 
-  test('2. 租户工作区 21 个路由在 4 档视口（含 1280+AI 侧栏）零溢出且核心前抽屉/弹窗全部居中', async ({
+  test('2. 租户工作区 25 个路由在 5 档视口（含 1280+AI 侧栏）零溢出且核心前抽屉/弹窗全部居中', async ({
     browser,
     fullstack,
   }) => {
-    test.setTimeout(240_000)
-    expect(seeded).toBe(true)
+    test.setTimeout(540_000)
 
     const ctx = await createContext(browser, fullstack.baseURL)
     const page = await ctx.newPage()
@@ -667,18 +703,29 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
     })
 
     try {
-      // 使用初始租户管理员（s3a_e2e_admin，持有全套租户权限与 AI 助手权限）进入 Alpha 租户工作区
-      await page.goto('/login')
-      await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
-      await page.getByPlaceholder('请输入用户名或邮箱').fill(adminUsername)
-      await page.getByPlaceholder('请输入密码').fill(PLATFORM_ADMIN_PASSWORD)
-      await page.getByRole('button', { name: '登录' }).click()
-      await expect(page).toHaveURL(/\/select-tenant$/, { timeout: 15_000 })
-      await page.getByTestId(`tenant-card-${TENANT_ALPHA_CODE}`).click()
-      await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15_000 })
+      await enterTenant(page, fullstack)
 
-      // 1) 遍历全部 21 个租户路由 × 4 档视口（含 1280×800 打开 328px AI 侧栏）
+      // 1) 遍历 25 个租户路由 × 5 档视口（含 1280×800 打开 328px AI 侧栏）
       const aiToggle = page.getByTestId('ai-assistant-toggle-btn')
+      await page.setViewportSize(PHONE)
+      await aiToggle.click()
+      const sender = page.getByTestId('ai-sender-input')
+      await expect(sender).toBeVisible()
+      await expect(sender).toHaveCSS('background-color', /^(oklch\(1 0 0\)|rgb\(255, 255, 255\))$/)
+      await page.keyboard.press('Escape')
+      await expect(aiToggle).toBeFocused()
+      await aiToggle.click()
+      await sender.fill('未发送的草稿')
+      const original = await sender.elementHandle()
+      for (const width of [1280, 1279]) {
+        await page.setViewportSize({ width, height: 800 })
+        await expect(page.getByRole('dialog', { name: 'AI 助手' })).toHaveCount(width === 1280 ? 0 : 1)
+        await expect(sender).toHaveValue('未发送的草稿')
+        expect(await sender.evaluate((input, before) => input === before, original)).toBe(true)
+      }
+      await sender.focus()
+      await page.keyboard.press('Escape')
+      await expect(sender).toBeHidden()
       const hasAiToggle = await aiToggle.isVisible().catch(() => false)
 
       const SEEDED_TENANT_TABLE_ROUTES = new Set(['/system/users', '/system/roles', '/system/audit', '/profile'])
@@ -707,8 +754,24 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
             }
           }
 
-          await page.waitForTimeout(120)
-          await assertCleanLayout(page, route, vp.label)
+          await assertWorkspaceLayout(page, route, vp)
+          if (route === '/system/users') {
+            const label = page.locator('#filter-user-department').getByText('全部可见部门')
+            await expect(label).toBeVisible()
+            expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+            if (vp.width === PHONE.width) {
+              const row = page.locator('tbody tr').first()
+              await row.getByRole('button', { name: '更多' }).click()
+              await expect(page.getByRole('menuitem', { name: '有效权限' })).toBeVisible()
+              await page.keyboard.press('Escape')
+              expect(
+                await row
+                  .locator('td')
+                  .last()
+                  .evaluate((el) => el.clientWidth),
+              ).toBeLessThan(160)
+            }
+          }
           await inspectAndAssertTableActions(page, route, vp.label, {
             expectRows,
             expectStickyOverflow:
@@ -745,9 +808,9 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
         await closeTopDialog(page)
       }
 
+      await page.setViewportSize({ width: 1280, height: 800 })
       const effectiveBtn = page.getByRole('button', { name: '有效权限' }).first()
       if (await effectiveBtn.isVisible().catch(() => false)) {
-        await page.setViewportSize({ width: 1280, height: 800 })
         await effectiveBtn.click()
         await assertDialogCenteredAndBounded(page, '有效权限溯源弹窗', MODAL_VIEWPORTS[1])
         await closeTopDialog(page)
@@ -851,18 +914,35 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       })
       expect(hoverOpaque, '暗色模式悬停表行时操作列背景必须 100% 不透明').toBe(true)
 
+      await page.setViewportSize({ width: PHONE.width, height: PHONE.height })
+      await page.getByRole('button', { name: '打开导航菜单' }).click()
+      await assertDialogCenteredAndBounded(page, '租户导航', PHONE)
+      await closeTopDialog(page)
+      await aiToggle.click()
+      await expect(page.getByTestId('ai-assistant-sidebar')).toBeVisible()
+      await assertDialogCenteredAndBounded(page, '全局 AI 助手', PHONE)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('ai-assistant-sidebar')).toBeHidden()
+
+      await page.goto('/system/files')
+      await waitForPageSettled(page)
+      const empty = page.getByText('暂无文件记录', { exact: true })
+      await expect(empty).toBeInViewport({ ratio: 0.95 })
+      await page
+        .locator('[data-table-scroll="true"]')
+        .first()
+        .evaluate((el) => {
+          el.scrollLeft = el.scrollWidth
+        })
+      await expect(empty).toBeInViewport({ ratio: 0.95 })
       expect(runtimeErrors, '租户侧存在未捕获运行时异常').toEqual([])
     } finally {
       await ctx.close()
     }
   })
 
-  test('3. 业务弹窗打开期间触发分片加载失败与全局维护门禁：顶层阻断遮罩位于业务弹窗之上、居中可见、可获焦且阻断底层操作', async ({
-    browser,
-    fullstack,
-  }) => {
-    test.setTimeout(120_000)
-
+  // 两个租户用例均可单独运行，使用当前临时库的 s3a_e2e_admin。
+  async function enterTenant(page: Page, fullstack: FullstackEnv) {
     let initialPassword = ''
     if (!seeded) {
       const seed = await fullstack.seedOrgAuthGoldenSample({
@@ -875,27 +955,34 @@ test.describe('全站居中弹窗与多视口响应式布局回归', () => {
       expect(initialPassword, '缺少平台管理员初始密码').toBeTruthy()
     }
 
+    if (!adminPasswordChanged) {
+      await loginAndCompleteFirstPasswordChange(page, {
+        username: adminUsername,
+        initialPassword,
+        newPassword: PLATFORM_ADMIN_PASSWORD,
+      })
+      adminPasswordChanged = true
+    } else {
+      await page.goto('/login')
+      await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
+      await page.getByPlaceholder('请输入用户名或邮箱').fill(adminUsername)
+      await page.getByPlaceholder('请输入密码').fill(PLATFORM_ADMIN_PASSWORD)
+      await page.getByRole('button', { name: '登录' }).click()
+    }
+    await expect(page).toHaveURL(/\/select-tenant$/, { timeout: 15_000 })
+    await page.getByTestId(`tenant-card-${TENANT_ALPHA_CODE}`).click()
+    await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15_000 })
+  }
+
+  test('3. 业务弹窗打开期间触发分片加载失败与全局维护门禁：顶层阻断遮罩位于业务弹窗之上、居中可见、可获焦且阻断底层操作', async ({
+    browser,
+    fullstack,
+  }) => {
+    test.setTimeout(120_000)
     const ctx = await createContext(browser, fullstack.baseURL)
     try {
       const page = await ctx.newPage()
-      if (!adminPasswordChanged) {
-        await loginAndCompleteFirstPasswordChange(page, {
-          username: adminUsername,
-          initialPassword,
-          newPassword: PLATFORM_ADMIN_PASSWORD,
-        })
-        adminPasswordChanged = true
-      } else {
-        await page.goto('/login')
-        await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
-        await page.getByPlaceholder('请输入用户名或邮箱').fill(adminUsername)
-        await page.getByPlaceholder('请输入密码').fill(PLATFORM_ADMIN_PASSWORD)
-        await page.getByRole('button', { name: '登录' }).click()
-      }
-      await expect(page).toHaveURL(/\/select-tenant$/, { timeout: 15_000 })
-      await page.getByTestId(`tenant-card-${TENANT_ALPHA_CODE}`).click()
-      await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15_000 })
-
+      await enterTenant(page, fullstack)
       // 1) 在 /system/users 拦截未加载的 approvals.zod 分片，打开业务弹窗（导出超限 -> 申请全量导出）提交 POST 201 后触发分片失效
       await page.goto('/system/users')
       await waitForPageSettled(page, { expectRows: true })

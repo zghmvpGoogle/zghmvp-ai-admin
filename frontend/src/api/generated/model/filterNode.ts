@@ -4,16 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { FilterNodeOp } from './filterNodeOp';
-import type { Scalar } from './scalar';
+import type { ConditionConfig } from './conditionConfig';
 
 export interface FilterNode {
+  /** @minimum 1 */
+  config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   type: 'filter';
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
-  column: string;
-  op?: FilterNodeOp;
-  parameter?: string | null;
-  value?: Scalar | null;
+  config: ConditionConfig;
 }

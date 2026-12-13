@@ -1,0 +1,100 @@
+"""一次授权取数内的端口状态。实例不跨快照、请求或执行模式共享。"""
+
+import json
+from uuid import UUID, uuid4
+
+from app.engine.analytics.graph import Address, PlanGraph
+from app.engine.analytics.nodes import Node, Scalar
+from app.engine.analytics.plan import Parameter, Plan, State, digest
+from app.engine.analytics.sandbox import View
+
+
+def _hash(value: object) -> str:
+    return digest(json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
+
+
+def lineage(plan: Plan, parameters: list[Parameter], target: str) -> str:
+    """代码许可绑定上游节点、列序、连线端口和参数声明，忽略位置与旁支。"""
+    graph = PlanGraph(plan, target)
+    if graph.issues:
+        raise ValueError("无法核对代码输入")
+    return _hash(
+        [
+            sorted((p.name, p.kind) for p in parameters),
+            sorted(
+                (
+                    n.id,
+                    n.model_dump_json(),
+                    [(e.source, e.source_port, e.target_port, e.ordinal) for e in graph.inputs[n.id]],
+                )
+                for n in graph.order
+            ),
+        ]
+    )
+
+
+class Execution:
+    def __init__(
+        self,
+        *,
+        tenant: UUID,
+        account: UUID,
+        employee: UUID,
+        policy: int,
+        config: tuple[int, int | None],
+        dataset_versions: dict[UUID, int],
+        views: dict[UUID, View],
+        values: dict[str, Scalar],
+        threshold: int,
+        mode: str,
+        other_sources: dict[UUID, bool] | None = None,
+    ) -> None:
+        # 预览旁支没有实际输入，仍绑定各自的版本及涉人标记。
+        other = other_sources or {}
+        if not views or views.keys() & other.keys() or views.keys() | other.keys() != dataset_versions.keys():
+            raise ValueError("执行输入与数据集版本不一致")
+        # 快照限定本轮全部授权输入，端口顺序由下方各节点的输入指纹绑定。
+        self.scope = _hash(
+            [
+                str(tenant),
+                str(account),
+                str(employee),
+                policy,
+                config,
+                [
+                    (
+                        str(identifier),
+                        dataset_versions[identifier],
+                        [(k, str(v)) for k, v in view.frame.schema.items()],
+                        sorted(view.measures),
+                        view.dimensions,
+                        view.person_key,
+                        view.department_identity,
+                    )
+                    for identifier, view in sorted(views.items())
+                ],
+                [(str(k), dataset_versions[k], personal) for k, personal in sorted(other.items())],
+                str(uuid4()),
+                _hash(sorted(values.items())),
+                threshold,
+                mode,
+            ]
+        )
+
+
+class PortCache:
+    """只在作业进程中保存实际数据。父进程仅传本次执行的摘要。"""
+
+    def __init__(self, scope: str) -> None:
+        self.scope = scope
+        self.keys: dict[Address, str] = {}
+        self.states: dict[str, State] = {}
+
+    def key(self, graph: PlanGraph, node: Node, port: str) -> str:
+        inputs = [
+            (e.target_port, e.ordinal, e.source_port, self.keys[e.source, e.source_port]) for e in graph.inputs[node.id]
+        ]
+        # Pydantic 将省略的默认值规范化。选列映射的顺序决定输出次序，不能按键排序。
+        key = _hash([self.scope, node.type, node.config_version, node.config.model_dump_json(), inputs, port])
+        self.keys[node.id, port] = key
+        return key

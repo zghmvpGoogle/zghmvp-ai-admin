@@ -8,6 +8,7 @@ import secrets
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -445,7 +446,8 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                         assert view.frame.height == 6
                                         assert view.person_key == "mapped_no"
                                         assert view.dimensions == ("department_name",)
-                                        assert view.frame["department_name"].unique().to_list() == ["销售一部"]
+                                        (label,) = view.frame["department_name"].unique().to_list()
+                                        assert label == "销售一部"
                                         result = aggregate(
                                             "select department_name,count(*) from dataset group by department_name",
                                             view,
@@ -1159,6 +1161,14 @@ def _verify_canvas(
     api = "/api/v1/tenant/analysis"
     datasets = api + "/datasets"
     canvases = api + "/canvases"
+    for headers, can_author in ((admin, True), (runners[0], False)):
+        response = client.get(api + "/node-types", headers=headers)
+        assert response.status_code == 200, response.text
+        specs = {item["type"]: item for item in response.json()["items"]}
+        assert specs["python"]["can_add"] is can_author
+        assert specs["aggregate"]["can_add"] is True
+        assert specs["aggregate"]["config_schema"]["properties"]["groups"]["x-port"] == "main"
+        assert specs["dataset"]["inputs"] == []
     binding = {
         "source_id": ds_id,
         "table": "monthly_sales",
@@ -1174,16 +1184,125 @@ def _verify_canvas(
     response = client.post(datasets, headers=admin, json=data)
     assert response.status_code == 200, response.text
     dataset = response.json()["id"]
-    root = {"type": "dataset", "id": "root", "dataset_id": dataset}
-    condition = {"type": "filter", "id": "filtered", "column": "sales_actual", "parameter": "minimum", "op": "ge"}
+    root = {"type": "dataset", "id": "root", "config_version": 1, "config": {"dataset_id": dataset}}
+    condition = {
+        "type": "filter",
+        "id": "filtered",
+        "config_version": 1,
+        "config": {"column": "sales_actual", "parameter": "minimum", "op": "ge"},
+    }
+    link = {"id": "e", "source": "root", "source_port": "output", "target_port": "main", "ordinal": 0}
     recipe = {
         "name": "销售配方",
-        "definition": {"nodes": [root, condition], "edges": [{"source": "root", "target": "filtered"}]},
+        "definition": {"schema_version": 2, "nodes": [root, condition], "edges": [{**link, "target": "filtered"}]},
         "is_recipe": True,
         "parameters": [{"name": "minimum", "kind": "number"}],
     }
+    # 额外入口不在所选节点的祖先中，仍须随配方一同重新授权。
+    second = client.post(datasets, headers=admin, json={**data, "name": "销售对照"}).json()["id"]
+    second_root = {**root, "id": "other", "config": {"dataset_id": second}}
+    union = {"type": "union", "id": "combined", "config_version": 1, "config": {}}
+    multi = {
+        **recipe,
+        "definition": {
+            "schema_version": 2,
+            "nodes": [root, second_root, condition, union],
+            "edges": [
+                {**link, "target": "filtered"},
+                {**link, "id": "one", "source": "filtered", "target": "combined"},
+                {**link, "id": "two", "source": "other", "target": "combined", "ordinal": 1},
+            ],
+        },
+    }
+    saved_multi = client.post(canvases, headers=admin, json=multi)
+    assert saved_multi.status_code == 200, saved_multi.text
+    multi_id = saved_multi.json()["id"]
+    multi_url = canvases + "/" + multi_id
+    assert client.put(multi_url + "/grants", headers=admin, json={"version": 1, "grants": grants}).status_code == 200
+    run_multi = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "combined"}
+    response = client.post(multi_url + "/execute", headers=runners[1], json=run_multi)
+    assert response.status_code == 200, response.text
+    assert sorted(row["sales_actual"] for row in response.json()["nodes"][0]["rows"]) == [10000, 60000, 125000, 125000]
+    assert "_system_department" not in response.text
+    assert client.delete(datasets + "/" + second + "?version=1", headers=admin).json()["code"] == "VALIDATION_FAILED"
+    with database.begin() as c:
+        ids = c.execute(
+            text("SELECT dataset_id::text FROM analysis_canvas_datasets WHERE canvas_id=:id"), {"id": multi_id}
+        ).scalars()
+        assert set(ids) == {dataset, second}
+        audit = c.execute(
+            text("SELECT detail FROM tenant_audit_events WHERE action='analysis_recipe.execute' AND target_id=:id"),
+            {"id": multi_id},
+        ).scalar_one()
+        assert audit["dataset_ids"] == ",".join(sorted([dataset, second]))
+    preview_multi = client.post(
+        api + "/draft/preview",
+        headers=runners[1],
+        json={
+            "definition": multi["definition"],
+            "parameters": multi["parameters"],
+            "dataset_versions": {dataset: 1, second: 1},
+            "values": run_multi["parameters"],
+            "node_id": "combined",
+            "port": "output",
+        },
+    )
+    assert preview_multi.status_code == 200, preview_multi.text
+    assert preview_multi.json()["nodes"] == response.json()["nodes"]
+    revoke_other = {**data, "id": second, "version": 1, "grants": []}
+    assert client.post(datasets, headers=admin, json=revoke_other).status_code == 200
+    assert client.get(multi_url, headers=runners[1]).status_code == 404
+    assert multi_id not in client.get(canvases, headers=runners[1]).text
+    for action in ["execute", "schema"]:
+        assert (
+            client.post(
+                multi_url + "/" + action, headers=runners[1], json={**run_multi, "node_id": "filtered"}
+            ).status_code
+            == 403
+        )
+    assert client.post(canvases, headers=admin, json={**recipe, "id": multi_id, "version": 2}).status_code == 200
+    assert client.delete(datasets + "/" + second + "?version=2", headers=admin).status_code == 200
+    assert client.delete(multi_url + "?version=3", headers=admin).status_code == 200
     unsafe = client.post(canvases, headers=admin, json={**recipe, "name": "客户 13800138000"})
     assert unsafe.json()["code"] == "VALIDATION_FAILED"
+    split = {**condition, "type": "split"}
+    split_recipe = {
+        **recipe,
+        "definition": {"schema_version": 2, "nodes": [root, split], "edges": [{**link, "target": "filtered"}]},
+    }
+    split_created = client.post(canvases, headers=admin, json=split_recipe)
+    assert split_created.status_code == 200, split_created.text
+    split_url = canvases + "/" + split_created.json()["id"]
+    response = client.post(
+        split_url + "/execute",
+        headers=admin,
+        json={"version": 1, "node_id": "filtered", "parameters": {"minimum": 90000}},
+    )
+    assert response.status_code == 200, response.text
+    ports = {r["port"]: [row["sales_actual"] for row in r["rows"]] for r in response.json()["nodes"]}
+    assert set(ports) == {"matched", "unmatched"}
+    assert ports["matched"]
+    assert all(value >= 90000 for value in ports["matched"])
+    assert ports["unmatched"]
+    assert all(value < 90000 for value in ports["unmatched"])
+    draft = {
+        "dataset_versions": {dataset: 1},
+        "definition": split_recipe["definition"],
+        "parameters": recipe["parameters"],
+        "node_id": "filtered",
+        "port": "matched",
+        "values": {"minimum": 90000},
+    }
+    preview_url = "/api/v1/tenant/analysis/draft/preview"
+    preview = client.post(preview_url, headers=admin, json=draft)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["nodes"] == [response.json()["nodes"][0]]
+    assert client.post(
+        split_url + "/execute",
+        headers=admin,
+        json={"version": 1, "node_id": "filtered", "port": "unmatched", "parameters": draft["values"]},
+    ).json()["nodes"] == [response.json()["nodes"][1]]
+    assert client.delete(split_url + "?version=1", headers=admin).status_code == 200
     created = client.post(canvases, headers=admin, json=recipe)
     assert created.status_code == 200, created.text
     url = canvases + "/" + created.json()["id"]
@@ -1199,25 +1318,44 @@ def _verify_canvas(
         assert result.status_code == 200, result.text
         assert sorted(r["sales_actual"] for r in result.json()["nodes"][0]["rows"]) == expected
     code = 'def compute(df): return df.with_columns((pl.col("sales_actual") * 2).alias("twice"))'
-    python = {"type": "python", "id": "py", "code": code, "code_source": "ai_draft"}
+    config = {"code": code, "code_source": "ai_draft"}
+    python = {"type": "python", "id": "py", "config_version": 1, "config": config}
     body = {
         "id": created.json()["id"],
         "version": 2,
         "name": "计算",
-        "definition": {"nodes": [root, python], "edges": [{"source": "root", "target": "py"}]},
+        "definition": {"schema_version": 2, "nodes": [root, python], "edges": [{**link, "target": "py"}]},
     }
     assert client.post(canvases, headers=runners[0], json=body).status_code == 403
     saved = client.post(canvases, headers=admin, json=body)
     assert saved.status_code == 200, saved.text
     assert client.post(canvases, headers=admin, json=body).json()["code"] == "OBJECT_VERSION_CONFLICT"
     assert client.post(url + "/execute", headers=admin, json={"version": 3}).status_code == 403
+    pending = {
+        "dataset_versions": {dataset: 1},
+        "canvas_id": body["id"],
+        "version": 3,
+        "definition": body["definition"],
+        "node_id": "root",
+        "port": "output",
+    }
+    assert client.post(preview_url, headers=admin, json=pending).status_code == 403
+    assert client.post(url + "/execute", headers=admin, json={"version": 3, "node_id": "root"}).status_code == 403
+    assert (
+        client.post(
+            preview_url,
+            headers=admin,
+            json={**pending, "definition": recipe["definition"], "parameters": recipe["parameters"]},
+        ).status_code
+        == 403
+    )
     confirm = url + "/python-nodes/py/confirm"
     stamp = {"version": 3, "code_sha256": digest(code)}
-    renamed = {**python, "id": "another", "code_source": "user"}
+    renamed = {**python, "id": "another", "config": {"code": code, "code_source": "user"}}
     changed = {
         **body,
         "version": 3,
-        "definition": {"nodes": [root, renamed], "edges": [{"source": "root", "target": "another"}]},
+        "definition": {"schema_version": 2, "nodes": [root, renamed], "edges": [{**link, "target": "another"}]},
     }
     assert client.post(canvases, headers=admin, json=changed).json()["code"] == "VALIDATION_FAILED"
     assert client.post(url + "/python-nodes/Invalid/confirm", headers=admin, json=stamp).status_code == 422
@@ -1228,6 +1366,21 @@ def _verify_canvas(
     )
     accepted = client.post(confirm, headers=admin, json=stamp)
     assert accepted.status_code == 200, accepted.text
+    with patch("app.modules.analysis.service.lineage", side_effect=ValueError("无法核对代码输入")):
+        rejected = client.post(canvases, headers=admin, json={**body, "version": 4})
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["code"] == "VALIDATION_FAILED"
+        assert rejected.json()["detail"]["issues"][0]["node_id"] == "py"
+    changed_input = {
+        **pending,
+        "version": 4,
+        "definition": {
+            "schema_version": 2,
+            "nodes": [root, {**condition, "config": {"column": "sales_actual", "value": 1}}, python],
+            "edges": [{**link, "target": "filtered"}, {**link, "source": "filtered", "id": "second", "target": "py"}],
+        },
+    }
+    assert client.post(preview_url, headers=admin, json=changed_input).status_code == 403
     run = client.post(url + "/execute", headers=runners[1], json={"version": 4, "node_id": "py"})
     assert run.status_code == 200, run.text
     assert sorted(r["twice"] for r in run.json()["nodes"][0]["rows"]) == [20000, 120000, 250000]
@@ -1238,7 +1391,7 @@ def _verify_canvas(
                 "AND detail->>'node_id'='py'"
             )
         ).scalar_one()
-        assert confirmation == {"dataset_id": dataset, "version": 4, "node_id": "py", "sha256": digest(code)}
+        assert confirmation == {"dataset_ids": dataset, "version": 4, "node_id": "py", "sha256": digest(code)}
         log = c.execute(
             text("SELECT detail FROM tenant_audit_events WHERE action='analysis_python.execute'")
         ).scalar_one()
@@ -1248,20 +1401,28 @@ def _verify_canvas(
     assert client.post(datasets, headers=admin, json=revoke).status_code == 200
     assert client.post(url + "/execute", headers=runners[1], json={"version": 4}).status_code == 403
     assert client.get(url, headers=runners[1]).status_code == 404
-    python["code"] = code.replace("* 2", "* 3")
+    config["code"] = code.replace("* 2", "* 3")
     body["version"] = 4
     assert client.post(canvases, headers=admin, json=body).status_code == 200
     assert client.post(url + "/execute", headers=admin, json={"version": 5}).status_code == 403
     assert client.put(url + "/grants", headers=admin, json={"version": 5, "grants": []}).status_code == 200
     assert client.post(url + "/schema", headers=runners[0], json={"version": 6}).status_code == 404
     assert client.delete(url + "?version=6", headers=admin).status_code == 200
-    python["code_source"] = "user"
+    config["code_source"] = "user"
     direct = client.post(canvases, headers=admin, json={"name": "自主编写", "definition": body["definition"]})
     assert direct.status_code == 200, direct.text
     direct_url = canvases + "/" + direct.json()["id"]
     item = client.get(direct_url, headers=admin).json()
-    assert item["confirmations"]["py"]["confirmed_code_sha256"] == digest(str(python["code"]))
+    assert item["confirmations"]["py"]["confirmed_code_sha256"] == digest(config["code"])
     assert item["confirmations"]["py"]["version"] == 1
     assert client.post(direct_url + "/execute", headers=admin, json={"version": 1}).status_code == 200
-    assert client.delete(direct_url + "?version=1", headers=admin).status_code == 200
+    config["code"] += "\n"
+    edited = client.post(canvases, headers=admin, json={**body, "id": item["id"], "version": 1})
+    assert edited.status_code == 200, edited.text
+    updated = client.get(direct_url, headers=admin).json()
+    assert updated["confirmations"] == {}
+    assert updated["python_provenance"]["py"]["origin"] == "user"
+    assert updated["python_provenance"]["py"]["version"] == 2
+    assert client.post(direct_url + "/execute", headers=admin, json={"version": 2}).status_code == 403
+    assert client.delete(direct_url + "?version=2", headers=admin).status_code == 200
     assert client.delete(datasets + "/" + dataset + "?version=2", headers=admin).status_code == 200

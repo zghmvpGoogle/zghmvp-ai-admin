@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { useStore } from 'zustand'
 
 import { hasPermission } from '@/components/common/Can'
+import { AiAssistantFrame } from '@/features/ai/components/AiAssistantFrame'
 import type { AiAssistantSidebarProps } from '@/features/ai/components/AiAssistantSidebarPanel'
 import { AI_PERMISSIONS } from '@/features/ai/constants'
 import { aiPageContextStore } from '@/features/ai/context-store'
@@ -20,27 +21,19 @@ const LazyAiAssistantSidebarPanel = lazy(() =>
 function AiSidebarLoadingFallback({ onClose }: { onClose: () => void }) {
   return (
     <>
-      <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-30 bg-backdrop xl:hidden" />
-      <aside
-        aria-label="全局 AI 助手"
-        role="status"
-        aria-live="polite"
-        className="fixed top-[52px] right-0 bottom-0 z-40 flex w-[328px] max-w-[92vw] shrink-0 flex-col border-l border-separator bg-surface shadow-overlay xl:sticky xl:top-[52px] xl:z-auto xl:h-[calc(100dvh-52px)] xl:max-w-none xl:shadow-none"
-      >
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Sparkles className="size-4 shrink-0 text-accent" aria-hidden="true" />
-            <h2 className="truncate text-sm font-semibold text-foreground">AI 助手</h2>
-          </div>
-          <Button type="button" isIconOnly size="sm" variant="ghost" aria-label="关闭 AI 助手" onPress={onClose}>
-            <X className="size-4" aria-hidden="true" />
-          </Button>
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Sparkles className="size-4 shrink-0 text-accent" aria-hidden="true" />
+          <h2 className="truncate text-sm font-semibold text-foreground">AI 助手</h2>
         </div>
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-xs text-muted">
-          <Spinner size="sm" />
-          <span>正在加载 AI 助手…</span>
-        </div>
-      </aside>
+        <Button type="button" isIconOnly size="sm" variant="ghost" aria-label="关闭 AI 助手" onPress={onClose}>
+          <X className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+      <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-xs text-muted">
+        <Spinner size="sm" />
+        <span>正在加载 AI 助手…</span>
+      </div>
     </>
   )
 }
@@ -73,19 +66,14 @@ export function AiAssistantSidebar({
     return null
   }
 
+  const close = () => {
+    contextStore.getState().setSidebarOpen(false)
+  }
   return (
-    <Suspense
-      fallback={
-        sidebarOpen ? (
-          <AiSidebarLoadingFallback
-            onClose={() => {
-              contextStore.getState().setSidebarOpen(false)
-            }}
-          />
-        ) : null
-      }
-    >
-      <LazyAiAssistantSidebarPanel sessionManager={sessionManager} contextStore={contextStore} />
-    </Suspense>
+    <AiAssistantFrame open={sidebarOpen} onClose={close}>
+      <Suspense fallback={sidebarOpen ? <AiSidebarLoadingFallback onClose={close} /> : null}>
+        <LazyAiAssistantSidebarPanel sessionManager={sessionManager} contextStore={contextStore} />
+      </Suspense>
+    </AiAssistantFrame>
   )
 }

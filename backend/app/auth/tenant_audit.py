@@ -153,6 +153,8 @@ class TenantAuditAction(StrEnum):
     AI_SCENE_ROUTE_UPDATED = "ai.scene_route_updated"
     AI_SCENE_ROUTE_RESET = "ai.scene_route_reset"
     AI_CONNECTION_TESTED = "ai.connection_tested"
+    AI_ANALYSIS_EGRESS = "ai.analysis_egress"
+    AI_ANALYSIS_PROPOSAL = "ai.analysis_proposal"
     AI_TOOL_CALLED = "ai.tool_called"
     AI_PAGE_ASSIST_RUN = "ai.page_assist_run"
     AI_CONVERSATION_DELETED = "ai.conversation_deleted"
@@ -176,6 +178,8 @@ class TenantAuditAction(StrEnum):
     DATA_SOURCE_UPDATED = "data_source.updated"
     DATA_SOURCE_STATUS_CHANGED = "data_source.status_changed"
     DATA_SOURCE_CONNECTION_TESTED = "data_source.connection_tested"
+    ANALYSIS_DRAFT_WRITE = "analysis_draft.write"
+    ANALYSIS_DRAFT_DISCARD = "analysis_draft.discard"
     ANALYSIS_CANVAS_WRITE = "analysis_canvas.write"
     ANALYSIS_CANVAS_EXECUTE = "analysis_canvas.execute"
     ANALYSIS_RECIPE_EXECUTE = "analysis_recipe.execute"
@@ -328,9 +332,12 @@ _ANALYSIS_ACCESS: Final = _TenantAuditActionPolicy(
     allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
     detail_field_types=MappingProxyType(
         {
-            "dataset_id": str,
+            "dataset_ids": str,
             "node_id": str,
             "node_type": str,
+            "run_id": str,
+            "status": str,
+            "error_code": str,
             "sha256": str,
             "row_count": int,
             "duration_ms": int,
@@ -1374,6 +1381,43 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.AI_ANALYSIS_PROPOSAL: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "run_id": str,
+                    "proposal_id": str,
+                    "state": str,
+                    "old_version": int,
+                    "new_version": int,
+                    "digest": str,
+                    "base_digest": str,
+                    "op_count": int,
+                    "failure_code": str,
+                    "canvas_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_ANALYSIS_EGRESS: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "run_id": str,
+                    "request_no": int,
+                    "attempt": str,
+                    "provider": str,
+                    "model_id": str,
+                    "payload_bytes": int,
+                    "catalog_count": int,
+                    "fact_count": int,
+                    "issue_count": int,
+                    "reservation_id": str,
+                    "status": str,
+                }
+            ),
+        ),
         TenantAuditAction.AI_TOOL_CALLED: _TenantAuditActionPolicy(
             category=TenantAuditCategory.DATA_ACCESS,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
@@ -1666,10 +1710,20 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 }
             ),
         ),
+        TenantAuditAction.ANALYSIS_DRAFT_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({}),
+        ),
+        TenantAuditAction.ANALYSIS_DRAFT_DISCARD: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({}),
+        ),
         TenantAuditAction.ANALYSIS_CANVAS_WRITE: _TenantAuditActionPolicy(
             category=TenantAuditCategory.OPERATION,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
-            detail_field_types=MappingProxyType({"dataset_id": str, "node_id": str, "sha256": str, "version": int}),
+            detail_field_types=MappingProxyType({"dataset_ids": str, "node_id": str, "sha256": str, "version": int}),
         ),
         TenantAuditAction.ANALYSIS_CANVAS_EXECUTE: _ANALYSIS_ACCESS,
         TenantAuditAction.ANALYSIS_RECIPE_EXECUTE: _ANALYSIS_ACCESS,

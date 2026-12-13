@@ -1,13 +1,34 @@
 """数据集仅描述获批字段，不接受 SQL 或连接参数。"""
 
+import re
 from datetime import datetime
-from typing import Annotated, Literal, Self
-from uuid import UUID
+from typing import Annotated, Any, Literal, Self
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PrivateAttr,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
+from app.core.errors import AppError, ErrorCode
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
-from app.engine.analytics.plan import Parameter, Plan, Scalar, Strict
+from app.engine.analytics.facts import RunFacts, Sentence
+from app.engine.analytics.graph import Issue, PortState
+from app.engine.analytics.nodes import Scalar
+from app.engine.analytics.plan import GraphFields, Parameter, Plan
+from app.engine.analytics.registry import NodeSpec, Strict
+
+
+class NodeTypes(Strict):
+    items: list[NodeSpec]
+
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
@@ -106,8 +127,49 @@ class CanvasFields(Strict):
 
 
 class CanvasSave(CanvasFields):
+    sql_confirmations: dict[Identifier, str] = Field(default_factory=dict, max_length=64)
+    proposal_id: UUID | None = None
+    draft_revision: UUID | None = None
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
+
+    @field_validator("definition", mode="wrap")
+    @classmethod
+    def graph_errors(cls, value: object, handler: ValidatorFunctionWrapHandler) -> Plan:
+        """只返回受约束的定位信息。判别标签、额外键、配置值和校验器原文均不回显。"""
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            issues: list[JsonValue] = []
+            for error in exc.errors(include_input=False, include_context=False):
+                loc = error["loc"]
+                section = loc[0] if loc else None
+                items = value.get(section) if isinstance(value, dict) and section in ("nodes", "edges") else None
+                identifier = None
+                if isinstance(items, list) and len(loc) > 1 and isinstance(loc[1], int) and 0 <= loc[1] < len(items):
+                    item = items[loc[1]]
+                    key = item.get("id") if isinstance(item, dict) else None
+                    if isinstance(key, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,62}", key):
+                        identifier = key
+                field = None
+                if (
+                    error["type"] != "extra_forbidden"
+                    and len(loc) > 4
+                    and loc[3] == "config"
+                    and isinstance(loc[4], str)
+                ):
+                    field = loc[4]
+                issues.append(
+                    Issue(
+                        code="invalid_config" if section == "nodes" else "invalid_definition",
+                        node_id=identifier if section == "nodes" else None,
+                        edge_id=identifier if section == "edges" else None,
+                        field=field,
+                    ).model_dump(mode="json")
+                )
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED, "请检查画布版本、节点配置和连线", detail={"issues": issues}
+            ) from exc
 
 
 class CanvasVersion(Strict):
@@ -134,7 +196,15 @@ class Stamp(CanvasVersion):
     confirmed_at: datetime
 
 
+class PythonProvenance(CanvasVersion):
+    author_account_id: UUID
+    code_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    origin: Literal["user", "ai_draft"]
+    migrated: bool = False
+
+
 class CanvasItem(CanvasFields):
+    python_provenance: dict[str, PythonProvenance]
     id: UUID
     version: int
     updated_at: datetime
@@ -148,13 +218,133 @@ class CanvasList(BaseModel):
     items: list[CanvasItem]
 
 
+class DraftNode(Strict):
+    id: Identifier
+    type: Identifier
+    config_version: int = Field(ge=1, strict=True)
+    config: dict[str, Any]
+
+
+class DraftPlan(GraphFields):
+    nodes: list[DraftNode] = Field(max_length=64)
+
+
+class DraftContent(Strict):
+    canvas_id: UUID | None = None
+    version: int | None = Field(default=None, ge=1)
+    dataset_versions: dict[UUID, Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=64)
+    definition: DraftPlan
+    parameters: list[Parameter] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def check_base(self) -> Self:
+        if (self.canvas_id is None) != (self.version is None):
+            raise ValueError("画布和版本必须同时指定")
+        roots = {
+            UUID(str(node.config["dataset_id"]))
+            for node in self.definition.nodes
+            if node.type == "dataset" and node.config.get("dataset_id") not in (None, "")
+        }
+        if roots != self.dataset_versions.keys():
+            raise ValueError("草稿数据集版本必须与全部已选入口一致")
+        return self
+
+
+class ProposalBase(Strict):
+    turn_id: UUID
+    workspace_id: UUID
+    revision: UUID
+    draft_revision: UUID | None = None
+    dataset_id: UUID
+    initial_version: int | None = Field(default=None, ge=1, strict=True, description="仅空画布预选数据集的版本")
+    anchor: Identifier | None = None
+    anchor_port: Literal["output", "matched", "unmatched"] | None = None
+    draft: DraftContent
+
+    @model_validator(mode="after")
+    def check_source(self) -> Self:
+        if self.draft.definition.nodes:
+            if self.initial_version is not None or self.dataset_id not in self.draft.dataset_versions:
+                raise ValueError("提案须选择现有数据集入口")
+        elif self.initial_version is None:
+            raise ValueError("空画布须指定预选数据集版本")
+        return self
+
+    @property
+    def dataset_versions(self) -> dict[UUID, int]:
+        if self.initial_version is not None:
+            return {self.dataset_id: self.initial_version}
+        return self.draft.dataset_versions
+
+
+class ProposalRequest(Strict):
+    action: Literal["inspect", "accept", "applied_local", "reject", "cancel"]
+    base: ProposalBase
+    proposal_id: UUID | None = None
+    decision_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def decision(self) -> Self:
+        if self.action != "inspect" and (not self.proposal_id or not self.decision_id):
+            raise ValueError("决定须绑定提案和决定编号")
+        return self
+
+
+class ProposalReview(Strict):
+    proposal_id: UUID
+    state: Literal["ready", "accepted", "applied_local", "rejected", "conflict", "expired", "cancelled"]
+    candidate: Plan | None = None
+    operation_count: int
+    output_count: int = 0
+    column_count: int = 0
+
+
+class DraftWrite(DraftContent):
+    revision: UUID | None = None
+
+
+class DraftResponse(Strict):
+    draft: DraftContent | None
+    revision: UUID | None
+    conflict: bool
+    unavailable: bool = Field(description="副本依赖不可用或权限已变更，仅可按修订号丢弃")
+
+
+type RunState = Literal["queued", "running", "succeeded", "failed", "cancelled", "skipped"]
+
+
+class NodeStatus(Strict):
+    node_id: Identifier
+    state: RunState
+    duration_ms: int = Field(ge=0)
+    error_code: ErrorCode | None = None
+
+
+class RunStatus(Strict):
+    run_id: UUID
+    state: RunState
+    nodes: list[NodeStatus]
+    error_code: ErrorCode | None = None
+
+
+class DraftPreview(DraftContent):
+    run_id: UUID = Field(default_factory=uuid4)
+    node_id: Identifier
+    port: Identifier
+    values: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
+
+
 class Run(CanvasVersion):
+    run_id: UUID = Field(default_factory=uuid4)
     node_id: Identifier | None = None
+    port: Identifier | None = None
     parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
 
 
 class NodeResult(BaseModel):
+    evidence: str | None = Field(default=None, description="本次受保护汇总的短时分析凭据")
     node_id: str
+    port: str
     columns: dict[str, str]
     rows: list[dict[str, Scalar | None]]
     suppressed: bool
@@ -163,7 +353,28 @@ class NodeResult(BaseModel):
     dimensions: list[str]
     schema_only: bool
     protected_display: Literal["—"] | None
+    insight: Sentence | None = None
 
 
 class AnalysisResult(BaseModel):
     nodes: list[NodeResult]
+    status: RunStatus | None = None
+    # 仅供本次服务端调用取证，不进入响应、历史或模型上下文。
+    _facts: RunFacts | None = PrivateAttr(default=None)
+
+    @property
+    def facts(self) -> RunFacts:
+        if self._facts is None:
+            raise ValueError("未运行或证据已失效")
+        return self._facts
+
+
+class DraftValidation(AnalysisResult):
+    issues: list[Issue]
+    sql_pending: list[Identifier]
+    # 只供服务端节点助手判断实际输入端口的保护状态，不进入响应或外发上下文。
+    _ports: dict[tuple[str, str], PortState] = PrivateAttr(default_factory=dict)
+
+
+class DraftResult(AnalysisResult):
+    candidate: Literal[True] = True

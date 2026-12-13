@@ -210,7 +210,9 @@ def extract_tables_from_readonly_pg(
             cur.execute(query)
             description = cur.description or ()
             col_oids = [int(description[idx].type_code) if idx < len(description) else None for idx in range(len(cols))]
-            raw_rows = cur.fetchmany(max_rows + 1)
+            if schema_only and any(oid not in _PG_OID_TO_POLARS_DTYPE for oid in col_oids):
+                raise DuckDBSourceError("无法确定外表列类型，请检查列定义")
+            raw_rows = [] if schema_only else cur.fetchmany(max_rows + 1)
         if len(raw_rows) > max_rows:
             raise DuckDBSourceError(
                 f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，请缩小业务表范围后再取数"

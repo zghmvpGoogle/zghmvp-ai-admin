@@ -85,6 +85,7 @@ def test_tool_modules_matches_exact_tools_files_on_disk() -> None:
     assert tuple(sorted(TOOL_MODULES)) == discovered
     assert set(TOOL_MODULES) == {
         "app.modules.users.tools",
+        "app.modules.analysis.tools",
         "app.modules.announcements.tools",
     }
 
@@ -159,12 +160,22 @@ def test_c4_tool_registry_self_check_and_signed_page_ai_keys() -> None:
     tool_names = {t.name for t in tools}
     assert tool_names == {
         "employee_search",
+        "analysis_describe",
+        "analysis_propose",
+        "analysis_draft_sql",
+        "analysis_draft_python",
+        "analysis_draft_formula",
+        "analysis_read_facts",
         "employee_get",
         "announcement_list_drafts",
         "announcement_get_draft",
         "announcement_update_draft",
     }
 
+    for tool in tools:
+        assert {scene.value for scene in tool.scenes} == (
+            {"analysis_chat"} if tool.name.startswith("analysis_") else {"assistant_chat"}
+        )
     write_tools = [t for t in tools if t.risk is ToolRisk.CONFIRM_WRITE]
     assert [t.name for t in write_tools] == ["announcement_update_draft"]
 

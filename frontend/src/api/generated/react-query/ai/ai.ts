@@ -37,12 +37,15 @@ import type {
   AiScene,
   AiWritingAssistRequest,
   AiWritingAssistResponse,
+  AnalysisChatRequest,
+  AnalysisConversationRequest,
   CreateAiConversationResponse,
   CreatePlatformAiModelRequest,
   ErrorResponse,
   GetPlatformAiUsageParams,
   GetTenantAiUsageParams,
   ListAiConversationsParams,
+  ListAnalysisConversationsParams,
   PlatformAiModelItem,
   PlatformAiProviderItem,
   PlatformAiProvidersResponse,
@@ -561,7 +564,7 @@ export const getListPlatformAiSceneRoutesUrl = () => {
 }
 
 /**
- * @summary 获取全部 5 个 AI 场景的平台默认主备路由
+ * @summary 获取全部 AI 场景的平台默认主备路由
  */
 export const listPlatformAiSceneRoutes = async ( options?: RequestInit): Promise<listPlatformAiSceneRoutesResponse> => {
 
@@ -607,7 +610,7 @@ export type ListPlatformAiSceneRoutesQueryResult = NonNullable<Awaited<ReturnTyp
 export type ListPlatformAiSceneRoutesQueryError = ErrorResponse
 
 
-/** @summary 获取全部 5 个 AI 场景的平台默认主备路由 */
+/** @summary 获取全部 AI 场景的平台默认主备路由 */
 export function useListPlatformAiSceneRoutes<TData = Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError = ErrorResponse>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -618,7 +621,7 @@ export function useListPlatformAiSceneRoutes<TData = Awaited<ReturnType<typeof l
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 获取全部 5 个 AI 场景的平台默认主备路由 */
+/** @summary 获取全部 AI 场景的平台默认主备路由 */
 export function useListPlatformAiSceneRoutes<TData = Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -629,12 +632,12 @@ export function useListPlatformAiSceneRoutes<TData = Awaited<ReturnType<typeof l
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 获取全部 5 个 AI 场景的平台默认主备路由 */
+/** @summary 获取全部 AI 场景的平台默认主备路由 */
 export function useListPlatformAiSceneRoutes<TData = Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 获取全部 5 个 AI 场景的平台默认主备路由 */
+/** @summary 获取全部 AI 场景的平台默认主备路由 */
 export function useListPlatformAiSceneRoutes<TData = Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlatformAiSceneRoutes>>, TError, TData>>, }
  , queryClient?: QueryClient
@@ -1137,7 +1140,7 @@ export const getGetTenantAiSettingsUrl = () => {
 }
 
 /**
- * @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本）
+ * @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本）
  */
 export const getTenantAiSettings = async ( options?: RequestInit): Promise<getTenantAiSettingsResponse> => {
 
@@ -1183,7 +1186,7 @@ export type GetTenantAiSettingsQueryResult = NonNullable<Awaited<ReturnType<type
 export type GetTenantAiSettingsQueryError = ErrorResponse
 
 
-/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本） */
+/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本） */
 export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTenantAiSettings>>, TError = ErrorResponse>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTenantAiSettings>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -1194,7 +1197,7 @@ export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTena
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本） */
+/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本） */
 export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTenantAiSettings>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTenantAiSettings>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -1205,12 +1208,12 @@ export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTena
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本） */
+/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本） */
 export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTenantAiSettings>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTenantAiSettings>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、5 场景生效路由与提示词版本） */
+/** @summary 获取本租户 AI 管理配置（可选模型、自有密钥状态、各场景生效路由与提示词版本） */
 export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTenantAiSettings>>, TError = ErrorResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTenantAiSettings>>, TError, TData>>, }
  , queryClient?: QueryClient
@@ -1857,7 +1860,563 @@ export function useGetTenantAiUsage<TData = Awaited<ReturnType<typeof getTenantA
 
 
 
-export type createAiConversationResponse201 = {
+export type createAnalysisConversationResponse201 = {
+  data: CreateAiConversationResponse
+  status: 201
+}
+
+export type createAnalysisConversationResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 201>
+}
+
+export type createAnalysisConversationResponseSuccess = (createAnalysisConversationResponse201) & {
+  headers: Headers;
+};
+export type createAnalysisConversationResponseError = (createAnalysisConversationResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAnalysisConversationResponse = (createAnalysisConversationResponseSuccess | createAnalysisConversationResponseError)
+
+export const getCreateAnalysisConversationUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/ai/analysis/conversations`
+}
+
+/**
+ * @summary 创建本人分析会话
+ */
+export const createAnalysisConversation = async (analysisConversationRequest: AnalysisConversationRequest, options?: RequestInit): Promise<createAnalysisConversationResponse> => {
+
+  return apiFetch<createAnalysisConversationResponse>(getCreateAnalysisConversationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisConversationRequest)
+  }
+);}
+
+
+
+
+
+export const getCreateAnalysisConversationMutationKey = () => ['createAnalysisConversation'] as const;
+
+export const getCreateAnalysisConversationMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisConversation>>, TError,CreateAnalysisConversationMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAnalysisConversation>>, TError,CreateAnalysisConversationMutationVariables, TContext> => {
+
+const mutationKey = getCreateAnalysisConversationMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnalysisConversation>>, CreateAnalysisConversationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAnalysisConversation(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnalysisConversationMutationResult = NonNullable<Awaited<ReturnType<typeof createAnalysisConversation>>>
+    export type CreateAnalysisConversationMutationBody = AnalysisConversationRequest
+    export type CreateAnalysisConversationMutationError = ErrorResponse
+    export type CreateAnalysisConversationMutationVariables = {data: AnalysisConversationRequest}
+
+    /** @summary 创建本人分析会话 */
+export const useCreateAnalysisConversation = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisConversation>>, TError,CreateAnalysisConversationMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnalysisConversation>>,
+        TError,
+        CreateAnalysisConversationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAnalysisConversationMutationOptions(options), queryClient);
+    }
+    export type listAnalysisConversationsResponse200 = {
+  data: AiConversationListResponse
+  status: 200
+}
+
+export type listAnalysisConversationsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisConversationsResponseSuccess = (listAnalysisConversationsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisConversationsResponseError = (listAnalysisConversationsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisConversationsResponse = (listAnalysisConversationsResponseSuccess | listAnalysisConversationsResponseError)
+
+export const getListAnalysisConversationsUrl = (params?: ListAnalysisConversationsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/ai/analysis/conversations?${stringifiedParams}` : `/api/v1/tenant/ai/analysis/conversations`
+}
+
+/**
+ * @summary 查询本人当前画布的分析会话或全部分析会话的清理列表
+ */
+export const listAnalysisConversations = async (params?: ListAnalysisConversationsParams, options?: RequestInit): Promise<listAnalysisConversationsResponse> => {
+
+  return apiFetch<listAnalysisConversationsResponse>(getListAnalysisConversationsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisConversationsQueryKey = (params?: ListAnalysisConversationsParams,) => {
+    return [
+    `/api/v1/tenant/ai/analysis/conversations`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisConversationsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisConversationsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisConversations>>> = ({ signal }) => listAnalysisConversations(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisConversationsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisConversations>>>
+export type ListAnalysisConversationsQueryError = ErrorResponse
+
+
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
+export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
+ params: undefined |  ListAnalysisConversationsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisConversations>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisConversations>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
+export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
+ params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisConversations>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisConversations>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
+export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
+ params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查询本人当前画布的分析会话或全部分析会话的清理列表 */
+export function useListAnalysisConversations<TData = Awaited<ReturnType<typeof listAnalysisConversations>>, TError = ErrorResponse>(
+ params?: ListAnalysisConversationsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisConversations>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisConversationsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type getAnalysisConversationResponse200 = {
+  data: AiConversationDetailResponse
+  status: 200
+}
+
+export type getAnalysisConversationResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type getAnalysisConversationResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 404>
+}
+
+export type getAnalysisConversationResponseSuccess = (getAnalysisConversationResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisConversationResponseError = (getAnalysisConversationResponse404 | getAnalysisConversationResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisConversationResponse = (getAnalysisConversationResponseSuccess | getAnalysisConversationResponseError)
+
+export const getGetAnalysisConversationUrl = (conversationId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/ai/analysis/conversations/${conversationId}`
+}
+
+/**
+ * @summary 查看本人分析会话
+ */
+export const getAnalysisConversation = async (conversationId: string, options?: RequestInit): Promise<getAnalysisConversationResponse> => {
+
+  return apiFetch<getAnalysisConversationResponse>(getGetAnalysisConversationUrl(conversationId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisConversationQueryKey = (conversationId: string,) => {
+    return [
+    `/api/v1/tenant/ai/analysis/conversations/${conversationId}`
+    ] as const;
+    }
+
+
+export const getGetAnalysisConversationQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisConversation>>, TError = ErrorResponse>(conversationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisConversation>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisConversationQueryKey(conversationId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisConversation>>> = ({ signal }) => getAnalysisConversation(conversationId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: conversationId !== null && conversationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisConversation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisConversationQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisConversation>>>
+export type GetAnalysisConversationQueryError = ErrorResponse
+
+
+/** @summary 查看本人分析会话 */
+export function useGetAnalysisConversation<TData = Awaited<ReturnType<typeof getAnalysisConversation>>, TError = ErrorResponse>(
+ conversationId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisConversation>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisConversation>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisConversation>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看本人分析会话 */
+export function useGetAnalysisConversation<TData = Awaited<ReturnType<typeof getAnalysisConversation>>, TError = ErrorResponse>(
+ conversationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisConversation>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisConversation>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisConversation>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看本人分析会话 */
+export function useGetAnalysisConversation<TData = Awaited<ReturnType<typeof getAnalysisConversation>>, TError = ErrorResponse>(
+ conversationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisConversation>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看本人分析会话 */
+export function useGetAnalysisConversation<TData = Awaited<ReturnType<typeof getAnalysisConversation>>, TError = ErrorResponse>(
+ conversationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisConversation>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisConversationQueryOptions(conversationId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type deleteAnalysisConversationResponse204 = {
+  data: void
+  status: 204
+}
+
+export type deleteAnalysisConversationResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type deleteAnalysisConversationResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 204 | 404>
+}
+
+export type deleteAnalysisConversationResponseSuccess = (deleteAnalysisConversationResponse204) & {
+  headers: Headers;
+};
+export type deleteAnalysisConversationResponseError = (deleteAnalysisConversationResponse404 | deleteAnalysisConversationResponseDefault) & {
+  headers: Headers;
+};
+
+export type deleteAnalysisConversationResponse = (deleteAnalysisConversationResponseSuccess | deleteAnalysisConversationResponseError)
+
+export const getDeleteAnalysisConversationUrl = (conversationId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/ai/analysis/conversations/${conversationId}`
+}
+
+/**
+ * @summary 删除本人分析会话正文
+ */
+export const deleteAnalysisConversation = async (conversationId: string, options?: RequestInit): Promise<deleteAnalysisConversationResponse> => {
+
+  return apiFetch<deleteAnalysisConversationResponse>(getDeleteAnalysisConversationUrl(conversationId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAnalysisConversationMutationKey = () => ['deleteAnalysisConversation'] as const;
+
+export const getDeleteAnalysisConversationMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisConversation>>, TError,DeleteAnalysisConversationMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisConversation>>, TError,DeleteAnalysisConversationMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAnalysisConversationMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAnalysisConversation>>, DeleteAnalysisConversationMutationVariables> = (props) => {
+          const {conversationId} = props ?? {};
+
+          return  deleteAnalysisConversation(conversationId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAnalysisConversationMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAnalysisConversation>>>
+
+    export type DeleteAnalysisConversationMutationError = ErrorResponse
+    export type DeleteAnalysisConversationMutationVariables = {conversationId: string}
+
+    /** @summary 删除本人分析会话正文 */
+export const useDeleteAnalysisConversation = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisConversation>>, TError,DeleteAnalysisConversationMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAnalysisConversation>>,
+        TError,
+        DeleteAnalysisConversationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAnalysisConversationMutationOptions(options), queryClient);
+    }
+    export type streamAnalysisChatResponse200 = {
+  data: string
+  status: 200
+}
+
+export type streamAnalysisChatResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type streamAnalysisChatResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type streamAnalysisChatResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type streamAnalysisChatResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type streamAnalysisChatResponse429 = {
+  data: ErrorResponse
+  status: 429
+}
+
+export type streamAnalysisChatResponse503 = {
+  data: ErrorResponse
+  status: 503
+}
+
+export type streamAnalysisChatResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422 | 429 | 503>
+}
+
+export type streamAnalysisChatResponseSuccess = (streamAnalysisChatResponse200) & {
+  headers: Headers;
+};
+export type streamAnalysisChatResponseError = (streamAnalysisChatResponse403 | streamAnalysisChatResponse404 | streamAnalysisChatResponse409 | streamAnalysisChatResponse422 | streamAnalysisChatResponse429 | streamAnalysisChatResponse503 | streamAnalysisChatResponseDefault) & {
+  headers: Headers;
+};
+
+export type streamAnalysisChatResponse = (streamAnalysisChatResponseSuccess | streamAnalysisChatResponseError)
+
+export const getStreamAnalysisChatUrl = (conversationId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/ai/analysis/conversations/${conversationId}/chat`
+}
+
+/**
+ * @summary 分析画布问答与改动提案流
+ */
+export const streamAnalysisChat = async (conversationId: string,
+    analysisChatRequest: AnalysisChatRequest, options?: RequestInit): Promise<streamAnalysisChatResponse> => {
+
+  return apiFetch<streamAnalysisChatResponse>(getStreamAnalysisChatUrl(conversationId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisChatRequest)
+  }
+);}
+
+
+
+
+
+export const getStreamAnalysisChatMutationKey = () => ['streamAnalysisChat'] as const;
+
+export const getStreamAnalysisChatMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisChat>>, TError,StreamAnalysisChatMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisChat>>, TError,StreamAnalysisChatMutationVariables, TContext> => {
+
+const mutationKey = getStreamAnalysisChatMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof streamAnalysisChat>>, StreamAnalysisChatMutationVariables> = (props) => {
+          const {conversationId,data} = props ?? {};
+
+          return  streamAnalysisChat(conversationId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StreamAnalysisChatMutationResult = NonNullable<Awaited<ReturnType<typeof streamAnalysisChat>>>
+    export type StreamAnalysisChatMutationBody = AnalysisChatRequest
+    export type StreamAnalysisChatMutationError = ErrorResponse
+    export type StreamAnalysisChatMutationVariables = {conversationId: string;data: AnalysisChatRequest}
+
+    /** @summary 分析画布问答与改动提案流 */
+export const useStreamAnalysisChat = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisChat>>, TError,StreamAnalysisChatMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof streamAnalysisChat>>,
+        TError,
+        StreamAnalysisChatMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStreamAnalysisChatMutationOptions(options), queryClient);
+    }
+    export type createAiConversationResponse201 = {
   data: CreateAiConversationResponse
   status: 201
 }

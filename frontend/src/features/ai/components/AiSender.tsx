@@ -58,7 +58,7 @@ export function AiSender({
 
       <TextArea
         fullWidth
-        variant="secondary"
+        variant="primary"
         aria-label="向 AI 助手提问"
         aria-describedby={disabledReason !== null ? disabledHintId : undefined}
         data-testid="ai-sender-input"
@@ -76,7 +76,7 @@ export function AiSender({
           isComposingRef.current = false
         }}
         onKeyDown={handleKeyDown}
-        className="max-h-32 min-h-11 resize-none text-xs leading-relaxed"
+        className="max-h-32 min-h-11 resize-none rounded-md border border-border bg-surface text-xs leading-relaxed"
       />
 
       <div className="flex items-center justify-between gap-2">

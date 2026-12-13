@@ -26,6 +26,7 @@ import { hasPermission } from '@/components/common/Can'
 import { AiConfirmationCard } from '@/features/ai/components/AiConfirmationCard'
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { AiSender } from '@/features/ai/components/AiSender'
+import { AnalysisHistoryCleanup } from '@/features/ai/components/AnalysisHistoryCleanup'
 import { AiThoughtChain, type ThoughtStepItem } from '@/features/ai/components/AiThoughtChain'
 import {
   confirmationCardsReducer,
@@ -636,21 +637,7 @@ export function AiAssistantSidebarPanel({
 
   return (
     <>
-      {/* <1280px 抽屉模式遮罩 */}
-      <div
-        aria-hidden="true"
-        data-testid="ai-sidebar-backdrop"
-        onClick={() => {
-          contextStore.getState().setSidebarOpen(false)
-        }}
-        className="fixed inset-0 z-30 bg-backdrop xl:hidden"
-      />
-
-      <aside
-        aria-label="全局 AI 助手"
-        data-testid="ai-assistant-sidebar"
-        className="fixed top-[52px] right-0 bottom-0 z-40 flex w-[328px] max-w-[92vw] shrink-0 flex-col border-l border-separator bg-surface shadow-overlay xl:sticky xl:top-[52px] xl:z-auto xl:h-[calc(100dvh-52px)] xl:max-w-none xl:shadow-none"
-      >
+      <div className="flex min-h-0 flex-1 flex-col">
         {/* 顶栏标题与会话操作 */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -732,6 +719,7 @@ export function AiAssistantSidebarPanel({
               <span>本人历史会话</span>
               <span className="tabular-nums">{formatNumber(conversations.length)} 条</span>
             </div>
+            {tenantId && !session?.support && <AnalysisHistoryCleanup key={workspaceKey} tenant={tenantId} />}
             {conversationsQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted">
                 <Spinner size="sm" />
@@ -1010,7 +998,7 @@ export function AiAssistantSidebarPanel({
             hasPendingConfirmations ? '请先处理待确认操作' : hasStalledBatch ? '请先继续或放弃已保存的确认批次' : null
           }
         />
-      </aside>
+      </div>
 
       {/* 删除会话二次确认弹窗 */}
       <AlertDialog.Backdrop

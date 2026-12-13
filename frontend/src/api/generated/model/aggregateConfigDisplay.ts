@@ -5,10 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type AggregateNodeDisplay = typeof AggregateNodeDisplay[keyof typeof AggregateNodeDisplay];
+export type AggregateConfigDisplay = typeof AggregateConfigDisplay[keyof typeof AggregateConfigDisplay];
 
 
-export const AggregateNodeDisplay = {
+export const AggregateConfigDisplay = {
   table: 'table',
   chart: 'chart',
   pivot: 'pivot',

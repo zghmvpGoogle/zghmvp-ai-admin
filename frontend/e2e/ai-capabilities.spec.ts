@@ -17,7 +17,7 @@ import {
   type FullstackEnv,
   type OrgAuthGoldenSeedResult,
 } from './support/fullstack-harness'
-import { clickSidebarMenuLink, selectProOptionByValue } from './support/ui-helpers'
+import { clickSidebarMenuLink, selectProOptionByValue, selectProOptionByText } from './support/ui-helpers'
 
 interface WorkerFixtures {
   fullstack: FullstackEnv
@@ -120,6 +120,160 @@ async function loginAndCompleteFirstPasswordChange(
   await page.getByPlaceholder('请输入新密码').fill(input.newPassword)
   await page.getByPlaceholder('请再次输入新密码').fill(input.newPassword)
   await page.getByRole('button', { name: '确认修改密码' }).click()
+}
+
+// #262 接续空图提案的保存。两个账号均由临时测试库创建，协作者只有本部门范围。
+async function acceptCodeRecipe(
+  page: Page,
+  browser: Browser,
+  env: FullstackEnv,
+  seed: OrgAuthGoldenSeedResult,
+  token: string,
+) {
+  const api = `${env.backendURL}/api/v1/tenant`
+  const headers = { Authorization: `Bearer ${token}` }
+  const viewer = 'org_only_viewer'
+  const users = await page.request.get(`${api}/users/employees?keyword=${viewer}`, { headers })
+  const [employee] = (
+    (await users.json()) as { items: { employee_id: string; primary_department: { department_id: string } }[] }
+  ).items
+  const role = await page.request.post(`${api}/roles`, {
+    headers,
+    data: {
+      code: 'recipe_runner',
+      name: '配方执行员',
+      permission_codes: [
+        'ai:assistant:use',
+        'analysis:dataset:read',
+        'analysis:canvas:read',
+        'analysis:canvas:manage',
+        'analysis:canvas:execute',
+        'org:department:read',
+      ],
+      data_scope: { type: 'department' },
+    },
+  })
+  expect(role.ok(), await role.text()).toBe(true)
+  const assignment = await page.request.post(`${api}/roles/assignments`, {
+    headers,
+    data: {
+      employee_id: employee.employee_id,
+      role_id: ((await role.json()) as { role_id: string }).role_id,
+      department_id: employee.primary_department.department_id,
+    },
+  })
+  expect(assignment.ok(), await assignment.text()).toBe(true)
+  const grants = [{ grantee_type: 'employee', grantee_id: employee.employee_id, access_level: 'read' }]
+  const definition = { kind: 'departments' }
+  const created = await page.request.post(`${api}/analysis/datasets`, {
+    headers,
+    data: { name: '代码验收部门', definition, grants },
+  })
+  expect(created.ok(), await created.text()).toBe(true)
+  const dataset = ((await created.json()) as { id: string }).id
+  await page.reload()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const library = page.getByRole('complementary', { name: '节点库' })
+  const dialog = page.getByRole('dialog')
+  const apply = dialog.getByRole('button', { name: '应用', exact: true })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '代码验收部门')
+  await apply.click()
+  const before = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).length
+  await library.getByRole('button', { name: 'SQL', exact: true }).click()
+  await button('AI 起草').click()
+  await button('按维度统计数量').click()
+  const card = dialog.getByRole('region', { name: '画布改动提案' })
+  await expect(card).toContainText('AI 起草·待确认', { timeout: 20000 })
+  await expect(card).toContainText('SELECT name, count(*) FROM dataset GROUP BY name')
+  await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'sql-assistant.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'sql-assistant-narrow.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await button('填入编辑器').click()
+  await expect(card).toHaveCount(0)
+  await apply.click()
+  await expect(button('运行画布')).toBeDisabled()
+  await button('保存画布').click()
+  await dialog.getByLabel('画布名称').fill('协作代码配方')
+  await dialog.getByText('设为分析配方').click()
+  await expect(save).toBeDisabled()
+  await dialog.getByText('已核对并确认以上 SQL').click()
+  const saved = page.waitForResponse((r) => r.url().endsWith('/analysis/canvases') && r.request().method() === 'POST')
+  await save.click()
+  const recipe = ((await (await saved).json()) as { id: string }).id
+  await expect(page.getByText('版本 1', { exact: true })).toBeVisible()
+  const run = async () => {
+    const result = page.waitForResponse((r) => r.url().endsWith('/execute'))
+    await button('运行画布').click()
+    const response = await result
+    expect(response.ok(), await response.text()).toBe(true)
+    return (await response.json()) as { nodes: { rows: unknown[] }[] }
+  }
+  await run()
+  await library.getByRole('button', { name: '公式', exact: true }).click()
+  await button('AI 起草').click()
+  await dialog.getByRole('textbox', { name: '起草指令' }).fill('将空值填零')
+  await button('起草候选').click()
+  await expect(card).toContainText('coalesce(metric_0, 0)', { timeout: 20000 })
+  await button('填入编辑器').click()
+  await expect(dialog.getByRole('textbox', { name: '公式' })).toHaveValue('coalesce(metric_0, 0)')
+  await apply.click()
+  await library.getByRole('button', { name: 'Python', exact: true }).click()
+  await button('AI 起草').click()
+  await button('将度量乘以二').click()
+  await expect(card).toContainText('AI 起草·待确认', { timeout: 20000 })
+  await expect(card).toContainText('metric_0')
+  await button('填入编辑器').click()
+  await expect(card).toHaveCount(0)
+  await apply.click()
+  await button('保存画布').click()
+  await save.click()
+  await expect(page.getByText('版本 2', { exact: true })).toBeVisible()
+  await expect(button('运行画布')).toBeDisabled()
+  await page.getByRole('button', { name: /核对并确认/ }).click()
+  await button('确认代码').click()
+  await expect(page.getByText('版本 3', { exact: true })).toBeVisible()
+  const ownerResult = await run()
+  expect(ownerResult.nodes.at(-1)?.rows.length).toBeGreaterThan(1)
+  const formula = page.locator('.react-flow__node').filter({ hasText: '公式' })
+  await expect(formula).toHaveAccessibleName(/calculated最高，为 /)
+  const capture = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).slice(before).join('')
+  expect(capture).toContain('analysis_draft_formula')
+  expect(capture).toContain('analysis_draft_python')
+  expect(capture).toContain('analysis_draft_sql')
+  expect(capture).not.toMatch(/代码验收部门|协作代码配方|metric_0|SELECT name|department_name/)
+  const url = `${api}/analysis/canvases/${recipe}`
+  expect((await page.request.put(`${url}/grants`, { headers, data: { version: 3, grants } })).ok()).toBe(true)
+  const ctx = await openFreshContext(browser, env.baseURL)
+  try {
+    const peer = await ctx.newPage()
+    const login = trackLatestAccessToken(peer)
+    await loginAndCompleteFirstPasswordChange(peer, {
+      username: viewer,
+      initialPassword: requireValue(seed.initialPasswords[viewer], '协作者初始密码'),
+      newPassword: `Canvas!Viewer26#${RUN_TAG}`,
+    })
+    await expect(peer.getByTestId('tenant-header-name')).toBeVisible()
+    await clickSidebarMenuLink(peer, '租户工作区导航', '数据分析', '分析画布')
+    await expect(
+      peer.getByRole('complementary', { name: '节点库' }).getByRole('button', { name: 'Python' }),
+    ).toHaveCount(0)
+    const peerHeaders = { Authorization: `Bearer ${login.getToken()}` }
+    const execute = () => peer.request.post(`${url}/execute`, { headers: peerHeaders, data: { version: 4 } })
+    const result = await execute()
+    expect(result.ok(), await result.text()).toBe(true)
+    expect(((await result.json()) as { nodes: { rows: unknown[] }[] }).nodes.at(-1)?.rows).toHaveLength(1)
+    const revoke = await page.request.post(`${api}/analysis/datasets`, {
+      headers,
+      data: { id: dataset, version: 1, name: '代码验收部门', definition, grants: [] },
+    })
+    expect(revoke.ok(), await revoke.text()).toBe(true)
+    expect((await execute()).status()).toBe(403)
+  } finally {
+    await ctx.close()
+  }
 }
 
 async function loginWithPassword(page: Page, username: string, password: string): Promise<void> {
@@ -293,9 +447,10 @@ test.describe
   let adminPlatformToken = ''
   let adminAlphaToken = ''
   let scenario2ConversationId = ''
+  const analysisConversationIds = new Set<string>()
 
-  test('00. 初始化黄金样表并在平台端配置 dev_local 本地模拟供应商与 5 场景默认路由', async ({ browser, fullstack }) => {
-    test.setTimeout(120_000)
+  test('00a. 配置 6 场景默认路由，验证分析问答主备切换与历史', async ({ browser, fullstack }) => {
+    test.setTimeout(360_000)
     expect(isProcessGroupAlive(fullstack.backendPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.mockAiProviderPid)).toBe(true)
@@ -369,7 +524,7 @@ test.describe
       await expect(testRes).toContainText('连接成功')
       await expect(testRes).toContainText(/\d+\s*ms/)
 
-      // 配置 5 个 AI 场景默认路由（primary=mock-chat, backup=mock-backup）并检查只读提示词抽屉
+      // 配置 6 个 AI 场景默认路由（primary=mock-chat, backup=mock-backup）并检查只读提示词抽屉
       await page.getByRole('tab', { name: '场景默认路由' }).click()
       const providersResp = await page.request.get(`${fullstack.backendURL}/api/v1/platform/ai/providers`, {
         headers: { Authorization: `Bearer ${adminPlatformToken}` },
@@ -388,7 +543,14 @@ test.describe
         'backupModelId',
       )
 
-      for (const scene of ['assistant_chat', 'list_filter', 'record_summary', 'form_fill', 'announcement_draft']) {
+      for (const scene of [
+        'assistant_chat',
+        'analysis_chat',
+        'list_filter',
+        'record_summary',
+        'form_fill',
+        'announcement_draft',
+      ]) {
         await selectProOptionByValue(page, page.getByTestId(`platform-route-primary-${scene}`), primaryModelId)
         await selectProOptionByValue(page, page.getByTestId(`platform-route-backup-${scene}`), backupModelId)
         await page.getByTestId(`platform-route-save-${scene}`).click()
@@ -440,14 +602,142 @@ test.describe
       await expect(page.getByTestId('tenant-header-name')).toContainText(seed.alphaName)
       adminAlphaToken = tokenTracker.getToken()
       expect(adminAlphaToken).toBeTruthy()
+      await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
+      const panel = page.getByRole('complementary', { name: '分析对话' })
+      // 仅记录本页实际发送过消息的会话，供后续清理时逐条核对归属。
+      page.on('request', (request) => {
+        const match = request.url().match(/\/tenant\/ai\/analysis\/conversations\/([a-f0-9-]+)\/chat$/)
+        if (request.method() === 'POST' && match?.[1]) analysisConversationIds.add(match[1])
+      })
+      await panel.getByRole('button', { name: '支持哪些节点类型' }).click()
+      const capture = requireValue(fullstack.mockAiCapturePath, 'mockAiCapturePath')
+      const before = readCaptureLines(capture).length
+      const failPrimary = await page.request.post(`${mockProviderUrl}/__mock/fail-next`, { data: { mode: '429' } })
+      expect(failPrimary.ok()).toBe(true)
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(panel.getByRole('log')).toContainText('分组汇总')
+      await expect(panel.getByRole('log')).toContainText('图表展示')
+      const attempts = readCaptureLines(capture).slice(before)
+      expect(attempts).toHaveLength(3)
+      expect(attempts[0]).toContain('mock-chat')
+      expect(attempts[1]).toContain('mock-backup')
+      expect(attempts[0].replace('mock-chat', 'mock-backup')).toEqual(attempts[1])
+      expect(attempts.join('')).not.toMatch(/支持哪些节点类型|employee_search|announcement_update_draft/)
+      await panel.getByRole('button', { name: '新对话', exact: true }).click()
+      await expect(panel.getByRole('log')).not.toContainText('分组汇总')
+      await panel.getByRole('button', { name: /分析会话历史/ }).click()
+      await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
+      await expect(panel.getByRole('log')).toContainText('分组汇总')
+
+      const created = await page.request.post(`${fullstack.backendURL}/api/v1/tenant/analysis/datasets`, {
+        headers: { Authorization: `Bearer ${adminAlphaToken}` },
+        data: { name: '员工提案样例', definition: { kind: 'employees' } },
+      })
+      expect(created.status()).toBe(200)
+      await page.reload()
+      await panel.getByRole('button', { name: /分析会话历史/ }).click()
+      await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
+      await expect(panel.getByRole('log')).toContainText('分组汇总')
+      const question = '按部门统计人数并画柱状图'
+      const card = panel.getByRole('region', { name: '画布改动提案' })
+      const graph = page.getByRole('region', { name: '分析计划' })
+      const baseline = readCaptureLines(capture).length
+      await expect(
+        page.getByRole('complementary', { name: '节点库' }).getByRole('button', { name: /读取数据集/ }),
+      ).toBeEnabled()
+      await panel.getByTestId('ai-sender-input').fill(question)
+      expect((await page.request.post(`${mockProviderUrl}/__mock/fail-next`, { data: { mode: '429' } })).ok()).toBe(
+        true,
+      )
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(card).toContainText('候选结构 · 3 个节点 · 2 条连线', { timeout: 20000 })
+      const proposalRequests = readCaptureLines(capture).slice(baseline)
+      expect(proposalRequests).toHaveLength(3)
+      expect(proposalRequests[0].replace('mock-chat', 'mock-backup')).toEqual(proposalRequests[1])
+      expect(proposalRequests.join('')).toContain('analysis_propose')
+      expect(proposalRequests.join('')).not.toMatch(
+        /员工提案样例|按部门统计人数|department_name|employee_no|dataset_id/,
+      )
+      await card.getByRole('button', { name: '查看差异' }).click()
+      await expect(graph.locator('.react-flow__node')).toHaveCount(3)
+      await expect(graph.locator('.react-flow__node').first()).toContainText('新增')
+      await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
+      for (const width of [1440, 1080]) {
+        await page.setViewportSize({ width, height: 900 })
+        if (width === 1080) await page.getByRole('button', { name: '切换至暗色模式' }).click()
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+          .toBe(true)
+        await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `proposal-${String(width)}.png`), fullPage: true })
+      }
+      await page.getByRole('button', { name: '切换至亮色模式' }).click()
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await card.getByRole('button', { name: '保留为分支' }).click()
+      await expect(graph).toContainText('分支对比')
+      await card.getByRole('button', { name: '应用到草稿' }).click()
+      await expect(panel).toContainText('已应用到草稿')
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect(graph).toContainText('从一个数据集开始分析')
+      await graph.getByRole('button', { name: '对比分支' }).click()
+      await expect(graph.locator('.react-flow__node')).toHaveCount(3)
+      await graph.getByRole('button', { name: '返回草稿' }).click()
+      await panel.getByTestId('ai-sender-input').fill(question)
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(card).toBeVisible({ timeout: 20000 })
+      const library = page.getByRole('complementary', { name: '节点库' })
+      await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工提案样例')
+      await page.getByRole('dialog').getByRole('button', { name: '应用', exact: true }).click()
+      await expect(panel).toContainText('旧提案无法应用')
+      await expect(panel.getByRole('button', { name: '应用到草稿' })).toHaveCount(0)
+      await expect(graph.locator('.react-flow__node')).toHaveCount(1)
+
+      // 回到空图再生成一次。核对浏览器往返后的候选摘要，之前撤销的提案不能关联这次保存。
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect(graph).toContainText('从一个数据集开始分析')
+      await panel.getByTestId('ai-sender-input').fill(question)
+      await panel.getByTestId('ai-sender-input').press('Enter')
+      await expect(card).toBeVisible({ timeout: 20000 })
+      const receipt = page.waitForResponse(
+        (response) =>
+          response.url().includes('/analysis/proposals/') &&
+          response.request().method() === 'POST' &&
+          (response.request().postDataJSON() as { action: string }).action === 'applied_local',
+      )
+      await card.getByRole('button', { name: '应用到草稿' }).click()
+      const applied = await receipt
+      const decision = (await applied.json()) as { state: string; proposal_id: string }
+      expect(decision.state).toBe('applied_local')
+      await page.getByRole('button', { name: '保存画布', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('画布名称').fill('提案保存验证')
+      const saved = page.waitForResponse(
+        (response) => response.url().endsWith('/analysis/canvases') && response.request().method() === 'POST',
+      )
+      await dialog.getByRole('button', { name: '保存', exact: true }).click()
+      const canvas = (await (await saved).json()) as { id: string; version: number }
+      expect(canvas.version).toBe(1)
+      const persisted = await fullstack.inspectAiConversationState({
+        tenantCode: TENANT_ALPHA_CODE,
+        conversationId: requireValue(applied.url().split('/').at(-1), '分析会话编号'),
+      })
+      expect(persisted.savedProposals).toEqual([
+        { proposal_id: decision.proposal_id, canvas_id: canvas.id, version: canvas.version },
+      ])
+      expect(analysisConversationIds.size).toBe(1)
+      await acceptCodeRecipe(page, browser, fullstack, seed, adminAlphaToken)
+      // SQL、公式和 Python 的节点助手各自创建独立会话。
+      expect(analysisConversationIds.size).toBe(4)
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])
     } finally {
       await adminCtx.close()
     }
+  })
 
-    // 2. 完成 5 名黄金样表主体的首次改密（每个主体只做一次，后续直接密码登录）
+  test('00b. 初始化黄金样表的五名测试用户', async ({ browser, fullstack }) => {
+    test.setTimeout(120_000)
+    // 每个主体只做一次，后续直接密码登录。
     const subjects: Array<{ username: string; newPassword: string }> = [
       { username: 'zhang_ming', newPassword: PASSWORDS.zhangMing },
       { username: 'li_hua', newPassword: PASSWORDS.liHua },
@@ -1039,6 +1329,20 @@ test.describe
       expect(scenario2ConversationId).toBeTruthy()
       await openAiSidebarIfClosed(page)
       await page.getByTestId('ai-history-toggle-btn').click()
+      await page.getByRole('button', { name: '管理我的分析会话' }).click()
+      const cleanup = page.getByRole('region', { name: '分析会话清理' })
+      await expect(cleanup.getByRole('button', { name: /删除分析会话/ })).toHaveCount(4)
+      await expect(cleanup).not.toContainText('支持哪些节点类型')
+      await expect(cleanup).not.toContainText(/按维度统计数量|将空值填零|将度量乘以二/)
+      for (const id of analysisConversationIds) {
+        const remove = cleanup.getByRole('button', { name: new RegExp(`删除分析会话 .*${id.slice(-8)}$`) })
+        await remove.click()
+        const confirm = page.getByRole('alertdialog')
+        await confirm.getByRole('button', { name: '确认删除' }).click()
+        await expect(confirm).toBeHidden()
+        await expect(remove).toHaveCount(0)
+      }
+      await expect(cleanup).toContainText('暂无分析会话')
       await page.getByTestId(`ai-delete-conv-${scenario2ConversationId}`).click()
       await expect(page.getByText(/正文立即清除、保留计量与工具审计/)).toBeVisible()
       await page.getByTestId('ai-delete-conv-confirm-btn').click()

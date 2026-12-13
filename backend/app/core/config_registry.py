@@ -40,6 +40,8 @@ ANALYSIS_SOURCE_MAX_ROWS_KEY: Final[str] = "analysis.source_max_rows"
 ANALYSIS_MAX_ROWS_KEY: Final[str] = "analysis.max_rows"
 ANALYSIS_MEMORY_MB_KEY: Final[str] = "analysis.memory_mb"
 ANALYSIS_THREADS_KEY: Final[str] = "analysis.threads"
+ANALYSIS_PER_USER_KEY: Final[str] = "analysis.concurrent_per_user"
+ANALYSIS_PER_TENANT_KEY: Final[str] = "analysis.concurrent_per_tenant"
 TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
@@ -1309,8 +1311,8 @@ for _default_declaration in (
     ),
     ConfigDeclaration(
         name=ANALYSIS_SOURCE_MAX_ROWS_KEY,
-        title="分析外表读取行数上限",
-        description="分析外表读取行数上限，租户只能收紧",
+        title="分析数据集读取行数上限",
+        description="每个分析输入的完整行数上限，租户只能收紧",
         category=ConfigCategory.ANALYSIS,
         value_type=ConfigValueType.INT,
         default=100000,
@@ -1338,16 +1340,36 @@ for _default_declaration in (
     ConfigDeclaration(
         name=ANALYSIS_MEMORY_MB_KEY,
         title="分析内存上限",
-        description="分析内存上限，租户只能收紧",
+        description="每个分析进程就绪后可新增的工作内存，租户只能收紧",
         category=ConfigCategory.ANALYSIS,
         value_type=ConfigValueType.INT,
-        default=256,
+        default=512,
         allow_tenant_override=True,
         stricter_direction=StricterDirection.LOWER,
         effect=ConfigEffect.IMMEDIATE,
         unit=ConfigUnit.MB,
         minimum=64,
         maximum=1024,
+    ),
+    *(
+        ConfigDeclaration(
+            name=key,
+            title=title,
+            description="正式运行与候选预览共用并发名额，租户只能收紧",
+            category=ConfigCategory.ANALYSIS,
+            value_type=ConfigValueType.INT,
+            default=cap,
+            allow_tenant_override=True,
+            stricter_direction=StricterDirection.LOWER,
+            effect=ConfigEffect.IMMEDIATE,
+            unit=ConfigUnit.ENTRIES,
+            minimum=1,
+            maximum=32,
+        )
+        for key, title, cap in (
+            (ANALYSIS_PER_USER_KEY, "每人同时运行的分析数", 2),
+            (ANALYSIS_PER_TENANT_KEY, "租户同时运行的分析数", 6),
+        )
     ),
     ConfigDeclaration(
         name=ANALYSIS_THREADS_KEY,

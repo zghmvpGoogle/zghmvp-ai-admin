@@ -491,7 +491,7 @@ export function ProTable<TRow extends RowData>({
             data-table-scroll="true"
             data-ping-left={pingLeft ? 'true' : 'false'}
             data-ping-right={pingRight ? 'true' : 'false'}
-            className={`relative w-full overflow-x-auto ${maxBodyHeightClassName ?? ''}`.trim()}
+            className={`@container relative w-full overflow-x-auto ${maxBodyHeightClassName ?? ''}`.trim()}
           >
             <table
               role="grid"
@@ -550,7 +550,7 @@ export function ProTable<TRow extends RowData>({
                               : undefined
                         const stickyHeaderClass =
                           fixed === 'right'
-                            ? 'sticky right-0 z-20 w-px min-w-[88px] bg-clip-padding px-4'
+                            ? 'sticky right-0 z-20 w-px min-w-[88px] bg-clip-padding px-2 @lg:px-4'
                             : fixed === 'left'
                               ? 'sticky left-0 z-20 bg-clip-padding px-3'
                               : 'relative px-3'
@@ -610,13 +610,16 @@ export function ProTable<TRow extends RowData>({
               <tbody>
                 {rows.length === 0 ? (
                   <tr role="row">
-                    <td role="gridcell" colSpan={Math.max(1, totalVisibleCols)} className="px-4 py-12">
-                      {emptyState ?? (
-                        <div className="flex flex-col items-center justify-center gap-1.5 text-center">
-                          <p className="text-sm font-medium text-foreground">暂无数据</p>
-                          <p className="text-xs text-muted">当前条件下没有匹配的记录</p>
-                        </div>
-                      )}
+                    <td role="gridcell" colSpan={Math.max(1, totalVisibleCols)} className="p-0">
+                      {/* 空状态相对滚动视口居中，避免宽表将提示推到屏幕之外。 */}
+                      <div className="sticky left-0 w-[100cqi] px-4 py-12 text-center">
+                        {emptyState ?? (
+                          <div className="flex flex-col items-center justify-center gap-1.5 text-center">
+                            <p className="text-sm font-medium text-foreground">暂无数据</p>
+                            <p className="text-xs text-muted">当前条件下没有匹配的记录</p>
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -721,7 +724,7 @@ export function ProTable<TRow extends RowData>({
                                   : undefined
                             const stickyCellClass =
                               fixed === 'right'
-                                ? `sticky right-0 z-10 w-px min-w-[88px] bg-clip-padding px-4 whitespace-nowrap transition-colors motion-reduce:transition-none ${stickyCellBgClass}`
+                                ? `sticky right-0 z-10 w-px min-w-[88px] bg-clip-padding px-2 whitespace-nowrap transition-colors motion-reduce:transition-none @lg:px-4 ${stickyCellBgClass}`
                                 : fixed === 'left'
                                   ? `sticky left-0 z-10 bg-clip-padding px-3 whitespace-nowrap transition-colors motion-reduce:transition-none ${stickyCellBgClass}`
                                   : 'px-3'

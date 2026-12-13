@@ -190,7 +190,7 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
     }
 
     // 关键基准数值校验（极客蓝混合）
-    expect(lightBlock).toContain('--background: oklch(0.9702 0 0);')
+    expect(lightBlock).toContain('--background: oklch(1 0 0);')
     expect(lightBlock).toContain('--surface: var(--white);')
     expect(lightBlock).toContain('--accent: oklch(0.5218 0.2301 266.85);')
     expect(darkBlock).toContain('--background: oklch(0.1448 0 0);')

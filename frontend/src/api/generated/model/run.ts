@@ -9,6 +9,8 @@ import type { RunParameters } from './runParameters';
 export interface Run {
   /** @minimum 1 */
   version: number;
+  run_id?: string;
   node_id?: string | null;
+  port?: string | null;
   parameters?: RunParameters;
 }

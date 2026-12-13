@@ -1,6 +1,12 @@
-import { Button } from '@heroui/react'
+import { Button, Chip } from '@heroui/react'
+import { stateLabels } from './run'
 import {
+  Eye,
   Database,
+  Split,
+  Merge,
+  Rows3,
+  Search,
   ListFilter,
   Sigma,
   Divide,
@@ -13,30 +19,44 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
-import type { CanvasItem, Plan, Position } from '@/api/generated/model'
+import { lazy, Suspense, useEffect, useState, useRef, useMemo } from 'react'
+import { formatNumber } from '@/lib/format'
+import type { CanvasItem, DatasetItem, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
 import {
   canConnect,
-  labels,
   locate,
   needsConfirmation,
   protection,
-  reconnect,
+  address,
+  connect,
+  disconnect,
+  type Issue,
+  type Link,
   type Draft,
   type Results,
   type Step,
 } from './model'
 
+import { InsightButton } from './InsightButton'
+import { specFor, type Catalogue, type Spec } from './schema'
+
+const cardSize = { width: 220, height: 128 }
+const splitCardSize = { width: 220, height: 176 }
+
 export const icons = {
-  dataset: Database,
-  filter: ListFilter,
-  aggregate: Sigma,
-  post_calc: Divide,
-  select_rename: Columns3,
-  sort: ArrowDownWideNarrow,
-  output: ChartColumn,
-  sql: CodeXml,
-  python: Braces,
+  database: Database,
+  split: Split,
+  join: Merge,
+  union: Rows3,
+  lookup: Search,
+  funnel: ListFilter,
+  sigma: Sigma,
+  divide: Divide,
+  columns: Columns3,
+  order: ArrowDownWideNarrow,
+  chart: ChartColumn,
+  query: CodeXml,
+  braces: Braces,
 }
 export async function layout(plan: Plan) {
   const { default: ELK } = await import('elkjs/lib/elk.bundled.js')
@@ -48,8 +68,8 @@ export async function layout(plan: Plan) {
       'elk.layered.spacing.nodeNodeBetweenLayers': '56',
       'elk.spacing.nodeNode': '36',
     },
-    children: plan.nodes.map((n) => ({ id: n.id, width: 220, height: 96 })),
-    edges: plan.edges.map((e) => ({ id: `edge-${e.target}`, sources: [e.source], targets: [e.target] })),
+    children: plan.nodes.map((n) => ({ id: n.id, ...(n.type === 'split' ? splitCardSize : cardSize) })),
+    edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
   return {
     ...plan,
@@ -62,37 +82,45 @@ export async function layout(plan: Plan) {
   }
 }
 interface Props {
+  diff?: ReturnType<typeof import('./proposal').difference>
   fitRequest: number
   draft: Draft
   saved?: CanvasItem
+  sqlPending?: string[]
   results: Results
+  progress: NodeStatus[]
   disabled: boolean
-  select: (id: string) => void
+  select: (id: string, port?: string) => void
+  preview?: (id: string, port: string) => void
   edit: (draft: Draft) => void
   configure: (step: Step) => void
-  dataset: string
+  datasets: DatasetItem[]
+  schema: Results
+  issues: Issue[]
+  drop: (spec: Spec, point: Position) => void
+  specs: Catalogue
 }
-function summary(n: Step, name: string) {
-  switch (n.type) {
-    case 'dataset':
-      return name
-    case 'aggregate':
-      return n.groups?.join(' × ') || '全部汇总'
-    case 'post_calc':
-      return `${n.numerator} ÷ ${n.denominator}`
-    case 'sort':
-      return `${n.column} · ${n.descending ? '降序' : '升序'}`
-    case 'select_rename':
-      return Object.keys(n.columns).join('、')
-    case 'filter':
-      return n.column + ' · ' + (n.parameter ?? String(n.value))
-    case 'output':
-      return '展示分析结果'
-    case 'python':
-      return n.code_source === 'user' ? '自主编写' : 'AI 起草'
-    case 'sql':
-      return '受限聚合查询'
-  }
+function summary(n: Step, name: string, spec: Spec) {
+  if (spec.privacy === 'source') return name
+  const entries = Object.entries(spec.form.properties)
+  const config: Record<string, unknown> = { ...n.config }
+  const values = entries.flatMap(([key, field]) => {
+    const value = config[key]
+    switch (field['x-widget']) {
+      case 'columns':
+        return Array.isArray(value) && value.length ? [value.join(' × ')] : ['全部汇总']
+      case 'column':
+      case 'param':
+        return typeof value === 'string' ? [value] : []
+      case 'mapping':
+        return value && typeof value === 'object' ? [Object.keys(value).join('、')] : []
+      case 'display':
+        return typeof value === 'string' ? [field['x-labels']?.[value] ?? ''] : []
+      default:
+        return []
+    }
+  })
+  return values.join(' · ') || spec.description
 }
 const Flow = lazy(async () => {
   const [{ ReactFlow, Handle, Position, Background, useReactFlow, useViewportStore, MiniMap }] = await Promise.all([
@@ -102,24 +130,119 @@ const Flow = lazy(async () => {
   function Card({
     data,
   }: {
-    data: { node: Step; title: string; status: string; warning: boolean; active: boolean; select: () => void }
+    data: {
+      spec: Spec
+      change?: string
+      title: string
+      status: string
+      progress?: NodeStatus
+      warning: boolean
+      active: boolean
+      select: (id?: string) => void
+      insight?: Sentence | null
+      columns: Record<string, string>
+      preview?: (port: string) => void
+      issues: Issue[]
+    }
   }) {
-    const Icon = icons[data.node.type]
+    const { fitView } = useReactFlow()
+    const Icon = icons[data.spec.icon]
+    function ports(side: 'source' | 'target') {
+      const output = side === 'source'
+      const list = output ? data.spec.outputs : data.spec.inputs
+      return list.map((p, index) => {
+        const top = 88 + index * 46
+        const error = data.issues.some((i) => i.port === p.name)
+        return (
+          <div key={p.name}>
+            <span
+              style={{ top: top - 8 }}
+              className={`absolute text-xs ${output ? 'right-3' : 'left-3'} ${error ? 'font-medium text-danger' : 'text-muted'}`}
+            >
+              {p.label}
+              {p.required ? ' *' : ''}
+            </span>
+            {output && (
+              <div className="absolute inset-x-2 flex items-center gap-1" style={{ top: top + 8 }}>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={data.columns[p.name]}>
+                  {data.columns[p.name] || '结构待确定'}
+                </span>
+                <Button
+                  className="shrink-0"
+                  onPointerDown={(event) => {
+                    event.stopPropagation()
+                  }}
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  aria-label={`预览${data.spec.label}的${p.label}端口`}
+                  isDisabled={!data.preview}
+                  onPress={() => data.preview?.(p.name)}
+                >
+                  <Eye size={14} />
+                </Button>
+              </div>
+            )}
+            <Handle
+              id={p.name}
+              type={side}
+              position={output ? Position.Right : Position.Left}
+              aria-label={`${data.spec.label} · ${p.label}`}
+              style={{
+                top,
+                background: error ? 'var(--danger)' : output ? 'var(--accent)' : 'var(--muted)',
+                width: 12,
+                height: 12,
+              }}
+            />
+          </div>
+        )
+      })
+    }
     return (
       <div
-        className={`flex h-24 w-[220px] flex-col gap-1 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
+        style={data.spec.outputs.length > 1 ? splitCardSize : cardSize}
+        className={`relative flex w-[220px] flex-col gap-0.5 rounded-lg border bg-surface px-3 py-2 shadow-surface ${data.issues.length ? 'border-danger' : data.active ? 'border-accent ring-2 ring-accent/15' : 'border-border'}`}
       >
-        {data.node.type !== 'dataset' && (
-          <Handle
-            type="target"
-            position={Position.Left}
-            style={{ background: 'var(--border)', width: 10, height: 10 }}
-          />
+        {data.change && (
+          <span
+            className={`absolute -top-3 right-2 rounded-md px-2 text-xs font-semibold ${data.change === '删除' ? 'bg-danger-soft text-danger-soft-foreground' : data.change === '新增' ? 'bg-success-soft text-success-soft-foreground' : 'bg-accent-soft text-accent-soft-foreground'}`}
+          >
+            {data.change}
+          </span>
         )}
-        <Button size="sm" variant="ghost" onPress={data.select} className="justify-start gap-2 px-0 font-semibold">
-          <Icon size={16} className="text-link" />
-          {labels[data.node.type]}
-        </Button>
+        {ports('target')}
+        <div className="flex items-center justify-between gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              data.select()
+            }}
+            className="justify-start gap-2 px-0 font-semibold"
+          >
+            <Icon size={16} className="text-link" />
+            {data.spec.label}
+          </Button>
+          {data.progress && (
+            <Chip
+              size="sm"
+              variant="soft"
+              color={
+                data.progress.state === 'failed'
+                  ? 'danger'
+                  : data.progress.state === 'running'
+                    ? 'accent'
+                    : data.progress.state === 'succeeded'
+                      ? 'success'
+                      : 'default'
+              }
+              title={`耗时 ${formatNumber(data.progress.duration_ms)} 毫秒`}
+            >
+              {data.progress.error_code === 'ANALYSIS_TIMEOUT' ? '超时' : stateLabels[data.progress.state]}
+            </Chip>
+          )}
+        </div>
         <span className="truncate text-xs" title={data.title}>
           {data.title}
         </span>
@@ -129,11 +252,17 @@ const Flow = lazy(async () => {
         >
           {data.status}
         </span>
-        <Handle
-          type="source"
-          position={Position.Right}
-          style={{ background: 'var(--accent)', width: 10, height: 10 }}
-        />
+        {data.insight && (
+          <InsightButton
+            insight={data.insight}
+            warning={data.warning}
+            jump={(id) => {
+              data.select(id)
+              void fitView({ nodes: [{ id }], padding: 18, maxZoom: 1 })
+            }}
+          />
+        )}
+        {ports('source')}
       </div>
     )
   }
@@ -170,44 +299,167 @@ const Flow = lazy(async () => {
       </div>
     )
   }
-  function Graph({ draft, fitRequest, saved, results, select, edit, disabled, configure, dataset }: Props) {
+  function Graph({
+    diff,
+    specs,
+    draft,
+    fitRequest,
+    saved,
+    sqlPending,
+    results,
+    progress,
+    select,
+    preview,
+    edit,
+    disabled,
+    configure,
+    datasets,
+    schema,
+    issues,
+    drop,
+  }: Props) {
     const { plan, selected } = draft
     const [moving, move] = useState<{ id: string; point: Position } | null>(null)
+    const reconnecting = useRef<string | undefined>(undefined)
+    const [focused, focus] = useState<string>()
+    const [flow, setFlow] = useState<{ screenToFlowPosition: (point: Position) => Position }>()
+    const valid = (link: Link, id?: string) => !disabled && canConnect(plan, link, { specs, datasets, schema }, id)
+    const apply = (link: Link, id?: string) => {
+      if (!valid(link, id)) return
+      edit({ ...draft, selected: link.target, port: undefined, plan: connect(plan, link, id) })
+    }
     const nodes = plan.nodes.map((node) => {
-      const result = results[node.id],
-        pending = needsConfirmation(node, saved)
-      const status = pending
-        ? 'Python 待确认'
-        : result?.suppressed
-          ? protection(result)
-          : result?.schema_only
-            ? '仅列结构'
-            : result
-              ? '已运行'
-              : '待运行'
+      const spec = specFor(specs, node.type)
+      const problems = issues.filter(
+        (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
+      )
+      const result = spec.outputs.map((p) => results[address(node.id, p.name)]).find(Boolean),
+        pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
+      const run = progress.find((n) => n.node_id === node.id)
+      const insight = !pending && !problems.length && !result?.schema_only ? result?.insight : null
+      const status = problems.some((i) => i.code === 'required_input')
+        ? '请连接输入端口'
+        : problems.length
+          ? '请检查端口或配置'
+          : pending
+            ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
+              ? 'AI 起草·待确认'
+              : 'Python 待确认'
+            : result?.suppressed && !insight
+              ? protection(result)
+              : result?.schema_only
+                ? '仅列结构'
+                : run
+                  ? run.state === 'queued' || run.state === 'skipped'
+                    ? ''
+                    : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
+                  : result
+                    ? '已运行'
+                    : '待运行'
+      const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
+      const title = summary(node, source?.name ?? '数据集不可用', spec)
+      const size = spec.outputs.length > 1 ? splitCardSize : cardSize
       return {
         id: node.id,
-        ariaLabel: `${labels[node.type]}，${summary(node, dataset)}，${status}`,
+        className: diff?.nodes.has(node.id)
+          ? `rounded-lg ring-2 ${diff.nodes.get(node.id) === '新增' ? 'ring-success' : diff.nodes.get(node.id) === '删除' ? 'ring-danger' : 'ring-accent'}`
+          : undefined,
+        ariaLabel: [diff?.nodes.get(node.id), spec.label, title, status, run && stateLabels[run.state], insight?.text]
+          .filter(Boolean)
+          .join('，'),
         type: 'step',
         position: moving?.id === node.id ? moving.point : locate(plan, node.id),
-        width: 220,
-        height: 96,
+        ...size,
+        // 卡片尺寸固定，更新洞察或选中项时保留 React Flow 已测量的端口位置。
+        measured: size,
         data: {
+          change: diff?.nodes.get(node.id),
+          columns: Object.fromEntries(
+            spec.outputs.map((p) => [
+              p.name,
+              Object.entries(schema[address(node.id, p.name)]?.columns ?? {})
+                .map(([key, type]) => `${key} · ${type}`)
+                .join('、'),
+            ]),
+          ),
+          preview: preview
+            ? (port: string) => {
+                preview(node.id, port)
+              }
+            : undefined,
           node,
-          title: summary(node, dataset),
+          spec,
+          title,
           status,
-          warning: pending || result?.suppressed,
+          progress: run,
+          issues: problems,
+          warning: !!(pending || result?.suppressed || problems.length),
           active: selected === node.id,
-          select: () => {
-            select(node.id)
+          insight,
+          select: (id = node.id) => {
+            select(id)
           },
         },
       }
     })
+    // 结构或自动保存状态更新不应在拖动途中替换连线锚点。
+    const edges = useMemo(
+      () =>
+        plan.edges.map((e) => {
+          const change = diff?.edges.get(e.id)
+          const target = plan.nodes.find((n) => n.id === e.target)
+          const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
+          return {
+            ...e,
+            sourceHandle: e.source_port,
+            targetHandle: e.target_port,
+            selected: focused === e.id,
+            label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
+            labelStyle: { fill: 'var(--foreground)' },
+            labelBgStyle: { fill: 'var(--surface)' },
+            style: {
+              strokeDasharray: change === '删除' ? '5 4' : undefined,
+              stroke: change
+                ? change === '新增'
+                  ? 'var(--success)'
+                  : change === '删除'
+                    ? 'var(--danger)'
+                    : 'var(--accent)'
+                : issues.some((i) => i.edge_id === e.id)
+                  ? 'var(--danger)'
+                  : focused === e.id
+                    ? 'var(--accent)'
+                    : 'var(--muted)',
+              strokeWidth: change || focused === e.id ? 2.5 : 1.6,
+            },
+          }
+        }),
+      [plan, specs, issues, focused, diff],
+    )
     return (
       <ReactFlow
         nodes={nodes}
-        edges={plan.edges.map((e) => ({ ...e, id: e.target, style: { stroke: 'var(--muted)', strokeWidth: 1.6 } }))}
+        edges={edges}
+        onInit={(instance) => {
+          setFlow(instance)
+        }}
+        onDragOver={(event) => {
+          if (!disabled && event.dataTransfer.types.includes('application/x-canvas-node')) event.preventDefault()
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          const type = event.dataTransfer.getData('application/x-canvas-node')
+          const spec = specs[type]
+          if (!disabled && flow && spec?.can_add)
+            drop(spec, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
+        }}
+        onEdgeClick={(_, edge) => {
+          focus(edge.id)
+        }}
+        onPaneClick={() => {
+          focus(undefined)
+        }}
+        edgesReconnectable={!disabled}
         nodeTypes={nodeTypes}
         nodesDraggable={!disabled}
         nodesConnectable={!disabled}
@@ -219,7 +471,9 @@ const Flow = lazy(async () => {
         minZoom={0.08}
         maxZoom={2}
         fitView
-        onNodeClick={(_, n) => {
+        onNodeClick={(event, n) => {
+          focus(undefined)
+          if (event.target instanceof Element && event.target.closest('[data-insight]')) return
           select(n.id)
         }}
         onNodeDoubleClick={(_, n) => {
@@ -233,19 +487,43 @@ const Flow = lazy(async () => {
           edit({
             ...draft,
             selected: n.id,
+            port: n.id === draft.selected ? draft.port : undefined,
             plan: {
               ...plan,
               positions: { ...plan.positions, [n.id]: { x: Math.round(n.position.x), y: Math.round(n.position.y) } },
             },
           })
         }}
-        isValidConnection={(e) => canConnect(plan, e.source, e.target)}
+        isValidConnection={(e) => valid(e, reconnecting.current)}
         onConnect={(e) => {
-          edit({ ...draft, selected: e.target, plan: reconnect(plan, e.source, e.target) })
+          apply(e)
+        }}
+        onReconnectStart={(_, e) => {
+          reconnecting.current = e.id
+        }}
+        onReconnect={(e, link) => {
+          apply(link, e.id)
+        }}
+        onReconnectEnd={() => {
+          reconnecting.current = undefined
         }}
       >
         <Background color="var(--border)" gap={20} size={1} />
         <Navigation fitRequest={fitRequest} />
+        {focused && !disabled && plan.edges.some((e) => e.id === focused) && (
+          <div className="absolute top-2 left-2 z-10">
+            <Button
+              size="sm"
+              variant="danger-soft"
+              onPress={() => {
+                edit({ ...draft, plan: disconnect(plan, focused) })
+                focus(undefined)
+              }}
+            >
+              删除连线
+            </Button>
+          </div>
+        )}
         {nodes.length > 4 && (
           <MiniMap
             style={{ width: 100, height: 64, background: 'var(--surface)' }}

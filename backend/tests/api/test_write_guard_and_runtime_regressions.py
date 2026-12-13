@@ -684,6 +684,7 @@ def test_m28_ai_retention_purge_resets_on_new_message_and_rechecks_lease(
                                 await ts.execute(select(Employee.id).where(Employee.account_id == admin_acc_id))
                             ).scalar_one()
                             conv = AiConversation(
+                                scene=AiScene.ASSISTANT_CHAT,
                                 account_id=admin_acc_id,
                                 employee_id=emp_id,
                                 title="首轮会话",

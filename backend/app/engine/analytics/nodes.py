@@ -1,0 +1,421 @@
+"""节点模型和目录共用配置声明。提示仅用于表单，隐私由图校验器与执行器共同保证。"""
+
+import operator
+from functools import reduce
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import Field
+
+from app.engine.analytics.registry import PAIR_INPUTS, UNION_INPUTS, BaseNode, NodeInfo, NodeRegistry, Port, Strict
+from app.engine.analytics.sandbox import DEPARTMENT_NAME
+
+Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
+type Scalar = str | float | int | bool
+registry = NodeRegistry()
+
+
+def column(role: str = "columns", **options: object) -> dict[str, Any]:
+    return {"x-widget": "column", "x-port": "main", "x-role": role, **options}
+
+
+Groups = Annotated[
+    list[Key],
+    Field(
+        default_factory=list,
+        max_length=8,
+        title="分组维度（留空汇总全部）",
+        json_schema_extra={
+            "x-widget": "columns",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-person-initial": [DEPARTMENT_NAME],
+        },
+    ),
+]
+Display = Annotated[
+    Literal["table", "chart", "pivot"],
+    Field(
+        title="默认展示",
+        json_schema_extra={"x-widget": "display", "x-labels": {"table": "表格", "chart": "图表", "pivot": "透视表"}},
+    ),
+]
+
+
+class DatasetConfig(Strict):
+    dataset_id: UUID = Field(title="数据集", json_schema_extra={"x-widget": "dataset"})
+
+
+class LookupConfig(Strict):
+    left_key: Key = Field(title="左表匹配列", json_schema_extra=column("dimensions", **{"x-port": "left"}))
+    right_key: Key = Field(title="右表唯一键", json_schema_extra=column(**{"x-port": "right"}))
+
+
+class JoinConfig(LookupConfig):
+    left_key: Key = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
+    how: Literal["inner", "left"] = Field(
+        "inner", title="关联方式", json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接"}}
+    )
+
+
+class UnionConfig(Strict):
+    """严格追加所有行，无可切换的集合运算。"""
+
+
+class ConditionConfig(Strict):
+    column: Key = Field(title="筛选列", json_schema_extra=column())
+    op: Literal["eq", "ne", "gt", "ge", "lt", "le"] = Field(
+        "eq",
+        title="比较方式",
+        json_schema_extra={
+            "x-labels": {"eq": "等于", "ne": "不等于", "gt": "大于", "ge": "大于等于", "lt": "小于", "le": "小于等于"}
+        },
+    )
+    parameter: Key | None = Field(
+        None,
+        title="参数名",
+        json_schema_extra={
+            "x-widget": "param",
+            "x-port": "main",
+            "x-column": "column",
+            "x-initial": "condition",
+            "x-literal": "value",
+        },
+    )
+    value: Scalar | None = Field(
+        None, title="筛选值", json_schema_extra={"x-widget": "number", "x-visible-if": {"parameter": {"empty": True}}}
+    )
+
+
+class Measure(Strict):
+    op: Literal["count", "distinct_person", "sum", "avg"] = Field(
+        title="汇总方式",
+        json_schema_extra={
+            "x-initial": "count",
+            "x-person-initial": "distinct_person",
+            "x-person-options": ["distinct_person"],
+            "x-labels": {"count": "计数", "distinct_person": "去重人数", "sum": "求和", "avg": "平均值"},
+        },
+    )
+    column: Key | None = Field(
+        None,
+        title="度量列",
+        json_schema_extra=column(
+            "measures", **{"x-visible-if": {"op": ["count", "sum", "avg"]}, "x-all-rows-if": {"op": "count"}}
+        ),
+    )
+    alias: Key = Field(title="输出列名", json_schema_extra={"x-initial": "total"})
+
+
+class AggregateConfig(Strict):
+    groups: Groups
+    measures: list[Measure] = Field(min_length=1, max_length=32, title="度量", json_schema_extra={"x-widget": "table"})
+    display: Display = "table"
+
+
+class RatioConfig(Strict):
+    numerator: Key = Field(title="分子", json_schema_extra=column("measures"))
+    denominator: Key = Field(title="分母", json_schema_extra=column("measures", **{"x-index": 1}))
+    alias: Key = Field(title="比值列名", json_schema_extra={"x-initial": "ratio"})
+
+
+class SelectConfig(Strict):
+    columns: dict[Key, Key] = Field(
+        min_length=1, max_length=64, title="选择列", json_schema_extra={"x-widget": "mapping", "x-port": "main"}
+    )
+
+
+class SortConfig(Strict):
+    column: Key = Field(title="排序列", json_schema_extra=column())
+    descending: bool = Field(False, title="降序")
+
+
+class FormulaConfig(Strict):
+    alias: Key = Field(title="新列名称", json_schema_extra={"x-initial": "calculated"})
+    expression: str = Field(
+        min_length=1,
+        max_length=1024,
+        title="公式",
+        description="支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+        json_schema_extra={"x-widget": "formula", "x-port": "main"},
+    )
+
+
+class SqlConfig(Strict):
+    code_source: Literal["user", "ai_draft"] = Field(
+        "user", title="代码来源", json_schema_extra={"x-hidden": True, "x-initial": "user"}
+    )
+    sql: str = Field(
+        min_length=1,
+        max_length=8192,
+        pattern=r'^[a-zA-Z0-9_"(),* \t\r\n]+$',
+        title="SQL 查询",
+        description="从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
+        json_schema_extra={
+            "x-widget": "code",
+            "x-language": "sql",
+            "x-port": "main",
+            "x-initial": "SELECT count(*) FROM dataset",
+            "x-person-initial": f"SELECT {DEPARTMENT_NAME}, count(*) FROM dataset GROUP BY {DEPARTMENT_NAME}",
+        },
+    )
+
+
+class PythonConfig(Strict):
+    code: str = Field(
+        min_length=1,
+        max_length=4096,
+        title="Python 代码",
+        description="使用 compute(df) 返回逐行变换后的数据。",
+        json_schema_extra={
+            "x-widget": "code",
+            "x-language": "python",
+            "x-port": "main",
+            "x-person-description": "每组只返回一个数值字典，不能输出人员明细。",
+            "x-initial": 'def compute(df):\n    return df.with_columns((pl.col("{measure}") * 2).alias("twice"))',
+            "x-person-initial": 'def compute(df):\n    return {"average": df["{measure}"].mean()}',
+        },
+    )
+    code_source: Literal["user", "ai_draft"] = Field(
+        title="代码来源", json_schema_extra={"x-hidden": True, "x-initial": "user"}
+    )
+    groups: Groups = Field(json_schema_extra={"x-requires-person": True})
+
+
+class ChartConfig(Strict):
+    chart_type: Literal["bar", "line", "pie", "table"] = Field(
+        "bar",
+        title="图表类型",
+        json_schema_extra={"x-labels": {"bar": "柱状图", "line": "折线图", "pie": "饼图", "table": "表格"}},
+    )
+    axis: Key | None = Field(None, title="横轴或分类维度", json_schema_extra=column("dimensions"))
+    measures: list[Key] = Field(
+        min_length=1,
+        max_length=32,
+        title="数值度量（饼图只选一项）",
+        json_schema_extra={"x-widget": "columns", "x-port": "main", "x-role": "measures"},
+    )
+
+
+class OutputConfig(Strict):
+    display: Display = "table"
+
+
+@registry.register
+class DatasetNode(BaseNode):
+    info = NodeInfo(
+        label="读取数据集",
+        category="数据来源",
+        description="选择已获授权的数据集",
+        icon="database",
+        privacy="source",
+        inputs=(),
+    )
+    type: Literal["dataset"]
+    config: DatasetConfig
+
+
+@registry.register
+class FilterNode(BaseNode):
+    info = NodeInfo(
+        label="筛选", category="整理数据", description="按条件或配方参数保留行", icon="funnel", privacy="row_filter"
+    )
+    type: Literal["filter"]
+    config: ConditionConfig
+
+
+@registry.register
+class SplitNode(BaseNode):
+    info = NodeInfo(
+        label="条件分流",
+        category="整理数据",
+        description="将行分到匹配与未匹配两个端口，空值归入未匹配",
+        icon="split",
+        privacy="row_filter",
+        outputs=(
+            Port(name="matched", label="匹配", required=False, multiple=True),
+            Port(name="unmatched", label="未匹配", required=False, multiple=True),
+        ),
+    )
+    type: Literal["split"]
+    config: ConditionConfig
+
+
+@registry.register
+class JoinNode(BaseNode):
+    info = NodeInfo(
+        label="关联",
+        category="组合数据",
+        description="在同一部门内按等值匹配，右表键须唯一",
+        icon="join",
+        privacy="combine",
+        transform="join",
+        inputs=PAIR_INPUTS,
+    )
+    type: Literal["join"]
+    config: JoinConfig
+
+
+@registry.register
+class UnionNode(BaseNode):
+    info = NodeInfo(
+        label="追加合并",
+        category="组合数据",
+        description="按输入顺序追加全部行，列名、顺序、类型与分类须相同",
+        icon="union",
+        privacy="combine",
+        inputs=UNION_INPUTS,
+    )
+    type: Literal["union"]
+    config: UnionConfig
+
+
+@registry.register
+class LookupNode(BaseNode):
+    info = NodeInfo(
+        label="查维",
+        category="组合数据",
+        description="仅按主部门匹配。查维列只能作为部门分组标签，下一步须保护汇总",
+        icon="lookup",
+        privacy="lookup",
+        transform="lookup",
+        inputs=PAIR_INPUTS,
+    )
+    type: Literal["lookup"]
+    config: LookupConfig
+
+
+@registry.register
+class AggregateNode(BaseNode):
+    info = NodeInfo(
+        label="分组汇总",
+        category="统计计算",
+        description="分组计数、求和或求平均",
+        icon="sigma",
+        privacy="protect",
+        transform="aggregate",
+    )
+    type: Literal["aggregate"]
+    config: AggregateConfig
+
+
+@registry.register
+class RatioNode(BaseNode):
+    info = NodeInfo(
+        label="计算比值",
+        category="统计计算",
+        description="计算两个汇总值的比值",
+        icon="divide",
+        privacy="post",
+        min_measures=2,
+        requires_grouped=True,
+        transform="ratio",
+    )
+    type: Literal["post_calc"]
+    config: RatioConfig
+
+
+@registry.register
+class SelectNode(BaseNode):
+    info = NodeInfo(
+        label="选列与改名",
+        category="整理数据",
+        description="选择保留的列并命名",
+        icon="columns",
+        privacy="post",
+        transform="rename",
+    )
+    type: Literal["select_rename"]
+    config: SelectConfig
+
+
+@registry.register
+class SortNode(BaseNode):
+    info = NodeInfo(label="排序", category="整理数据", description="按一列升序或降序排列", icon="order", privacy="post")
+    type: Literal["sort"]
+    config: SortConfig
+
+
+@registry.register
+class FormulaNode(BaseNode):
+    info = NodeInfo(
+        label="公式",
+        category="计算",
+        description="用受限表达式新增一列，涉人数据须先保护汇总",
+        icon="braces",
+        privacy="post",
+        transform="formula",
+    )
+    type: Literal["formula"]
+    config: FormulaConfig
+
+
+@registry.register
+class SqlNode(BaseNode):
+    info = NodeInfo(
+        label="SQL", category="代码", description="编写受限聚合查询", icon="query", privacy="protect", transform="sql"
+    )
+    type: Literal["sql"]
+    config: SqlConfig
+
+
+@registry.register
+class PythonNode(BaseNode):
+    info = NodeInfo(
+        label="Python",
+        category="代码",
+        description="用受限表达式进行计算",
+        icon="braces",
+        privacy="protect",
+        author_only=True,
+        min_measures=1,
+        transform="python",
+    )
+    type: Literal["python"]
+    config: PythonConfig
+
+
+@registry.register
+class OutputNode(BaseNode):
+    info = NodeInfo(
+        label="输出", category="展示", description="选择表格、图表或透视表", icon="chart", privacy="display"
+    )
+    type: Literal["output"]
+    config: OutputConfig
+
+
+@registry.register
+class ChartNode(BaseNode):
+    info = NodeInfo(
+        label="图表展示",
+        category="展示",
+        description="用汇总结果绘制柱状图、折线图、饼图或表格",
+        icon="chart",
+        privacy="display",
+        min_measures=1,
+        requires_grouped=True,
+    )
+    type: Literal["chart"]
+    config: ChartConfig
+
+
+if TYPE_CHECKING:
+    Node = (
+        DatasetNode
+        | FilterNode
+        | SplitNode
+        | JoinNode
+        | UnionNode
+        | LookupNode
+        | AggregateNode
+        | RatioNode
+        | SelectNode
+        | SortNode
+        | FormulaNode
+        | SqlNode
+        | PythonNode
+        | OutputNode
+        | ChartNode
+    )
+else:
+    Node = Annotated[reduce(operator.or_, registry.models()), Field(discriminator="type")]

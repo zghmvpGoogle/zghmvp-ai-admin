@@ -550,7 +550,7 @@ export function CollaboratorsCard({
           </Alert>
         ) : null}
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ProSelect
             aria-label="协作者类型"
             fullWidth={false}
@@ -567,6 +567,7 @@ export function CollaboratorsCard({
           />
           <Input
             aria-label="搜索协作者"
+            className="min-w-0 grow basis-44"
             placeholder="输入姓名或部门搜索…"
             value={keyword}
             onChange={(event) => {

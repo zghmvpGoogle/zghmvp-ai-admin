@@ -38,6 +38,7 @@ from app.db.ai_enums import (
     AiConfirmationOutcome,
     AiConfirmationState,
     AiRunStatus,
+    AiScene,
 )
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiRun
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
@@ -523,7 +524,17 @@ async def save_confirmation_decision(
     # 与 converge_stale_paused_runs_in_tx 保持一致锁序，消除并发确认与状态收敛之间的死锁环路。
     conf_meta = (
         await tenant_session.execute(
-            select(AiConfirmation.account_id, AiConfirmation.paused_run_id).where(AiConfirmation.id == confirmation_id)
+            select(AiConfirmation.account_id, AiConfirmation.paused_run_id)
+            .join(AiConversation, AiConversation.id == AiConfirmation.conversation_id)
+            .join(AiRun, AiRun.id == AiConfirmation.paused_run_id)
+            .where(
+                AiConfirmation.id == confirmation_id,
+                AiConversation.scene == AiScene.ASSISTANT_CHAT,
+                AiRun.scene == AiScene.ASSISTANT_CHAT,
+                AiConversation.account_id == ctx.account_id,
+                AiConversation.employee_id == ctx.employee_id,
+                AiConversation.deleted_at.is_(None),
+            )
         )
     ).one_or_none()
     if conf_meta is None or conf_meta.account_id != ctx.account_id:
@@ -725,6 +736,7 @@ async def claim_paused_run_for_resume(
             select(AiRun)
             .where(
                 AiRun.conversation_id == conversation_id,
+                AiRun.scene == AiScene.ASSISTANT_CHAT,
                 AiRun.status.in_((AiRunStatus.PAUSED, AiRunStatus.RESUMING)),
             )
             .with_for_update()
