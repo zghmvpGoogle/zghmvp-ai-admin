@@ -46,7 +46,7 @@ from app.ai.agent import (
     deserialize_run_usage,
     load_agent_runtime_params,
 )
-from app.ai.analysis import PROPOSAL_INTENTS, QUESTIONS, AnalysisTurn, parse_intent
+from app.ai.analysis import PROPOSAL_INTENTS, QUESTIONS, AnalysisTurn, parse_question
 from app.ai.egress import project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
 from app.ai.prompts import get_prompt_version
@@ -1010,7 +1010,7 @@ async def stream_ai_chat(
         canvas_id = conv.canvas_id
         if analysis_request is not None:
             fresh = await refresh_tenant_grants(ctx, t_sess, platform_session=p_sess, now=now)
-            intent = parse_intent(analysis_request.question)
+            intent, comparison = parse_question(analysis_request.question)
             token = analysis_request.evidence if intent == "facts" else None
             anchor = None
             if intent in PROPOSAL_INTENTS:
@@ -1029,15 +1029,15 @@ async def stream_ai_chat(
                     )
                 except KeyError, ValueError:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
-                facts = None
+                receipt = None
             else:
-                catalog, facts = await analysis_service.analysis_snapshot(
+                catalog, receipt = await analysis_service.analysis_snapshot(
                     fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
                 )
             if intent == "facts":
                 if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
                     raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
-                if facts is None:
+                if receipt is None:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中汇总节点")
             user_title_candidate = QUESTIONS[intent]
             assert clean_user_message is not None
@@ -1063,11 +1063,17 @@ async def stream_ai_chat(
                     snapshot = await analysis_service.analysis_snapshot(
                         current, ts, canvas_id, token=token, box=secret_box, clock=effective_clock
                     )
-                    if snapshot != (catalog, facts):
+                    if snapshot != (catalog, receipt):
                         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
 
             turn = AnalysisTurn(
-                intent, catalog, facts, recheck, anchor=anchor, anchor_port=base.anchor_port if base else None
+                intent,
+                catalog,
+                receipt.facts if receipt else None,
+                recheck,
+                retry_limit=runtime_params.read_tool_retries,
+                anchor=anchor,
+                anchor_port=base.anchor_port if base else None,
             )
             if base:
                 await analysis_service.proposals.node_input(fresh, t_sess, base, turn, secret_box, settings)
@@ -1446,7 +1452,12 @@ async def stream_ai_chat(
             await turn.check()
             answer = AnalysisAnswer(
                 run_id=run_id,
-                text=turn.answer(result.output),
+                text=turn.answer(
+                    result.output,
+                    comparison=comparison,
+                    aliases=receipt.aliases if receipt else (),
+                    groups=receipt.groups if receipt else (),
+                ),
                 node_code=turn.facts.node if turn.facts else None,
                 suppressed=bool(turn.facts and turn.facts.suppressed),
             )

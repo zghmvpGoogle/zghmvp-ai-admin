@@ -27,7 +27,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.tools import ToolDefinition
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.ai.analysis import AnalysisTurn, AssistantInput, Catalog, Dataset, Fact, Facts, parse_intent
+from app.ai.analysis import AnalysisTurn, AssistantInput, Catalog, Dataset, Fact, Facts, parse_question
 from app.ai.gateway import GatewayModel, ResolvedModelTarget, ResolvedSceneRoute
 from app.core.errors import AppError
 from app.db.ai_enums import AiKeySource, AiProviderCode, AiScene
@@ -82,6 +82,7 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(
         ),
         None,
         check,
+        retry_limit=1,
     )
     if kind:
         turn.intent = "sql_count" if kind == "sql" else "python_double" if kind == "python" else "formula_double"
@@ -143,6 +144,9 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(
                         pass
             else:
                 await gateway.request(history, {"extra_body": {"raw": injected}}, params)
+        # 第四次组包超限，既不能再预留额度，也不能向主备发出请求。
+        with pytest.raises(AppError, match="本轮重试上限"):
+            await gateway.request(history, None, params)
 
     asyncio.run(run())
     assert len(observed) == 6
@@ -186,7 +190,7 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(
     ],
 )
 def test_local_question_projection(question: str, expected: str) -> None:
-    assert parse_intent(question) == expected
+    assert parse_question(question)[0] == expected
 
 
 def test_only_complete_answer_codes_from_the_current_tool_are_accepted() -> None:
@@ -195,6 +199,7 @@ def test_only_complete_answer_codes_from_the_current_tool_are_accepted() -> None
         Catalog(datasets=(), types=(), nodes={}, edges=()),
         Facts(node="N1", suppressed=True, items=()),
         AsyncMock(),
+        retry_limit=1,
     )
     with pytest.raises(ModelRetry, match="analysis_read_facts"):
         turn.validate_output("facts")
@@ -215,16 +220,19 @@ def test_only_complete_answer_codes_from_the_current_tool_are_accepted() -> None
 def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
     for question in ("查看E07人数", "张明的部门", "执行 SQL", "只看销售部的汇总结果"):
         with pytest.raises(AppError):
-            parse_intent(question)
+            parse_question(question)
     with pytest.raises(ValidationError):
         Dataset(code="D1", columns={"alias_e07": "measure"}, protected=False)
     with pytest.raises(ValidationError):
         Catalog.model_validate({"source": "rows", "datasets": (), "types": (), "nodes": {}, "edges": ()})
     facts = Facts(node="N2", suppressed=True, items=())
-    turn = AnalysisTurn("facts", Catalog(datasets=(), types=(), nodes={}, edges=()), facts, AsyncMock())
+    turn = AnalysisTurn("facts", Catalog(datasets=(), types=(), nodes={}, edges=()), facts, AsyncMock(), retry_limit=0)
     assert turn.answer("clarify") == "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
     turn.returned.add("analysis_read_facts")
-    assert "保护" in turn.answer("facts")
+    answer = turn.answer("facts")
+    assert "保护" in answer
+    assert "不展示个人数值" in answer
+    assert "未按问题中的姓名或部门筛选" in answer
     with pytest.raises(AppError):
         turn.answer("人数为 1")
     turn.facts = Facts(node="N2", suppressed=True, items=(Fact(group=1, metric=1, operation="count", value=1),))

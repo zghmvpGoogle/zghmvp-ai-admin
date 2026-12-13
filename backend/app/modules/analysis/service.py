@@ -738,7 +738,7 @@ async def analysis_snapshot(
     token: str | None = None,
     box: SecretBox | None = None,
     clock: UtcClock = utc_now,
-) -> tuple[Catalog, Facts | None]:
+) -> tuple[Catalog, evidence.Receipt | None]:
     # 仅供分析会话门禁调用。工具不可指定对象、版本、凭据或运行参数。
     ctx.require_human_account_id()
     if ctx.is_service_account or ctx.is_support_session or ctx.employee_id is None:
@@ -756,13 +756,13 @@ async def analysis_snapshot(
         ):
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         plan = _stored(canvas)
-    facts = None
+    receipt = None
     if token is not None:
         _require(ctx, ANALYSIS_CANVAS_EXECUTE)
         if canvas is None or box is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行当前画布的汇总节点")
         versions = await _versions(db, canvas.dataset_ids)
-        facts = evidence.open_evidence(
+        receipt = evidence.open_evidence(
             token,
             box,
             evidence.binding(ctx, canvas.id, canvas.version, versions, _limits(ctx).threshold),
@@ -795,7 +795,7 @@ async def analysis_snapshot(
             "nodes": {refs[n.id]: n.type for n in plan.nodes} if plan else {},
             "edges": tuple((refs[e.source], refs[e.target]) for e in plan.edges) if plan else (),
         }
-    ), facts
+    ), receipt
 
 
 async def describe_analysis(turn: AnalysisTurn | None) -> Catalog:

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
+import { useState } from 'react'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { SessionType } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
@@ -36,18 +37,21 @@ function mount(initialCanvasId?: string) {
     sessionVersion: 1,
     tenantId: tenant.tenant_id,
   })
-  state.setSession({
+  const session = {
     ...responseExamples.getCurrentSession['200'],
     session_type: SessionType.tenant,
     tenant,
     password_change_required: false,
     menus: [],
     permissions: ['analysis:canvas:read', 'analysis:canvas:manage', 'analysis:dataset:read'],
-  })
+  }
+  state.setSession(session)
   const onCanvasChange = vi.fn()
   const discard = vi.fn()
   const write = vi.fn()
   server.use(
+    // 失去单张画布的权限后，403 触发的会话校准仍应保留画布页权限。
+    http.get('*/api/v1/session/me', () => HttpResponse.json(session)),
     http.delete(draftUrl, ({ request }) => {
       discard(Object.fromEntries(new URL(request.url).searchParams))
       return HttpResponse.json(responseExamples.discardAnalysisDraft['200'])
@@ -57,9 +61,21 @@ function mount(initialCanvasId?: string) {
       return HttpResponse.json({ ...responseExamples.saveAnalysisDraft['200'], revision })
     }),
   )
+  function CanvasRoute() {
+    const [id, setId] = useState(initialCanvasId)
+    return (
+      <CanvasPage
+        initialCanvasId={id}
+        onCanvasChange={(next) => {
+          onCanvasChange(next)
+          setId(next)
+        }}
+      />
+    )
+  }
   render(
     <QueryClientProvider client={createAppQueryClient()}>
-      <CanvasPage initialCanvasId={initialCanvasId} onCanvasChange={onCanvasChange} />
+      <CanvasRoute />
     </QueryClientProvider>,
   )
   return { discard, write, onCanvasChange, user: userEvent.setup() }
@@ -194,6 +210,42 @@ it('刷新已保存画布只读取对应个人草稿，保留未完成修改和�
     expect(discard).toHaveBeenCalledWith({ revision, canvas_id: canvas.id })
   })
   expect(write).not.toHaveBeenCalled()
+})
+
+it.each([403, 404])('画布链接返回 %i 时清除编号，按新画布读取个人草稿', async (status) => {
+  const requested: (string | null)[] = []
+  server.use(
+    http.get('*/api/v1/tenant/analysis/canvases/:id', ({ params }) => {
+      requested.push(String(params.id))
+      const code = status === 403 ? 'PERMISSION_DENIED' : 'NOT_FOUND'
+      return HttpResponse.json({ code, message: '画布不可用', detail: null }, { status })
+    }),
+    http.get(draftUrl, ({ request }) => {
+      requested.push(new URL(request.url).searchParams.get('canvas_id'))
+      return HttpResponse.json(responseExamples.getAnalysisDraft['200'])
+    }),
+  )
+  const { onCanvasChange, discard, write } = mount(canvas.id)
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /读取数据集/ })).toBeEnabled()
+  })
+  expect(onCanvasChange).toHaveBeenCalledExactlyOnceWith(undefined)
+  expect(requested).toEqual([canvas.id, null])
+  expect(screen.getByText('从一个数据集开始分析')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '重新打开' })).toBeNull()
+  expect(discard).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('暂时无法连接时保留编号，重新打开仍可恢复对应画布', async () => {
+  server.use(
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () => HttpResponse.error(), { once: true }),
+    http.get(`*/api/v1/tenant/analysis/canvases/${canvas.id}`, () => HttpResponse.json(canvas)),
+  )
+  const { onCanvasChange, user } = mount(canvas.id)
+  await user.click(await screen.findByRole('button', { name: '重新打开' }))
+  expect(await screen.findByRole('heading', { name: canvas.name })).toBeVisible()
+  expect(onCanvasChange).not.toHaveBeenCalled()
 })
 
 it('新建草稿的数据集已删除，确认丢弃后可重新选择数据集', async () => {

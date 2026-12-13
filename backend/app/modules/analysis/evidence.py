@@ -17,10 +17,18 @@ from app.engine.analytics.nodes import AggregateNode
 from app.engine.analytics.plan import Plan
 from app.modules.analysis.schemas import AnalysisResult
 
+MAX_EVIDENCE_LENGTH = 8192  # 与 AnalysisChatRequest.evidence 的长度限制一致。
+
 
 class Receipt(BaseModel):
     expires: datetime
     facts: Facts
+    # 仅用于本地显示，不能进入 Facts 工具结果或历史。
+    groups: tuple[str, ...] | None  # 仅凭据超长时整批省略标签，保留事实原始组号。
+    aliases: tuple[str, ...]
+
+    def seal(self, box: SecretBox, aad: bytes) -> str:
+        return base64.urlsafe_b64encode(box.encrypt(self.model_dump_json(), aad=aad)).decode()
 
 
 def binding(
@@ -33,7 +41,7 @@ def binding(
     scope = [(key, sorted(g.permissions), sorted(g.field_levels.items())) for key, g in domains]
     return json.dumps(
         [
-            "analysis-facts-v1",
+            "analysis-facts-v2",
             str(ctx.tenant_id),
             str(ctx.account_id),
             str(ctx.employee_id),
@@ -59,11 +67,13 @@ def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: byt
             continue
         # 不从别名推断指标。只取引擎生成的聚合列，任何隐藏均关闭整节点数值。
         items: list[Fact] = []
+        groups: list[str] = []
         if not output.suppressed:
             if len(output.rows) * len(node.config.measures) > 50:
                 continue
             result.facts.check_rows(output.node_id, output.port, output.rows)
             for group, row in enumerate(output.rows, 1):
+                groups.append(" · ".join("（空）" if row[d] is None else str(row[d]) for d in output.dimensions))
                 for metric, measure in enumerate(node.config.measures, 1):
                     if row[measure.alias] is None:
                         continue
@@ -74,16 +84,26 @@ def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: byt
                     value = float(point.value) if isinstance(point.value, Decimal) else point.value
                     items.append(Fact(group=group, metric=metric, operation=measure.op, value=value))
         facts = Facts(node=f"N{index}", suppressed=output.suppressed, items=tuple(items))
-        receipt = Receipt(expires=expires, facts=facts)
-        output.evidence = base64.urlsafe_b64encode(box.encrypt(receipt.model_dump_json(), aad=aad)).decode()
+        receipt = Receipt(
+            expires=expires,
+            facts=facts,
+            groups=tuple(groups),
+            aliases=tuple(m.alias for m in node.config.measures) if not output.suppressed else (),
+        )
+        token = receipt.seal(box, aad)
+        if len(token) > MAX_EVIDENCE_LENGTH:
+            receipt.groups = None
+            token = receipt.seal(box, aad)
+        # 省略组名后仍超长时，仅此节点无法用于问答，保留画布执行结果。
+        output.evidence = token if len(token) <= MAX_EVIDENCE_LENGTH else None
 
 
-def open_evidence(token: str, box: SecretBox, aad: bytes, clock: UtcClock) -> Facts:
+def open_evidence(token: str, box: SecretBox, aad: bytes, clock: UtcClock) -> Receipt:
     try:
         raw = base64.b64decode(token, altchars=b"-_", validate=True)
         receipt = Receipt.model_validate_json(box.decrypt(raw, aad=aad))
         if receipt.expires > read_clock(clock):
-            return receipt.facts
+            return receipt
     except ValueError, SecretBoxDecryptError:
         raise AppError(ErrorCode.VALIDATION_FAILED, "汇总依据无效，请重新运行节点") from None
     raise AppError(ErrorCode.VALIDATION_FAILED, "汇总依据已过期，请重新运行节点")

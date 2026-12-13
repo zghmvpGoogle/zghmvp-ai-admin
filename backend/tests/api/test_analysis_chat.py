@@ -104,7 +104,14 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                     "type": "aggregate",
                     "id": "secret_alias",
                     "config_version": 1,
-                    "config": {"groups": ["name"], "measures": [{"op": "count", "alias": "inject_e07"}]},
+                    "config": {
+                        "groups": ["name"],
+                        "measures": [
+                            {"op": "count", "alias": "inject_e07"},
+                            {"op": "count", "alias": "gross_profit_sum"},
+                            {"op": "count", "alias": "sales_amount"},
+                        ],
+                    },
                 }
                 canvas = client.post(
                     ANALYSIS + "/canvases",
@@ -155,6 +162,7 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                 for bad in [
                     {"question": "E07 销售二部"},
                     {"question": "画布结构", "messages": []},
+                    {"question": "汇总结果", "evidence": None},
                     {"question": "汇总结果", "evidence": "forged"},
                 ]:
                     assert client.post(path + "/chat", headers=owner, json=bad).status_code == 422
@@ -175,6 +183,10 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                     assert "[DONE]" in response.text
                     assert "tool-input" not in response.text
                     assert "evil_e07" not in response.text
+                assert "比率（gross_profit_sum / sales_amount）最高，为 100%" in response.text
+                for row in summary["rows"]:
+                    assert row["name"] in response.text
+                    assert row["name"] not in str(requests)
                 assert len(requests) == 7
                 assert "invalid_answer" in requests[2]
                 assert "gross_profit_sum" not in repr(requests)
@@ -196,6 +208,8 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                 assert history.status_code == 200
                 assert "重新运行" in history.text, history.text
                 assert "protected_stats" not in history.text
+                assert "gross_profit_sum" not in history.text
+                assert "100%" not in history.text
                 assert "evil_e07" not in history.text
                 with local.connect() as db:
                     events = (
@@ -237,6 +251,67 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                         == 9
                     )
                     assert db.exec_driver_sql("SELECT count(*) FROM ai_messages").scalar_one() == 0
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_analysis_turn_retry_limit_across_tools_and_output(platform_admin_url: str, tmp_path: Path) -> None:
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        settings = _build_settings(url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        requests: list[str] = []
+        replies: list[ToolCallPart | TextPart] = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            requests.append(repr(messages))
+            return ModelResponse(parts=[replies.pop(0) if replies else TextPart("graph")])
+
+        app = create_app(settings=settings)
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        try:
+            with TestClient(app) as client:
+                headers = _auth(
+                    _login_tenant(
+                        client,
+                        username=tenant.initial_admin_username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tenant.tenant_id,
+                    )
+                )
+                cid = client.post(CHAT, headers=headers, json={}).json()["conversation_id"]
+
+                def ask(*parts: ToolCallPart | TextPart) -> str:
+                    requests.clear()
+                    replies.extend(parts)
+                    response = client.post(f"{CHAT}/{cid}/chat", headers=headers, json={"question": "画布结构"})
+                    assert response.status_code == 200, response.text
+                    assert not replies
+                    return response.text
+
+                wrong = ToolCallPart("analysis_propose", {})
+                other = ToolCallPart("analysis_read_facts", {})
+                correct = ToolCallPart("analysis_describe", {})
+                # 首次请求后共可纠正两次。换工具、提前答复或转入最终答复都不重置额度。
+                for sequence in (
+                    (wrong, other, wrong),
+                    (TextPart("graph"), wrong, other),
+                    (wrong, other, correct, TextPart("错误")),
+                ):
+                    failed = ask(*sequence)
+                    assert "data-ai-error" in failed
+                    assert "data-analysis-answer" not in failed
+                    assert len(requests) == len(sequence)
+                assert "data-analysis-answer" in ask(wrong, correct, TextPart("错误"))
+                assert len(requests) == 4
+                assert "invalid_answer" in requests[-1]
+                # 先提前结束、再返回无效文本，最终答复仍可在总额度内纠正一次。
+                assert "data-analysis-answer" in ask(
+                    TextPart("graph"), correct, TextPart("错误"), TextPart('```JSON\n{"intent":"graph"}\n```')
+                )
+                assert len(requests) == 4
+                assert "错误" not in requests[-1]
         finally:
             asyncio.run(cleanup_golden_sample(sample))
 
@@ -378,13 +453,24 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                 identifier = conv.json()["conversation_id"]
                 path = f"{CHAT}/{identifier}"
 
-                def ask(token: str) -> Response:
-                    return client.post(
-                        path + "/chat", headers=manager, json={"question": "汇总结果", "evidence": token}
-                    )
+                def ask(token: str, question: str = "汇总结果") -> Response:
+                    return client.post(path + "/chat", headers=manager, json={"question": question, "evidence": token})
 
                 assert ask(full["evidence"]).status_code == 422
                 assert not requests
+                for question in ("张明的工资是多少", "销售部的人数是多少"):
+                    answer = ask(scoped["evidence"], question)
+                    assert "不展示个人数值" in answer.text
+                    assert "未按问题中的姓名或部门筛选" in answer.text
+                    assert "在画布中按部门分组" in answer.text
+                    assert answer.text.index("全部可见分组") < answer.text.index("第 1 组")
+                    assert '"intent":"facts"' in requests[-2]
+                    assert "protected_stats" in requests[-1]
+                history = client.get(path, headers=manager)
+                assert history.status_code == 200
+                for marker in ("张明", "工资", "销售部"):
+                    assert marker not in str(requests)
+                    assert marker not in history.text
                 now += timedelta(seconds=299)
                 answer = ask(scoped["evidence"])
                 assert "data-analysis-answer" in answer.text, answer.text
@@ -407,7 +493,7 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                 assert client.get(path, headers=manager).status_code == 404
                 assert ask(fresh).status_code == 404
                 assert client.post(path + "/chat", headers=manager, json={"question": "画布结构"}).status_code == 404
-                assert len(requests) == 2
+                assert len(requests) == 6
                 restored = {**dimension, "id": second_id, "version": 3}
                 assert client.post(ANALYSIS + "/datasets", headers=owner, json=restored).status_code == 200
                 assert client.get(path, headers=manager).status_code == 200
@@ -424,7 +510,7 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                 assert client.get(path, headers=manager).status_code == 403
                 assert client.get(CHAT, headers=manager, params={"canvas_id": cid}).status_code == 403
                 assert client.post(path + "/chat", headers=manager, json={"question": "画布结构"}).status_code == 403
-                assert len(requests) == 2
+                assert len(requests) == 6
                 cleanup = CHAT + "?cleanup=true"
                 assert client.get(cleanup, headers=owner).json()["total"] == 0
                 assert client.delete(path, headers=owner).status_code == 404
