@@ -35,6 +35,7 @@ import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 import { CanvasGraph, layout } from './CanvasGraph'
 import { difference } from './proposal'
+import { describeSelection } from './assistant'
 import { useCanvasRun } from './run'
 import { useExcelPreflight } from './ExcelPreflight'
 import { Dialog } from './Dialogs'
@@ -252,6 +253,21 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
       : null,
     editable && ready && versions
       ? { store, specs, dataset, datasets, flush: () => drafts.flush(), blocked: busy || !!modal || !!draftError }
+      : undefined,
+    !inputEdge && !comparison && !conflict && versions && ready
+      ? describeSelection({
+          current,
+          specs,
+          port,
+          problem: selectedProblem,
+          candidate: dirty || !!lastRun?.candidate,
+          running: execution.running || lastRun?.state === 'running',
+          progress: execute ? progress : [],
+          started: lastRun?.started,
+          result: execute && lastRun?.state === 'succeeded' && !stale.has(selected) ? results[key] : undefined,
+          personal: info?.personal,
+          grouped: info?.grouped,
+        })
       : undefined,
   )
   const error =
