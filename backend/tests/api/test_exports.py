@@ -77,13 +77,12 @@ def _parse_xlsx(raw_bytes: bytes) -> tuple[str, str, str, list[str], list[list[s
     header_wm = str(ws.oddHeader.center.text or "")
     footer_wm = str(ws.oddFooter.center.text or "")
     row1_wm = str(ws.cell(row=1, column=1).value or "")
-    col_headers = [str(ws.cell(row=2, column=c).value or "") for c in range(1, ws.max_column + 1)]
+    # max_column 会遍历整个工作表。只读取一次列数，逐行校验不重复扫描所有单元格。
+    width = ws.max_column
+    col_headers = [str(ws.cell(row=2, column=c).value or "") for c in range(1, width + 1)]
     data_rows: list[list[str]] = []
-    for r in range(3, ws.max_row + 1):
-        vals = [
-            "" if ws.cell(row=r, column=c).value is None else str(ws.cell(row=r, column=c).value)
-            for c in range(1, ws.max_column + 1)
-        ]
+    for row in ws.iter_rows(min_row=3, max_col=width, values_only=True):
+        vals = ["" if value is None else str(value) for value in row]
         if any(vals):
             data_rows.append(vals)
     return header_wm, footer_wm, row1_wm, col_headers, data_rows
