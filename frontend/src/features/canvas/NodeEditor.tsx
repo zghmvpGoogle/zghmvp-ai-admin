@@ -298,9 +298,11 @@ function NodeForm({
                 kind: n.type,
                 snapshot,
                 apply: (node, id) => {
-                  assist(false)
                   field.onChange(node)
                   setProposalId(id)
+                },
+                acknowledged: () => {
+                  assist(false)
                 },
               }}
             />

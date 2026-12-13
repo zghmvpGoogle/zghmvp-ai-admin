@@ -2,12 +2,12 @@ import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { contentOf } from '@/features/canvas/drafts'
-import type { Draft, Step } from '@/features/canvas/model'
+import type { Draft } from '@/features/canvas/model'
 import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
 import type { AssistantContext } from '@/features/canvas/assistant'
 import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
 import { AnalysisGuide } from './AnalysisGuide'
-import { ProposalCard, type Ticket } from './ProposalCard'
+import { ProposalCard, type NodeTarget, type Ticket } from './ProposalCard'
 import { DeleteConversationButton } from './AnalysisHistoryCleanup'
 import { DefaultChatTransport, validateUIMessages } from 'ai'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -57,10 +57,9 @@ const instructions = {
 export interface AssistantProps extends Props {
   editor: ProposalEditor
 }
-interface Target {
+interface Target extends NodeTarget {
   kind: keyof typeof instructions
   snapshot: () => Draft
-  apply: (node: Step, proposal: string) => void
 }
 export function NodeAssistant({ target, ...props }: AssistantProps & { target: Target }) {
   return <Conversation {...props} canvasId={props.editor.store.getState().saved?.id} target={target} />
@@ -299,7 +298,7 @@ function Conversation({
             {failure || failureMessage(error)}
           </p>
         )}
-        {ticket && <ProposalCard key={ticket.base.turn_id} editor={editor} ticket={ticket} onNode={target.apply} />}
+        {ticket && <ProposalCard key={ticket.base.turn_id} editor={editor} ticket={ticket} nodeTarget={target} />}
         {!streaming && !pending && !ticket && messages.length > 0 && !error && (
           <p role="status">请检查输入列是否支持这项运算。</p>
         )}
