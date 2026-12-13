@@ -1259,51 +1259,14 @@ async def stream_ai_chat(
             await t_sess.rollback()
 
             if is_resume:
-                # 事务 1（独立提交）：FOR UPDATE 锁 paused 运行行 -> 校验收齐 -> 置 resuming
-                try:
-                    async with t_sess.begin():
-                        (
-                            paused_run_id,
-                            paused_usage_snap,
-                            elapsed_pre_pause_ms,
-                            conf_ids,
-                        ) = await claim_paused_run_for_resume(
-                            t_sess,
-                            conversation_id=conversation_id,
-                            account_id=actor_account_id,
-                            session_id=session_id,
-                            session_version=session_version,
-                            now=now,
-                        )
-                except AppError as exc:
-                    if exc.detail and exc.detail.get("reason") == "session_changed":
-                        # session_changed 已在锁内作废整批凭证并结束暂停运行，需持久化后返回 409
-                        async with t_sess.begin():
-                            await t_sess.execute(
-                                update(AiConfirmation)
-                                .where(
-                                    AiConfirmation.conversation_id == conversation_id,
-                                    AiConfirmation.state == AiConfirmationState.OPEN,
-                                )
-                                .values(
-                                    state=AiConfirmationState.VOID,
-                                    void_reason="session_changed",
-                                    outcome=AiConfirmationOutcome.INVALID,
-                                )
-                            )
-                            await t_sess.execute(
-                                update(AiRun)
-                                .where(
-                                    AiRun.conversation_id == conversation_id,
-                                    AiRun.status == AiRunStatus.PAUSED,
-                                )
-                                .values(
-                                    status=AiRunStatus.STOPPED,
-                                    finish_reason="session_changed",
-                                    finished_at=now,
-                                )
-                            )
-                    raise
+                claim = await claim_paused_run_for_resume(
+                    t_sess,
+                    conversation_id=conversation_id,
+                    account_id=actor_account_id,
+                    session_id=session_id,
+                    session_version=session_version,
+                    now=now,
+                )
 
                 # 事务 2：原子消费已批准凭证、实时重算有效权限与套餐权限码、校验参数与目标版本
                 def _make_check_deps(fresh_tctx: TenantContext) -> AiRunDeps:
@@ -1331,10 +1294,7 @@ async def stream_ai_chat(
                         ctx=ctx,
                         session_id=session_id,
                         session_version=session_version,
-                        paused_run_id=paused_run_id,
-                        paused_usage_snapshot=paused_usage_snap,
-                        elapsed_pre_pause_ms=elapsed_pre_pause_ms,
-                        confirmation_ids=conf_ids,
+                        claim=claim,
                         stored_history=stored_history,
                         deps_factory=_make_check_deps,
                         now=now,
@@ -1346,9 +1306,9 @@ async def stream_ai_chat(
                             conversation_id=conversation_id,
                             scene=AiScene.ASSISTANT_CHAT,
                             run_type=AiRunType.RESUME,
-                            parent_run_id=paused_run_id,
+                            parent_run_id=claim.paused_run_id,
                             status=AiRunStatus.RUNNING,
-                            elapsed_ms=elapsed_pre_pause_ms,
+                            elapsed_ms=claim.elapsed_pre_pause_ms,
                             started_at=now,
                         )
                     )

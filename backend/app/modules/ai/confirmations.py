@@ -714,16 +714,17 @@ class PreparedResumeBatch:
     pre_denied_cards: list[AiConfirmationCardPayload]
 
 
-async def claim_paused_run_for_resume(
-    tenant_session: AsyncSession,
-    *,
-    conversation_id: UUID,
-    account_id: UUID,
-    session_id: UUID,
-    session_version: int,
-    now: datetime,
-) -> tuple[UUID, Mapping[str, Any] | None, int, list[UUID]]:
-    """第一步（独立短事务提交）：FOR UPDATE 锁定 paused 运行行，校验批次收齐且会话未变更，原子置 resuming。"""
+@dataclass(frozen=True, slots=True)
+class ClaimedResumeBatch:
+    """第一笔事务提交后，供原子消费使用的批次标识和暂停预算。"""
+
+    paused_run_id: UUID
+    paused_usage_snapshot: Mapping[str, Any] | None
+    elapsed_pre_pause_ms: int
+    confirmation_ids: tuple[UUID, ...]
+
+
+async def _lock_paused_batch(tenant_session: AsyncSession, conversation_id: UUID) -> tuple[AiRun, list[AiConfirmation]]:
     run_row = (
         await tenant_session.execute(
             select(AiRun)
@@ -762,7 +763,8 @@ async def claim_paused_run_for_resume(
             await tenant_session.execute(
                 select(AiConfirmation)
                 .where(AiConfirmation.paused_run_id == run_row.id)
-                .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
+                .order_by(AiConfirmation.id.asc())
+                .with_for_update()
             )
         )
         .scalars()
@@ -771,37 +773,50 @@ async def claim_paused_run_for_resume(
     if not confirmations:
         raise _confirmation_invalid("already_resumed", "找不到关联的待确认凭证批次")
 
-    # 若存在归属不符或会话已切换（如切换租户导致 session_version 变化），作废整批并结束暂停运行
-    if any(c.account_id != account_id for c in confirmations):
-        raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+    return run_row, confirmations
 
-    if any(c.session_id != session_id or c.session_version != session_version for c in confirmations):
-        for c in confirmations:
-            if c.state is AiConfirmationState.OPEN:
-                c.state = AiConfirmationState.VOID
-            c.void_reason = "session_changed"
-            if c.outcome is None:
-                c.outcome = AiConfirmationOutcome.INVALID
-            sync_card_payload(c)
+
+async def claim_paused_run_for_resume(
+    tenant_session: AsyncSession,
+    *,
+    conversation_id: UUID,
+    account_id: UUID,
+    session_id: UUID,
+    session_version: int,
+    now: datetime,
+) -> ClaimedResumeBatch:
+    """先独立提交运行占用或批次作废，再允许调用方消费或返回会话变更。"""
+    async with tenant_session.begin():
+        run_row, confirmations = await _lock_paused_batch(tenant_session, conversation_id)
+        if any(c.account_id != account_id for c in confirmations):
+            raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+
+        if all(c.session_id == session_id and c.session_version == session_version for c in confirmations):
+            if any(c.decision is AiConfirmationDecision.PENDING for c in confirmations):
+                raise _confirmation_invalid("batch_incomplete", "仍有待处理的确认卡片，请先逐一确认或取消")
+            run_row.status = AiRunStatus.RESUMING
+            return ClaimedResumeBatch(
+                paused_run_id=run_row.id,
+                paused_usage_snapshot=dict(run_row.usage_snapshot)
+                if isinstance(run_row.usage_snapshot, Mapping)
+                else None,
+                elapsed_pre_pause_ms=int(run_row.elapsed_ms),
+                confirmation_ids=tuple(c.id for c in confirmations),
+            )
+
+        # 仅作废本次锁定批次尚未消费的卡片，保留原决定及已终结凭证的原因。
+        for conf in confirmations:
+            if conf.state is AiConfirmationState.OPEN:
+                conf.state = AiConfirmationState.VOID
+                conf.void_reason = "session_changed"
+                conf.outcome = AiConfirmationOutcome.INVALID
+                sync_card_payload(conf)
         run_row.status = AiRunStatus.STOPPED
         run_row.finish_reason = "session_changed"
         run_row.finished_at = now
-        await tenant_session.flush()
-        # 注意：调用方须在捕获本异常前提交该作废变更，或由外层事务管理；因此先标记后由上层决定是否 commit
-        raise _confirmation_invalid("session_changed", "会话已变更（如已切换租户），原确认凭证已全部失效，请重新发起")
 
-    # 仍有 pending 卡片 → 拒绝且零消费
-    if any(c.decision is AiConfirmationDecision.PENDING for c in confirmations):
-        raise _confirmation_invalid("batch_incomplete", "仍有待处理的确认卡片，请先逐一确认或取消")
-
-    run_row.status = AiRunStatus.RESUMING
-    await tenant_session.flush()
-    return (
-        run_row.id,
-        dict(run_row.usage_snapshot) if isinstance(run_row.usage_snapshot, Mapping) else None,
-        int(run_row.elapsed_ms),
-        [c.id for c in confirmations],
-    )
+    # 必须在事务正常退出后抛错，否则卡片、凭证及父运行会一起回滚。
+    raise _confirmation_invalid("session_changed", "会话已变更（如已切换租户），原确认凭证已全部失效，请重新发起")
 
 
 async def consume_and_verify_resume_batch(
@@ -811,10 +826,7 @@ async def consume_and_verify_resume_batch(
     ctx: TenantContext,
     session_id: UUID,
     session_version: int,
-    paused_run_id: UUID,
-    paused_usage_snapshot: Mapping[str, Any] | None,
-    elapsed_pre_pause_ms: int,
-    confirmation_ids: Sequence[UUID],
+    claim: ClaimedResumeBatch,
     stored_history: Sequence[ModelMessage],
     deps_factory: Callable[[TenantContext], AiRunDeps],
     now: datetime,
@@ -839,7 +851,7 @@ async def consume_and_verify_resume_batch(
         (
             await tenant_session.execute(
                 select(AiConfirmation)
-                .where(AiConfirmation.id.in_(confirmation_ids))
+                .where(AiConfirmation.id.in_(claim.confirmation_ids))
                 .order_by(AiConfirmation.created_at.asc(), AiConfirmation.id.asc())
             )
         )
@@ -1055,9 +1067,9 @@ async def consume_and_verify_resume_batch(
 
     await tenant_session.flush()
     return PreparedResumeBatch(
-        paused_run_id=paused_run_id,
-        paused_usage_snapshot=paused_usage_snapshot,
-        elapsed_pre_pause_ms=elapsed_pre_pause_ms,
+        paused_run_id=claim.paused_run_id,
+        paused_usage_snapshot=claim.paused_usage_snapshot,
+        elapsed_pre_pause_ms=claim.elapsed_pre_pause_ms,
         fresh_tenant_context=fresh_ctx,
         deferred_tool_results=deferred_results,
         approved_confirmations=approved_map,
@@ -1151,6 +1163,7 @@ def _deny_message_for_void_reason(void_reason: str | None) -> str:
 
 
 __all__ = [
+    "ClaimedResumeBatch",
     "PreparedResumeBatch",
     "build_card_payload_from_row",
     "claim_paused_run_for_resume",
