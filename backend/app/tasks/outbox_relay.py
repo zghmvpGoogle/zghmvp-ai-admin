@@ -11,6 +11,7 @@
 
 import asyncio
 import logging
+import math
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -128,12 +129,17 @@ def _resolve_batch_size(batch_size: int | None) -> int:
     return batch_size
 
 
-def _resolve_interval_seconds(interval_seconds: float | None) -> float:
+def resolve_relay_settings(interval_seconds: float | None, batch_size: int | None) -> tuple[float, int]:
     if interval_seconds is None:
-        return float(get_outbox_relay_interval_seconds())
-    if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float)) or interval_seconds <= 0:
+        interval_seconds = get_outbox_relay_interval_seconds()
+    if (
+        isinstance(interval_seconds, bool)
+        or not isinstance(interval_seconds, (int, float))
+        or not math.isfinite(interval_seconds)
+        or interval_seconds <= 0
+    ):
         raise ValueError("发件箱转交轮询间隔 interval_seconds 必须为正数")
-    return float(interval_seconds)
+    return float(interval_seconds), _resolve_batch_size(batch_size)
 
 
 async def mark_outbox_row_relayed(
@@ -531,10 +537,10 @@ async def run_outbox_relay_loop(
     now_fn: ClockFn = _utc_now,
 ) -> None:
     """持续按配置间隔运行租户发件箱转交循环，直到收到停止事件或被取消。"""
-    effective_interval = _resolve_interval_seconds(interval_seconds)
-    effective_batch_size = _resolve_batch_size(batch_size)
     logger.info("启动租户发件箱转交循环", extra={"status": "starting"})
     while stop_event is None or not stop_event.is_set():
+        # 每轮锁定一份参数。下一轮读取监听器更新过的配置，显式覆盖不变。
+        effective_interval, effective_batch_size = resolve_relay_settings(interval_seconds, batch_size)
         await relay_all_ready_tenants_once(
             platform_session_factory,
             registry=registry,

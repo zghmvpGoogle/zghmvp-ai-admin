@@ -30,8 +30,7 @@ from app.tasks.app import (
     suppress_procrastinate_logging,
 )
 from app.tasks.outbox_relay import (
-    get_outbox_relay_batch_size,
-    get_outbox_relay_interval_seconds,
+    resolve_relay_settings,
     run_outbox_relay_loop,
 )
 from app.tasks.registry import DEFAULT_QUEUE, DEFAULT_TASK_REGISTRY, TaskRegistry
@@ -280,24 +279,8 @@ async def run_worker_async(
             if isinstance(effective_concurrency, bool) or effective_concurrency < 1:
                 raise ValueError("worker 并发任务数必须为正整数")
 
-            effective_interval = (
-                float(get_outbox_relay_interval_seconds()) if relay_interval_seconds is None else relay_interval_seconds
-            )
-            if (
-                isinstance(effective_interval, bool)
-                or not isinstance(effective_interval, (int, float))
-                or not math.isfinite(effective_interval)
-                or effective_interval <= 0
-            ):
-                raise ValueError("发件箱转交轮询间隔必须为有限正数")
-
-            effective_batch_size = get_outbox_relay_batch_size() if relay_batch_size is None else relay_batch_size
-            if (
-                isinstance(effective_batch_size, bool)
-                or not isinstance(effective_batch_size, int)
-                or effective_batch_size < 1
-            ):
-                raise ValueError("发件箱转交单批大小必须为正整数")
+            # 启动时即校验参数，循环内仍按轮次读取即时配置。
+            resolve_relay_settings(relay_interval_seconds, relay_batch_size)
 
             platform_session_factory = create_platform_session_factory(platform_engine)
 
@@ -370,8 +353,8 @@ async def run_worker_async(
                             platform_session_factory,
                             registry=registry,
                             engine_pool=engine_pool,
-                            interval_seconds=effective_interval,
-                            batch_size=effective_batch_size,
+                            interval_seconds=relay_interval_seconds,
+                            batch_size=relay_batch_size,
                             stop_event=stop_event,
                         ),
                         name="outbox-relay",
