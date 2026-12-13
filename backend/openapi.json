@@ -29206,6 +29206,49 @@
                       "can_add": true
                     },
                     {
+                      "label": "Excel 输入",
+                      "category": "数据来源",
+                      "description": "选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+                      "icon": "database",
+                      "privacy": "source",
+                      "transform": "identity",
+                      "inputs": [],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "excel",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "dataset_id": {
+                            "format": "uuid",
+                            "title": "数据集",
+                            "type": "string",
+                            "x-widget": "dataset"
+                          }
+                        },
+                        "required": [
+                          "dataset_id"
+                        ],
+                        "title": "DatasetConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "筛选",
                       "category": "整理数据",
                       "description": "按条件或配方参数保留行",
@@ -30522,10 +30565,10 @@
                       {
                         "config_version": 1,
                         "id": "root",
-                        "type": "dataset",
                         "config": {
                           "dataset_id": "00000000-0000-4000-8000-000000000002"
-                        }
+                        },
+                        "type": "dataset"
                       }
                     ]
                   },
@@ -30996,6 +31039,149 @@
         ],
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/excel/inspect": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "核对当次运行的 Excel 工作表、部门与字段",
+        "operationId": "inspectAnalysisExcel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "run_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "title": "Run Id"
+                  },
+                  "node_id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "title": "Node Id"
+                  },
+                  "dataset_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "title": "Dataset Id"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1.0,
+                    "title": "Version"
+                  },
+                  "xlsx": {
+                    "type": "string",
+                    "maxLength": 2796204,
+                    "minLength": 1,
+                    "title": "Xlsx",
+                    "description": "仅本次预检使用的 Base64 工作簿"
+                  },
+                  "sheet": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 31,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Sheet"
+                  },
+                  "header": {
+                    "type": "integer",
+                    "maximum": 100.0,
+                    "minimum": 1.0,
+                    "title": "Header",
+                    "default": 1
+                  },
+                  "department": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "maximum": 65.0,
+                        "minimum": 1.0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Department"
+                  },
+                  "mapping": {
+                    "patternProperties": {
+                      "^[a-z][a-z0-9_]{0,62}$": {
+                        "type": "integer",
+                        "maximum": 65.0,
+                        "minimum": 1.0
+                      }
+                    },
+                    "type": "object",
+                    "maxProperties": 64,
+                    "title": "Mapping"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "run_id",
+                  "node_id",
+                  "dataset_id",
+                  "version",
+                  "xlsx"
+                ],
+                "title": "ExcelInspection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExcelPreview"
+                },
+                "example": {
+                  "sheets": [
+                    "部门"
+                  ],
+                  "columns": [],
+                  "suggested": {},
+                  "department": null,
+                  "types": {},
+                  "rows": [],
+                  "count": 0,
+                  "ticket": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
       }
     },
     "/api/v1/tenant/analysis/runs/{run_id}": {
@@ -42392,13 +42578,13 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "config": {
+            "$ref": "#/components/schemas/DatasetConfig"
+          },
           "type": {
             "type": "string",
             "const": "dataset",
             "title": "Type"
-          },
-          "config": {
-            "$ref": "#/components/schemas/DatasetConfig"
           }
         },
         "additionalProperties": false,
@@ -42406,8 +42592,8 @@
         "required": [
           "config_version",
           "id",
-          "type",
-          "config"
+          "config",
+          "type"
         ],
         "title": "DatasetNode"
       },
@@ -43668,6 +43854,18 @@
             "type": "array",
             "maxItems": 32,
             "title": "Parameters"
+          },
+          "excel_inputs": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string",
+                "maxLength": 3000000,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Excel Inputs"
           },
           "run_id": {
             "type": "string",
@@ -45048,6 +45246,121 @@
         ],
         "title": "EstimateRecipientsResponse",
         "description": "预计收件人数响应。"
+      },
+      "ExcelNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "config": {
+            "$ref": "#/components/schemas/DatasetConfig"
+          },
+          "type": {
+            "type": "string",
+            "const": "excel",
+            "title": "Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "config",
+          "type"
+        ],
+        "title": "ExcelNode"
+      },
+      "ExcelPreview": {
+        "properties": {
+          "sheets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sheets"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "suggested": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Suggested"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "types": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Types"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Scalar"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "default": 0
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sheets",
+          "columns",
+          "suggested"
+        ],
+        "title": "ExcelPreview"
       },
       "ExistingEmployeeAccountInput": {
         "properties": {
@@ -49024,6 +49337,9 @@
                   "$ref": "#/components/schemas/DatasetNode"
                 },
                 {
+                  "$ref": "#/components/schemas/ExcelNode"
+                },
+                {
                   "$ref": "#/components/schemas/FilterNode"
                 },
                 {
@@ -49072,6 +49388,7 @@
                   "aggregate": "#/components/schemas/AggregateNode",
                   "chart": "#/components/schemas/ChartNode",
                   "dataset": "#/components/schemas/DatasetNode",
+                  "excel": "#/components/schemas/ExcelNode",
                   "filter": "#/components/schemas/FilterNode",
                   "formula": "#/components/schemas/FormulaNode",
                   "join": "#/components/schemas/JoinNode",
@@ -52352,6 +52669,18 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Version"
+          },
+          "excel_inputs": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string",
+                "maxLength": 3000000,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Excel Inputs"
           },
           "run_id": {
             "type": "string",

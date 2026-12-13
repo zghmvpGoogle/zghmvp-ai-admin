@@ -17,6 +17,9 @@ import { allowed, specFor, type Catalogue, type Spec } from './schema'
 import type { Alternative } from './proposal'
 
 export type Step = Plan['nodes'][number]
+export function isSource(node: Step): node is Extract<Step, { type: 'dataset' | 'excel' }> {
+  return node.type === 'dataset' || node.type === 'excel'
+}
 export type Display = 'table' | 'chart' | 'pivot'
 export type PortResult = NodeResult & { row_count?: number | null; truncated?: boolean | null }
 export type Results = Record<string, PortResult | undefined>
@@ -130,7 +133,7 @@ export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: str
   )
     return false
   const path = ancestors({ ...plan, edges }, source)
-  if (path.some((n) => n.id === target) || !path.some((n) => n.type === 'dataset' && n.config.dataset_id)) return false
+  if (path.some((n) => n.id === target) || !path.some((n) => isSource(n) && n.config.dataset_id)) return false
   const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
   if (!allowed(spec, upstream, targetHandle)) return false
   const candidate = connect(plan, link, replacing)
@@ -197,7 +200,7 @@ export function updateNode(draft: Draft, node: Step, parameter?: Parameter, conn
   const nodes = exists ? plan.nodes.map((n) => (n.id === node.id ? node : n)) : [...plan.nodes, node]
   const positions = { ...plan.positions }
   if (!exists) {
-    const parent = selected && node.type !== 'dataset' ? locate(plan, selected) : null
+    const parent = selected && !isSource(node) ? locate(plan, selected) : null
     const point = parent ? { x: parent.x + 280, y: parent.y } : { x: 0, y: 0 }
     const occupied = plan.nodes.map((n) => locate(plan, n.id))
     while (occupied.some((p) => Math.abs(p.x - point.x) < 232 && Math.abs(p.y - point.y) < 182)) point.y += 202
@@ -416,7 +419,7 @@ export function structure(
   function infer(key: string, channel?: string): Structure {
     const node = plan.nodes.find((n) => n.id === key)
     const dataset =
-      node?.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : !key ? datasets[0] : undefined
+      node && isSource(node) ? datasets.find((d) => d.id === node.config.dataset_id) : !key ? datasets[0] : undefined
     const person = !!dataset?.person_related
     const empty: Structure = {
       columns: Object.keys(dataset?.columns ?? {}),

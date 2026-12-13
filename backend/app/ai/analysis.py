@@ -46,6 +46,7 @@ type Intent = Literal[
 ]
 type NodeKind = Literal[
     "dataset",
+    "excel",
     "filter",
     "split",
     "join",
@@ -448,6 +449,7 @@ class AnalysisTurn:
             )
         labels = {
             "dataset": "读取数据集",
+            "excel": "Excel 输入",
             "filter": "筛选",
             "split": "条件分流",
             "join": "关联",

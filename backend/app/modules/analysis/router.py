@@ -2,8 +2,9 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
@@ -17,6 +18,7 @@ from app.auth.permissions import (
 )
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, SecretBoxDep, SettingsDep, TenantWriteSession
+from app.core.errors import AppError, ErrorCode
 from app.core.openapi import contract_examples
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
@@ -318,6 +320,42 @@ async def validate_draft(
     platform: PlatformSessionDep,
 ) -> dto.DraftValidation:
     return await service.validate_draft(ctx, db, platform, payload, box, settings)
+
+
+@router.post(
+    "/excel/inspect",
+    operation_id="inspectAnalysisExcel",
+    summary="核对当次运行的 Excel 工作表、部门与字段",
+    openapi_extra={
+        **route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": dto.ExcelInspection.model_json_schema()}},
+        },
+    },
+    responses=contract_examples(dto.ExcelPreview(sheets=["部门"], columns=[], suggested={})),
+)
+async def inspect_excel(
+    request: Request,
+    response: Response,
+    box: SecretBoxDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.ExcelPreview:
+    # 分块请求也必须在解析 JSON 前限长，禁止 multipart 临时落盘。
+    body = bytearray()
+    async for block in request.stream():
+        if len(body) + len(block) > 2810000:
+            raise AppError(ErrorCode.ANALYSIS_LIMIT, "请选择不超过 2 MiB 的工作簿")
+        body.extend(block)
+    try:
+        payload = dto.ExcelInspection.model_validate_json(body)
+    except ValidationError:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请核对工作簿与映射参数") from None
+    response.headers["Cache-Control"] = "no-store"
+    return await service.inspect_excel(ctx, db, platform, payload, box, clock, request.is_disconnected)
 
 
 _STATUS = dto.RunStatus(run_id=UUID(int=1), state="queued", nodes=[])

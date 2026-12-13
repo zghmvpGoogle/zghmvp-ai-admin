@@ -12,13 +12,13 @@ from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
 from app.engine.analytics.isolation import Job, Pipe
 from app.engine.analytics.nodes import (
-    DatasetNode,
     FilterNode,
     JoinNode,
     LookupNode,
     Node,
     PythonNode,
     Scalar,
+    SourceNode,
     SplitNode,
     UnionNode,
 )
@@ -101,7 +101,7 @@ _COMBINATION_ERRORS = {
 
 def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCache) -> None:
     graph = PlanGraph(request.plan, request.target)
-    if graph.issues or request.plan.dataset_ids != views.keys():
+    if graph.issues or request.plan.sources.keys() != views.keys():
         raise ValueError("受检计划无效")
     limits = request.limits
     if request.verify_right and (not request.target or not request.port or any(v.person_key for v in views.values())):
@@ -120,8 +120,8 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
         for port in _ports(node, graph, request.port):
             key = cache.key(graph, node, port)
             if key not in cache.states:
-                if isinstance(node, DatasetNode):
-                    state = State(views[node.config.dataset_id])
+                if isinstance(node, SourceNode):
+                    state = State(views[node.source_id])
                 elif isinstance(node, JoinNode | UnionNode | LookupNode):
                     inputs = [cache.states[cache.keys[e.source, e.source_port]] for e in graph.inputs[node.id]]
                     try:
@@ -167,7 +167,7 @@ def worker(pipe: Pipe) -> None:
         # 结构请求只推导空表，不进入运行时算子、Python 沙箱或结果缓存。
         graph = PlanGraph(request.plan)
         graph.validate(views, declarations, None, request.limits)
-        if graph.issues or request.plan.dataset_ids != views.keys():
+        if graph.issues or request.plan.sources.keys() != views.keys():
             raise ValueError("提案结构无效")
         for node in graph.order:
             pipe.send(node.id.encode())
@@ -216,8 +216,8 @@ def _right_view(job: Job, graph: PlanGraph, node: LookupNode, views: dict[UUID, 
     if branch.issues or any(views[key].person_key for key in branch.input_ids):
         raise ValueError("维表复核输入无效")
     end = branch.order[-1]
-    if isinstance(end, DatasetNode):
-        return views[end.config.dataset_id]
+    if isinstance(end, SourceNode):
+        return views[end.source_id]
     branch.params = {
         n.config.parameter: graph.params[n.config.parameter]
         for n in branch.order

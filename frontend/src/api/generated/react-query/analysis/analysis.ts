@@ -45,7 +45,9 @@ import type {
   DraftValidation,
   DraftWrite,
   ErrorResponse,
+  ExcelPreview,
   GetAnalysisDraftParams,
+  InspectAnalysisExcelBody,
   NodeTypes,
   ProposalRequest,
   ProposalReview,
@@ -1722,6 +1724,96 @@ export const useValidateAnalysisDraft = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getValidateAnalysisDraftMutationOptions(options), queryClient);
+    }
+    export type inspectAnalysisExcelResponse200 = {
+  data: ExcelPreview
+  status: 200
+}
+
+export type inspectAnalysisExcelResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type inspectAnalysisExcelResponseSuccess = (inspectAnalysisExcelResponse200) & {
+  headers: Headers;
+};
+export type inspectAnalysisExcelResponseError = (inspectAnalysisExcelResponseDefault) & {
+  headers: Headers;
+};
+
+export type inspectAnalysisExcelResponse = (inspectAnalysisExcelResponseSuccess | inspectAnalysisExcelResponseError)
+
+export const getInspectAnalysisExcelUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/excel/inspect`
+}
+
+/**
+ * @summary 核对当次运行的 Excel 工作表、部门与字段
+ */
+export const inspectAnalysisExcel = async (inspectAnalysisExcelBody: InspectAnalysisExcelBody, options?: RequestInit): Promise<inspectAnalysisExcelResponse> => {
+
+  return apiFetch<inspectAnalysisExcelResponse>(getInspectAnalysisExcelUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(inspectAnalysisExcelBody)
+  }
+);}
+
+
+
+
+
+export const getInspectAnalysisExcelMutationKey = () => ['inspectAnalysisExcel'] as const;
+
+export const getInspectAnalysisExcelMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisExcel>>, TError,InspectAnalysisExcelMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisExcel>>, TError,InspectAnalysisExcelMutationVariables, TContext> => {
+
+const mutationKey = getInspectAnalysisExcelMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof inspectAnalysisExcel>>, InspectAnalysisExcelMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  inspectAnalysisExcel(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type InspectAnalysisExcelMutationResult = NonNullable<Awaited<ReturnType<typeof inspectAnalysisExcel>>>
+    export type InspectAnalysisExcelMutationBody = InspectAnalysisExcelBody
+    export type InspectAnalysisExcelMutationError = ErrorResponse
+    export type InspectAnalysisExcelMutationVariables = {data: InspectAnalysisExcelBody}
+
+    /** @summary 核对当次运行的 Excel 工作表、部门与字段 */
+export const useInspectAnalysisExcel = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisExcel>>, TError,InspectAnalysisExcelMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof inspectAnalysisExcel>>,
+        TError,
+        InspectAnalysisExcelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getInspectAnalysisExcelMutationOptions(options), queryClient);
     }
     export type getAnalysisRunResponse200 = {
   data: RunStatus

@@ -6,6 +6,7 @@
  */
 import type { DraftPlan } from './draftPlan';
 import type { DraftPreviewDatasetVersions } from './draftPreviewDatasetVersions';
+import type { DraftPreviewExcelInputs } from './draftPreviewExcelInputs';
 import type { DraftPreviewValues } from './draftPreviewValues';
 import type { Parameter } from './parameter';
 
@@ -16,6 +17,7 @@ export interface DraftPreview {
   definition: DraftPlan;
   /** @maxItems 32 */
   parameters?: Parameter[];
+  excel_inputs?: DraftPreviewExcelInputs;
   run_id?: string;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   node_id: string;

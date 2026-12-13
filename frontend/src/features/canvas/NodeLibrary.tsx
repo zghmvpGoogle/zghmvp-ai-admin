@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
 import { useState } from 'react'
 import { formatNumber } from '@/lib/format'
 import { icons } from './CanvasGraph'
-import { databaseInput, type Catalogue, type Spec } from './schema'
+import type { Catalogue, Spec } from './schema'
 
 export function NodeLibrary({
   specs,
@@ -21,12 +21,7 @@ export function NodeLibrary({
   let count = 0
   const entries = Object.values(specs).sort((a, b) => Number(b.privacy === 'source') - Number(a.privacy === 'source'))
   for (const spec of entries) {
-    if (
-      (spec.privacy === 'source' && spec.type !== databaseInput) ||
-      spec.deprecated ||
-      (spec.author_only && !spec.can_add)
-    )
-      continue
+    if (spec.type === 'dataset' || spec.deprecated || (spec.author_only && !spec.can_add)) continue
     if (![spec.category, spec.description, spec.label, spec.type].some((s) => s.toLowerCase().includes(keyword)))
       continue
     count++

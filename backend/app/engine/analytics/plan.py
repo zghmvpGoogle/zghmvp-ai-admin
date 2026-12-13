@@ -16,7 +16,6 @@ from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
     ChartNode,
-    DatasetNode,
     FilterNode,
     FormulaNode,
     Key,
@@ -28,6 +27,7 @@ from app.engine.analytics.nodes import (
     Scalar,
     SelectNode,
     SortNode,
+    SourceNode,
     SplitNode,
     SqlNode,
 )
@@ -107,7 +107,11 @@ class Plan(GraphFields):
 
     @property
     def dataset_ids(self) -> set[UUID]:
-        return {n.config.dataset_id for n in self.nodes if isinstance(n, DatasetNode)}
+        return {n.config.dataset_id for n in self.nodes if isinstance(n, SourceNode)}
+
+    @property
+    def sources(self) -> dict[UUID, UUID]:
+        return {n.source_id: n.config.dataset_id for n in self.nodes if isinstance(n, SourceNode)}
 
 
 def digest(code: str) -> str:
@@ -308,7 +312,7 @@ def step(
         return state
     if state.hidden and not isinstance(node, OutputNode):
         raise ValueError("已隐藏的结果只能展示")
-    if isinstance(node, DatasetNode | OutputNode):
+    if isinstance(node, SourceNode | OutputNode):
         return state
     if isinstance(node, ProcessingNode):
         if state.person_aggregate:

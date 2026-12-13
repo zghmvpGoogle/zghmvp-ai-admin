@@ -4,11 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { RunExcelInputs } from './runExcelInputs';
 import type { RunParameters } from './runParameters';
 
 export interface Run {
   /** @minimum 1 */
   version: number;
+  excel_inputs?: RunExcelInputs;
   run_id?: string;
   node_id?: string | null;
   port?: string | null;

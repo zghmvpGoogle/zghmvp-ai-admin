@@ -24,6 +24,7 @@ import { formatNumber } from '@/lib/format'
 import type { CanvasItem, DatasetItem, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
 import {
   canConnect,
+  isSource,
   locate,
   needsConfirmation,
   unconfigured,
@@ -372,7 +373,7 @@ const Flow = lazy(async () => {
                         : result
                           ? '已运行'
                           : '待运行'
-      const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
+      const source = isSource(node) ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
       const title = unconfigured(node) ? spec.description : summary(node, source?.name ?? '数据集不可用', spec)
       const size = sizeOf(node)
       return {

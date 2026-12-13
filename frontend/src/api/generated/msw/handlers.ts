@@ -3477,10 +3477,10 @@ export const responseExamples = {
           {
             "config_version": 1,
             "id": "root",
-            "type": "dataset",
             "config": {
               "dataset_id": "00000000-0000-4000-8000-000000000002"
-            }
+            },
+            "type": "dataset"
           }
         ]
       },
@@ -5200,6 +5200,20 @@ export const responseExamples = {
       }
     }
   },
+  "inspectAnalysisExcel": {
+    "200": {
+      "sheets": [
+        "部门"
+      ],
+      "columns": [],
+      "suggested": {},
+      "department": null,
+      "types": {},
+      "rows": [],
+      "count": 0,
+      "ticket": null
+    }
+  },
   "inspectDataSourceTables": {
     "200": {
       "data_source_id": "00000000-0000-4000-8000-000000000901",
@@ -5384,6 +5398,49 @@ export const responseExamples = {
           "deprecated_message": null,
           "replaced_by": null,
           "type": "dataset",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "dataset_id": {
+                "format": "uuid",
+                "title": "数据集",
+                "type": "string",
+                "x-widget": "dataset"
+              }
+            },
+            "required": [
+              "dataset_id"
+            ],
+            "title": "DatasetConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "Excel 输入",
+          "category": "数据来源",
+          "description": "选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+          "icon": "database",
+          "privacy": "source",
+          "transform": "identity",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "excel",
           "config_schema": {
             "additionalProperties": false,
             "properties": {
@@ -13512,6 +13569,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["createAnalysisConversation"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/excel/inspect", () => HttpResponse.json(responseExamples["inspectAnalysisExcel"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),

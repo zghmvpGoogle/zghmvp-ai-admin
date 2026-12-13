@@ -4,7 +4,7 @@ import json
 from uuid import UUID, uuid4
 
 from app.engine.analytics.graph import Address, PlanGraph
-from app.engine.analytics.nodes import Node, Scalar
+from app.engine.analytics.nodes import ExcelNode, Node, Scalar
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.sandbox import View
 
@@ -95,6 +95,7 @@ class PortCache:
             (e.target_port, e.ordinal, e.source_port, self.keys[e.source, e.source_port]) for e in graph.inputs[node.id]
         ]
         # Pydantic 将省略的默认值规范化。选列映射的顺序决定输出次序，不能按键排序。
-        key = _hash([self.scope, node.type, node.config_version, node.config.model_dump_json(), inputs, port])
+        source = node.id if isinstance(node, ExcelNode) else None
+        key = _hash([self.scope, node.type, source, node.config_version, node.config.model_dump_json(), inputs, port])
         self.keys[node.id, port] = key
         return key

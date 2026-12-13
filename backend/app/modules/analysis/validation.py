@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantContext
 from app.auth.authorization import scope_filter_all
+from app.auth.guard import UtcClock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
     check_object_access,
@@ -49,12 +50,12 @@ from app.engine.analytics.execution import Execution
 from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
-from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, registry
+from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SourceNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
-from app.modules.analysis import runs
+from app.modules.analysis import excel, runs
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.results import PortResults
 from app.modules.analysis.schemas import (
@@ -433,23 +434,55 @@ async def authorized_dependencies(
     return personal
 
 
+async def excel_template(
+    ctx: TenantContext, db: AsyncSession, identifier: UUID
+) -> tuple[dict[str, Classification], int]:
+    definition = await authorized_dependency(ctx, db, identifier)
+    row = await db.get(AnalysisDataset, identifier)
+    if (
+        not definition
+        or not row
+        or definition.kind == "employees"
+        or (definition.external and definition.external.person_related)
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "Excel 仅可使用已获授权的非涉人数据集模板")
+    fields = definition.external.columns if definition.external else BUILTIN_FIELDS[definition.kind]
+    return fields, row.version
+
+
 async def authorized_sources(
     ctx: TenantContext,
     db: AsyncSession,
-    ids: set[UUID],
+    graph: PlanGraph,
     box: SecretBox,
     settings: Settings,
     *,
-    structure_only: bool,
-    executing: bool,
+    request: dto.Run | None = None,
+    clock: UtcClock = utc_now,
 ) -> dict[UUID, View]:
-    # 授权始终核对全图，实际读取按执行范围去重。
-    permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if executing else (ANALYSIS_CANVAS_READ,)
+    # 授权始终核对全图，实际读取按执行范围去重。Excel 模板不触发真实外表取数。
+    permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if request else (ANALYSIS_CANVAS_READ,)
+    required = {node.id for node in graph.order if isinstance(node, ExcelNode)}
+    if request and request.excel_inputs.keys() != required:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请仅为本次运行所需的 Excel 节点选择文件")
+    if request and sum(map(len, request.excel_inputs.values())) > 16 * 1024**2:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "本次 Excel 输入总量过大，请减少文件或行数")
     views = {}
-    for identifier in sorted(ids):
-        views[identifier], _ = await _load(
-            ctx, db, identifier, box, settings, permissions, structure_only=structure_only
-        )
+    allowed = await excel.departments(ctx, db) if request and required else frozenset()
+    for node in graph.order:
+        if isinstance(node, DatasetNode) and node.source_id not in views:
+            views[node.source_id], _ = await _load(
+                ctx, db, node.source_id, box, settings, permissions, structure_only=request is None
+            )
+        elif isinstance(node, ExcelNode):
+            fields, version = await excel_template(ctx, db, node.config.dataset_id)
+            frame = excel.structure(fields)
+            if request:
+                binding = excel.Binding(request.run_id, node.id, node.config.dataset_id, version)
+                frame = excel.consume(
+                    ctx, binding, request.excel_inputs[node.id], fields, allowed, analysis_limits(ctx), box, clock
+                )
+            views[node.source_id], _ = _input(ctx, frame, fields, None, allowed)
     return views
 
 
@@ -706,7 +739,7 @@ async def validate_candidate(
                 )
                 issues.append(Issue(code="invalid_config", node_id=item.id, field=field))
     await check_draft_sources(ctx, db, payload.dataset_versions)
-    if not any(isinstance(n, DatasetNode) for n in nodes):
+    if not any(isinstance(n, SourceNode) for n in nodes):
         return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")], sql_pending=[])
     # 不完整配置不进入受检计划。保留合法上游的结构，任何问题都阻断整图预览。
     ids = {n.id for n in nodes}
@@ -719,8 +752,8 @@ async def validate_candidate(
         positions=payload.definition.positions,
     )
     check_constants(plan, payload.parameters)
-    views = await authorized_sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
     graph = PlanGraph(plan)
+    views = await authorized_sources(ctx, db, graph, box, settings)
     result = await evaluate(
         graph, payload.parameters, None, views, analysis_limits(ctx), True, [], issues=issues, inference=inference
     )

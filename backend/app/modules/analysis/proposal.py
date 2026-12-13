@@ -273,7 +273,7 @@ def replay(graph: DraftPlan, changes: list[Change], *, drafting: bool = False) -
                 (item.id in locked or item.type in {"sql", "python"})
                 and not (drafting and after and item.type in {"sql", "python", "formula"})
             )
-            or (before and item.type == "dataset")
+            or (before and item.type in {"dataset", "excel"})
             or (
                 after
                 and (

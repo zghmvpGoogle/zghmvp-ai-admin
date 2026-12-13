@@ -3,7 +3,7 @@
 import operator
 from functools import reduce
 from typing import TYPE_CHECKING, Annotated, Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import Field
 
@@ -201,8 +201,16 @@ class OutputConfig(Strict):
     display: Display = "table"
 
 
+class SourceNode(BaseNode):
+    config: DatasetConfig
+
+    @property
+    def source_id(self) -> UUID:
+        return self.config.dataset_id
+
+
 @registry.register
-class DatasetNode(BaseNode):
+class DatasetNode(SourceNode):
     info = NodeInfo(
         label="读取数据集",
         category="数据来源",
@@ -212,7 +220,24 @@ class DatasetNode(BaseNode):
         inputs=(),
     )
     type: Literal["dataset"]
-    config: DatasetConfig
+
+
+@registry.register
+class ExcelNode(SourceNode):
+    info = NodeInfo(
+        label="Excel 输入",
+        category="数据来源",
+        description="选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+        icon="database",
+        privacy="source",
+        inputs=(),
+    )
+    type: Literal["excel"]
+
+    @property
+    def source_id(self) -> UUID:
+        # 同一授权模板可以对应多份文件，不能复用另一入口或真实数据集的行。
+        return uuid5(self.config.dataset_id, f"excel:{self.id}")
 
 
 @registry.register
@@ -406,6 +431,7 @@ class ChartNode(BaseNode):
 if TYPE_CHECKING:
     Node = (
         DatasetNode
+        | ExcelNode
         | FilterNode
         | SplitNode
         | JoinNode

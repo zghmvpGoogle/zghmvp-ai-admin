@@ -11,7 +11,7 @@ import {
 } from '@/api/generated/react-query/analysis/analysis'
 import { ApiError } from '@/lib/api-client'
 import { sessionStore } from '@/stores/session-store'
-import { address, ancestors, issueList, type createWorkspace, type Draft, type Results } from './model'
+import { address, ancestors, isSource, issueList, type createWorkspace, type Draft, type Results } from './model'
 
 type Store = ReturnType<typeof createWorkspace>
 
@@ -31,7 +31,7 @@ export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem
   const { plan, parameters } = current
   const selected: Versions = {}
   for (const node of plan.nodes) {
-    if (node.type !== 'dataset' || !node.config.dataset_id) continue
+    if (!isSource(node) || !node.config.dataset_id) continue
     const id = node.config.dataset_id
     const version = versions[id]
     if (version === undefined) throw new Error('草稿依赖的数据集不可用，请重新打开')

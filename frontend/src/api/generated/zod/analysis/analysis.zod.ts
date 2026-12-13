@@ -103,9 +103,6 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneIdRegExp =
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigOpDefault = `eq`;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -115,80 +112,86 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigPa
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigHowDefault = `inner`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigOpDefault = `eq`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigHowDefault = `inner`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigGroupsMax = 8;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresMax = 32;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigDisplayDefault = `table`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsMax = 8;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresMax = 32;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigDisplayDefault = `table`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigDescendingDefault = false;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigExpressionMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigExpressionMax = 1024;
-
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigDescendingDefault = false;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigCodeSourceDefault = `user`;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSqlMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSqlMax = 8192;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigExpressionMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigExpressionMax = 1024;
 
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigCodeMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigCodeMax = 4096;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigCodeSourceDefault = `user`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigSqlMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigSqlMax = 8192;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigGroupsMax = 8;
 
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigDisplayDefault = `table`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigCodeMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigCodeMax = 4096;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigGroupsMax = 8;
+
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigChartTypeDefault = `bar`;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigMeasuresMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigMeasuresMax = 32;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigDisplayDefault = `table`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigChartTypeDefault = `bar`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigMeasuresMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigMeasuresMax = 32;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesMax = 64;
@@ -215,24 +218,21 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneIdRegExp),
-  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-})
+}),
+  "type": zod.literal("dataset").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoIdRegExp),
-  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigColumnRegExp),
-  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigOpDefault),
-  "parameter": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigParameterOneRegExp),zod.null()]).optional(),
-  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
-})
+  "dataset_id": zod.uuid()
+}),
+  "type": zod.literal("excel").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeIdRegExp),
-  "type": zod.literal("split").meta({ title: 'Type' }),
+  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
   "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigColumnRegExp),
   "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigOpDefault),
@@ -242,52 +242,62 @@ export const ReviewAnalysisProposal200Response = zod.object({
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourIdRegExp),
-  "type": zod.literal("join").meta({ title: 'Type' }),
+  "type": zod.literal("split").meta({ title: 'Type' }),
   "config": zod.object({
-  "left_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigRightKeyRegExp),
-  "how": zod.enum(['inner', 'left']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigHowDefault)
+  "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigColumnRegExp),
+  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigOpDefault),
+  "parameter": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigParameterOneRegExp),zod.null()]).optional(),
+  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveIdRegExp),
+  "type": zod.literal("join").meta({ title: 'Type' }),
+  "config": zod.object({
+  "left_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigRightKeyRegExp),
+  "how": zod.enum(['inner', 'left']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigHowDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSixIdRegExp),
   "type": zod.literal("union").meta({ title: 'Type' }),
   "config": zod.object({
 
 }).describe('严格追加所有行，无可切换的集合运算。')
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSixIdRegExp),
-  "type": zod.literal("lookup").meta({ title: 'Type' }),
-  "config": zod.object({
-  "left_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigRightKeyRegExp)
-})
-}),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenIdRegExp),
-  "type": zod.literal("aggregate").meta({ title: 'Type' }),
+  "type": zod.literal("lookup").meta({ title: 'Type' }),
   "config": zod.object({
-  "groups": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigGroupsItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigGroupsMax).optional(),
-  "measures": zod.array(zod.object({
-  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
-  "column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
-  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresItemAliasRegExp)
-})).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigMeasuresMax),
-  "display": zod.enum(['table', 'chart', 'pivot']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigDisplayDefault)
+  "left_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigRightKeyRegExp)
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightIdRegExp),
-  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "type": zod.literal("aggregate").meta({ title: 'Type' }),
   "config": zod.object({
-  "numerator": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigNumeratorRegExp),
-  "denominator": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigDenominatorRegExp),
-  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigAliasRegExp)
+  "groups": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsMax).optional(),
+  "measures": zod.array(zod.object({
+  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
+  "column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
+  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemAliasRegExp)
+})).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresMax),
+  "display": zod.enum(['table', 'chart', 'pivot']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigDisplayDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemNineIdRegExp),
+  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "config": zod.object({
+  "numerator": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigNumeratorRegExp),
+  "denominator": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigDenominatorRegExp),
+  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigAliasRegExp)
+})
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroIdRegExp),
   "type": zod.literal("select_rename").meta({ title: 'Type' }),
   "config": zod.object({
   "columns": zod.looseObject({
@@ -295,53 +305,53 @@ export const ReviewAnalysisProposal200Response = zod.object({
 })
 })
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroIdRegExp),
-  "type": zod.literal("sort").meta({ title: 'Type' }),
-  "config": zod.object({
-  "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigColumnRegExp),
-  "descending": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigDescendingDefault)
-})
-}),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneIdRegExp),
-  "type": zod.literal("formula").meta({ title: 'Type' }),
+  "type": zod.literal("sort").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigAliasRegExp),
-  "expression": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigExpressionMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigColumnRegExp),
+  "descending": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigDescendingDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoIdRegExp),
-  "type": zod.literal("sql").meta({ title: 'Type' }),
+  "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigCodeSourceDefault),
-  "sql": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSqlMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSqlMax).regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigAliasRegExp),
+  "expression": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigExpressionMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeIdRegExp),
-  "type": zod.literal("python").meta({ title: 'Type' }),
+  "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigCodeMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
-  "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigGroupsItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigGroupsMax).optional()
+  "code_source": zod.enum(['user', 'ai_draft']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigCodeSourceDefault),
+  "sql": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigSqlMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigSqlMax).regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourIdRegExp),
-  "type": zod.literal("output").meta({ title: 'Type' }),
+  "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigDisplayDefault)
+  "code": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigCodeMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code_source": zod.enum(['user', 'ai_draft']),
+  "groups": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigGroupsItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigGroupsMax).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveIdRegExp),
+  "type": zod.literal("output").meta({ title: 'Type' }),
+  "config": zod.object({
+  "display": zod.enum(['table', 'chart', 'pivot']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigDisplayDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixIdRegExp),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigMeasuresItemRegExp)).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigMeasuresMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigMeasuresItemRegExp)).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigMeasuresMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigMeasuresMax)
 })
 })])).min(reviewAnalysisProposal200ResponseCandidateOneNodesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesMax)
 }),zod.null()]).optional(),
@@ -625,9 +635,6 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneIdReg
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigOpDefault = `eq`;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -637,80 +644,86 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeCon
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigHowDefault = `inner`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigOpDefault = `eq`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigHowDefault = `inner`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigGroupsMax = 8;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresMax = 32;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigDisplayDefault = `table`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsMax = 8;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresMax = 32;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigDisplayDefault = `table`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigDescendingDefault = false;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigExpressionMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigExpressionMax = 1024;
-
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigDescendingDefault = false;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigCodeSourceDefault = `user`;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSqlMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSqlMax = 8192;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigExpressionMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigExpressionMax = 1024;
 
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigCodeMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigCodeMax = 4096;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigCodeSourceDefault = `user`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigSqlMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigSqlMax = 8192;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigGroupsMax = 8;
 
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigDisplayDefault = `table`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigCodeMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigCodeMax = 4096;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigGroupsMax = 8;
+
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigChartTypeDefault = `bar`;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigMeasuresMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigMeasuresMax = 32;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigDisplayDefault = `table`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigChartTypeDefault = `bar`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigMeasuresMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigMeasuresMax = 32;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax = 64;
@@ -747,24 +760,21 @@ export const ListAnalysisCanvases200Response = zod.object({
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneIdRegExp),
-  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-})
+}),
+  "type": zod.literal("dataset").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoIdRegExp),
-  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigColumnRegExp),
-  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigOpDefault),
-  "parameter": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigParameterOneRegExp),zod.null()]).optional(),
-  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
-})
+  "dataset_id": zod.uuid()
+}),
+  "type": zod.literal("excel").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeIdRegExp),
-  "type": zod.literal("split").meta({ title: 'Type' }),
+  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
   "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigColumnRegExp),
   "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigOpDefault),
@@ -774,52 +784,62 @@ export const ListAnalysisCanvases200Response = zod.object({
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourIdRegExp),
-  "type": zod.literal("join").meta({ title: 'Type' }),
+  "type": zod.literal("split").meta({ title: 'Type' }),
   "config": zod.object({
-  "left_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigRightKeyRegExp),
-  "how": zod.enum(['inner', 'left']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigHowDefault)
+  "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigColumnRegExp),
+  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigOpDefault),
+  "parameter": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigParameterOneRegExp),zod.null()]).optional(),
+  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveIdRegExp),
+  "type": zod.literal("join").meta({ title: 'Type' }),
+  "config": zod.object({
+  "left_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigRightKeyRegExp),
+  "how": zod.enum(['inner', 'left']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigHowDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixIdRegExp),
   "type": zod.literal("union").meta({ title: 'Type' }),
   "config": zod.object({
 
 }).describe('严格追加所有行，无可切换的集合运算。')
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixIdRegExp),
-  "type": zod.literal("lookup").meta({ title: 'Type' }),
-  "config": zod.object({
-  "left_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigRightKeyRegExp)
-})
-}),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenIdRegExp),
-  "type": zod.literal("aggregate").meta({ title: 'Type' }),
+  "type": zod.literal("lookup").meta({ title: 'Type' }),
   "config": zod.object({
-  "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigGroupsMax).optional(),
-  "measures": zod.array(zod.object({
-  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
-  "column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
-  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresItemAliasRegExp)
-})).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigMeasuresMax),
-  "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigDisplayDefault)
+  "left_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigRightKeyRegExp)
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightIdRegExp),
-  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "type": zod.literal("aggregate").meta({ title: 'Type' }),
   "config": zod.object({
-  "numerator": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigNumeratorRegExp),
-  "denominator": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigDenominatorRegExp),
-  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigAliasRegExp)
+  "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsMax).optional(),
+  "measures": zod.array(zod.object({
+  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
+  "column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
+  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemAliasRegExp)
+})).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresMax),
+  "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigDisplayDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineIdRegExp),
+  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "config": zod.object({
+  "numerator": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigNumeratorRegExp),
+  "denominator": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigDenominatorRegExp),
+  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigAliasRegExp)
+})
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroIdRegExp),
   "type": zod.literal("select_rename").meta({ title: 'Type' }),
   "config": zod.object({
   "columns": zod.looseObject({
@@ -827,53 +847,53 @@ export const ListAnalysisCanvases200Response = zod.object({
 })
 })
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroIdRegExp),
-  "type": zod.literal("sort").meta({ title: 'Type' }),
-  "config": zod.object({
-  "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigColumnRegExp),
-  "descending": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigDescendingDefault)
-})
-}),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneIdRegExp),
-  "type": zod.literal("formula").meta({ title: 'Type' }),
+  "type": zod.literal("sort").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigAliasRegExp),
-  "expression": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigExpressionMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigColumnRegExp),
+  "descending": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigDescendingDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoIdRegExp),
-  "type": zod.literal("sql").meta({ title: 'Type' }),
+  "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigCodeSourceDefault),
-  "sql": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSqlMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSqlMax).regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigAliasRegExp),
+  "expression": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigExpressionMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeIdRegExp),
-  "type": zod.literal("python").meta({ title: 'Type' }),
+  "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigCodeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
-  "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigGroupsMax).optional()
+  "code_source": zod.enum(['user', 'ai_draft']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigCodeSourceDefault),
+  "sql": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigSqlMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigSqlMax).regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourIdRegExp),
-  "type": zod.literal("output").meta({ title: 'Type' }),
+  "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigDisplayDefault)
+  "code": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigCodeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code_source": zod.enum(['user', 'ai_draft']),
+  "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigGroupsMax).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveIdRegExp),
+  "type": zod.literal("output").meta({ title: 'Type' }),
+  "config": zod.object({
+  "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigDisplayDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixIdRegExp),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigMeasuresItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigMeasuresItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigMeasuresMax)
 })
 })])).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax)
 }),
@@ -938,9 +958,6 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOneIdRegExp = new RegExp('
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigOpDefault = `eq`;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemThreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -950,80 +967,86 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigParameterOneReg
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigHowDefault = `inner`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigOpDefault = `eq`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemFiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigHowDefault = `inner`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemSixConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemSixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSixConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSixConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemSevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigGroupsMax = 8;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresMax = 32;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigDisplayDefault = `table`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsMax = 8;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresMax = 32;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigDisplayDefault = `table`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemNineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigDescendingDefault = false;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigExpressionMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigExpressionMax = 1024;
-
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigDescendingDefault = false;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigCodeSourceDefault = `user`;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSqlMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSqlMax = 8192;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigExpressionMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigExpressionMax = 1024;
 
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigCodeMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigCodeMax = 4096;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigCodeSourceDefault = `user`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigSqlMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigSqlMax = 8192;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigGroupsMax = 8;
 
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigDisplayDefault = `table`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigCodeMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigCodeMax = 4096;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigGroupsMax = 8;
+
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigChartTypeDefault = `bar`;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigMeasuresMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigMeasuresMax = 32;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigDisplayDefault = `table`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigChartTypeDefault = `bar`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigMeasuresMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigMeasuresMax = 32;
 
 export const saveAnalysisCanvasBodyDefinitionNodesMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesMax = 64;
@@ -1054,24 +1077,21 @@ export const SaveAnalysisCanvasBody = zod.object({
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneIdRegExp),
-  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-})
+}),
+  "type": zod.literal("dataset").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwoIdRegExp),
-  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigColumnRegExp),
-  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigOpDefault),
-  "parameter": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigParameterOneRegExp),zod.null()]).optional(),
-  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
-})
+  "dataset_id": zod.uuid()
+}),
+  "type": zod.literal("excel").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeIdRegExp),
-  "type": zod.literal("split").meta({ title: 'Type' }),
+  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
   "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigColumnRegExp),
   "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigOpDefault),
@@ -1081,52 +1101,62 @@ export const SaveAnalysisCanvasBody = zod.object({
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFourIdRegExp),
-  "type": zod.literal("join").meta({ title: 'Type' }),
+  "type": zod.literal("split").meta({ title: 'Type' }),
   "config": zod.object({
-  "left_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigRightKeyRegExp),
-  "how": zod.enum(['inner', 'left']).default(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigHowDefault)
+  "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigColumnRegExp),
+  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigOpDefault),
+  "parameter": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFourConfigParameterOneRegExp),zod.null()]).optional(),
+  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFiveIdRegExp),
+  "type": zod.literal("join").meta({ title: 'Type' }),
+  "config": zod.object({
+  "left_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigRightKeyRegExp),
+  "how": zod.enum(['inner', 'left']).default(saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigHowDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemSixConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSixIdRegExp),
   "type": zod.literal("union").meta({ title: 'Type' }),
   "config": zod.object({
 
 }).describe('严格追加所有行，无可切换的集合运算。')
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemSixConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSixIdRegExp),
-  "type": zod.literal("lookup").meta({ title: 'Type' }),
-  "config": zod.object({
-  "left_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSixConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSixConfigRightKeyRegExp)
-})
-}),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenIdRegExp),
-  "type": zod.literal("aggregate").meta({ title: 'Type' }),
+  "type": zod.literal("lookup").meta({ title: 'Type' }),
   "config": zod.object({
-  "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigGroupsMax).optional(),
-  "measures": zod.array(zod.object({
-  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
-  "column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
-  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresItemAliasRegExp)
-})).min(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigMeasuresMax),
-  "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigDisplayDefault)
+  "left_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigRightKeyRegExp)
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightIdRegExp),
-  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "type": zod.literal("aggregate").meta({ title: 'Type' }),
   "config": zod.object({
-  "numerator": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigNumeratorRegExp),
-  "denominator": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigDenominatorRegExp),
-  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigAliasRegExp)
+  "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsMax).optional(),
+  "measures": zod.array(zod.object({
+  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
+  "column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
+  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemAliasRegExp)
+})).min(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresMax),
+  "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemEightConfigDisplayDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemNineConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemNineIdRegExp),
+  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "config": zod.object({
+  "numerator": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemNineConfigNumeratorRegExp),
+  "denominator": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemNineConfigDenominatorRegExp),
+  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemNineConfigAliasRegExp)
+})
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroIdRegExp),
   "type": zod.literal("select_rename").meta({ title: 'Type' }),
   "config": zod.object({
   "columns": zod.looseObject({
@@ -1134,53 +1164,53 @@ export const SaveAnalysisCanvasBody = zod.object({
 })
 })
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroIdRegExp),
-  "type": zod.literal("sort").meta({ title: 'Type' }),
-  "config": zod.object({
-  "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigColumnRegExp),
-  "descending": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigDescendingDefault)
-})
-}),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneIdRegExp),
-  "type": zod.literal("formula").meta({ title: 'Type' }),
+  "type": zod.literal("sort").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigAliasRegExp),
-  "expression": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigExpressionMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigColumnRegExp),
+  "descending": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigDescendingDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoIdRegExp),
-  "type": zod.literal("sql").meta({ title: 'Type' }),
+  "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigCodeSourceDefault),
-  "sql": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSqlMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSqlMax).regex(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigAliasRegExp),
+  "expression": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigExpressionMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeIdRegExp),
-  "type": zod.literal("python").meta({ title: 'Type' }),
+  "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigCodeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
-  "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigGroupsMax).optional()
+  "code_source": zod.enum(['user', 'ai_draft']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigCodeSourceDefault),
+  "sql": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigSqlMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigSqlMax).regex(saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnefourIdRegExp),
-  "type": zod.literal("output").meta({ title: 'Type' }),
+  "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigDisplayDefault)
+  "code": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigCodeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code_source": zod.enum(['user', 'ai_draft']),
+  "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigGroupsMax).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveIdRegExp),
+  "type": zod.literal("output").meta({ title: 'Type' }),
+  "config": zod.object({
+  "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigDisplayDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnesixIdRegExp),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigMeasuresItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigMeasuresItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigMeasuresMax)
 })
 })])).min(saveAnalysisCanvasBodyDefinitionNodesMin).max(saveAnalysisCanvasBodyDefinitionNodesMax)
 }),
@@ -1239,9 +1269,6 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOneIdRegExp = new Re
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigOpDefault = `eq`;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1251,80 +1278,86 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigParameter
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigHowDefault = `inner`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigOpDefault = `eq`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigHowDefault = `inner`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigGroupsMax = 8;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresMax = 32;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigDisplayDefault = `table`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsMax = 8;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresMax = 32;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigDisplayDefault = `table`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemNineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigDescendingDefault = false;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigExpressionMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigExpressionMax = 1024;
-
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigDescendingDefault = false;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigCodeSourceDefault = `user`;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSqlMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSqlMax = 8192;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigExpressionMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigExpressionMax = 1024;
 
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigCodeMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigCodeMax = 4096;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigCodeSourceDefault = `user`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigSqlMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigSqlMax = 8192;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigGroupsMax = 8;
 
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigDisplayDefault = `table`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigCodeMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigCodeMax = 4096;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigGroupsMax = 8;
+
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigChartTypeDefault = `bar`;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigMeasuresMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigMeasuresMax = 32;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigDisplayDefault = `table`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigChartTypeDefault = `bar`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigMeasuresMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigMeasuresMax = 32;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesMax = 64;
@@ -1360,24 +1393,21 @@ export const GetAnalysisCanvas200Response = zod.object({
   "nodes": zod.array(zod.union([zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneIdRegExp),
-  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-})
+}),
+  "type": zod.literal("dataset").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwoIdRegExp),
-  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigColumnRegExp),
-  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigOpDefault),
-  "parameter": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigParameterOneRegExp),zod.null()]).optional(),
-  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
-})
+  "dataset_id": zod.uuid()
+}),
+  "type": zod.literal("excel").meta({ title: 'Type' })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeIdRegExp),
-  "type": zod.literal("split").meta({ title: 'Type' }),
+  "type": zod.literal("filter").meta({ title: 'Type' }),
   "config": zod.object({
   "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigColumnRegExp),
   "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigOpDefault),
@@ -1387,52 +1417,62 @@ export const GetAnalysisCanvas200Response = zod.object({
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFourIdRegExp),
-  "type": zod.literal("join").meta({ title: 'Type' }),
+  "type": zod.literal("split").meta({ title: 'Type' }),
   "config": zod.object({
-  "left_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigRightKeyRegExp),
-  "how": zod.enum(['inner', 'left']).default(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigHowDefault)
+  "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigColumnRegExp),
+  "op": zod.enum(['eq', 'ne', 'gt', 'ge', 'lt', 'le']).default(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigOpDefault),
+  "parameter": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigParameterOneRegExp),zod.null()]).optional(),
+  "value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFiveIdRegExp),
+  "type": zod.literal("join").meta({ title: 'Type' }),
+  "config": zod.object({
+  "left_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigRightKeyRegExp),
+  "how": zod.enum(['inner', 'left']).default(getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigHowDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSixIdRegExp),
   "type": zod.literal("union").meta({ title: 'Type' }),
   "config": zod.object({
 
 }).describe('严格追加所有行，无可切换的集合运算。')
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSixIdRegExp),
-  "type": zod.literal("lookup").meta({ title: 'Type' }),
-  "config": zod.object({
-  "left_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigLeftKeyRegExp),
-  "right_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigRightKeyRegExp)
-})
-}),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenIdRegExp),
-  "type": zod.literal("aggregate").meta({ title: 'Type' }),
+  "type": zod.literal("lookup").meta({ title: 'Type' }),
   "config": zod.object({
-  "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigGroupsMax).optional(),
-  "measures": zod.array(zod.object({
-  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
-  "column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
-  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresItemAliasRegExp)
-})).min(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigMeasuresMax),
-  "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigDisplayDefault)
+  "left_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigLeftKeyRegExp),
+  "right_key": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigRightKeyRegExp)
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightIdRegExp),
-  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "type": zod.literal("aggregate").meta({ title: 'Type' }),
   "config": zod.object({
-  "numerator": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigNumeratorRegExp),
-  "denominator": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigDenominatorRegExp),
-  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigAliasRegExp)
+  "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsMax).optional(),
+  "measures": zod.array(zod.object({
+  "op": zod.enum(['count', 'distinct_person', 'sum', 'avg']),
+  "column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp),zod.null()]).optional(),
+  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemAliasRegExp)
+})).min(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresMax),
+  "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigDisplayDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemNineIdRegExp),
+  "type": zod.literal("post_calc").meta({ title: 'Type' }),
+  "config": zod.object({
+  "numerator": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigNumeratorRegExp),
+  "denominator": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigDenominatorRegExp),
+  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigAliasRegExp)
+})
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroIdRegExp),
   "type": zod.literal("select_rename").meta({ title: 'Type' }),
   "config": zod.object({
   "columns": zod.looseObject({
@@ -1440,53 +1480,53 @@ export const GetAnalysisCanvas200Response = zod.object({
 })
 })
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroIdRegExp),
-  "type": zod.literal("sort").meta({ title: 'Type' }),
-  "config": zod.object({
-  "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigColumnRegExp),
-  "descending": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigDescendingDefault)
-})
-}),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneIdRegExp),
-  "type": zod.literal("formula").meta({ title: 'Type' }),
+  "type": zod.literal("sort").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigAliasRegExp),
-  "expression": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigExpressionMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigColumnRegExp),
+  "descending": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigDescendingDefault)
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoIdRegExp),
-  "type": zod.literal("sql").meta({ title: 'Type' }),
+  "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigCodeSourceDefault),
-  "sql": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSqlMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSqlMax).regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigAliasRegExp),
+  "expression": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigExpressionMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeIdRegExp),
-  "type": zod.literal("python").meta({ title: 'Type' }),
+  "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigCodeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
-  "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigGroupsMax).optional()
+  "code_source": zod.enum(['user', 'ai_draft']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigCodeSourceDefault),
+  "sql": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigSqlMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigSqlMax).regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourIdRegExp),
-  "type": zod.literal("output").meta({ title: 'Type' }),
+  "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigDisplayDefault)
+  "code": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigCodeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code_source": zod.enum(['user', 'ai_draft']),
+  "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigGroupsMax).optional()
 })
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveIdRegExp),
+  "type": zod.literal("output").meta({ title: 'Type' }),
+  "config": zod.object({
+  "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigDisplayDefault)
+})
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixIdRegExp),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigMeasuresItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table']).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigMeasuresItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigMeasuresMax)
 })
 })])).min(getAnalysisCanvas200ResponseDefinitionNodesMin).max(getAnalysisCanvas200ResponseDefinitionNodesMax)
 }),
@@ -2021,6 +2061,60 @@ export const ValidateAnalysisDraftDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 核对当次运行的 Excel 工作表、部门与字段
+ */
+export const inspectAnalysisExcelBodyNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const inspectAnalysisExcelBodyVersionMin = 1;
+
+export const inspectAnalysisExcelBodyXlsxMin = 1;
+export const inspectAnalysisExcelBodyXlsxMax = 2796204;
+
+export const inspectAnalysisExcelBodySheetOneMin = 1;
+export const inspectAnalysisExcelBodySheetOneMax = 31;
+
+export const inspectAnalysisExcelBodyHeaderDefault = 1;
+export const inspectAnalysisExcelBodyHeaderMin = 1;
+export const inspectAnalysisExcelBodyHeaderMax = 100;
+
+export const inspectAnalysisExcelBodyDepartmentOneMin = 1;
+export const inspectAnalysisExcelBodyDepartmentOneMax = 65;
+
+
+
+export const InspectAnalysisExcelBody = zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().regex(inspectAnalysisExcelBodyNodeIdRegExp),
+  "dataset_id": zod.uuid(),
+  "version": zod.int().min(inspectAnalysisExcelBodyVersionMin),
+  "xlsx": zod.string().min(inspectAnalysisExcelBodyXlsxMin).max(inspectAnalysisExcelBodyXlsxMax).describe('仅本次预检使用的 Base64 工作簿'),
+  "sheet": zod.union([zod.string().min(inspectAnalysisExcelBodySheetOneMin).max(inspectAnalysisExcelBodySheetOneMax),zod.null()]).optional(),
+  "header": zod.int().min(inspectAnalysisExcelBodyHeaderMin).max(inspectAnalysisExcelBodyHeaderMax).default(inspectAnalysisExcelBodyHeaderDefault),
+  "department": zod.union([zod.int().min(inspectAnalysisExcelBodyDepartmentOneMin).max(inspectAnalysisExcelBodyDepartmentOneMax),zod.null()]).optional(),
+  "mapping": zod.looseObject({
+
+}).optional()
+})
+
+export const inspectAnalysisExcel200ResponseCountDefault = 0;
+
+export const InspectAnalysisExcel200Response = zod.object({
+  "sheets": zod.array(zod.string()),
+  "columns": zod.array(zod.string()),
+  "suggested": zod.record(zod.string(), zod.int()),
+  "department": zod.union([zod.int(),zod.null()]).optional(),
+  "types": zod.record(zod.string(), zod.string()).optional(),
+  "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))).optional(),
+  "count": zod.int().default(inspectAnalysisExcel200ResponseCountDefault),
+  "ticket": zod.union([zod.string(),zod.null()]).optional()
+})
+
+export const InspectAnalysisExcelDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 查看本人分析节点运行状态
  */
 export const GetAnalysisRunParams = zod.object({
@@ -2138,6 +2232,9 @@ export const PreviewAnalysisDraftBody = zod.object({
   "name": zod.string().regex(previewAnalysisDraftBodyParametersItemNameRegExp),
   "kind": zod.enum(['department', 'dimension', 'number'])
 })).max(previewAnalysisDraftBodyParametersMax).optional(),
+  "excel_inputs": zod.looseObject({
+
+}).optional(),
   "run_id": zod.uuid().optional(),
   "node_id": zod.string().regex(previewAnalysisDraftBodyNodeIdRegExp),
   "port": zod.string().regex(previewAnalysisDraftBodyPortRegExp),
@@ -2208,6 +2305,9 @@ export const deriveAnalysisSchemaBodyPortOneRegExp = new RegExp('^[a-z][a-z0-9_]
 
 export const DeriveAnalysisSchemaBody = zod.object({
   "version": zod.int().min(deriveAnalysisSchemaBodyVersionMin),
+  "excel_inputs": zod.looseObject({
+
+}).optional(),
   "run_id": zod.uuid().optional(),
   "node_id": zod.union([zod.string().regex(deriveAnalysisSchemaBodyNodeIdOneRegExp),zod.null()]).optional(),
   "port": zod.union([zod.string().regex(deriveAnalysisSchemaBodyPortOneRegExp),zod.null()]).optional(),
@@ -2277,6 +2377,9 @@ export const executeAnalysisCanvasBodyPortOneRegExp = new RegExp('^[a-z][a-z0-9_
 
 export const ExecuteAnalysisCanvasBody = zod.object({
   "version": zod.int().min(executeAnalysisCanvasBodyVersionMin),
+  "excel_inputs": zod.looseObject({
+
+}).optional(),
   "run_id": zod.uuid().optional(),
   "node_id": zod.union([zod.string().regex(executeAnalysisCanvasBodyNodeIdOneRegExp),zod.null()]).optional(),
   "port": zod.union([zod.string().regex(executeAnalysisCanvasBodyPortOneRegExp),zod.null()]).optional(),

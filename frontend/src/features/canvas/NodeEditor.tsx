@@ -13,6 +13,7 @@ import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, databaseInput, specFor, type Catalogue } from './schema'
 import {
   canConnect,
+  isSource,
   connect,
   issueMessage,
   locate,
@@ -101,10 +102,12 @@ function NodeForm({
   const ready = !missing.length && !waiting
   // 首次配置按当前端口推导默认值。手动编辑后保留输入，不让异步结构更新覆盖它。
   const n =
-    ready && initial.type !== 'dataset' && unconfigured(field.value)
+    ready && !isSource(initial) && unconfigured(field.value)
       ? createNode(spec, initial.id, dataset, inputs)
       : field.value
-  const selectedDataset = n.type === 'dataset' ? datasets.find((d) => d.id === n.config.dataset_id) : dataset
+  const selectedDataset = isSource(n)
+    ? datasets.find((d) => d.id === n.config.dataset_id && (n.type !== 'excel' || !d.person_related))
+    : dataset
   const hasOtherPerson = plan.nodes.some(
     (step) =>
       step.id !== n.id &&
@@ -156,7 +159,7 @@ function NodeForm({
     }
     const next = snapshot(parameter)
     if (
-      n.type === 'dataset' &&
+      isSource(n) &&
       plan.edges.some(
         (edge) =>
           edge.source === n.id &&
@@ -181,7 +184,7 @@ function NodeForm({
   return (
     <Dialog
       title={(readOnly ? '查看' : '配置') + spec.label}
-      disabled={n.type === 'dataset' ? !selectedDataset : !ready && unconfigured(initial)}
+      disabled={isSource(n) ? !selectedDataset : !ready && unconfigured(initial)}
       close={close}
       submit={submit}
       error={error}
@@ -189,6 +192,9 @@ function NodeForm({
       large={code || (n.type === 'dataset' && selectedDataset?.kind === 'external')}
     >
       {spec.deprecated && <p>{spec.deprecated_message}</p>}
+      {n.type === 'excel' && (
+        <p>选择非涉人数据集作为字段模板。运行时再选择 .xlsx 文件并指定部门编号列。每次运行都需要重新选择文件。</p>
+      )}
       {missing.length > 0 && (
         <p role="status" className="text-sm text-muted">
           {missing.some((p) => p.multiple)
@@ -216,8 +222,7 @@ function NodeForm({
               : '上游节点'
           const options = draft.plan.nodes.flatMap((step) => {
             const from = specFor(specs, step.type)
-            const title =
-              step.type === 'dataset' ? datasets.find((d) => d.id === step.config.dataset_id)?.name : from.label
+            const title = isSource(step) ? datasets.find((d) => d.id === step.config.dataset_id)?.name : from.label
             return from.outputs
               .filter(
                 (p) =>
@@ -329,7 +334,7 @@ function NodeForm({
             invalidFields={issues.flatMap((i) => (i.field ? [i.field] : []))}
             inputs={inputs}
             dataset={selectedDataset}
-            datasetOptions={datasets.filter((d) => !d.person_related || !hasOtherPerson)}
+            datasetOptions={datasets.filter((d) => !d.person_related || (n.type !== 'excel' && !hasOtherPerson))}
             kind={kind}
             setKind={setKind}
             change={(config) => {
