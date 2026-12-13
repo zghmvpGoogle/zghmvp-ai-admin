@@ -12,9 +12,7 @@ from starlette.types import Receive, Scope, Send
 
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.engine.analytics.isolation import LimitExceeded
-from app.modules.analysis.schemas import AnalysisResult, NodeResult, RunStatus
-
-MEDIA_TYPE = "application/x-ndjson"
+from app.modules.analysis.schemas import RUN_STREAM_MEDIA_TYPE, AnalysisResult, NodeResult, RunStatus
 
 
 class _Port(BaseModel):
@@ -130,7 +128,9 @@ async def _stop(task: asyncio.Task[None]) -> None:
 
 class _Response(StreamingResponse):
     def __init__(self, body: AsyncIterator[bytes], task: asyncio.Task[None]) -> None:
-        super().__init__(body, media_type=MEDIA_TYPE, headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        super().__init__(
+            body, media_type=RUN_STREAM_MEDIA_TYPE, headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        )
         self._task = task
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

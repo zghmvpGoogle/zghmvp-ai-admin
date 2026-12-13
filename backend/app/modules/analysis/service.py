@@ -900,6 +900,11 @@ def _restore_code(row: AnalysisCanvas | None, plan: Plan, parameters: list[Param
     return plan.model_copy(update={"nodes": nodes})
 
 
+def run_stream(run_id: UUID, accept: str | None) -> RunStream | None:
+    """预览与正式运行共享的响应协商，仅用于本次 HTTP 请求。"""
+    return RunStream(run_id) if accept == dto.RUN_STREAM_MEDIA_TYPE else None
+
+
 async def preview_draft(
     ctx: TenantContext,
     db: AsyncSession,

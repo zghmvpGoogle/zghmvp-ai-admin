@@ -23,7 +23,6 @@ from app.core.openapi import contract_examples
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
 from app.modules.analysis.schemas import DatasetChange, DatasetList, DatasetRename, DatasetSave
-from app.modules.analysis.stream import MEDIA_TYPE, RunStream
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
@@ -392,7 +391,7 @@ def _run_responses(example: dto.AnalysisResult) -> dict[int | str, dict[str, obj
     )
     responses[200]["content"] = {
         "application/json": {"example": example.model_dump(mode="json")},
-        MEDIA_TYPE: {},
+        dto.RUN_STREAM_MEDIA_TYPE: {},
     }
     return responses
 
@@ -415,7 +414,7 @@ async def preview_draft(
     platform: PlatformSessionDep,
     clock: ClockDep,
 ) -> dto.DraftResult | StreamingResponse:
-    stream = RunStream(payload.run_id) if request.headers.get("accept") == MEDIA_TYPE else None
+    stream = service.run_stream(payload.run_id, request.headers.get("accept"))
     work = service.preview_draft(ctx, db, platform, payload, box, settings, clock, stream=stream)
     return await stream.open(work) if stream else await work
 
@@ -459,7 +458,7 @@ async def execute_canvas(
     platform: PlatformSessionDep,
     clock: ClockDep,
 ) -> dto.AnalysisResult | StreamingResponse:
-    stream = RunStream(payload.run_id) if request.headers.get("accept") == MEDIA_TYPE else None
+    stream = service.run_stream(payload.run_id, request.headers.get("accept"))
     work = service.run_canvas(
         ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=False, stream=stream
     )

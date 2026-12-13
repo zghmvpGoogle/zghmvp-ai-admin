@@ -326,6 +326,9 @@ class NodeStatus(Strict):
     error_code: ErrorCode | None = None
 
 
+RUN_STREAM_MEDIA_TYPE = "application/x-ndjson"
+
+
 class RunStatus(Strict):
     run_id: UUID
     state: RunState

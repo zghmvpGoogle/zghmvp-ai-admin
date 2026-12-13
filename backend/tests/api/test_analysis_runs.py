@@ -27,7 +27,6 @@ from app.engine.analytics.sandbox import Limits, View
 from app.main import create_app
 from app.modules.analysis.runs import RunTracker
 from app.modules.analysis.runs import status as run_status
-from app.modules.analysis.stream import MEDIA_TYPE
 from tests.api.test_data_sources import _auth, _login_tenant, _make_settings
 from tests.conftest import temporary_platform_database, temporary_tenant_database
 from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup_golden_sample
@@ -172,7 +171,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                         assert record["dataset_ids"] == dataset
                         assert record["row_count"] == 0
                         assert not record["sha256"]
-                stream_headers = {**owner, "Accept": MEDIA_TYPE}
+                stream_headers = {**owner, "Accept": "application/x-ndjson"}
                 duplicate = client.post(execute, headers=stream_headers, json=request)
                 assert duplicate.status_code == 409
                 assert duplicate.json()["code"] == "OBJECT_VERSION_CONFLICT"
@@ -206,7 +205,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                     ):
                         try:
                             assert response.status_code == 200
-                            assert response.headers["content-type"] == MEDIA_TYPE
+                            assert response.headers["content-type"] == "application/x-ndjson"
                             lines = response.iter_lines()
                             first = json.loads(next(lines))
                             assert blocked.wait(2)
