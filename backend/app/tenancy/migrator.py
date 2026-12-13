@@ -6,7 +6,6 @@ import copy
 import hashlib
 import logging
 import threading
-from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -30,6 +29,7 @@ from sqlalchemy.pool import NullPool
 
 from app.auth.catalog_sync import sync_permission_catalog
 from app.auth.policy_version import PolicyChangePublisher
+from app.core.cancellation import await_completion
 from app.core.config_store import read_platform_attachment_retention_days
 from app.db.platform import accounts as _platform_accounts  # noqa: F401  # 确保 Tenant 外键目标表已注册
 from app.db.platform import plans as _platform_plans  # noqa: F401  # 确保 Tenant 外键目标表已注册
@@ -238,24 +238,6 @@ def _clone_and_validate_alembic_config(alembic_config: Config | None) -> tuple[C
     if len(heads) != 1:
         raise RuntimeError(f"租户迁移树必须有且仅有一个 head，当前为：{', '.join(heads) or '无'}")
     return resolved, heads[0]
-
-
-async def _await_uninterruptible[T](
-    coro: Coroutine[object, object, T],
-    *,
-    cancel_sink: list[asyncio.CancelledError] | None = None,
-) -> T:
-    """等待关键收尾子任务自然完成：屏蔽外部取消并记录到 cancel_sink；若子任务自身被取消则立即传播，绝不死等。"""
-    task = asyncio.ensure_future(coro)
-    while True:
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError as exc:
-            if task.cancelled():
-                raise
-            if cancel_sink is not None and not cancel_sink:
-                cancel_sink.append(exc)
-            continue
 
 
 async def _lock_tenant_row(session: AsyncSession, tenant_id: UUID) -> Tenant:
@@ -768,7 +750,7 @@ async def _migrate_tenant_impl(
 
                     tenant.migration_status = TenantMigrationStatus.MIGRATING
                     tenant.migration_status_changed_at = datetime.now(UTC)
-                    await _await_uninterruptible(p_sess.commit(), cancel_sink=deferred_cancels)
+                    await await_completion(p_sess.commit(), cancel_sink=deferred_cancels)
                     commit_stage = _MigrationCommitStage.MIGRATING_COMMITTED
                     if stage_tracker is not None:
                         stage_tracker.commit_stage = commit_stage
@@ -816,7 +798,7 @@ async def _migrate_tenant_impl(
                 # 2b. 非开通期迁移成功后同步权限目录并补齐 tenant_admin（失败按迁移失败处理，不推进 schema_revision）
                 if not allow_provisioning:
                     catalog_sync_started = True
-                    await _await_uninterruptible(
+                    await await_completion(
                         _sync_permission_catalog_after_migration(
                             tenant_id=tenant_id,
                             platform_engine=platform_engine,
@@ -846,7 +828,7 @@ async def _migrate_tenant_impl(
                             break
 
                 try:
-                    await _await_uninterruptible(
+                    await await_completion(
                         _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
                         cancel_sink=deferred_cancels,
                     )
@@ -856,7 +838,7 @@ async def _migrate_tenant_impl(
                             sync_cancel_failure_error: str | None = None
                             if not allow_provisioning:
                                 try:
-                                    await _await_uninterruptible(
+                                    await await_completion(
                                         _sync_permission_catalog_after_migration(
                                             tenant_id=tenant_id,
                                             platform_engine=platform_engine,
@@ -896,12 +878,12 @@ async def _migrate_tenant_impl(
                                         },
                                     )
                                 finally:
-                                    await _await_uninterruptible(
+                                    await await_completion(
                                         _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
                                         cancel_sink=deferred_cancels,
                                     )
                             if sync_cancel_failure_error is not None:
-                                await _await_uninterruptible(
+                                await await_completion(
                                     _persist_failure(
                                         safe_error=sync_cancel_failure_error,
                                         previous_revision=previous_revision,
@@ -909,7 +891,7 @@ async def _migrate_tenant_impl(
                                     cancel_sink=deferred_cancels,
                                 )
                             else:
-                                await _await_uninterruptible(
+                                await await_completion(
                                     _persist_success(
                                         migrated_revision=ddl_future.result(),
                                         previous_revision=previous_revision,
@@ -917,7 +899,7 @@ async def _migrate_tenant_impl(
                                     cancel_sink=deferred_cancels,
                                 )
                         elif isinstance(ddl_exc, _MigrationCancelledBeforeDdlError):
-                            await _await_uninterruptible(
+                            await await_completion(
                                 _persist_failure(
                                     safe_error=_CANCELLED_FAILURE_MESSAGE,
                                     previous_revision=previous_revision,
@@ -925,7 +907,7 @@ async def _migrate_tenant_impl(
                                 cancel_sink=deferred_cancels,
                             )
                         else:
-                            await _await_uninterruptible(
+                            await await_completion(
                                 _persist_failure(
                                     safe_error=format_safe_database_error(ddl_exc, prefix="租户库迁移失败"),
                                     previous_revision=previous_revision,
@@ -933,7 +915,7 @@ async def _migrate_tenant_impl(
                                 cancel_sink=deferred_cancels,
                             )
                     else:
-                        await _await_uninterruptible(
+                        await await_completion(
                             _persist_failure(
                                 safe_error=_CANCELLED_FAILURE_MESSAGE,
                                 previous_revision=previous_revision,
@@ -984,25 +966,25 @@ async def _migrate_tenant_impl(
 
             # 3. 最终状态写回全程受取消保护：等待行锁期间收到取消须完成提交后再解锁并传播 CancelledError
             if ddl_failure_error is not None:
-                await _await_uninterruptible(
+                await await_completion(
                     _safe_dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
                     cancel_sink=deferred_cancels,
                 )
-                persisted_failure = await _await_uninterruptible(
+                persisted_failure = await await_completion(
                     _persist_failure(safe_error=ddl_failure_error, previous_revision=previous_revision),
                     cancel_sink=deferred_cancels,
                 )
                 final_result = persisted_failure
             else:
                 assert migrated_revision is not None
-                persisted_success = await _await_uninterruptible(
+                persisted_success = await await_completion(
                     _persist_success(migrated_revision=migrated_revision, previous_revision=previous_revision),
                     cancel_sink=deferred_cancels,
                 )
 
                 # 成功收尾阶段清理缓存引擎失败绝不吞掉：保留已提交版本与状态，不写虚假迁移失败审计
                 try:
-                    await _await_uninterruptible(
+                    await await_completion(
                         dispose_tenant_engine(tenant_id, engine_pool=engine_pool),
                         cancel_sink=deferred_cancels,
                     )
@@ -1053,7 +1035,7 @@ async def _migrate_tenant_impl(
     finally:
         if lock_conn is not None:
             try:
-                await _await_uninterruptible(
+                await await_completion(
                     _release_lock_connection(
                         lock_conn,
                         lock_key=lock_key if lock_acquired else None,
@@ -1064,7 +1046,7 @@ async def _migrate_tenant_impl(
             except Exception as exc:
                 release_error = exc
         try:
-            await _await_uninterruptible(lock_engine.dispose(), cancel_sink=deferred_cancels)
+            await await_completion(lock_engine.dispose(), cancel_sink=deferred_cancels)
         except Exception as exc:
             if release_error is None:
                 release_error = exc

@@ -7,7 +7,7 @@
 import asyncio
 import hashlib
 import logging
-from collections.abc import AsyncGenerator, Collection, Coroutine, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -53,6 +53,7 @@ from app.auth.permissions import (
 )
 from app.auth.policy_version import PolicyChangePublisher
 from app.auth.sessions import TENANT_DISABLED_REVOKED_REASON, revoke_loaded_sessions
+from app.core.cancellation import await_completion
 from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
 from app.core.security import generate_temporary_password, hash_password_async
@@ -1358,24 +1359,6 @@ def _resolve_platform_url_from_session(platform_session: AsyncSession) -> URL:
     raise RuntimeError("无法从平台库会话推导数据库连接地址")
 
 
-async def _await_uninterruptible[T](
-    coro: Coroutine[object, object, T],
-    *,
-    cancel_sink: list[asyncio.CancelledError] | None = None,
-) -> T:
-    """等待关键收尾协程自然完成：屏蔽反复取消并记录到 cancel_sink，避免 asyncio.shield 脱离等待泄漏连接。"""
-    task = asyncio.ensure_future(coro)
-    while True:
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError as exc:
-            if task.cancelled():
-                raise
-            if cancel_sink is not None and not cancel_sink:
-                cancel_sink.append(exc)
-            continue
-
-
 async def _safe_dispose_provisioning_tenant_engine(
     tenant_id: UUID,
     *,
@@ -1475,7 +1458,7 @@ async def _hold_provisioning_advisory_lock(
     finally:
         try:
             if lock_conn is not None:
-                await _await_uninterruptible(
+                await await_completion(
                     _release_provisioning_lock_connection(
                         lock_conn,
                         lock_key=lock_key,
@@ -1484,7 +1467,7 @@ async def _hold_provisioning_advisory_lock(
                     cancel_sink=deferred_cancels,
                 )
         finally:
-            await _await_uninterruptible(lock_engine.dispose(), cancel_sink=deferred_cancels)
+            await await_completion(lock_engine.dispose(), cancel_sink=deferred_cancels)
         if deferred_cancels and not isinstance(unwinding_exc, asyncio.CancelledError):
             raise deferred_cancels[0]
 
@@ -1523,7 +1506,7 @@ async def _try_provisioning_advisory_lock(
     finally:
         try:
             if lock_conn is not None:
-                await _await_uninterruptible(
+                await await_completion(
                     _release_provisioning_lock_connection(
                         lock_conn,
                         lock_key=lock_key if acquired else None,
@@ -1532,7 +1515,7 @@ async def _try_provisioning_advisory_lock(
                     cancel_sink=deferred_cancels,
                 )
         finally:
-            await _await_uninterruptible(lock_engine.dispose(), cancel_sink=deferred_cancels)
+            await await_completion(lock_engine.dispose(), cancel_sink=deferred_cancels)
         if deferred_cancels and not isinstance(unwinding_exc, asyncio.CancelledError):
             raise deferred_cancels[0]
 
@@ -1797,7 +1780,7 @@ async def _run_step_initialize_tenant(
         unwinding_exc = exc
         raise
     finally:
-        await _await_uninterruptible(
+        await await_completion(
             _safe_dispose_provisioning_tenant_engine(tenant_id, engine_pool=engine_pool),
             cancel_sink=deferred_cancels,
         )
@@ -2033,7 +2016,7 @@ async def _run_step_membership(
         unwinding_exc = exc
         raise
     finally:
-        await _await_uninterruptible(
+        await await_completion(
             _safe_dispose_provisioning_tenant_engine(payload.tenant_id, engine_pool=engine_pool),
             cancel_sink=deferred_cancels,
         )
@@ -2471,7 +2454,7 @@ async def execute_tenant_provisioning(
                         },
                     )
                     nested_cancels: list[asyncio.CancelledError] = []
-                    await _await_uninterruptible(
+                    await await_completion(
                         _persist_provisioning_step_failure(
                             platform_session_factory,
                             payload=payload,
@@ -2499,7 +2482,7 @@ async def execute_tenant_provisioning(
                         },
                     )
                     deferred_cancels: list[asyncio.CancelledError] = []
-                    persist_outcome = await _await_uninterruptible(
+                    persist_outcome = await await_completion(
                         _persist_provisioning_step_failure(
                             platform_session_factory,
                             payload=payload,
@@ -2523,7 +2506,7 @@ async def execute_tenant_provisioning(
             # 覆盖锁获取、Phase A 写库与步骤成功提交后的解锁期延迟取消（已成功步自动落到下一个未成功步）
             if not cancel_already_handled:
                 outer_nested_cancels: list[asyncio.CancelledError] = []
-                await _await_uninterruptible(
+                await await_completion(
                     _persist_provisioning_step_failure(
                         platform_session_factory,
                         payload=payload,
@@ -2552,7 +2535,7 @@ async def execute_tenant_provisioning(
                 },
             )
             outer_cancels: list[asyncio.CancelledError] = []
-            persist_outcome = await _await_uninterruptible(
+            persist_outcome = await await_completion(
                 _persist_provisioning_step_failure(
                     platform_session_factory,
                     payload=payload,

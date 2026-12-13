@@ -23,6 +23,7 @@ from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import DATA_SOURCE_MANAGE
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
+from app.core.cancellation import await_completion
 from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
 from app.core.secret_box import (
@@ -945,7 +946,8 @@ async def extract_analysis_columns(
         settings=settings,
     )
     spec = PgTableExtractSpec(table_name=table, columns=columns)
-    return await asyncio.to_thread(
+    # 同步查询不随外层协程一起取消，连接关闭后再让 RunTracker 释放运行名额。
+    fetch = asyncio.to_thread(
         _execute_readonly_fetch_sync,
         ctx,
         timeout_seconds=timeout,
@@ -958,3 +960,4 @@ async def extract_analysis_columns(
             schema_only=schema_only,
         )[table],
     )
+    return await await_completion(fetch)

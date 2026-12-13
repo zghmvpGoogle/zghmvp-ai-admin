@@ -37,6 +37,7 @@ from app.auth.permission_engine import (
     DepartmentClosure as EngineDepartmentClosure,
 )
 from app.cli import main as cli_main
+from app.core.cancellation import await_completion
 from app.core.deps import TenantReadSession
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
@@ -2443,13 +2444,13 @@ def test_regression_r2_2_cancel_during_writeback_wait_and_release_stage(
     """【第 2 轮｜项 2 收口】最终写回等待行锁期间取消（成败双路径）、释放阶段取消传播及子任务自取消不死等。"""
     import app.tenancy.migrator as migrator_mod
 
-    # 子测试 A：内部子任务自身被取消时，_await_uninterruptible 必须立即传播，绝不死等
+    # 子测试 A：内部子任务自身被取消时，await_completion 必须立即传播，绝不死等
     async def _self_cancelled_subtask() -> None:
         raise asyncio.CancelledError
 
     async def _check_subtask_cancel() -> None:
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(migrator_mod._await_uninterruptible(_self_cancelled_subtask()), timeout=2.0)
+            await asyncio.wait_for(await_completion(_self_cancelled_subtask()), timeout=2.0)
 
     _run_async(_check_subtask_cancel())
 

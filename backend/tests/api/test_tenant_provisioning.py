@@ -3389,7 +3389,7 @@ def test_r2_b2b_transient_failure_persist_exhaustion_controlled_recovery_and_can
                                 worker_task = asyncio.create_task(worker.run())
                                 await asyncio.wait_for(entered_persist.wait(), timeout=20.0)
                                 worker.stop()
-                                # 等待超过 shutdown_graceful_timeout，使取消打到 _await_uninterruptible 内部
+                                # 等待超过 shutdown_graceful_timeout，使取消打到 await_completion 内部
                                 await asyncio.sleep(0.15)
                                 release_persist.set()
                                 await asyncio.wait_for(worker_task, timeout=20.0)
