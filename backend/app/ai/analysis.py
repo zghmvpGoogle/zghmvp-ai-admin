@@ -47,6 +47,11 @@ type Intent = Literal[
 type NodeKind = Literal[
     "dataset",
     "excel",
+    "trim",
+    "convert_type",
+    "missing_values",
+    "validate_unique",
+    "deduplicate",
     "filter",
     "split",
     "join",
@@ -450,6 +455,11 @@ class AnalysisTurn:
         labels = {
             "dataset": "读取数据集",
             "excel": "Excel 输入",
+            "trim": "去除空白",
+            "convert_type": "类型转换",
+            "missing_values": "处理缺失值",
+            "validate_unique": "唯一性校验",
+            "deduplicate": "去重",
             "filter": "筛选",
             "split": "条件分流",
             "join": "关联",

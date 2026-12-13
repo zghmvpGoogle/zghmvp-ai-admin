@@ -27,10 +27,11 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.tools import ToolDefinition
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.ai.analysis import AnalysisTurn, AssistantInput, Catalog, Dataset, Fact, Facts, parse_question
+from app.ai.analysis import DESCRIBE, AnalysisTurn, AssistantInput, Catalog, Dataset, Fact, Facts, parse_question
 from app.ai.gateway import GatewayModel, ResolvedModelTarget, ResolvedSceneRoute
 from app.core.errors import AppError
 from app.db.ai_enums import AiKeySource, AiProviderCode, AiScene
+from app.engine.analytics.nodes import registry
 from tests.api.test_ai_chat_confirmations_and_retention_api import _make_streaming_model
 
 
@@ -191,6 +192,15 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(
 )
 def test_local_question_projection(question: str, expected: str) -> None:
     assert parse_question(question)[0] == expected
+
+
+def test_analysis_catalog_accepts_and_describes_registered_nodes() -> None:
+    specs = registry.specs(manage=True, author=True)
+    catalog = Catalog.model_validate({"datasets": (), "types": tuple(s.type for s in specs), "nodes": {}, "edges": ()})
+    turn = AnalysisTurn("nodes", catalog, None, AsyncMock(), retry_limit=0)
+    turn.returned.add(DESCRIBE)
+    answer = turn.answer("nodes")
+    assert all(label in answer for label in ("Excel 输入", "去除空白", "类型转换", "处理缺失值", "唯一性校验", "去重"))
 
 
 def test_only_complete_answer_codes_from_the_current_tool_are_accepted() -> None:
