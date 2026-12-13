@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -12,6 +12,7 @@ import {
   MultipartUploadStatus,
 } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
+import * as files from '@/api/generated/react-query/files/files'
 import { MultipartFileUploader } from '@/components/common/MultipartFileUploader'
 
 const server = setupServer(...handlers)
@@ -33,7 +34,7 @@ afterAll(() => {
 })
 
 describe('MultipartFileUploader 通用分片断点上传组件', () => {
-  test('支持分片上传 -> 暂停 -> 恢复时调用 GET 会话跳过已传分片 -> 合并完成', async () => {
+  test.each([false, true])('跳过已传片并合并，恢复时再次暂停后查询失败：%s', async (pauseAgain) => {
     const user = userEvent.setup()
     const onCompleted = vi.fn()
     const putCalls: number[] = []
@@ -142,6 +143,29 @@ describe('MultipartFileUploader 通用分片断点上传组件', () => {
     await user.click(screen.getByRole('button', { name: '暂停上传' }))
     expect(await screen.findByText('已暂停，可断点续传')).toBeInTheDocument()
     releasePart2()
+
+    if (pauseAgain) {
+      let rejectQuery!: (reason: Error) => void
+      const pending = new Promise<never>((_, reject) => {
+        rejectQuery = reject
+      })
+      const query = vi.spyOn(files, 'getMultipartUploadSession').mockReturnValueOnce(pending)
+      try {
+        await user.click(screen.getByRole('button', { name: '继续续传' }))
+        expect(query).toHaveBeenCalledWith(SESSION_ID)
+        await user.click(screen.getByRole('button', { name: '暂停上传' }))
+        await act(async () => {
+          rejectQuery(new Error('进度查询失败'))
+          await expect(pending).rejects.toThrow('进度查询失败')
+        })
+        expect(screen.getByText('已暂停，可断点续传')).toBeInTheDocument()
+        expect(screen.queryByText('上传中断')).not.toBeInTheDocument()
+        expect(putCalls).toEqual([1, 2])
+        expect(onCompleted).not.toHaveBeenCalled()
+      } finally {
+        query.mockRestore()
+      }
+    }
 
     // 点击继续续传：必须通过 GET 会话跳过分片 1，仅重传分片 2 并调用 complete
     await user.click(screen.getByRole('button', { name: '继续续传' }))

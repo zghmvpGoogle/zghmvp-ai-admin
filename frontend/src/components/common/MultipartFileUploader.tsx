@@ -347,12 +347,13 @@ export function MultipartFileUploader({
       return
     }
     const operation = beginOperation()
+    const isActive = () => !unmountedRef.current && operation === operationRef.current && !pauseRequestedRef.current
     setErrorMessage(null)
     setPhase('uploading')
 
     try {
       const sessionRes = await getMultipartUploadSession(sessionId)
-      if (unmountedRef.current || operation !== operationRef.current || pauseRequestedRef.current) return
+      if (!isActive()) return
       if (sessionRes.status !== 200) {
         setPhase('error')
         setErrorMessage('查询分片上传进度失败，请重试')
@@ -381,7 +382,7 @@ export function MultipartFileUploader({
         uploadedMap,
       )
     } catch (error) {
-      if (!unmountedRef.current && operation === operationRef.current) {
+      if (isActive()) {
         setPhase('error')
         setErrorMessage(resolveMultipartError(error, '恢复断点续传失败，请检查网络后重试'))
       }
