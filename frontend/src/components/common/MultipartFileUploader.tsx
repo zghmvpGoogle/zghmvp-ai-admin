@@ -102,7 +102,7 @@ export function MultipartFileUploader({
 
   const abortControllerRef = useRef<AbortController | null>(null)
   const pauseRequestedRef = useRef(false)
-  const cancelRequestedRef = useRef(false)
+  const operationRef = useRef(0)
   const unmountedRef = useRef(false)
 
   const [selectedCategory, setSelectedCategory] = useState<MultipartUploadCategory>(fixedCategory ?? defaultCategory)
@@ -156,6 +156,7 @@ export function MultipartFileUploader({
     if (!nextFile) {
       return
     }
+    operationRef.current += 1
     setFile(nextFile)
     setPhase('idle')
     setSessionId(null)
@@ -169,23 +170,26 @@ export function MultipartFileUploader({
     }
   }
 
+  const beginOperation = () => {
+    pauseRequestedRef.current = false
+    return ++operationRef.current
+  }
+
   const runPartUploadLoop = async (
+    operation: number,
     targetFile: File,
     activeSid: string,
     chunkSize: number,
     expectedParts: number,
     initialUploaded: ReadonlyMap<number, number>,
   ) => {
-    pauseRequestedRef.current = false
-    cancelRequestedRef.current = false
-
     const isPauseRequested = () => pauseRequestedRef.current
-    const isCancelRequested = () => cancelRequestedRef.current
+    const isCancelRequested = () => operationRef.current !== operation
     const isUnmounted = () => unmountedRef.current
 
     const uploadedMap = new Map<number, number>(initialUploaded)
     const syncProgress = () => {
-      if (isUnmounted()) {
+      if (isUnmounted() || isCancelRequested()) {
         return
       }
       const sortedParts = [...uploadedMap.keys()].sort((a, b) => a - b)
@@ -283,6 +287,7 @@ export function MultipartFileUploader({
     setCompletedResult(null)
     setPhase('uploading')
 
+    const operation = beginOperation()
     const chunkSize = clampPartSize(selectedPartSize)
     try {
       const initRes = await initMultipartUpload({
@@ -292,6 +297,21 @@ export function MultipartFileUploader({
         total_size_bytes: file.size,
         part_size_bytes: chunkSize,
       })
+      // 取消时编号可能尚未返回，收到后只回收这次预占，不覆盖新上传的状态。
+      if (unmountedRef.current || operation !== operationRef.current) {
+        if (initRes.status === 201) {
+          const sid = initRes.data.session_id
+          try {
+            await abortMultipartUpload(sid)
+            if (!unmountedRef.current) onAborted?.(sid)
+          } catch (error) {
+            if (!unmountedRef.current && operationRef.current === operation + 1) {
+              setErrorMessage(resolveMultipartError(error, '取消上传会话失败，请稍后重试'))
+            }
+          }
+        }
+        return
+      }
       if (initRes.status !== 201) {
         setPhase('error')
         setErrorMessage('创建分片上传会话失败，请重试')
@@ -306,9 +326,10 @@ export function MultipartFileUploader({
       setUploadedPartNumbers([])
       setUploadedBytes(0)
 
-      await runPartUploadLoop(file, nextSid, nextPartSize, nextTotalParts, new Map())
+      if (pauseRequestedRef.current) return
+      await runPartUploadLoop(operation, file, nextSid, nextPartSize, nextTotalParts, new Map())
     } catch (error) {
-      if (!unmountedRef.current) {
+      if (!unmountedRef.current && operation === operationRef.current) {
         setPhase('error')
         setErrorMessage(resolveMultipartError(error, '初始化分片上传会话失败，请稍后重试'))
       }
@@ -325,11 +346,13 @@ export function MultipartFileUploader({
     if (!file || !sessionId) {
       return
     }
+    const operation = beginOperation()
     setErrorMessage(null)
     setPhase('uploading')
 
     try {
       const sessionRes = await getMultipartUploadSession(sessionId)
+      if (unmountedRef.current || operation !== operationRef.current || pauseRequestedRef.current) return
       if (sessionRes.status !== 200) {
         setPhase('error')
         setErrorMessage('查询分片上传进度失败，请重试')
@@ -349,9 +372,16 @@ export function MultipartFileUploader({
       setTotalParts(sessionData.total_parts)
       setActivePartSize(sessionData.part_size_bytes)
 
-      await runPartUploadLoop(file, sessionId, sessionData.part_size_bytes, sessionData.total_parts, uploadedMap)
+      await runPartUploadLoop(
+        operation,
+        file,
+        sessionId,
+        sessionData.part_size_bytes,
+        sessionData.total_parts,
+        uploadedMap,
+      )
     } catch (error) {
-      if (!unmountedRef.current) {
+      if (!unmountedRef.current && operation === operationRef.current) {
         setPhase('error')
         setErrorMessage(resolveMultipartError(error, '恢复断点续传失败，请检查网络后重试'))
       }
@@ -359,7 +389,7 @@ export function MultipartFileUploader({
   }
 
   const handleAbort = async () => {
-    cancelRequestedRef.current = true
+    operationRef.current += 1
     pauseRequestedRef.current = true
     abortControllerRef.current?.abort()
 
@@ -618,7 +648,7 @@ export function MultipartFileUploader({
               type="button"
               size="sm"
               variant="primary"
-              isDisabled={isAborting}
+              isDisabled={isAborting || !sessionId}
               onPress={() => {
                 void handleResume()
               }}

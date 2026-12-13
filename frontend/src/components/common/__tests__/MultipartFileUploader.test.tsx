@@ -224,3 +224,67 @@ describe('MultipartFileUploader 通用分片断点上传组件', () => {
     })
   })
 })
+
+it.each(['暂停上传', '取消上传'])('初始化尚未返回时%s，迟到的会话不得开始传片', async (action) => {
+  const user = userEvent.setup()
+  let startedResolve!: () => void
+  const started = new Promise<void>((resolve) => {
+    startedResolve = resolve
+  })
+  let releaseResolve!: () => void
+  const release = new Promise<void>((resolve) => {
+    releaseResolve = resolve
+  })
+  const aborted = vi.fn()
+  const upload = vi.fn()
+  server.use(
+    http.post('/api/v1/tenant/files/multipart', async () => {
+      startedResolve()
+      await release
+      return HttpResponse.json(
+        {
+          session_id: SESSION_ID,
+          category: MultipartUploadCategory.staged_upload,
+          original_name: 'a.txt',
+          extension: 'txt',
+          total_size_bytes: 1024,
+          part_size_bytes: CHUNK_SIZE,
+          total_parts: 1,
+          status: MultipartUploadStatus.initiated,
+          expires_at: '2026-12-10T10:00:00Z',
+        },
+        { status: 201 },
+      )
+    }),
+    http.put(`/api/v1/tenant/files/multipart/${SESSION_ID}/parts/1`, () => {
+      upload()
+      return new HttpResponse(null, { status: 500 })
+    }),
+    http.post(`/api/v1/tenant/files/multipart/${SESSION_ID}/abort`, () =>
+      HttpResponse.json({ session_id: SESSION_ID, status: MultipartUploadStatus.aborted, released_bytes: 1024 }),
+    ),
+  )
+  const { container } = render(<MultipartFileUploader partSizeBytes={CHUNK_SIZE} onAborted={aborted} />)
+  const input = container.querySelector('input[type="file"]')
+  if (!(input instanceof HTMLInputElement)) throw new Error('缺少文件选择控件')
+  await user.upload(input, new File([new Uint8Array(1024)], 'a.txt', { type: 'text/plain' }))
+  await user.click(screen.getByRole('button', { name: '开始上传' }))
+  await started
+  await user.click(screen.getByRole('button', { name: action }))
+  releaseResolve()
+  if (action === '取消上传')
+    await waitFor(() => {
+      expect(aborted).toHaveBeenCalledWith(SESSION_ID)
+    })
+  else {
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '继续续传' })).toBeEnabled()
+    })
+    await user.click(screen.getByRole('button', { name: '取消并释放配额' }))
+    await waitFor(() => {
+      expect(aborted).toHaveBeenCalledWith(SESSION_ID)
+    })
+  }
+  expect(upload).not.toHaveBeenCalled()
+  expect(aborted).toHaveBeenCalledTimes(1)
+})
