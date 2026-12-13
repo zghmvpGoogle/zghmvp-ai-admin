@@ -325,12 +325,19 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       .toBeLessThan(3)
     await shot('代码配置')
     await button('应用').click()
-    await expect(page.locator('.react-flow__node')).toHaveCount(5)
-    await button('自动布局').click()
+    const nodes = page.locator('.react-flow__node')
+    await expect(nodes).toHaveCount(5)
+    const positions = () => nodes.evaluateAll((items) => items.map((item) => getComputedStyle(item).transform))
     const viewport = page.locator('.react-flow__viewport')
     const transform = () => viewport.evaluate((el) => getComputedStyle(el).transform)
+    const scale = () => viewport.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a)
+    const beforeLayout = await positions()
+    const beforeFit = await transform()
+    await button('自动布局').click()
+    // 初始五个节点也可能全部可见。要等异步布局落位和下一帧适配视口分别完成。
+    await expect.poll(positions).not.toEqual(beforeLayout)
+    await expect.poll(transform).not.toBe(beforeFit)
     await expect(button('配置节点')).toBeEnabled()
-    // 自动布局会在下一帧适配视口。先确认五个节点完整可见，再测量手动缩放。
     await expect
       .poll(() =>
         page.locator('.react-flow').evaluate((graph) => {
@@ -348,8 +355,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       )
       .toBe(5)
     const fitted = await transform()
+    const fittedScale = await scale()
     await button('放大').click()
     await expect.poll(transform).not.toBe(fitted)
+    await expect.poll(scale).toBeGreaterThan(fittedScale)
     const zoomed = await transform()
     await button('配置节点').click()
     await button('应用').click()
