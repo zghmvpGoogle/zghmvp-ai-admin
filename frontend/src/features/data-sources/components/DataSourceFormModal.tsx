@@ -97,8 +97,11 @@ function DataSourceFormModalContent({
   const [allowedTablesText, setAllowedTablesText] = useState(() =>
     mode === 'edit' && target ? (target.allowed_tables ?? []).join('\n') : '',
   )
-  const [fieldErrors, setFieldErrors] = useState<FormFieldErrors>({})
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [saveFields, setSaveFields] = useState<FormFieldErrors>({})
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [previewError, setPreviewError] = useState<{ fields: FormFieldErrors; message?: string } | null>(null)
+  const fieldErrors = { ...saveFields, ...previewError?.fields }
+  const submitError = previewError?.message ?? saveError
   const [previewResult, setPreviewResult] = useState<DataSourceConnectionTestResponse | null>(null)
 
   const parsedTables = useMemo(() => parseAllowedTablesInput(allowedTablesText), [allowedTablesText])
@@ -121,6 +124,7 @@ function DataSourceFormModalContent({
   const invalidatePreview = () => {
     previewVersion.current += 1
     setPreviewResult(null)
+    setPreviewError(null)
   }
 
   const connectionErrors = (): FormFieldErrors => {
@@ -197,17 +201,16 @@ function DataSourceFormModalContent({
       }
     }
 
-    setFieldErrors(errors)
+    setSaveFields(errors)
     return Object.keys(errors).length === 0
   }
 
   const handlePreviewConnection = async () => {
-    setSubmitError(null)
-    setPreviewResult(null)
-    const version = ++previewVersion.current
+    invalidatePreview()
+    const version = previewVersion.current
     const errors = connectionErrors()
-    setFieldErrors(errors)
     if (Object.keys(errors).length > 0) {
+      setPreviewError({ fields: errors })
       return
     }
     try {
@@ -228,21 +231,18 @@ function DataSourceFormModalContent({
       }
     } catch (error) {
       if (version !== previewVersion.current) return
-      const fieldMap = extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS)
-      if (Object.keys(fieldMap).length > 0) {
-        setFieldErrors((prev) => ({ ...prev, ...fieldMap }))
-      }
-      const resolved = resolveDataSourceActionError(error)
-      if (resolved) {
-        setSubmitError(resolved.message)
-      }
+      setPreviewError({
+        fields: extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS),
+        message: resolveDataSourceActionError(error)?.message,
+      })
     } finally {
       previewMutation.reset()
     }
   }
 
   const handleSubmit = async () => {
-    setSubmitError(null)
+    setPreviewError(null)
+    setSaveError(null)
     if (!validateBeforeSubmit()) {
       return
     }
@@ -294,11 +294,11 @@ function DataSourceFormModalContent({
     } catch (error) {
       const fieldMap = extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS)
       if (Object.keys(fieldMap).length > 0) {
-        setFieldErrors((prev) => ({ ...prev, ...fieldMap }))
+        setSaveFields((prev) => ({ ...prev, ...fieldMap }))
       }
       const resolved = resolveDataSourceActionError(error)
       if (resolved) {
-        setSubmitError(resolved.message)
+        setSaveError(resolved.message)
         if (resolved.shouldRefresh) {
           onVersionConflict?.()
         }
@@ -358,7 +358,7 @@ function DataSourceFormModalContent({
               placeholder="例如：sales_dw"
               onChange={(event) => {
                 setCode(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, code: undefined }))
+                setSaveFields((prev) => ({ ...prev, code: undefined }))
               }}
             />
           </FormField>
@@ -371,7 +371,7 @@ function DataSourceFormModalContent({
               placeholder="例如：销售业务数仓（只读）"
               onChange={(event) => {
                 setName(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, name: undefined }))
+                setSaveFields((prev) => ({ ...prev, name: undefined }))
               }}
             />
           </FormField>
@@ -393,7 +393,7 @@ function DataSourceFormModalContent({
               onChange={(event) => {
                 invalidatePreview()
                 setHost(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, host: undefined }))
+                setSaveFields((prev) => ({ ...prev, host: undefined }))
               }}
             />
           </FormField>
@@ -411,7 +411,7 @@ function DataSourceFormModalContent({
               onChange={(next) => {
                 invalidatePreview()
                 setPort(next)
-                setFieldErrors((prev) => ({ ...prev, port: undefined }))
+                setSaveFields((prev) => ({ ...prev, port: undefined }))
               }}
             />
           </FormField>
@@ -433,7 +433,7 @@ function DataSourceFormModalContent({
               onChange={(event) => {
                 invalidatePreview()
                 setDatabaseName(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, database_name: undefined }))
+                setSaveFields((prev) => ({ ...prev, database_name: undefined }))
               }}
             />
           </FormField>
@@ -447,7 +447,7 @@ function DataSourceFormModalContent({
               onChange={(event) => {
                 invalidatePreview()
                 setSchemaName(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, schema_name: undefined }))
+                setSaveFields((prev) => ({ ...prev, schema_name: undefined }))
               }}
             />
           </FormField>
@@ -463,7 +463,7 @@ function DataSourceFormModalContent({
               onChange={(event) => {
                 invalidatePreview()
                 setUsername(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, username: undefined }))
+                setSaveFields((prev) => ({ ...prev, username: undefined }))
               }}
             />
           </FormField>
@@ -497,7 +497,7 @@ function DataSourceFormModalContent({
               onChange={(event) => {
                 invalidatePreview()
                 setPassword(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                setSaveFields((prev) => ({ ...prev, password: undefined }))
               }}
             />
           </FormField>
@@ -537,7 +537,7 @@ function DataSourceFormModalContent({
             placeholder={'monthly_sales_metrics\nemployee_targets'}
             onChange={(event) => {
               setAllowedTablesText(event.target.value)
-              setFieldErrors((prev) => ({ ...prev, allowed_tables: undefined }))
+              setSaveFields((prev) => ({ ...prev, allowed_tables: undefined }))
             }}
           />
           {parsedTables.tables.length > 0 ? (
@@ -577,7 +577,7 @@ function DataSourceFormModalContent({
             placeholder="例如：用于分析销售订单、开票与回款情况"
             onChange={(event) => {
               setDescription(event.target.value)
-              setFieldErrors((prev) => ({ ...prev, description: undefined }))
+              setSaveFields((prev) => ({ ...prev, description: undefined }))
             }}
           />
         </FormField>

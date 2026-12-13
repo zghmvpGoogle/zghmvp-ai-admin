@@ -345,7 +345,48 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
     expect(patchCalled).toBe(false)
   })
-  test.each([true, false])('连接参数已变更时丢弃上次预检结果，成功状态为 %s', async (ok) => {
+
+  test('修改连接参数清除预检错误，保留保存失败的提示和未改字段错误', async () => {
+    const user = userEvent.setup()
+    const invalid = (field: string, message: string) =>
+      HttpResponse.json(
+        {
+          code: ErrorCode.VALIDATION_FAILED,
+          message: '校验未通过',
+          detail: { fields: [{ loc: ['body', field], message }] },
+        },
+        { status: 422 },
+      )
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: [makeDataSourceItem()], total: 1, page: 1, page_size: 20 }),
+      ),
+      http.post('/api/v1/tenant/data-sources/preview-connection', () => invalid('username', '预检账号不匹配')),
+      http.patch('/api/v1/tenant/data-sources/:id', () => invalid('name', '保存名称重复')),
+    )
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
+    const row = (await screen.findByText('销售业务数仓（只读）')).closest('tr')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const preview = dialog.getByRole('button', { name: '测试连接' })
+    const schema = dialog.getByLabelText(/默认 Schema/)
+    await user.click(preview)
+    expect(await dialog.findByText('预检账号不匹配')).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+    await user.type(schema, 'a')
+    expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
+    expect(dialog.queryByText(/输入参数或目标连接校验失败/)).not.toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: '保存修改' }))
+    expect(await dialog.findByText('保存名称重复')).toBeInTheDocument()
+    await user.click(preview)
+    expect(await dialog.findByText('预检账号不匹配')).toBeInTheDocument()
+    await user.type(schema, 'b')
+    expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
+    expect(dialog.getByText('保存名称重复')).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+  })
+
+  test.each([true, false, null])('连接参数已变更时丢弃上次预检结果（null 代表请求失败），响应为 %s', async (ok) => {
     let pendingResolve!: () => void
     const pending = new Promise<void>((resolve) => {
       pendingResolve = resolve
@@ -362,6 +403,11 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
       http.post('/api/v1/tenant/data-sources/preview-connection', async () => {
         startedResolve()
         await pending
+        if (ok === null)
+          return HttpResponse.json(
+            { code: ErrorCode.PERMISSION_DENIED, message: '拒绝', detail: null },
+            { status: 403 },
+          )
         return HttpResponse.json({
           ok,
           latency_ms: 5,
@@ -382,6 +428,7 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     await waitFor(() => {
       expect(dialog.getByRole('button', { name: '保存修改' })).toBeEnabled()
     })
+    expect(dialog.queryByText(/禁止连接系统内部平台库/)).not.toBeInTheDocument()
     expect(dialog.queryByText(/已过期的结果/)).not.toBeInTheDocument()
   })
 })
