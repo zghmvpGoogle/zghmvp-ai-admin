@@ -37,18 +37,25 @@ def check_cardinality(left: View, result: pl.DataFrame, preserve: bool) -> None:
             raise CombinationError("lookup_population")
 
 
+def check_lookup_key(key: str) -> None:
+    if key != DEPARTMENT_NAME:
+        raise CombinationError("lookup_key", "left_key")
+
+
 def _join(node: JoinNode | LookupNode, left: View, right: View) -> View:
     lookup = isinstance(node, LookupNode)
+    if lookup:
+        check_lookup_key(node.config.left_key)
     lk, rk = node.config.left_key, node.config.right_key
     for view, key, field in [(left, lk, "left_key"), (right, rk, "right_key")]:
         if key not in view.dimensions and key not in view.measures:
             raise CombinationError("join_key", field)
-    if lookup and lk == DEPARTMENT_NAME:
+    if lookup:
         lk = DEPARTMENT_MATCH
     if left.frame.schema[lk] != right.frame.schema[rk]:
         raise CombinationError("join_type", "right_key")
-    # 右侧匹配键不重复输出。查维只附加获批度量，不能改变分组白名单。
-    extras = [k for k in right.frame.columns if k not in {ROW_DEPARTMENT, rk} and (not lookup or k in right.measures)]
+    # 查维列即便是数值，也只能作为固定部门分区的标签，不能进入度量白名单。
+    extras = [k for k in right.frame.columns if k != rk and (k in right.dimensions or k in right.measures)]
     names = {k: f"right_{k}" if k in left.frame.columns else k for k in extras}
     if (
         len(set(names.values())) != len(names)
@@ -60,7 +67,10 @@ def _join(node: JoinNode | LookupNode, left: View, right: View) -> View:
     how = node.config.how if isinstance(node, JoinNode) else "left"
     # 先在独立投影中命名，防止 Polars 的自动后缀覆盖同名左列。
     projected = right.frame.lazy().select(
-        ROW_DEPARTMENT, pl.col(rk).alias("_right_key"), *(pl.col(k).alias(v) for k, v in names.items())
+        ROW_DEPARTMENT,
+        pl.col(rk).alias("_right_key"),
+        *(pl.col(k).alias(v) for k, v in names.items()),
+        *([pl.lit(True).alias("_matched")] if lookup else []),
     )
     frame = (
         left.frame.lazy()
@@ -76,12 +86,19 @@ def _join(node: JoinNode | LookupNode, left: View, right: View) -> View:
         .collect()
     )
     check_cardinality(left, frame, how == "left")
+    if lookup:
+        if frame["_matched"].null_count():
+            raise CombinationError("lookup_unmatched", "right_key")
+        labels = tuple(names.values())
+        return replace(left, frame=frame.drop("_matched"), dimensions=left.dimensions + labels, lookup_labels=labels)
     dimensions = left.dimensions + tuple(names[k] for k in right.dimensions if k in names)
     measures = left.measures.union(names[k] for k in right.measures if k in names)
     return replace(left, frame=frame, dimensions=dimensions, measures=measures)
 
 
 def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits: Limits) -> State:
+    if isinstance(node, LookupNode):
+        check_lookup_key(node.config.left_key)
     scopes = [s.view.authorized_departments for s in inputs if s.view.authorized_departments is not None]
     if not scopes or len(scopes) != len(inputs):
         raise CombinationError("missing_department")
@@ -102,6 +119,11 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
         if sum(v.frame.height for v in views) > limits.source_max_rows:
             raise CombinationError("union_limit")
         columns = [k for k in left.frame.columns if k != ROW_DEPARTMENT]
-        frame = pl.concat([v.frame.lazy().select(*columns, ROW_DEPARTMENT) for v in views], how="vertical").collect()
+        try:
+            frame = pl.concat(
+                [v.frame.lazy().select(*columns, ROW_DEPARTMENT) for v in views], how="vertical"
+            ).collect()
+        except pl.exceptions.SchemaError, pl.exceptions.InvalidOperationError, pl.exceptions.ShapeError:
+            raise CombinationError("union_schema") from None
         return State(replace(left, frame=frame))
     return State(_join(node, left, views[1]))

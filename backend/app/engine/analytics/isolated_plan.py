@@ -48,6 +48,10 @@ def _ports(node: Node, target: str | None, selected: str | None) -> Iterator[str
 # 结构错误在父进程定位。只有依赖实际行的失败需要跨进程传递，节点和字段均由父进程确定。
 _COMBINATION_ERRORS = {
     b"duplicate_right_key": "right_key",
+    b"lookup_key": "left_key",
+    b"lookup_unmatched": "right_key",
+    b"join_type": "right_key",
+    b"union_schema": None,
     b"lookup_population": None,
     b"union_limit": None,
     b"join_cardinality": None,
@@ -130,8 +134,9 @@ class Release:
         if self.small:
             if frame.height != 1 or any(col.null_count() != 1 for col in frame):
                 raise ValueError("隐藏结果携带了数据")
-        elif frame.height != self.labels.len() or any(
-            not frame[col].sort().equals(self.labels, check_names=False) for col in state.view.dimensions
+        elif frame.height != self.labels.len() or (
+            state.department_label is not None
+            and not frame[state.department_label].sort().equals(self.labels, check_names=False)
         ):
             raise ValueError("输出与授权部门分区不一致")
 
@@ -178,8 +183,7 @@ def run(
     if structure_only and (graph.target or selected or graph.params or any(v.frame.height for v in views.values())):
         raise ValueError("提案结构推导只允许完整计划、参数声明和零行输入")
     # 预览只发送已校验的祖先闭包，旁支代码、参数和无关数据集不离开父进程。
-    keys = {node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)}
-    sources = {key: Source.model_validate(views[key], from_attributes=True) for key in sorted(keys)}
+    sources = {key: Source.model_validate(views[key], from_attributes=True) for key in sorted(graph.input_ids)}
     plan = Plan(
         schema_version=graph.plan.schema_version,
         nodes=graph.order,

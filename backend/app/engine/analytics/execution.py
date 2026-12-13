@@ -47,8 +47,11 @@ class Execution:
         values: dict[str, Scalar],
         threshold: int,
         mode: str,
+        other_sources: dict[UUID, bool] | None = None,
     ) -> None:
-        if not views or views.keys() != dataset_versions.keys():
+        # 预览旁支没有实际输入，仍绑定各自的版本及涉人标记。
+        other = other_sources or {}
+        if not views or views.keys() & other.keys() or views.keys() | other.keys() != dataset_versions.keys():
             raise ValueError("执行输入与数据集版本不一致")
         # 快照限定本轮全部授权输入，端口顺序由下方各节点的输入指纹绑定。
         self.scope = _hash(
@@ -70,6 +73,7 @@ class Execution:
                     )
                     for identifier, view in sorted(views.items())
                 ],
+                [(str(k), dataset_versions[k], personal) for k, personal in sorted(other.items())],
                 str(uuid4()),
                 _hash(sorted(values.items())),
                 threshold,

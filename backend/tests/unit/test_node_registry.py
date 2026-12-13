@@ -40,6 +40,8 @@ def test_privacy_and_contract() -> None:
         assert [p.name for p in spec.outputs] == (["matched", "unmatched"] if spec.type == "split" else ["output"])
         schema = spec.config_schema
         assert schema["additionalProperties"] is False
+        if spec.type in {"lookup", "join"}:
+            assert schema["properties"]["left_key"]["x-role"] == ("dimensions" if spec.type == "lookup" else "columns")
         assert not {"id", "type"}.intersection(schema["properties"])
         for model in [schema, *schema.get("$defs", {}).values()]:
             for field in model.get("properties", {}).values():

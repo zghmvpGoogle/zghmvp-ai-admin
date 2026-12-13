@@ -47,11 +47,12 @@ class DatasetConfig(Strict):
 
 
 class LookupConfig(Strict):
-    left_key: Key = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
+    left_key: Key = Field(title="左表匹配列", json_schema_extra=column("dimensions", **{"x-port": "left"}))
     right_key: Key = Field(title="右表唯一键", json_schema_extra=column(**{"x-port": "right"}))
 
 
 class JoinConfig(LookupConfig):
+    left_key: Key = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
     how: Literal["inner", "left"] = Field(
         "inner", title="关联方式", json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接"}}
     )
@@ -260,7 +261,7 @@ class LookupNode(BaseNode):
     info = NodeInfo(
         label="查维",
         category="组合数据",
-        description="涉人明细左查同部门的唯一维表键，仅引入度量，下一步须保护汇总",
+        description="仅按主部门匹配。查维列只能作为部门分组标签，下一步须保护汇总",
         icon="lookup",
         privacy="lookup",
         transform="lookup",

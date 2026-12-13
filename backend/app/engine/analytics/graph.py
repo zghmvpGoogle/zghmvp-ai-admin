@@ -8,7 +8,7 @@ from uuid import UUID
 
 import polars as pl
 
-from app.engine.analytics.combine import CombinationError, combine
+from app.engine.analytics.combine import CombinationError, check_lookup_key, combine
 from app.engine.analytics.nodes import (
     AggregateNode,
     ChartNode,
@@ -59,6 +59,7 @@ class PortState:
         internal = {identity, view.person_key, DEPARTMENT_MATCH} if person else {identity}
         if (
             not identifier
+            or view.lookup_labels
             or view.department_domain is None
             or view.department_identity != identity
             or view.frame.schema.get(identity) != pl.String
@@ -114,10 +115,11 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
                 return "regroup_forbidden", None
         elif privacy not in {"protect", "display"}:
             return "person_needs_aggregate", None
-        elif (
-            isinstance(node, AggregateNode | PythonNode) and tuple(node.config.groups) != upstream.shape.view.dimensions
-        ):
-            return "partition_not_department", "groups"
+        elif isinstance(node, AggregateNode | PythonNode):
+            try:
+                upstream.shape.view.partition(node.config.groups)
+            except ValueError:
+                return "partition_not_department", "groups"
     if node.info.requires_grouped and upstream.grain != "group":
         return "requires_grouped", None
     return None
@@ -132,12 +134,13 @@ class Combination:
     requires_protection: bool
 
     def propagate(self, left: PortState, shape: State) -> PortState:
-        """查维在固定分区内附加属性，不能引入分组维度或替换人员标识。"""
+        """查维只给固定分区附加标签，不得扩大度量白名单或替换人员标识。"""
         if left.person_related != self.person_related or not left.sources <= self.sources:
             raise ValueError("组合来源不一致")
         if self.requires_protection and (
             shape.view.person_key != left.shape.view.person_key
-            or shape.view.dimensions != left.shape.view.dimensions
+            or shape.view.dimensions != left.shape.view.dimensions + shape.view.lookup_labels
+            or shape.view.measures != left.shape.view.measures
             or shape.grouped
         ):
             raise ValueError("查维必须保留人员键和固定部门分区")
@@ -218,6 +221,10 @@ class PlanGraph:
             self.issues.append(Issue(code="source_count"))
         for node in plan.nodes:
             if isinstance(node, LookupNode):
+                try:
+                    check_lookup_key(node.config.left_key)
+                except CombinationError as exc:
+                    self.issues.append(Issue(code=exc.code, node_id=node.id, field=exc.field))
                 children = [nodes.get(e.target) for e in plan.edges if e.source == node.id]
                 # 查维端口预览只传祖先闭包，子进程中目标节点没有后继且只能返回零行结构。
                 if (not children and target != node.id) or any(
@@ -317,17 +324,29 @@ class PlanGraph:
                 self.issues.append(Issue(code="unreachable", node_id=ready.id))
             self.order.append(ready)
 
+    @property
+    def input_ids(self) -> set[UUID]:
+        return {node.config.dataset_id for node in self.order if isinstance(node, DatasetNode)}
+
     def validate(
-        self, sources: dict[UUID, View], parameters: list[Parameter], values: dict[str, Scalar] | None, limits: Limits
+        self,
+        sources: dict[UUID, View],
+        parameters: list[Parameter],
+        values: dict[str, Scalar] | None,
+        limits: Limits,
+        *,
+        other_sources: dict[UUID, bool] | None = None,
     ) -> None:
         self.issues = self._structural.copy()
         self.states.clear()
         self.params.clear()
         roots = [n for n in self.plan.nodes if isinstance(n, DatasetNode)]
-        if any(n.config.dataset_id not in sources for n in roots):
+        # 预览旁支只用授权元数据检查全图涉人入口数，不读取实际表。
+        personal = {**(other_sources or {}), **{k: bool(v.person_key) for k, v in sources.items()}}
+        if self.plan.dataset_ids != personal.keys() or not self.input_ids <= sources.keys():
             self.issues.append(Issue(code="unknown_state"))
             return
-        person_roots = [n for n in roots if sources[n.config.dataset_id].person_key]
+        person_roots = [n for n in roots if personal[n.config.dataset_id]]
         if len(person_roots) > 1:
             self.issues.append(Issue(code="person_sources", node_id=person_roots[1].id))
             return

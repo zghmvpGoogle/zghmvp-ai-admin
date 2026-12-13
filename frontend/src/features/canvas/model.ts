@@ -291,6 +291,8 @@ const messages: Record<string, string> = {
   person_sources: '一张画布只能有一个涉人入口',
   person_combination: '涉人数据不能关联或追加，请在汇总前使用查维',
   invalid_lookup: '左表须为涉人明细，右表须为非涉人部门表',
+  lookup_key: '查维只能用左表的主部门匹配',
+  lookup_unmatched: '右表缺少匹配的部门，请检查唯一键和数据范围',
   lookup_needs_protection: '查维的每条分支都须直接连接保护汇总',
   lookup_population: '查维不能改变人员范围或部门分区',
   partition_not_department: '涉人数据只能按主部门汇总',
@@ -362,12 +364,13 @@ export function structure(
         case 'lookup': {
           const right = inputs[1]
           if (right && (node.type === 'join' || node.type === 'lookup')) {
-            const extra = (node.type === 'lookup' ? right.measures : right.columns).filter(
-              (k) => k !== node.config.right_key,
-            )
+            const extra = right.columns.filter((k) => k !== node.config.right_key)
             const name = (k: string) => (first.columns.includes(k) ? `right_${k}` : k)
             columns = [...columns, ...extra.map(name)]
-            dimensions = [...dimensions, ...extra.filter((k) => right.dimensions.includes(k)).map(name)]
+            dimensions = [
+              ...dimensions,
+              ...extra.filter((k) => node.type === 'lookup' || right.dimensions.includes(k)).map(name),
+            ]
           }
           break
         }

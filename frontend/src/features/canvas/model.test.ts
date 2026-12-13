@@ -257,7 +257,7 @@ describe('端口图画布', () => {
     expect(removed.plan.edges.map((e) => e.ordinal)).toEqual([0])
     expect(removed.plan.nodes.map((n) => n.id)).toEqual(['root', 'out'])
   })
-  it('依端口区分来源，查维只附加度量，禁止直接展示和反接', () => {
+  it('依端口区分来源，查维列只能作部门标签，禁止直接展示和反接', () => {
     const dim = {
       ...dataset,
       id: '42d8d8c6-f8ae-4130-91f9-0e41799841d5',
@@ -281,8 +281,8 @@ describe('端口图画布', () => {
     expect(missingInputs(plan, specs)[0]?.code).toBe('lookup_needs_protection')
     expect(structure(plan, 'pair', pair.datasets, {}, specs)).toMatchObject({
       personal: true,
-      dimensions: ['department_name'],
-      measures: ['score', 'right_score'],
+      dimensions: ['department_name', 'level', 'right_score'],
+      measures: ['score'],
     })
     expect(canConnect(updateNode({ ...multi, plan }, out).plan, link('pair', 'out'), pair)).toBe(false)
     const union = add(second, { id: 'union', type: 'union', config_version: 1, config: {} })

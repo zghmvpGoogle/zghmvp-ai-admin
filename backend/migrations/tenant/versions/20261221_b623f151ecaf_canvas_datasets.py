@@ -3,6 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
+from app.db.audit_partitioning import APP_RUNTIME_ROLE
+
 revision = "b623f151ecaf"
 down_revision = "ade912340009"
 
@@ -34,6 +36,11 @@ def upgrade() -> None:
             ), '{}'::jsonb)
         );
     """)
+    op.execute(f"""DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_RUNTIME_ROLE}') THEN
+            GRANT SELECT, INSERT, DELETE ON public.analysis_canvas_datasets TO {APP_RUNTIME_ROLE};
+        END IF;
+    END $$;""")
     op.drop_column("analysis_canvases", "dataset_id")
 
 

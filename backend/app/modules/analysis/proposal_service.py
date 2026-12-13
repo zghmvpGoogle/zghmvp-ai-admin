@@ -54,12 +54,13 @@ async def proposal_input(
     if lock and canvas_id:
         await db.get(AnalysisCanvas, canvas_id, with_for_update={"read": True})
     await service._base(ctx, db, draft)
+    # 与正式保存、自动保存保持相同锁序：画布、按编号排序的数据集、个人草稿。
+    versions = base.dataset_versions
+    await service._check_draft_sources(ctx, db, versions, lock=lock)
     query = sa.select(AnalysisDraft.revision).where(*service._owner(ctx, canvas_id))
     revision = await db.scalar(query.with_for_update(read=True) if lock else query)
     if revision != base.draft_revision:
         raise _conflict()
-    versions = base.dataset_versions
-    await service._check_draft_sources(ctx, db, versions, lock=lock)
     columns: dict[str, str] = {}
     datasets = []
     graph = draft.definition
@@ -326,10 +327,16 @@ async def review_proposal(
     return response
 
 
-async def link_save(ctx: TenantContext, db: AsyncSession, payload: dto.CanvasSave, canvas: AnalysisCanvas) -> None:
-    row = await db.scalar(
-        sa.select(AnalysisProposal).where(*_owner(ctx), AnalysisProposal.id == payload.proposal_id).with_for_update()
+async def lock_for_save(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> AnalysisProposal | None:
+    # 与审阅一致，提案先于画布上锁，避免提交与并发审阅互等。
+    return await db.scalar(
+        sa.select(AnalysisProposal).where(*_owner(ctx), AnalysisProposal.id == identifier).with_for_update()
     )
+
+
+async def link_save(
+    ctx: TenantContext, db: AsyncSession, payload: dto.CanvasSave, canvas: AnalysisCanvas, row: AnalysisProposal | None
+) -> None:
     if not row:
         # 会话变更和未知编号统一处理，不读取或披露其他会话的提案。
         await write_tenant_audit(

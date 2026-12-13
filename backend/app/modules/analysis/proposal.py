@@ -25,6 +25,7 @@ from app.ai.proposal import (
     Summary,
     Union,
 )
+from app.engine.analytics.combine import check_lookup_key
 from app.engine.analytics.nodes import registry
 from app.engine.analytics.plan import Edge, Parameter, Plan, Position, digest
 from app.engine.analytics.registry import Strict
@@ -77,6 +78,8 @@ def _configure(op: Configure, base: ProposalBase, vocabulary: Vocabulary, identi
             config = {"left_key": columns[op.config.left_key], "right_key": columns[op.config.right_key]}
             if isinstance(op.config, Join):
                 config["how"] = op.config.how
+            else:
+                check_lookup_key(config["left_key"])
         case Union():
             config = {}
         case Summary(groups=groups, operation=operation, column=column, display=display):

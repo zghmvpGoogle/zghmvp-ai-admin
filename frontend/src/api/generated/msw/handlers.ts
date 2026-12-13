@@ -5791,7 +5791,7 @@ export const responseExamples = {
         {
           "label": "查维",
           "category": "组合数据",
-          "description": "涉人明细左查同部门的唯一维表键，仅引入度量，下一步须保护汇总",
+          "description": "仅按主部门匹配。查维列只能作为部门分组标签，下一步须保护汇总",
           "icon": "lookup",
           "privacy": "lookup",
           "transform": "lookup",
@@ -5836,7 +5836,7 @@ export const responseExamples = {
                 "title": "左表匹配列",
                 "type": "string",
                 "x-port": "left",
-                "x-role": "columns",
+                "x-role": "dimensions",
                 "x-widget": "column"
               },
               "right_key": {

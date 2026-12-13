@@ -145,6 +145,8 @@ class State:
     grouped: bool = False
     small_groups: int = 0
     person_aggregate: bool = False
+    # 追踪选列、改名后的主部门列，附加分组标签不能代替它参与父进程复核。
+    department_label: str | None = None
 
     @property
     def hidden(self) -> bool:
@@ -186,13 +188,25 @@ def _query(node: AggregateConfig, view: View) -> str:
 
 
 def _derived(
-    frame: pl.DataFrame, grouped: bool, small_groups: int, dimensions: tuple[str, ...], person_aggregate: bool
+    frame: pl.DataFrame,
+    grouped: bool,
+    small_groups: int,
+    dimensions: tuple[str, ...],
+    person_aggregate: bool,
+    department_label: str | None = DEPARTMENT_NAME,
 ) -> State:
     if "suppressed" in frame.columns or (person_aggregate and DEPARTMENT_KEY in frame.columns) or frame.width > 64:
         raise ValueError("输出列无效")
     # 分类来自上游授权；数值型部门编号等维度不能因为排序或改名变成度量。
     measures = frozenset(k for k, d in frame.schema.items() if k not in dimensions and d.is_numeric())
-    return State(View("dataset", frame, measures, dimensions, None), grouped, small_groups, person_aggregate)
+    # 汇总、SQL 和 Python 输出不再有可证明的逐行部门归属，禁止再次组合。
+    return State(
+        View("dataset", frame, measures, dimensions, None),
+        grouped,
+        small_groups,
+        person_aggregate,
+        department_label if person_aggregate else None,
+    )
 
 
 type PythonStep = Callable[[str, pl.DataFrame, list[str], set[str], bool, Limits], pl.DataFrame]
@@ -319,6 +333,7 @@ def step(
     if v.person_key:
         raise ValueError("涉人数据须先汇总")
     dimensions = v.dimensions
+    department_label = state.department_label
     if isinstance(node, RatioNode):
         ratio = node.config
         if not state.grouped or not {ratio.numerator, ratio.denominator} <= v.measures or ratio.alias in frame.columns:
@@ -333,6 +348,8 @@ def step(
         if not columns.keys() <= set(frame.columns):
             raise ValueError("选列不存在")
         dimensions = tuple(columns[g] for g in v.dimensions if g in columns)
+        if department_label:
+            department_label = columns.get(department_label)
         expressions = [pl.col(k).alias(alias) for k, alias in columns.items()]
         if ROW_DEPARTMENT in frame.columns:
             expressions.append(pl.col(ROW_DEPARTMENT))
@@ -353,4 +370,4 @@ def step(
                 measures=frozenset(frame.columns) - set(dimensions) - {ROW_DEPARTMENT},
             ),
         )
-    return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate)
+    return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate, department_label)

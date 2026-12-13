@@ -9,11 +9,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.errors import AppError
-from app.engine.analytics.combine import CombinationError, check_cardinality
+from app.engine.analytics.combine import CombinationError, check_cardinality, combine
 from app.engine.analytics.execution import Execution, PortCache
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolation import Pipe
-from app.engine.analytics.plan import Plan
+from app.engine.analytics.nodes import LookupNode
+from app.engine.analytics.plan import Plan, State
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 from app.modules.analysis.schemas import Run
 from app.modules.analysis.service import _evaluate
@@ -38,7 +39,12 @@ def person(n: int = 5) -> View:
 
 
 def graph(
-    kind: str, *, protect: bool = True, groups: tuple[str, ...] = ("department_name",), **options: object
+    kind: str,
+    *,
+    protect: bool = True,
+    groups: tuple[str, ...] = ("department_name",),
+    measure: str = "score",
+    **options: object,
 ) -> PlanGraph:
     config = (
         {} if kind == "union" else {"left_key": "department_name" if kind == "lookup" else "key", "right_key": "key"}
@@ -67,7 +73,7 @@ def graph(
                 "config": {
                     "groups": list(groups),
                     "measures": [
-                        {"op": "sum", "column": "right_score", "alias": "total"},
+                        {"op": "sum", "column": measure, "alias": "total"},
                         {"op": "distinct_person", "alias": "people"},
                     ],
                 },
@@ -203,6 +209,10 @@ def test_sources_and_ownership(kind: str) -> None:
     selected = PlanGraph(graph(kind).plan, "a")
     selected.validate({A: person(), B: person()}, [], None, LIMITS)
     assert selected.issues[0].code == "person_sources"
+    selected.validate({A: person()}, [], None, LIMITS, other_sources={B: True})
+    assert selected.issues[0].code == "person_sources"
+    selected.validate({A: person()}, [], None, LIMITS)
+    assert selected.issues[0].code == "unknown_state"
 
 
 @pytest.mark.parametrize("kind", ["join", "union", "lookup"])
@@ -219,16 +229,152 @@ def test_fact_sources_follow_ports_and_ordinals(kind: str) -> None:
         assert not result.facts.issued
 
 
+@pytest.mark.parametrize("key", ["score", "person", "department_key", "other_attribute"])
+@pytest.mark.parametrize("complete", [True, False])
+def test_lookup_rejects_conditional_count_before_matching(key: str, complete: bool) -> None:
+    # 甲部门仅一人的两条记录为 9999。无论维表是否覆盖该值，都必须在匹配前拒绝。
+    left = person()
+    left = replace(
+        left,
+        frame=left.frame.with_columns(
+            pl.when(pl.col("person") == 0).then(9999).otherwise(pl.col("score")).alias("score")
+        ),
+    )
+    frame = pl.DataFrame(
+        {"key": [9999, 10, 10], "score": [1, 0, 0], ROW_DEPARTMENT: ["private_a", "private_a", "private_b"]}
+    )
+    right = replace(TABLE, frame=frame if complete else frame.tail(2))
+    g = graph("lookup", left_key=key, right_key="key", measure="right_score")
+    g.validate({A: left, B: right}, [], None, LIMITS)
+    issue = g.issues[0]
+    assert (issue.code, issue.field, issue.node_id) == ("lookup_key", "left_key", "combine")
+    with pytest.raises(AppError) as err:
+        execute(g, left, right)
+    assert "lookup_key" in str(err.value.detail)
+    node = next(n for n in g.plan.nodes if isinstance(n, LookupNode))
+    with pytest.raises(CombinationError, match="lookup_key"):
+        combine(node, [State(left), State(right)], LIMITS)
+
+
+@pytest.mark.parametrize(
+    ("kind", "config"),
+    [
+        ("filter", {"column": "right_score", "value": 1}),
+        ("split", {"column": "right_score", "value": 1}),
+        (
+            "sql",
+            {
+                "sql": "select department_name,sum(case when right_score in (1) then score else 0 end) "
+                "from dataset group by department_name"
+            },
+        ),
+        ("sql", {"sql": "select department_name,count(right_score) from dataset group by department_name"}),
+        (
+            "sql",
+            {
+                "sql": "select department_name,sum(score) filter(where right_score in (1)) "
+                "from dataset group by department_name"
+            },
+        ),
+        (
+            "python",
+            {
+                "groups": ["department_name"],
+                "code": 'def compute(group_df): return {"total": group_df["right_score"].sum()}',
+                "code_source": "user",
+            },
+        ),
+    ],
+)
+def test_lookup_labels_cannot_filter_or_compute(kind: str, config: dict[str, object]) -> None:
+    plan = graph("lookup").plan.model_dump()
+    plan["nodes"][-1].update(type=kind, config=config)
+    g = PlanGraph(Plan.model_validate(plan))
+    g.validate({A: person(), B: TABLE}, [], None, LIMITS)
+    assert g.issues[0].code == ("lookup_needs_protection" if kind in {"filter", "split"} else "invalid_config")
+
+
+@pytest.mark.parametrize(
+    ("kind", "config"),
+    [
+        ("aggregate", {"groups": ["key"], "measures": [{"op": "sum", "column": "score", "alias": "total"}]}),
+        ("sql", {"sql": "select key, sum(score) from dataset group by key"}),
+        ("python", {"code": 'def compute(df): return df["score"]*2', "code_source": "user"}),
+    ],
+)
+@pytest.mark.parametrize("operation", ["join", "union"])
+def test_derived_output_cannot_be_combined(kind: str, config: dict[str, object], operation: str) -> None:
+    plan = graph(operation).plan.model_dump()
+    plan["nodes"].append({"type": kind, "id": "derived", "config": config, "config_version": 1})
+    edge = next(e for e in plan["edges"] if e["source"] == "a")
+    edge["source"] = "derived"
+    plan["edges"].append({**edge, "id": "before", "source": "a", "target": "derived", "target_port": "main"})
+    g = PlanGraph(Plan.model_validate(plan))
+    g.validate({A: TABLE, B: TABLE}, [], None, LIMITS)
+    assert g.states["derived", "output"].department_key is None
+    assert [(i.node_id, i.code) for i in g.issues] == [("combine", "missing_department")]
+
+
+@pytest.mark.parametrize(("kind", "code"), [("join", "join_type"), ("union", "union_schema")])
+def test_runtime_type_drift_has_fixed_code(monkeypatch: pytest.MonkeyPatch, kind: str, code: str) -> None:
+    write = Pipe.write_frame
+    right = replace(TABLE, frame=TABLE.frame.clone())
+
+    def drift(pipe: Pipe, frame: pl.DataFrame, rows: int) -> None:
+        if frame is right.frame:
+            frame = frame.cast({"score": pl.Float64})
+        write(pipe, frame, rows)
+
+    monkeypatch.setattr(Pipe, "write_frame", drift)
+    g = graph("join", left_key="score", right_key="score") if kind == "join" else graph(kind)
+    with pytest.raises(AppError) as err:
+        execute(PlanGraph(g.plan, "combine"), right=right)
+    assert code in str(err.value.detail)
+    assert "combine" in str(err.value.detail)
+
+
+@pytest.mark.parametrize(
+    ("kind", "config"),
+    [
+        (
+            "sql",
+            {"sql": "select department_name,right_score,avg(score) from dataset group by department_name,right_score"},
+        ),
+        (
+            "python",
+            {
+                "groups": ["department_name", "right_score"],
+                "code": 'def compute(df): return {"avg": df["score"].mean()}',
+                "code_source": "user",
+            },
+        ),
+    ],
+)
+@pytest.mark.parametrize("size", [4, 5])
+def test_lookup_labels_preserve_partition_in_code(kind: str, config: dict[str, object], size: int) -> None:
+    plan = graph("lookup").plan.model_dump()
+    plan["nodes"][-1].update(type=kind, config=config)
+    # 同一个标签覆盖两个部门也不能把它们合成一个组。
+    right = replace(TABLE, frame=TABLE.frame.with_columns(pl.lit(1).alias("score")))
+    (result,) = execute(PlanGraph(Plan.model_validate(plan), "agg"), person(size), right)
+    assert result.suppressed == (size < 5)
+    if size < 5:
+        assert result.small_groups == 1
+        assert all(v is None for row in result.rows for v in row.values())
+    else:
+        assert sorted((row["department_name"], row["right_score"]) for row in result.rows) == [("乙", 1), ("甲", 1)]
+
+
 def test_lookup_matches_department_name_before_display_suffix() -> None:
     left = person()
     labeled = replace(
         left, frame=left.frame.with_columns((pl.col("department_name") + " · 短码").alias("department_name"))
     )
-    *_, lookup, result = execute(graph("lookup"), labeled)
+    *_, lookup, result = execute(graph("lookup", groups=("department_name", "right_score")), labeled)
     assert "_department_match" not in lookup.model_dump_json()
-    assert sorted((row["department_name"], row["total"]) for row in result.rows) == [
-        ("乙 · 短码", 220),
-        ("甲 · 短码", 110),
+    assert sorted((row["department_name"], row["right_score"]) for row in result.rows) == [
+        ("乙 · 短码", 22),
+        ("甲 · 短码", 11),
     ]
 
 
@@ -253,7 +399,7 @@ def test_parent_checks_lookup_against_original_person_partition(
 
 def test_lookup_preserves_partition_and_suppression() -> None:
     for n in [4, 5]:
-        plan = graph("lookup").plan
+        plan = graph("lookup", groups=("department_name", "right_score")).plan
         (preview,) = execute(PlanGraph(plan, "combine"), person(n))
         assert preview.schema_only
         assert not preview.rows
@@ -263,24 +409,30 @@ def test_lookup_preserves_partition_and_suppression() -> None:
         assert (summary.rows, summary.small_groups) == (result.rows, result.small_groups)
         assert lookup.schema_only
         assert not lookup.rows
-        assert lookup.dimensions == ["department_name"]
+        assert lookup.dimensions == ["department_name", "right_score"]
         assert set(lookup.columns) == {"department_name", "score", "right_score"}
         if n == 4:
             assert result.suppressed
             assert result.small_groups == 1
             assert not any(any(row.values()) for row in result.rows)
         else:
-            assert sorted((r["people"], r["total"]) for r in result.rows) == [(5, 110), (5, 220)]
+            assert sorted((r["people"], r["total"], r["right_score"]) for r in result.rows) == [
+                (5, 100, 11),
+                (5, 100, 22),
+            ]
     assert graph("lookup", protect=False).issues[0].code == "lookup_needs_protection"
-    for groups in [(), ("right_score",), ("department_name", "right_score")]:
+    for groups in [(), ("right_score",), ("department_name", "score")]:
         with pytest.raises(AppError) as err:
             execute(graph("lookup", groups=groups), person())
         assert "partition_not_department" in str(err.value.detail)
-    with pytest.raises(AppError):
-        execute(graph("lookup", left_key="person"), person())
-    # 左查未匹配不能以部分有值的度量做差分。
-    with pytest.raises(AppError):
+    with pytest.raises(AppError) as err:
+        execute(graph("lookup", measure="right_score"), person())
+    assert "invalid_config" in str(err.value.detail)
+    # 缺少匹配行时由查维本身拒绝，不能留到下游汇总才报错。
+    with pytest.raises(AppError) as err:
         execute(graph("lookup"), person(), replace(TABLE, frame=TABLE.frame.head(1)))
+    assert "lookup_unmatched" in str(err.value.detail)
+    assert "right_key" in str(err.value.detail)
     v = person()
     for frame in [
         v.frame.head(1),

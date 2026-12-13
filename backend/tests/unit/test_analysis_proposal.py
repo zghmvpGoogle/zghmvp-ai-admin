@@ -35,6 +35,15 @@ def _base() -> ProposalBase:
 VOCABULARY = Vocabulary({"F1": "department_name"}, {}, True)
 
 
+@pytest.mark.parametrize("key", ["score", "employee_no", "title"])
+def test_lookup_rejects_person_attributes_from_model(key: str) -> None:
+    vocabulary = Vocabulary({"D1.F1": key, "D2.F1": "key"}, {}, True)
+    config = {"type": "lookup", "left_key": "D1.F1", "right_key": "D2.F1"}
+    batch = ProposalBatch.model_validate({"operations": [{"op": "add_node", "node": "N3", "config": config}]})
+    with pytest.raises(ValueError, match="lookup_key"):
+        normalize(_base(), batch, vocabulary, branch=False)
+
+
 def test_selection_is_not_a_graph_change() -> None:
     base = _base()
     assert base_digest(base) == base_digest(base.model_copy(update={"anchor": None, "anchor_port": None}))

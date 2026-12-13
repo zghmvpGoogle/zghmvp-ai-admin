@@ -5,6 +5,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
+from app.db.audit_partitioning import APP_RUNTIME_ROLE
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.plan import Plan
 from tests.conftest import ALEMBIC_INI, temporary_tenant_database
@@ -66,7 +67,14 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
             ) FROM analysis_canvases c JOIN employees e ON e.id=c.created_by
         """)
         drafts = db.exec_driver_sql("SELECT revision,content FROM analysis_drafts ORDER BY revision").all()
+        command.upgrade(cfg, "ade912340009")
+        # 独立升级连接可能未配置默认授权，依赖表必须显式授予运行角色读写权限。
+        db.exec_driver_sql(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM {APP_RUNTIME_ROLE}")
         command.upgrade(cfg, "head")
+        for privilege in ("SELECT", "INSERT", "DELETE"):
+            assert db.exec_driver_sql(
+                "SELECT has_table_privilege(%s, 'public.analysis_canvas_datasets', %s)", (APP_RUNTIME_ROLE, privilege)
+            ).scalar_one()
         for revision, content in drafts:
             identifier = content["definition"]["nodes"][0]["config"]["dataset_id"]
             content["dataset_versions"] = {identifier: content.pop("dataset_version")}

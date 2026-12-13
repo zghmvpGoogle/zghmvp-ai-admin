@@ -30,16 +30,20 @@ class View:
     # 每个涉人视图仅有一个固定分区，禁止切换相邻分组套取差值。
     dimensions: tuple[str, ...]
     person_key: str | None
-    # 在取数服务核验逐行映射后写入。授权域独立于实际出现的部门，空维表也能安全左查。
+    # 在取数服务核验逐行映射后写入。授权部门范围独立于表内实际出现的部门。
     department_domain: UUID | None = None
     department_identity: str | None = None
     authorized_departments: frozenset[str] | None = None
+    lookup_labels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.person_key is None:
             return
         if (
-            self.dimensions != (DEPARTMENT_NAME,)
+            self.dimensions != (DEPARTMENT_NAME, *self.lookup_labels)
+            or not set(self.lookup_labels).isdisjoint(
+                {self.person_key, DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME} | self.measures
+            )
             or self.person_key in (DEPARTMENT_KEY, DEPARTMENT_NAME)
             or self.measures.intersection({self.person_key, DEPARTMENT_KEY, DEPARTMENT_NAME})
         ):
@@ -52,15 +56,18 @@ class View:
                 raise ValueError("部门编号和展示名称不能为空")
         if self.frame.is_empty():
             return
-        # 标签也用于图表和透视分类，必须与主部门一一对应。
-        pairs = self.frame.select(DEPARTMENT_KEY, DEPARTMENT_NAME).unique()
-        if any(pairs[col].n_unique() != pairs.height for col in pairs.columns):
+        # 编号与展示名一一对应。匹配原名和附加标签由编号唯一确定，不得拆分部门。
+        labels = [*self.lookup_labels]
+        if DEPARTMENT_MATCH in self.frame.columns:
+            labels.append(DEPARTMENT_MATCH)
+        pairs = self.frame.select(DEPARTMENT_KEY, DEPARTMENT_NAME, *labels).unique()
+        if any(pairs[col].n_unique() != pairs.height for col in (DEPARTMENT_KEY, DEPARTMENT_NAME)):
             raise ValueError("部门编号与展示名称不一致")
 
     def partition(self, groups: list[str]) -> list[str]:
         _require(len(groups) == len(set(groups)) and set(groups) <= set(self.dimensions))
         if self.person_key:
-            _require(groups == [DEPARTMENT_NAME])
+            _require(groups and groups[0] == DEPARTMENT_NAME)
             return [DEPARTMENT_KEY]
         return groups
 
@@ -124,7 +131,7 @@ def _compile(node: dict[str, Any], view: View) -> str:
     items = node["select_list"]
     _require([_column(x) for x in items[: len(groups)]] == groups and len(items) > len(groups))
     # 先按编号分区，只投影已验证唯一的标签。
-    parts = [f'first("{DEPARTMENT_NAME}") AS "{DEPARTMENT_NAME}"'] if view.person_key else [_quote(g) for g in groups]
+    parts = [f"first({_quote(g)}) AS {_quote(g)}" if view.person_key else _quote(g) for g in groups]
     for index, item in enumerate(items[len(groups) :]):
         _require(
             item["class"] == "FUNCTION"

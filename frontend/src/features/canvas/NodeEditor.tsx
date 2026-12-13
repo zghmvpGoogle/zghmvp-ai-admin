@@ -199,8 +199,9 @@ export function NodeEditor({
                   if (!source || !sourceHandle) return
                   setPlan(connect(plan, { source, sourceHandle, target: n.id, targetHandle: port.name }, edge?.id))
                   if (n.type === 'join' || n.type === 'lookup') {
-                    const columns = structure(plan, source, datasets, schema, specs, sourceHandle).columns
+                    const sourceInfo = structure(plan, source, datasets, schema, specs, sourceHandle)
                     const key = port.name === 'right' ? 'right_key' : 'left_key'
+                    const columns = sourceInfo[fields[key]?.['x-role'] ?? 'columns']
                     field.onChange({
                       ...n,
                       config: { ...n.config, [key]: columns.includes(n.config[key]) ? n.config[key] : columns[0] },

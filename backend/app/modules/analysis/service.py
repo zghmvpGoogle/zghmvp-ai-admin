@@ -663,35 +663,42 @@ async def _access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> 
     )
 
 
-async def _dependencies(ctx: TenantContext, db: AsyncSession, ids: set[UUID], *, lock: bool = False) -> bool:
-    # 变更时一次锁定新旧并集，避免两张画布相互交换来源时反向等待。
+async def _dependencies(
+    ctx: TenantContext, db: AsyncSession, ids: set[UUID], *, lock: bool = False
+) -> dict[UUID, bool]:
+    """全部授权后返回逐源涉人标记。读依赖共享锁，数据集改删仍取排他锁。"""
     if lock:
         await db.execute(
             sa.select(AnalysisDataset.id)
             .where(AnalysisDataset.id.in_(ids))
             .order_by(AnalysisDataset.id)
-            .with_for_update()
+            .with_for_update(read=True)
         )
+    personal = {}
     for identifier in sorted(ids):
-        if not await _dependency(ctx, db, identifier):
-            return False
-    return bool(ids)
+        definition = await _dependency(ctx, db, identifier)
+        if definition is None:
+            return {}
+        personal[identifier] = (
+            definition.external.person_related if definition.external else definition.kind == "employees"
+        )
+    return personal
 
 
 async def _sources(
     ctx: TenantContext,
     db: AsyncSession,
-    plan: Plan,
+    ids: set[UUID],
     box: SecretBox,
     settings: Settings,
     *,
     structure_only: bool,
     executing: bool,
 ) -> dict[UUID, View]:
-    # 同一数据集在图中出现多次也只取一次。所有根均走原授权投影，不能按运行目标缩减依赖。
+    # 授权始终核对全图，实际读取按执行范围去重。
     permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if executing else (ANALYSIS_CANVAS_READ,)
     views = {}
-    for identifier in sorted(plan.dataset_ids):
+    for identifier in sorted(ids):
         views[identifier], _ = await _load(
             ctx, db, identifier, box, settings, permissions, structure_only=structure_only
         )
@@ -702,12 +709,12 @@ def _audit_ids(ids: set[UUID]) -> str:
     return ",".join(str(identifier) for identifier in sorted(ids))
 
 
-async def _dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> bool:
+async def _dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> DatasetDefinition | None:
     dataset = await db.get(AnalysisDataset, identifier)
     if not dataset or not _check(ctx, ANALYSIS_DATASET_READ):
-        return False
+        return None
     definition = DatasetDefinition.model_validate(dataset.definition)
-    return (
+    if (
         _readable(ctx, definition)
         and (
             await check_object_access(
@@ -719,7 +726,9 @@ async def _dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) ->
                 manage_permission=ANALYSIS_DATASET_MANAGE,
             )
         ).can_read
-    )
+    ):
+        return definition
+    return None
 
 
 async def analysis_snapshot(
@@ -964,6 +973,7 @@ async def save_canvas(
     _check_constants(plan, payload.parameters, payload.name)
     if payload.parameters and not payload.is_recipe:
         raise AppError(ErrorCode.VALIDATION_FAILED, "只有配方可声明参数")
+    proposal = await proposals.lock_for_save(ctx, db, payload.proposal_id) if payload.proposal_id else None
     old = {}
     original = None
     if payload.id:
@@ -1008,7 +1018,7 @@ async def save_canvas(
                 == _lineage(plan, payload.parameters, node.id)
             ):
                 confirmations[node.id] = row.confirmations[node.id]
-    views = await _sources(ctx, db, plan, box, settings, structure_only=True, executing=False)
+    views = await _sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
     await _evaluate(graph, payload.parameters, None, views, _limits(ctx), True, [])
     if payload.draft_revision:
         await _remove_draft(ctx, db, payload.id, payload.draft_revision)
@@ -1019,7 +1029,7 @@ async def save_canvas(
     row.parameters = [p.model_dump(mode="json") for p in payload.parameters]
     row.confirmations = confirmations
     if payload.proposal_id:
-        await proposals.link_save(ctx, db, payload, row)
+        await proposals.link_save(ctx, db, payload, row, proposal)
     db.add(row)
     return await _finish(ctx, db, row)
 
@@ -1249,6 +1259,7 @@ async def _evaluate(
     tracker: runs.RunTracker | None = None,
     issues: list[Issue] | None = None,
     isolate_structure: bool = False,
+    other_sources: dict[UUID, bool] | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
@@ -1259,6 +1270,7 @@ async def _evaluate(
             parameters,
             request.parameters if request and not schema_only else None,
             limits,
+            other_sources=other_sources,
         )
         if issues is not None and schema_only:
             issues.extend(graph.issues)
@@ -1399,7 +1411,7 @@ async def _candidate(
         positions=payload.definition.positions,
     )
     _check_constants(plan, payload.parameters)
-    views = await _sources(ctx, db, plan, box, settings, structure_only=True, executing=False)
+    views = await _sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
     graph = PlanGraph(plan)
     result = await _evaluate(
         graph, payload.parameters, None, views, _limits(ctx), True, [], issues=issues, isolate_structure=proposal
@@ -1575,10 +1587,14 @@ async def _run(
         n.id == request.node_id and request.port in {p.name for p in n.info.outputs} for n in graph.order
     ):
         raise _invalid([Issue(code="unknown_output", node_id=request.node_id, port=request.port)])
-    if not await _dependencies(ctx, db, plan.dataset_ids):
+    dependencies = await _dependencies(ctx, db, plan.dataset_ids)
+    if not dependencies:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
     dataset_ids = _audit_ids(plan.dataset_ids)
-    views = await _sources(ctx, db, plan, box, settings, structure_only=schema_only, executing=not schema_only)
+    views = await _sources(
+        ctx, db, graph.input_ids, box, settings, structure_only=schema_only, executing=not schema_only
+    )
+    other_sources = {k: v for k, v in dependencies.items() if k not in views}
     limits = _limits(ctx)
     binding = None
     execution = None
@@ -1592,6 +1608,7 @@ async def _run(
             policy=ctx.grants.policy_version,
             config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
             dataset_versions=versions,
+            other_sources=other_sources,
             views=views,
             values=request.parameters,
             threshold=limits.threshold,
@@ -1604,7 +1621,16 @@ async def _run(
     if tracker:
         tracker.prepare(graph, recipe)
         result = await _evaluate(
-            graph, parameters, request, views, limits, False, [], execution=execution, tracker=tracker
+            graph,
+            parameters,
+            request,
+            views,
+            limits,
+            False,
+            [],
+            execution=execution,
+            tracker=tracker,
+            other_sources=other_sources,
         )
         if binding is not None:
             evidence.attach_evidence(result, plan, box, binding, clock)
@@ -1615,7 +1641,7 @@ async def _run(
     start = monotonic()
     success = False
     try:
-        result = await _evaluate(graph, parameters, request, views, limits, True, logs)
+        result = await _evaluate(graph, parameters, request, views, limits, True, logs, other_sources=other_sources)
         success = True
         return result
     finally:
