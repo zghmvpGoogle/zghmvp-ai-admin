@@ -36,12 +36,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from starlette.types import Message, Receive, Scope, Send
 
-from app.ai.agent import AiRunDeps
+from app.ai.agent import AiRunDeps, ConsumedConfirmationInfo
 from app.ai.protocol import AdminVercelAIAdapter, AiConfirmationCardField
 from app.ai.tools.registry import RegisteredAiTool, TargetPrecheckResult, ToolCardDescription, ToolRisk
 from app.auth.permissions import ANNOUNCEMENT_DRAFT_EDIT
 from app.auth.tenant_audit import TenantAuditAction
-from app.core.errors import ErrorCode
+from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
@@ -1756,7 +1756,20 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
 
 
 @pytest.mark.parametrize(
-    "fault", ["before_commit", "after_commit", "after_result", "after_audit", "late_error", "late_timeout", "success"]
+    "fault",
+    [
+        "before_commit",
+        "after_commit",
+        "after_result",
+        "after_audit",
+        "late_error",
+        "late_timeout",
+        "success",
+        "audit_error",
+        "ack_error",
+        "conflict_cancel",
+        "timeout_cancel",
+    ],
 )
 def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path: Path, fault: str) -> None:
     """真实写工具在提交前后或结果交接时中断。凭证、卡片、草稿与业务审计必须一致。"""
@@ -1836,15 +1849,21 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
             resume = {"messages": [], "trigger": "resume-approval"}
             commit = AsyncSession.commit
             triggered = False
+            invoked_by: asyncio.Task[object] | None = None
 
             async def interrupt_commit(session: AsyncSession) -> None:
-                nonlocal triggered
+                nonlocal triggered, invoked_by
                 context = get_current_tenant_audit_ai_context()
                 if context is None or context.confirmation_id != confirm_id:
                     await commit(session)
                     return
                 assert not triggered
                 triggered = True
+                if fault in {"conflict_cancel", "timeout_cancel"}:
+                    invoked_by = asyncio.current_task()
+                    if fault == "conflict_cancel":
+                        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "版本已更新")
+                    raise TimeoutError("草稿未提交，执行超时")
                 if fault != "before_commit":
                     await commit(session)
                 if fault == "late_timeout":
@@ -1853,14 +1872,37 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                     raise RuntimeError("草稿已提交，返回结果前发生异常")
                 raise asyncio.CancelledError
 
-            if fault in {"after_result", "after_audit"}:
-                from app.ai.tools import registry
+            from app.ai.tools import registry
 
+            if fault in {"conflict_cancel", "timeout_cancel"}:
+                check_committed = registry._write_committed
+                cancelled = False
+
+                async def cancel_during_check(session: AsyncSession, approval: ConsumedConfirmationInfo) -> bool:
+                    nonlocal cancelled
+                    if not cancelled:
+                        assert invoked_by is not None
+                        cancelled = True
+                        invoked_by.cancel("结果核对途中取消")
+                        await asyncio.sleep(0)
+                        invoked_by.cancel("重复取消")
+                    return await check_committed(session, approval)
+
+                with (
+                    patch.object(AsyncSession, "commit", interrupt_commit),
+                    patch.object(registry, "_write_committed", cancel_during_check),
+                ):
+                    reply = client.post(path, headers=headers, json=resume)
+                assert triggered
+                assert cancelled
+            elif fault in {"after_result", "after_audit", "audit_error", "ack_error"}:
                 record = registry._record_tool_audit
 
                 async def interrupt_audit(deps: AiRunDeps, **kwargs: str) -> None:
-                    if fault == "after_audit":
+                    if fault in {"after_audit", "ack_error"}:
                         await record(deps, **kwargs)
+                    if fault in {"audit_error", "ack_error"}:
+                        raise ConnectionError("审计写入中断")
                     raise asyncio.CancelledError
 
                 with patch("app.ai.tools.registry._record_tool_audit", side_effect=interrupt_audit) as audit:
@@ -1883,11 +1925,11 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                 assert output == {"ok": True, "message": "写入已提交，详情返回中断，请刷新页面核对。"}
                 (final_card,) = [e["data"] for e in events if e.get("type") == "data-ai-confirmation"]
                 assert final_card["outcome"] == "executed"
-            elif fault == "success":
+            elif fault in {"success", "audit_error", "ack_error"}:
                 assert any(e.get("type") == "finish" for e in events)
             else:
                 assert not any(e.get("type") == "finish" for e in events)
-            written = fault != "before_commit"
+            written = fault not in {"before_commit", "conflict_cancel", "timeout_cancel"}
             assert client.post(path, headers=headers, json=resume).status_code == 409
             current = client.get(f"{api}/{draft_id}", headers=headers).json()
             assert current["version"] == version + int(written)
@@ -1936,10 +1978,14 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                         "late_error": "committed_response_failed",
                         "late_timeout": "committed_response_failed",
                         "success": "ok",
+                        "audit_error": "ok",
+                        "ack_error": "ok",
+                        "conflict_cancel": "version_conflict",
+                        "timeout_cancel": "timeout",
                     }[fault]
                     assert audit_row.target_id == str(child.id)
                     assert audit_row.outcome == (TenantAuditOutcome.ALLOWED if written else TenantAuditOutcome.DENIED)
-                    assert audit_row.denied_reason == (None if written else "cancelled")
+                    assert audit_row.denied_reason == (None if written else expected_status)
                     assert audit_row.detail == {
                         "tool_name": "announcement_update_draft",
                         "args_hash": conf.args_hash,
@@ -1949,16 +1995,150 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                         "confirmation_id": str(confirm_id),
                     }
                     expected = AiConfirmationOutcome.EXECUTED if written else AiConfirmationOutcome.FAILED
+                    if fault == "conflict_cancel":
+                        expected = AiConfirmationOutcome.VERSION_CONFLICT
                     status = (
                         AiRunStatus.COMPLETED
-                        if fault in {"late_error", "late_timeout", "success"}
+                        if fault in {"late_error", "late_timeout", "success", "audit_error", "ack_error"}
                         else AiRunStatus.STOPPED
                     )
                     assert all(run.status is status for run in runs)
                     assert conf.outcome is expected
                     assert conf.card_payload is not None
                     assert conf.card_payload["outcome"] == expected.value
-                    assert conf.void_reason == (None if written else "resume_interrupted")
+                    reason = {
+                        "before_commit": "resume_interrupted",
+                        "conflict_cancel": "version_conflict",
+                        "timeout_cancel": "execution_failed",
+                    }
+                    assert conf.void_reason == reason.get(fault)
+
+            assert client.portal is not None
+            client.portal.call(verify)
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("fault", ["projection", "before_audit", "after_audit", "timeout_audit", "repeat"])
+def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path, fault: str) -> None:
+    """同一次运行允许相同参数调用两次，取消时也须按实际执行次数与状态留存摘要。"""
+    from app.ai.tools import registry
+
+    class Params(BaseModel):
+        step: int
+
+    class Output(BaseModel):
+        step: int
+
+    calls = 0
+    interrupted = False
+    caller: asyncio.Task[object] | None = None
+
+    async def read(_deps: AiRunDeps, params: Params) -> dict[str, int]:
+        nonlocal calls, caller
+        calls += 1
+        caller = asyncio.current_task()
+        if fault == "timeout_audit":
+            raise TimeoutError
+        return {} if fault == "projection" else {"step": params.step}
+
+    tool = RegisteredAiTool(
+        name="test_read_audit",
+        title="只读测试",
+        description="核对调用审计",
+        params_model=Params,
+        output_model=Output,
+        permission="user:employee:read",
+        risk=ToolRisk.READ_ONLY,
+        scenes=frozenset({AiScene.ASSISTANT_CHAT}),
+        handler=read,
+    )
+
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        if calls >= (2 if fault == "repeat" else 1):
+            return ModelResponse(parts=[TextPart(content="已处理")])
+        return ModelResponse(parts=[ToolCallPart(tool_name=tool.name, args={"step": 1}, tool_call_id=f"read_{calls}")])
+
+    record = registry._record_tool_audit
+
+    async def interrupt(deps: AiRunDeps, **kwargs: str) -> None:
+        nonlocal interrupted
+        if fault == "after_audit":
+            await record(deps, **kwargs)
+        if fault in {"before_audit", "after_audit", "timeout_audit"}:
+            assert caller is not None
+            interrupted = True
+            caller.cancel("外层取消")
+            await asyncio.sleep(0)
+            caller.cancel("重复取消")
+            await asyncio.sleep(0)
+        if fault != "after_audit":
+            await record(deps, **kwargs)
+
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        app.state.ai_extra_tools = (tool,)
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=tenant.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+            )
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            with patch.object(registry, "_record_tool_audit", interrupt):
+                reply = client.post(
+                    f"{base}/{cid}/chat", headers=headers, json={"messages": [_ui_user_msg("只读查询")]}
+                )
+            assert reply.status_code == 200
+            assert calls == (2 if fault == "repeat" else 1)
+            assert interrupted == (fault in {"before_audit", "after_audit", "timeout_audit"})
+            events = _parse_sse_events(reply.text)
+            assert any(e.get("type") == "tool-input-available" for e in events)
+            if interrupted:
+                assert not any(e.get("type") == "finish" for e in events)
+            if fault == "projection":
+                assert not any(e.get("type") == "tool-output-available" for e in events)
+
+            async def verify() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
+                    audits = (
+                        await ts.scalars(
+                            select(TenantAuditEvent).where(
+                                TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                TenantAuditEvent.target_id == str(run.id),
+                            )
+                        )
+                    ).all()
+                    assert len(audits) == calls
+                    assert len({a.id for a in audits}) == calls
+                    assert len({a.detail["args_hash"] for a in audits}) == 1
+                    status = {"projection": "invalid_output", "timeout_audit": "timeout"}.get(fault, "ok")
+                    for row in audits:
+                        assert row.detail["status"] == status
+                        assert row.detail["tool_name"] == tool.name
+                        assert row.detail["run_id"] == str(run.id)
+                        assert row.outcome == (
+                            TenantAuditOutcome.ALLOWED if status == "ok" else TenantAuditOutcome.DENIED
+                        )
+                    if interrupted:
+                        assert run.status is AiRunStatus.STOPPED
+                    if fault == "repeat":
+                        assert run.status is AiRunStatus.COMPLETED
 
             assert client.portal is not None
             client.portal.call(verify)

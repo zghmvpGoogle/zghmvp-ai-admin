@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.field_policy import mask_phone
@@ -1944,6 +1945,22 @@ async def write_tenant_audit(
     tenant_session.add(event)
     await tenant_session.flush()
     return event
+
+
+async def has_confirmed_tool_audit(tenant_session: AsyncSession, *, run_id: UUID, confirmation_id: UUID) -> bool:
+    """仅在确认写工具审计的提交结果不明确时，核对本次运行的凭证，避免重复追加。"""
+    recorded = await tenant_session.scalar(
+        select(TenantAuditEvent.id)
+        .where(
+            TenantAuditEvent.category == TenantAuditCategory.DATA_ACCESS.value,
+            TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+            TenantAuditEvent.target_type == "ai_tool",
+            TenantAuditEvent.target_id == str(run_id),
+            TenantAuditEvent.detail["confirmation_id"].astext == str(confirmation_id),
+        )
+        .limit(1)
+    )
+    return recorded is not None
 
 
 def get_tenant_audit_action_category(action: TenantAuditAction) -> TenantAuditCategory:
