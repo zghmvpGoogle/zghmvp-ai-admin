@@ -28,6 +28,7 @@ import {
   needsConfirmation,
   unconfigured,
   protection,
+  rowSummary,
   address,
   connect,
   disconnect,
@@ -41,8 +42,8 @@ import {
 import { InsightButton } from './InsightButton'
 import { specFor, type Catalogue, type Spec } from './schema'
 
-const cardSize = { width: 220, height: 128 }
-const tallCardSize = { width: 220, height: 176 }
+const cardSize = { width: 220, height: 156 }
+const tallCardSize = { width: 220, height: 200 }
 function sizeOf(node: Step) {
   return node.type === 'split' || node.type === 'join' || node.type === 'lookup' ? tallCardSize : cardSize
 }
@@ -92,6 +93,7 @@ interface Props {
   saved?: CanvasItem
   sqlPending?: string[]
   results: Results
+  stale?: Set<string>
   progress: NodeStatus[]
   disabled: boolean
   select: (id: string, port?: string) => void
@@ -156,7 +158,7 @@ const Flow = lazy(async () => {
       const output = side === 'source'
       const list = output ? data.spec.outputs : data.spec.inputs
       return list.map((p, index) => {
-        const top = 88 + index * 46 + (output && data.spec.inputs.length > 1 ? 46 : 0)
+        const top = 118 + index * 44 + (output && data.spec.inputs.length > 1 ? 44 : 0)
         const error = data.issues.some((i) => i.port === p.name)
         return (
           <div key={p.name}>
@@ -174,6 +176,7 @@ const Flow = lazy(async () => {
                 </span>
                 <Button
                   className="shrink-0"
+                  data-preview
                   onPointerDown={(event) => {
                     event.stopPropagation()
                   }}
@@ -275,15 +278,15 @@ const Flow = lazy(async () => {
   function Navigation({ fitRequest }: { fitRequest: number }) {
     const { fitView, zoomIn, zoomOut } = useReactFlow()
     const width = useViewportStore((state) => state.width)
-    const height = useViewportStore((state) => state.height)
+    // 调节底部面板、选中节点或移动节点时不重置缩放与平移。
     useEffect(() => {
       const frame = requestAnimationFrame(() => {
-        if (width && height) void fitView({ padding: 18, maxZoom: 1 })
+        if (width) void fitView({ padding: 18, maxZoom: 1 })
       })
       return () => {
         cancelAnimationFrame(frame)
       }
-    }, [fitView, fitRequest, width, height])
+    }, [fitView, fitRequest, width])
     return (
       <div className="absolute bottom-2 left-2 z-10 flex gap-1 rounded-md border border-separator bg-surface p-1">
         <Button size="sm" variant="ghost" isIconOnly aria-label="放大" onPress={() => void zoomIn()}>
@@ -312,6 +315,7 @@ const Flow = lazy(async () => {
     saved,
     sqlPending,
     results,
+    stale,
     progress,
     select,
     preview,
@@ -338,10 +342,11 @@ const Flow = lazy(async () => {
       const problems = issues.filter(
         (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
       )
-      const result = spec.outputs.map((p) => results[address(node.id, p.name)]).find(Boolean),
+      const result = results[address(node.id, selected === node.id && draft.port ? draft.port : spec.primary)],
         pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
       const run = progress.find((n) => n.node_id === node.id)
-      const insight = !pending && !problems.length && !result?.schema_only ? result?.insight : null
+      const insight =
+        !pending && !problems.length && !result?.schema_only && !result?.suppressed ? result?.insight : null
       const status = problems.some((i) => i.code === 'required_input' || i.code === 'union_inputs')
         ? '待连线 · 请连接输入端口'
         : unconfigured(node)
@@ -354,17 +359,19 @@ const Flow = lazy(async () => {
                 ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
                   ? 'AI 起草·待确认'
                   : 'Python 待确认'
-                : result?.suppressed && !insight
-                  ? protection(result)
-                  : result?.schema_only
-                    ? '仅列结构'
-                    : run
-                      ? run.state === 'queued' || run.state === 'skipped'
-                        ? ''
-                        : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
-                      : result
-                        ? '已运行'
-                        : '待运行'
+                : stale?.has(node.id)
+                  ? '结果已过期 · 请重新运行'
+                  : result?.suppressed && !insight
+                    ? protection(result)
+                    : result?.schema_only
+                      ? '仅列结构'
+                      : run
+                        ? run.state === 'queued' || run.state === 'skipped'
+                          ? ''
+                          : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
+                        : result
+                          ? '已运行'
+                          : '待运行'
       const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
       const title = unconfigured(node) ? spec.description : summary(node, source?.name ?? '数据集不可用', spec)
       const size = sizeOf(node)
@@ -384,12 +391,14 @@ const Flow = lazy(async () => {
         data: {
           change: diff?.nodes.get(node.id),
           columns: Object.fromEntries(
-            spec.outputs.map((p) => [
-              p.name,
-              Object.entries(schema[address(node.id, p.name)]?.columns ?? {})
-                .map(([key, type]) => `${key} · ${type}`)
-                .join('、'),
-            ]),
+            spec.outputs.map((p) => {
+              const key = address(node.id, p.name)
+              const output = results[key]
+              const columns = Object.entries(schema[key]?.columns ?? {})
+                .map(([name, type]) => `${name} · ${type}`)
+                .join('、')
+              return [p.name, output?.suppressed ? '受保护' : (output && rowSummary(output)) || columns]
+            }),
           ),
           preview: preview
             ? (port: string) => {
@@ -483,11 +492,15 @@ const Flow = lazy(async () => {
         fitView
         onNodeClick={(event, n) => {
           focus(undefined)
-          if (event.target instanceof Element && event.target.closest('[data-insight]')) return
-          select(n.id)
+          if (event.target instanceof Element && event.target.closest('[data-insight], [data-preview]')) return
+          select(n.id, n.id === selected ? draft.port : undefined)
         }}
         onNodeDoubleClick={(event, n) => {
-          if (event.target instanceof Element && event.target.closest('[data-insight], .react-flow__handle')) return
+          if (
+            event.target instanceof Element &&
+            event.target.closest('[data-insight], [data-preview], .react-flow__handle')
+          )
+            return
           configure(n.data.node)
         }}
         onNodeDrag={(_, n) => {

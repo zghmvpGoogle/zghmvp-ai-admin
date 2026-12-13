@@ -1,4 +1,5 @@
 import { Button, Input } from '@heroui/react'
+import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
 import { useState } from 'react'
 import { formatNumber } from '@/lib/format'
 import { icons } from './CanvasGraph'
@@ -14,6 +15,7 @@ export function NodeLibrary({
   add: (spec: Spec) => void
 }) {
   const [query, search] = useState('')
+  const [closed, toggle] = useState<Set<string>>(new Set())
   const groups = new Map<string, Spec[]>()
   const keyword = query.trim().toLowerCase()
   let count = 0
@@ -28,7 +30,7 @@ export function NodeLibrary({
   }
   return (
     <>
-      <div className="mt-2 flex items-center justify-between border-t border-separator pt-3">
+      <div className="flex shrink-0 items-center justify-between border-t border-separator pt-2">
         <h2 className="font-semibold">节点库</h2>
         <span aria-live="polite" className="text-xs text-muted tabular-nums">
           共 {formatNumber(count)} 个
@@ -43,7 +45,7 @@ export function NodeLibrary({
           search(e.target.value)
         }}
       />
-      <div className="grid max-h-64 min-w-0 content-start gap-3 overflow-y-auto overscroll-contain @min-[620px]:max-h-[min(60dvh,600px)]">
+      <div className="grid min-w-0 shrink-0 content-start gap-2">
         {!groups.size && (
           <p role="status" className="text-xs text-muted">
             没有匹配的节点
@@ -51,8 +53,28 @@ export function NodeLibrary({
         )}
         {Array.from(groups, ([category, items]) => (
           <section key={category} className="grid min-w-0 gap-1">
-            <h3 className="text-xs font-medium text-muted">{category}</h3>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(160px,100%),1fr))] gap-1">
+            <h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-1 px-1 text-xs text-muted"
+                aria-expanded={!!keyword || !closed.has(category)}
+                isDisabled={!!keyword}
+                onPress={() => {
+                  const next = new Set(closed)
+                  if (next.has(category)) next.delete(category)
+                  else next.add(category)
+                  toggle(next)
+                }}
+              >
+                {!keyword && closed.has(category) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                {category}
+                <span className="ms-auto tabular-nums">{formatNumber(items.length)}</span>
+              </Button>
+            </h3>
+            <div
+              className={`${!keyword && closed.has(category) ? 'hidden' : 'grid'} grid-cols-[repeat(auto-fit,minmax(min(160px,100%),1fr))] gap-1`}
+            >
               {items.map((spec) => {
                 const Icon = icons[spec.icon]
                 const enabled = !disabled && spec.can_add
@@ -61,6 +83,7 @@ export function NodeLibrary({
                     className="grid min-w-0"
                     key={spec.type}
                     draggable={enabled}
+                    title={spec.description}
                     onDragStart={(e) => {
                       e.dataTransfer.setData('application/x-canvas-node', spec.type)
                     }}
@@ -69,17 +92,18 @@ export function NodeLibrary({
                       aria-label={spec.label}
                       aria-describedby={`desc-${spec.type}`}
                       variant="ghost"
-                      className="grid h-auto min-w-0 justify-items-start gap-0.5 px-2 py-1 text-start whitespace-normal"
+                      className="h-auto min-w-0 cursor-grab justify-start gap-2 px-1 py-1 text-start whitespace-normal"
                       isDisabled={!enabled}
                       onPress={() => {
                         add(spec)
                       }}
                     >
-                      <span className="flex items-center gap-2">
-                        <Icon size={15} className="text-link" />
-                        {spec.label}
+                      <span className="grid size-6 shrink-0 place-items-center rounded-sm bg-accent-soft text-link">
+                        <Icon size={15} />
                       </span>
-                      <span id={`desc-${spec.type}`} className="text-xs font-normal text-muted">
+                      {spec.label}
+                      <GripVertical size={14} className="ms-auto shrink-0 text-muted" />
+                      <span id={`desc-${spec.type}`} className="sr-only">
                         {spec.description}
                       </span>
                     </Button>
