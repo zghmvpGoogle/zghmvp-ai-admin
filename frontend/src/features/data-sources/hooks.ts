@@ -8,6 +8,7 @@ import {
   useCreateDataSource,
   useDisableDataSource,
   useEnableDataSource,
+  useGetDataSource,
   useInspectDataSourceTables,
   useListDataSources,
   usePreviewDataSourceConnection,
@@ -36,6 +37,18 @@ export function useDataSourcesListQuery(
       queryKey: withTenantQueryKey(getListDataSourcesQueryKey(params), tenantId),
       enabled: tenantId !== null,
       placeholderData: (previousData) => previousData,
+    },
+  })
+}
+
+export function useDataSourceQuery(dataSourceId: string | null) {
+  const tenantId = useStore(defaultSessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  const resolvedId = dataSourceId ?? ''
+  return useGetDataSource(resolvedId, {
+    query: {
+      queryKey: withTenantQueryKey(getGetDataSourceQueryKey(resolvedId), tenantId),
+      enabled: tenantId !== null && resolvedId !== '',
+      retry: false,
     },
   })
 }

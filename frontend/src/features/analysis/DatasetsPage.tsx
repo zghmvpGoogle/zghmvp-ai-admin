@@ -15,8 +15,9 @@ import {
 import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
+import { DataSourcePicker } from '@/features/analysis/DataSourcePicker'
 import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
-import { useDataSourcesListQuery, useDataSourceTablesQuery } from '@/features/data-sources/hooks'
+import { useDataSourceTablesQuery } from '@/features/data-sources/hooks'
 import { useDepartmentTreeQuery } from '@/features/org/hooks'
 import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { useEmployeesListQuery } from '@/features/users/hooks'
@@ -34,19 +35,14 @@ const blank: ExternalBinding = { source_id: '', table: '', columns: {}, person_r
 type Dialog = { mode: '新建' | '编辑' | '删除' | '查看结构' | '重命名'; item?: DatasetItem }
 
 function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next: ExternalBinding) => void }) {
-  const sources = useDataSourcesListQuery({ page: 1, page_size: 100, status: 'enabled' })
   const tables = useDataSourceTablesQuery(value.source_id)
   const available = tables.data?.status === 200 ? (tables.data.data.tables ?? []).filter((t) => t.exists_in_schema) : []
   const columns = available.find((t) => t.table_name === value.table)?.columns ?? []
   const fields = columns.map((c) => ({ value: c.column_name, label: c.column_name }))
   return (
     <>
-      <ProSelect
-        label="只读数据源"
+      <DataSourcePicker
         value={value.source_id}
-        options={
-          sources.data?.status === 200 ? sources.data.data.items.map((s) => ({ value: s.id, label: s.name })) : []
-        }
         onChange={(source_id) => {
           onChange({ ...blank, source_id })
         }}
@@ -59,7 +55,7 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
           onChange({ ...blank, source_id: value.source_id, table })
         }}
       />
-      {(tables.isError || sources.isError) && <p role="alert">无法加载数据源结构，请检查连接和读取权限。</p>}
+      {tables.isError && <p role="alert">无法加载数据源结构，请检查连接和读取权限。</p>}
       {value.table && (
         <>
           <ProSelect
@@ -347,8 +343,12 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
 
 export function DatasetsPage() {
   const tenant = useStore(sessionManager.store, (s) => s.session?.tenant?.tenant_id ?? null)
+  return tenant ? <TenantDatasets key={tenant} tenant={tenant} /> : null
+}
+
+function TenantDatasets({ tenant }: { tenant: string }) {
   const query = useListAnalysisDatasets({
-    query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant), enabled: !!tenant },
+    query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant) },
   })
   const [dialog, show] = useState<Dialog | null>(null)
   const data = query.data?.status === 200 ? query.data.data : null
