@@ -26,7 +26,6 @@ import {
 } from '@/api/generated/react-query/session/session'
 import {
   ApiError,
-  ContractError,
   createApiFetch,
   createApiStreamFetch,
   isStaleSessionResponseError,
@@ -44,10 +43,10 @@ import {
   createSessionCoordinator,
   type RefreshedAccessToken,
   type RefreshTokenOptions,
-  type SerializedRefreshFailure,
   type SessionBroadcastChannel,
   type SessionLockProvider,
 } from '@/lib/session-coordinator'
+import { deserializeRefreshError, serializeRefreshError } from '@/lib/session-refresh-errors'
 import { createSseClient, setDefaultSseClient, type SseBackoffOptions, type SseClient } from '@/lib/sse'
 import {
   createSessionStore,
@@ -233,56 +232,6 @@ export function resolveDefaultRouteForSession(session: CurrentSessionResponse): 
     return session.menus[0]?.path ?? SESSION_ROUTES.tenantEmptyHome
   }
   return SESSION_ROUTES.selectTenant
-}
-
-function serializeRefreshError(error: unknown): SerializedRefreshFailure {
-  if (error instanceof ApiError) {
-    return {
-      kind: 'api_error',
-      status: error.status,
-      code: error.code,
-      message: error.response.message,
-      detail: error.response.detail ?? null,
-    }
-  }
-  if (error instanceof ContractError) {
-    return {
-      kind: 'contract_error',
-      status: error.status,
-      rawBody: error.rawBody,
-      message: error.message,
-    }
-  }
-  if (error instanceof Error) {
-    return {
-      kind: 'network_error',
-      name: error.name,
-      message: error.message,
-    }
-  }
-  return {
-    kind: 'network_error',
-    name: 'Error',
-    message: String(error),
-  }
-}
-
-function deserializeRefreshError(failure: SerializedRefreshFailure): Error {
-  switch (failure.kind) {
-    case 'api_error':
-      return new ApiError(failure.status, {
-        code: failure.code,
-        message: failure.message,
-        detail: failure.detail,
-      })
-    case 'contract_error':
-      return new ContractError(failure.status, failure.rawBody, failure.message)
-    case 'network_error': {
-      const error = failure.name === 'TypeError' ? new TypeError(failure.message) : new Error(failure.message)
-      error.name = failure.name
-      return error
-    }
-  }
 }
 
 export function createSessionManager(options?: CreateSessionManagerOptions): SessionManager {

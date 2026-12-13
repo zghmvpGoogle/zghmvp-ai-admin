@@ -460,6 +460,7 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
     { label: '成功刷新', outcome: 'success' as const },
     { label: '会话撤销（AUTH_SESSION_REVOKED）', outcome: 'revoked' as const },
     { label: '限流（429 RATE_LIMITED）', outcome: 'rate_limited' as const },
+    { label: '响应契约不符', outcome: 'contract' as const },
     { label: '网络失败（TypeError）', outcome: 'network' as const },
   ])(
     '双标签页同时刷新（先获锁再投递广播）：$label 只发 1 次刷新、结果一致且后续可重试、Web Storage 零写入',
@@ -545,6 +546,8 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
               429,
             ),
           )
+        } else if (outcome === 'contract') {
+          refreshGate.resolve(jsonResponse({ unexpected: true }))
         } else {
           refreshGate.reject(new TypeError('Failed to fetch'))
         }
@@ -578,16 +581,22 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
           await expect(pB).rejects.toSatisfy(
             (err: unknown) => err instanceof ApiError && err.code === ErrorCode.RATE_LIMITED && err.status === 429,
           )
-          // 瞬时限流不踢回登录页，且本波结束后新的独立调用可以正常重试
-          expect(navA).toEqual([])
-          expect(navB).toEqual([])
-          bus.holdMessages = false
-          const retried = await tabB.refreshAccessToken({ failedToken: 'expired-shared' })
-          expect(retried.access_token).toBe('retried-independent-token')
-          expect(refreshCalls).toBe(2)
+        } else if (outcome === 'contract') {
+          const original: unknown = await pA.catch((error: unknown) => error)
+          const peer: unknown = await pB.catch((error: unknown) => error)
+          expect(original).toBeInstanceOf(ContractError)
+          expect(peer).toBeInstanceOf(ContractError)
+          if (!(original instanceof ContractError)) throw new Error('刷新错误类型不符')
+          expect(peer).toMatchObject({ status: 200, rawBody: original.rawBody, message: original.message })
+          expect(original.rawBody).toContain('unexpected')
         } else {
           await expect(pA).rejects.toBeInstanceOf(TypeError)
           await expect(pB).rejects.toBeInstanceOf(TypeError)
+        }
+
+        // 同一波仅刷新一次。可重试错误不会踢回登录页，后续独立调用单独计数。
+        expect(refreshCalls).toBe(1)
+        if (outcome === 'rate_limited' || outcome === 'network' || outcome === 'contract') {
           expect(navA).toEqual([])
           expect(navB).toEqual([])
           bus.holdMessages = false
@@ -595,8 +604,6 @@ describe('发现 #2：跨标签页异步投递乱序（先获锁再投递广播�
           expect(retried.access_token).toBe('retried-independent-token')
           expect(refreshCalls).toBe(2)
         }
-
-        expect(refreshCalls).toBe(outcome === 'rate_limited' || outcome === 'network' ? 2 : 1)
         expect(storageSetSpy).not.toHaveBeenCalled()
       } finally {
         storageSetSpy.mockRestore()
