@@ -9,9 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import get_clock
 from app.auth.permissions import FILE_ITEM_READ, FILE_ITEM_UPLOAD
@@ -29,6 +31,7 @@ from app.db.tenant.files import (
     FileStatus,
     MultipartUploadSession,
     MultipartUploadStatus,
+    StoredFile,
     TenantStorageUsage,
 )
 from app.main import create_app
@@ -583,8 +586,11 @@ def test_retention_sweep_expires_unfinished_multipart_and_cleans_orphan_dirs(
             asyncio.run(cleanup_golden_sample(sample))
 
 
-def test_cleanup_error_after_commit_preserves_completed_file(platform_db_url: str, tmp_path: Path) -> None:
-    """模拟提交后分片目录清理异常，成品仍由已提交的文件记录持有。"""
+@pytest.mark.parametrize("failure", ["cleanup", "commit_ack"])
+def test_cleanup_error_after_commit_preserves_completed_file(
+    platform_db_url: str, tmp_path: Path, failure: str
+) -> None:
+    """真实提交后丢失提交应答或清理失败，成品仍由已提交的文件记录持有。"""
     sample = asyncio.run(build_golden_sample(platform_db_url))
     tenant = sample.tenants["A"]
     settings = _make_settings(platform_db_url, tmp_path, secrets.token_hex(32), generate_encryption_key())
@@ -610,7 +616,20 @@ def test_cleanup_error_after_commit_preserves_completed_file(platform_db_url: st
                 f"{path}/parts/1", headers={**headers, "Content-Type": "application/octet-stream"}, content=payload
             )
             assert part.status_code == 200, part.text
-            with patch.object(files_service, "remove_multipart_session_dir", side_effect=RuntimeError("清理中断")):
+            commit = AsyncSession.commit
+
+            async def lose_ack(session: AsyncSession) -> None:
+                saving_file = any(isinstance(row, StoredFile) for row in session.identity_map.values())
+                await commit(session)
+                if saving_file:
+                    raise RuntimeError("提交应答中断")
+
+            fault = (
+                patch.object(AsyncSession, "commit", new=lose_ack)
+                if failure == "commit_ack"
+                else patch.object(files_service, "remove_multipart_session_dir", side_effect=RuntimeError("清理中断"))
+            )
+            with fault:
                 failed = client.post(f"{path}/complete", headers=headers)
             assert failed.status_code == 500
             assert failed.json()["code"] == ErrorCode.INTERNAL_ERROR
