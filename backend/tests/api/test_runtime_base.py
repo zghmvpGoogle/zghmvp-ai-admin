@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import logging
@@ -21,7 +22,7 @@ from pydantic import BaseModel
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
 import tests.conftest as conftest_mod
@@ -33,7 +34,8 @@ from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.settings import Settings
 from app.db.platform.session import create_platform_engine
 from app.main import create_app
-from app.tenancy import dispose_all_tenant_engines
+from app.notifications.sse import SseHub
+from app.tenancy import TenantEnginePool, dispose_all_tenant_engines
 from tests.conftest import ALEMBIC_INI, BACKEND_DIR, require_test_pg_admin_url, temporary_platform_database
 
 
@@ -409,3 +411,84 @@ def test_startup_failure_releases_listener_and_engines(test_settings: Settings) 
         unsubscribe.assert_called_once_with()
         close_tenants.assert_awaited_once()
         close_engine.assert_any_await(engine)
+
+
+@pytest.mark.parametrize("fault", ["policy", "cancel", "close"])
+def test_lifespan_unwinds_partial_start_and_shutdown(test_settings: Settings, fault: str) -> None:
+    """真实启动监听任务，验证部分初始化、取消、关闭异常三种退出路径。"""
+
+    async def exercise() -> None:
+        calls: list[str] = []
+        tasks: set[asyncio.Task[object]] = set()
+        engine = create_platform_engine(test_settings.platform_database_url.get_secret_value())
+        policy_start, policy_close = PolicyRuntime.start, PolicyRuntime.aclose
+        hub_start, hub_close = SseHub.start, SseHub.aclose
+        engine_close = type(engine).dispose
+        started = asyncio.Event()
+
+        async def start_policy(runtime: PolicyRuntime) -> None:
+            before = asyncio.all_tasks()
+            await policy_start(runtime)
+            tasks.update(asyncio.all_tasks() - before)
+            if fault == "policy":
+                raise RuntimeError("策略启动中断")
+
+        async def start_hub(hub: SseHub) -> None:
+            before = asyncio.all_tasks()
+            await hub_start(hub)
+            tasks.update(asyncio.all_tasks() - before)
+            if fault == "cancel":
+                started.set()
+                await asyncio.Event().wait()
+
+        async def close_hub(hub: SseHub) -> None:
+            await hub_close(hub)
+            calls.append("sse")
+            if fault == "close":
+                raise RuntimeError("连接中心关闭异常")
+
+        async def close_policy(runtime: PolicyRuntime) -> None:
+            await policy_close(runtime)
+            calls.append("policy")
+
+        async def close_tenants(*, engine_pool: TenantEnginePool) -> None:
+            await dispose_all_tenant_engines(engine_pool=engine_pool)
+            calls.append("tenants")
+
+        async def dispose(current: AsyncEngine) -> None:
+            await engine_close(current)
+            if current is engine:
+                calls.append("platform")
+
+        async def serve() -> None:
+            app = create_app(settings=test_settings)
+            async with app.router.lifespan_context(app):
+                assert fault == "close"
+
+        with (
+            patch("app.main.create_platform_engine", return_value=engine),
+            patch("app.main.bind_error_monitoring_to_config_store", return_value=lambda: calls.append("unsubscribe")),
+            patch.object(PolicyRuntime, "start", start_policy),
+            patch.object(PolicyRuntime, "aclose", close_policy),
+            patch.object(SseHub, "start", start_hub),
+            patch.object(SseHub, "aclose", close_hub),
+            patch("app.main.dispose_all_tenant_engines", close_tenants),
+            patch.object(type(engine), "dispose", dispose),
+        ):
+            if fault == "cancel":
+                async with asyncio.timeout(5):
+                    task = asyncio.create_task(serve())
+                    await started.wait()
+                    task.cancel("取消启动")
+                    with pytest.raises(asyncio.CancelledError, match="取消启动"):
+                        await task
+            else:
+                with pytest.raises(RuntimeError, match="策略启动中断" if fault == "policy" else "连接中心关闭异常"):
+                    await serve()
+        assert calls == ["sse", "policy", "unsubscribe", "tenants", "platform"]
+        assert any(t.get_name().startswith("platform-notify-listener-") for t in tasks)
+        if fault != "policy":
+            assert any(t.get_name() == "sse-hub-heartbeat-calibration" for t in tasks)
+        assert all(t.done() for t in tasks)
+
+    asyncio.run(exercise())
