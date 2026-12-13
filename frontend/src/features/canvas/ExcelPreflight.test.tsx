@@ -93,19 +93,37 @@ it('只核对目标祖先，修改映射后须再次预览，确认后重跑须�
   const { user, result } = mount('target')
   await user.click(screen.getByText('运行'))
   expect(screen.getByText(/节点 file/)).toBeInTheDocument()
+  expect(screen.getByText(/2 MiB.*\.xlsx.*宏、公式或外部链接/)).toBeVisible()
   await user.upload(picker(), new File(['内容'], '测试.xlsx'))
   await screen.findByText('工作表')
   await user.click(screen.getByText('读取表头'))
-  await user.click(await screen.findByText('核对并预览'))
+  expect(await screen.findByText('核对并预览')).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: /部门匹配方式/ }))
+  await user.click(await screen.findByRole('option', { name: '唯一部门名称' }))
+  await user.click(screen.getByText('核对并预览'))
   expect(await screen.findByText('样本值')).toBeInTheDocument()
   expect(result).not.toHaveBeenCalled()
+  expect(vi.mocked(inspectAnalysisExcel).mock.calls.at(-1)?.[0].department_mode).toBe('name')
+  await user.click(screen.getByRole('button', { name: /部门匹配方式/ }))
+  await user.click(await screen.findByRole('option', { name: '完整部门路径' }))
+  expect(screen.queryByText('样本值')).toBeNull()
+  expect(screen.getByText(/总部\/华东区\/销售部/)).toBeVisible()
+  await user.click(screen.getByText('核对并预览'))
+  expect(await screen.findByText('样本值')).toBeVisible()
   await user.click(screen.getByRole('button', { name: /name · 维度/ }))
   await user.click(await screen.findByRole('option', { name: 'C 列' }))
   expect(screen.queryByText('样本值')).toBeNull()
   await user.click(screen.getByText('核对并预览'))
   await user.click(await screen.findByText('确认并运行'))
   const calls = vi.mocked(inspectAnalysisExcel).mock.calls.map(([request]) => request)
-  expect(calls.at(-1)).toMatchObject({ node_id: 'file', department: 1, mapping: { name: 3 }, sheet: '销售', header: 1 })
+  expect(calls.at(-1)).toMatchObject({
+    node_id: 'file',
+    department: 1,
+    department_mode: 'path',
+    mapping: { name: 3 },
+    sheet: '销售',
+    header: 1,
+  })
   expect(new Set(calls.map((body) => body.run_id)).size).toBe(1)
   expect(result).toHaveBeenCalledWith({ run_id: calls[0]?.run_id, excel_inputs: { file: '密封凭据' } })
   expect(JSON.stringify(plan)).not.toContain('样本值')

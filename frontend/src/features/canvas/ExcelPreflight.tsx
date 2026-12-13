@@ -101,6 +101,7 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
   const [header, setHeader] = useState<number | null>(1)
   const [columns, setColumns] = useState<string[]>([])
   const [department, setDepartment] = useState<number>()
+  const [mode, setMode] = useState<InspectAnalysisExcelBody['department_mode']>()
   const [mapping, setMapping] = useState<Record<string, number>>({})
   const [preview, setPreview] = useState<ExcelPreview>()
   const [error, fail] = useState('')
@@ -118,7 +119,7 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
     }
   }, [preview])
   const fields = Object.keys(dataset.columns)
-  const ready = department && fields.every((field) => mapping[field])
+  const ready = department && mode && fields.every((field) => mapping[field])
   const duplicate = ready && new Set([department, ...Object.values(mapping)]).size !== fields.length + 1
   const options = columns.map((label, i) => ({ value: String(i + 1), label: `${label} 列` }))
   const reset = () => {
@@ -127,6 +128,7 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
     setColumns([])
     setMapping({})
     setDepartment(undefined)
+    setMode(undefined)
   }
   async function inspect(selected: File, params: Partial<InspectAnalysisExcelBody>) {
     controller.current?.abort()
@@ -185,7 +187,8 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
   const submit = () => {
     if (busy || !file || !header || !sheet) return
     if (preview?.ticket) finish(preview.ticket)
-    else void inspect(file, { sheet, header, ...(columns.length ? { mapping, department } : {}) })
+    else
+      void inspect(file, { sheet, header, ...(columns.length ? { mapping, department, department_mode: mode } : {}) })
   }
   return (
     <Dialog
@@ -206,7 +209,8 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
         <p>
           节点 {node} · 第 {formatNumber(index + 1)} 份，共 {formatNumber(total)} 份
         </p>
-        <p>仅限非涉人部门数据。请选择不超过 2 MiB 的 .xlsx 文件，移除宏、公式和外部链接。文件仅用于本次运行。</p>
+        <p>仅限非涉人数据，文件仅用于本次运行。请选择不超过 2 MiB 的 .xlsx 文件，不含宏、公式或外部链接。</p>
+        <p>请为每行填写部门编号、唯一名称或完整路径，整列使用同一种格式。</p>
       </div>
       <div className="flex min-w-0 items-center gap-3">
         <FileTrigger acceptedFileTypes={['.xlsx']} onSelect={pick}>
@@ -244,11 +248,11 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
       {!!columns.length && (
         <>
           <p className="text-muted">
-            按 Excel 列字母匹配。部门编号须为系统部门 UUID，每行都需在你的权限范围内。未映射列不参与运行。
+            按 Excel 列字母选择。只精确匹配你有权限的部门，名称须在授权范围内唯一。未映射列不参与运行。
           </p>
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <ProSelect
-              label="部门编号列"
+              label="部门列"
               value={String(department ?? '')}
               options={options}
               disabled={busy}
@@ -256,6 +260,22 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
                 fail('')
                 setPreview(undefined)
                 setDepartment(Number(value))
+              }}
+            />
+            <ProSelect
+              label="部门匹配方式"
+              value={mode ?? ''}
+              options={[
+                { value: 'uuid', label: '部门编号（UUID）' },
+                { value: 'name', label: '唯一部门名称' },
+                { value: 'path', label: '完整部门路径' },
+              ]}
+              disabled={busy}
+              onChange={(value) => {
+                if (value !== 'uuid' && value !== 'name' && value !== 'path') return
+                fail('')
+                setPreview(undefined)
+                setMode(value)
               }}
             />
             {fields.map((field) => (
@@ -273,6 +293,11 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
               />
             ))}
           </div>
+          {mode === 'path' && (
+            <p className="text-muted">
+              从根部门开始，用 / 分隔各级，如「总部/华东区/销售部」。各级都须有权限，名称含 / 时请改用部门编号。
+            </p>
+          )}
           {duplicate && (
             <p role="alert" className="text-danger">
               部门和各字段需要使用不同的列。

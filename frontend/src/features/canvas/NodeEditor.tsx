@@ -193,7 +193,9 @@ function NodeForm({
     >
       {spec.deprecated && <p>{spec.deprecated_message}</p>}
       {n.type === 'excel' && (
-        <p>选择非涉人数据集作为字段模板。运行时再选择 .xlsx 文件并指定部门编号列。每次运行都需要重新选择文件。</p>
+        <p>
+          选择非涉人数据集作为字段模板。每次运行时选择不超过 2 MiB 的 .xlsx 文件，按部门编号、唯一名称或完整路径匹配。
+        </p>
       )}
       {missing.length > 0 && (
         <p role="status" className="text-sm text-muted">

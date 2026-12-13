@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { InspectAnalysisExcelBodyDepartmentMode } from './inspectAnalysisExcelBodyDepartmentMode';
 import type { InspectAnalysisExcelBodyMapping } from './inspectAnalysisExcelBodyMapping';
 
 export type InspectAnalysisExcelBody = {
@@ -26,5 +27,7 @@ export type InspectAnalysisExcelBody = {
      */
   header?: number;
   department?: number | null;
+  /** 预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径 */
+  department_mode?: InspectAnalysisExcelBodyDepartmentMode;
   mapping?: InspectAnalysisExcelBodyMapping;
 };

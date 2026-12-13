@@ -31463,6 +31463,23 @@
                     ],
                     "title": "Department"
                   },
+                  "department_mode": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "uuid",
+                          "name",
+                          "path"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Department Mode",
+                    "description": "预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
+                  },
                   "mapping": {
                     "patternProperties": {
                       "^[a-z][a-z0-9_]{0,62}$": {

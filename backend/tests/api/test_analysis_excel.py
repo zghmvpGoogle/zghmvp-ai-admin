@@ -7,6 +7,7 @@ import secrets
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 from openpyxl import Workbook
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -21,13 +22,14 @@ from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup
 API = "/api/v1/tenant/analysis"
 
 
-def workbook(department: str, last: str, name: str) -> str:
+def workbook(department: str, last: str | None, name: str) -> str:
     book = Workbook()
     sheet = book.create_sheet("明细")
     sheet.append(["非表头"])
     sheet.append(["部门编号", "name", "未授权列"])
     for _ in range(9):
         sheet.append([department, name, "不可出现在预览中"])
+    sheet.append([])
     sheet.append([last, name, "不可出现在预览中"])
     output = io.BytesIO()
     book.save(output)
@@ -60,12 +62,14 @@ def test_excel_run(platform_admin_url: str) -> None:
                 owner = login(tenant.initial_admin_username)
                 user = sample.accounts["李华"]
                 limited = login(user.username)
+                manager = sample.accounts["王芳"]
                 grants = [
                     {
                         "grantee_type": "employee",
-                        "grantee_id": str(user.employee_ids_by_tenant["A"]),
+                        "grantee_id": str(account.employee_ids_by_tenant["A"]),
                         "access_level": "read",
                     }
+                    for account in (user, manager)
                 ]
                 dataset = client.post(
                     API + "/datasets",
@@ -120,11 +124,15 @@ def test_excel_run(platform_admin_url: str) -> None:
                 assert "未授权列" not in columns.text
                 assert not columns.json()["rows"]
                 body.update(department=1, mapping={"name": 2})
+                assert client.post(inspect, headers=owner, json=body).status_code == 422
+                body.update(department_mode="uuid")
                 denied = client.post(
                     inspect, headers=limited, json={**body, "xlsx": workbook(good, forbidden, "临时甲")}
                 )
                 assert denied.status_code == 403, denied.text
                 assert "临时甲" not in denied.text
+                assert "第 13 行" in denied.text
+                assert forbidden not in denied.text
                 assert client.post(inspect, headers=limited, json=body).status_code == 200
                 invalid = client.post(inspect, headers=owner, json={**body, "xlsx": workbook(good, good, "=1+2")})
                 assert invalid.status_code == 422
@@ -173,6 +181,89 @@ def test_excel_run(platform_admin_url: str) -> None:
                         },
                     )
                     assert preview.status_code == expected, preview.text
+                with db.begin() as c:
+                    root_name = c.execute(text("SELECT name FROM departments WHERE parent_id IS NULL")).scalar_one()
+                    c.execute(text("UPDATE departments SET name='销售一部' WHERE id=:id"), {"id": forbidden})
+
+                def mapped(mode: str, first: str, last: str | None, headers: dict[str, str]) -> Response:
+                    return client.post(
+                        inspect,
+                        headers=headers,
+                        json={
+                            **body,
+                            "run_id": str(uuid4()),
+                            "department_mode": mode,
+                            "xlsx": workbook(first, last, "临时甲"),
+                        },
+                    )
+
+                # 范围外同名部门既不制造歧义，也不被提示。授权范围同时包含两者时须消歧。
+                exact = mapped("name", "销售一部", "销售一部", limited)
+                assert exact.status_code == 200, exact.text
+                assert "销售一部" not in exact.text
+                assert good not in exact.text
+                duplicate = mapped("name", "销售二部", "销售一部", owner)
+                assert duplicate.status_code == 403, duplicate.text
+                assert "第 13 行" in duplicate.text
+                assert "重名" in duplicate.text
+                assert "完整路径" in duplicate.text
+                assert "销售一部" not in duplicate.text
+                full = f"{root_name}/华东大区/销售一部"
+                success = mapped("path", full, f"{root_name}/销售一部", owner)
+                assert success.status_code == 200, success.text
+                assert root_name not in success.text
+                errors = []
+                for bad_value in (None, "销售一部 ", "销售", "销售二部", "不存在"):
+                    rejected = mapped("name", "销售一部", bad_value, limited)
+                    assert rejected.status_code == 403, rejected.text
+                    assert "第 13 行" in rejected.text
+                    assert "临时甲" not in rejected.text
+                    errors.append(rejected.json()["message"])
+                assert len(set(errors)) == 1
+                assert mapped("path", full, "华东大区/销售一部", owner).status_code == 403
+                assert mapped("path", full, full, limited).status_code == 403
+                # 预检后仅撤销末行部门的读取权限，其他部门和模板仍获授权。
+                shared = client.put(path + "/grants", headers=owner, json={"version": 1, "grants": grants})
+                assert shared.status_code == 200, shared.text
+                east = login(manager.username)
+                candidate = str(uuid4())
+                verified = client.post(
+                    inspect,
+                    headers=east,
+                    json={
+                        **body,
+                        "run_id": candidate,
+                        "department_mode": "name",
+                        "xlsx": workbook("销售一部", "销售二部", "临时甲"),
+                    },
+                )
+                assert verified.status_code == 200, verified.text
+                with db.begin() as c:
+                    c.execute(
+                        text(
+                            "INSERT INTO employee_deny_rules(id,employee_id,department_id,rule_type,permission_code) "
+                            "VALUES (:id,:employee,:department,'permission','org:department:read')"
+                        ),
+                        {
+                            "id": uuid4(),
+                            "employee": manager.employee_ids_by_tenant["A"],
+                            "department": tenant.departments["sales_2"],
+                        },
+                    )
+                    c.execute(text("UPDATE policy_version SET version=version+1"))
+                revoked = client.post(
+                    path + "/execute",
+                    headers=east,
+                    json={
+                        "version": 2,
+                        "run_id": candidate,
+                        "node_id": "file",
+                        "excel_inputs": {"file": verified.json()["ticket"]},
+                    },
+                )
+                assert revoked.status_code == 403, revoked.text
+                assert "第 13 行" in revoked.text
+                assert "销售二部" not in revoked.text
                 assert "临时甲" not in client.get(path, headers=owner).text
                 with db.begin() as c:
                     assert "临时甲" not in str(c.execute(text("SELECT detail FROM tenant_audit_events")).all())

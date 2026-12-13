@@ -381,7 +381,7 @@ async def inspect_excel(
     fields, version = await excel_template(ctx, db, payload.dataset_id)
     if version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请重新打开画布")
-    allowed = await excel.departments(ctx, db) if payload.mapping else frozenset()
+    allowed = await excel.departments(ctx, db) if payload.mapping else excel.EMPTY
     result = excel.preview(ctx, payload, fields, layout, frame, allowed, box, clock)
     await db.rollback()
     await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_READ, payload.dataset_id)

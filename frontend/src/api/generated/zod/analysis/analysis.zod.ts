@@ -2382,6 +2382,7 @@ export const InspectAnalysisExcelBody = zod.object({
   "sheet": zod.union([zod.string().min(inspectAnalysisExcelBodySheetOneMin).max(inspectAnalysisExcelBodySheetOneMax),zod.null()]).optional(),
   "header": zod.int().min(inspectAnalysisExcelBodyHeaderMin).max(inspectAnalysisExcelBodyHeaderMax).default(inspectAnalysisExcelBodyHeaderDefault),
   "department": zod.union([zod.int().min(inspectAnalysisExcelBodyDepartmentOneMin).max(inspectAnalysisExcelBodyDepartmentOneMax),zod.null()]).optional(),
+  "department_mode": zod.union([zod.enum(['uuid', 'name', 'path']),zod.null()]).optional().describe('预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径'),
   "mapping": zod.looseObject({
 
 }).optional()

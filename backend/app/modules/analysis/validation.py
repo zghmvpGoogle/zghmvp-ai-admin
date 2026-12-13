@@ -468,7 +468,7 @@ async def authorized_sources(
     if request and sum(map(len, request.excel_inputs.values())) > 16 * 1024**2:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "本次 Excel 输入总量过大，请减少文件或行数")
     views = {}
-    allowed = await excel.departments(ctx, db) if request and required else frozenset()
+    allowed = await excel.departments(ctx, db) if request and required else excel.EMPTY
     for node in graph.order:
         if isinstance(node, DatasetNode) and node.source_id not in views:
             views[node.source_id], _ = await _load(
@@ -482,7 +482,7 @@ async def authorized_sources(
                 frame = excel.consume(
                     ctx, binding, request.excel_inputs[node.id], fields, allowed, analysis_limits(ctx), box, clock
                 )
-            views[node.source_id], _ = _input(ctx, frame, fields, None, allowed)
+            views[node.source_id], _ = _input(ctx, frame, fields, None, allowed.ids)
     return views
 
 

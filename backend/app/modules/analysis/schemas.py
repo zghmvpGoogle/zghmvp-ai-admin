@@ -336,6 +336,9 @@ class RunStatus(Strict):
     error_code: ErrorCode | None = None
 
 
+DepartmentMode = Literal["uuid", "name", "path"]
+
+
 class ExcelInspection(Strict):
     run_id: UUID
     node_id: Identifier
@@ -345,6 +348,9 @@ class ExcelInspection(Strict):
     sheet: str | None = Field(None, min_length=1, max_length=31)
     header: int = Field(1, ge=1, le=100)
     department: int | None = Field(None, ge=1, le=65)
+    department_mode: DepartmentMode | None = Field(
+        None, description="预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
+    )
     mapping: dict[Identifier, Annotated[int, Field(ge=1, le=65)]] = Field(default_factory=dict, max_length=64)
 
 

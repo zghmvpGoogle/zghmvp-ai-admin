@@ -15,6 +15,8 @@ from pydantic import Field
 from app.engine.analytics.isolation import LimitExceeded, Pipe
 from app.engine.analytics.registry import Strict
 
+SHEET_ROW = "_excel_row"
+
 _PART = re.compile(
     r"\[Content_Types\]\.xml|_rels/\.rels|docProps/(?:app|core|custom)\.xml|"
     r"xl/(?:workbook|styles|sharedStrings|theme/theme\d+|worksheets/sheet\d+)\.xml|"
@@ -105,8 +107,9 @@ def parse(raw: bytes, selection: Selection) -> tuple[Layout, pl.DataFrame]:
             raise ValueError("表头无效")
         # 只做 XLSX 单元格解码。列授权、类型判定和范围检查统一交给父进程的 Polars 表达式。
         rows = []
+        numbers = []
         size = 0
-        for values in cells:
+        for number, values in enumerate(cells, selection.header + 1):
             if all(v is None for v in values):
                 continue
             if len(values) > len(headers):
@@ -116,10 +119,14 @@ def parse(raw: bytes, selection: Selection) -> tuple[Layout, pl.DataFrame]:
             if len(rows) >= selection.rows or size > 2 * 1024**2 or (len(rows) + 1) * len(headers) > 150000:
                 raise LimitExceeded
             rows.append(line + [None] * (len(headers) - len(line)))
+            numbers.append(number)
         if not rows:
             raise ValueError
         schema = {str(i): pl.String for i in range(1, len(headers) + 1)}
-        return Layout(sheets=names, headers=headers), pl.DataFrame(rows, schema=schema, orient="row")
+        frame = pl.DataFrame(rows, schema=schema, orient="row").with_columns(
+            pl.Series(SHEET_ROW, numbers, dtype=pl.Int64)
+        )
+        return Layout(sheets=names, headers=headers), frame
     finally:
         book.close()
 

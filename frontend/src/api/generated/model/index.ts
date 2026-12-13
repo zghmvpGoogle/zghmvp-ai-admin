@@ -338,6 +338,7 @@ export * from './initialAdminInput';
 export * from './initMultipartUploadRequest';
 export * from './initMultipartUploadResponse';
 export * from './inspectAnalysisExcelBody';
+export * from './inspectAnalysisExcelBodyDepartmentMode';
 export * from './inspectAnalysisExcelBodyMapping';
 export * from './issue';
 export * from './joinConfig';
