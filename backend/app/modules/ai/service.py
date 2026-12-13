@@ -320,21 +320,16 @@ async def get_ai_conversation(
         ctx = await align_read_grants_to_snapshot(ctx, tenant_session, now=effective_now)
         await analysis_service.analysis_snapshot(ctx, tenant_session, conv.canvas_id)
 
-    msg_rows = list(
-        (
-            await tenant_session.execute(
-                select(AiMessage).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq.asc())
-            )
-        )
-        .scalars()
-        .all()
+    # 详情只回放界面消息，避免同时加载供模型续跑使用的另一份历史。
+    msg_rows = await tenant_session.scalars(
+        select(AiMessage.ui_message).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq)
     )
     ui_messages: list[dict[str, Any]] = []
-    for m in msg_rows:
-        if isinstance(m.ui_message, list):
-            ui_messages.extend(item for item in m.ui_message if isinstance(item, dict))
-        elif isinstance(m.ui_message, dict):
-            ui_messages.append(m.ui_message)
+    for message in msg_rows:
+        if isinstance(message, list):
+            ui_messages.extend(item for item in message if isinstance(item, dict))
+        elif isinstance(message, dict):
+            ui_messages.append(message)
 
     if scene is AiScene.ANALYSIS_CHAT:
         return AiConversationDetailResponse(
@@ -865,23 +860,15 @@ def _build_context_instruction_suffix(
 async def _load_stored_model_history(
     tenant_session: AsyncSession,
     conversation_id: UUID,
-) -> tuple[list[ModelMessage], int]:
-    rows = list(
-        (
-            await tenant_session.execute(
-                select(AiMessage).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq.asc())
-            )
-        )
-        .scalars()
-        .all()
+) -> list[ModelMessage]:
+    rows = await tenant_session.scalars(
+        select(AiMessage.model_messages).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq)
     )
     raw_all: list[Mapping[str, Any]] = []
-    max_seq = 0
-    for row in rows:
-        max_seq = max(max_seq, int(row.seq))
-        if isinstance(row.model_messages, list):
-            raw_all.extend(item for item in row.model_messages if isinstance(item, Mapping))
-    return deserialize_model_messages(raw_all), max_seq
+    for messages in rows:
+        if isinstance(messages, list):
+            raw_all.extend(item for item in messages if isinstance(item, Mapping))
+    return deserialize_model_messages(raw_all)
 
 
 async def _append_messages_in_tx(
@@ -1255,7 +1242,7 @@ async def stream_ai_chat(
         ):
             stored_history: list[ModelMessage] = []
             if turn is None:
-                stored_history, _ = await _load_stored_model_history(t_sess, conversation_id)
+                stored_history = await _load_stored_model_history(t_sess, conversation_id)
             await t_sess.rollback()
 
             if is_resume:
