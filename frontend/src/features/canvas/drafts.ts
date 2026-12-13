@@ -179,7 +179,9 @@ export function useDraftSession(
 ) {
   const [session] = useState(() => createDraftSession(store))
   // 403 会触发权限校准和路由刷新，回调引用变化不应重启恢复请求。
-  const clearCanvasId = useEffectEvent(() => { onCanvasChange(); })
+  const clearCanvasId = useEffectEvent(() => {
+    onCanvasChange()
+  })
   const {
     current: { plan, parameters },
     saved,
