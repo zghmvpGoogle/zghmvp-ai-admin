@@ -14,6 +14,9 @@ export function DataSourcePicker({ value, onChange }: { value: string; onChange:
   const result =
     !sources.isPlaceholderData && !sources.isError && sources.data?.status === 200 ? sources.data.data : null
   const pages = result ? Math.ceil(result.total / result.page_size) : 0
+  // 服务端可能截断请求页长，或在翻页间停用末页最后一项。仅按本轮返回值收缩页码。
+  const lastPage = Math.max(1, pages)
+  if (result && !sources.isFetching && page > lastPage) setPage(lastPage)
   const options: ProSelectOption[] = result?.items.map((s) => ({ value: s.id, label: s.name })) ?? []
   const outsidePage = value !== '' && !options.some((o) => o.value === value)
   const detail = useDataSourceQuery(outsidePage && (result || sources.isError) ? value : null)
@@ -88,6 +91,10 @@ export function DataSourcePicker({ value, onChange }: { value: string; onChange:
       ) : !result ? (
         <p role="status" className="text-xs text-muted">
           正在加载数据源…
+        </p>
+      ) : outsidePage && detail.isPending ? (
+        <p role="status" className="text-xs text-muted">
+          正在加载当前绑定的数据源…
         </p>
       ) : result.items.length === 0 ? (
         <p role="status" className="text-xs text-muted">

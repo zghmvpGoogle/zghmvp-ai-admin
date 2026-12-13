@@ -294,7 +294,22 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     expect(await dialog.findByText('保存名称重复')).toBeInTheDocument()
     await user.click(preview)
     expect(await dialog.findByText('预检账号不匹配')).toBeInTheDocument()
+    expect(dialog.getAllByText(/输入参数或目标连接校验失败/)).toHaveLength(1)
     await user.type(schema, 'b')
+    expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
+    expect(dialog.getByText('保存名称重复')).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+
+    server.use(
+      http.post('/api/v1/tenant/data-sources/preview-connection', () =>
+        HttpResponse.json({ code: ErrorCode.PERMISSION_DENIED, message: '拒绝', detail: null }, { status: 403 }),
+      ),
+    )
+    await user.click(preview)
+    expect(await dialog.findByText(/操作被拒绝/)).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+    await user.type(schema, 'c')
+    expect(dialog.queryByText(/操作被拒绝/)).not.toBeInTheDocument()
     expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
     expect(dialog.getByText('保存名称重复')).toBeInTheDocument()
     expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()

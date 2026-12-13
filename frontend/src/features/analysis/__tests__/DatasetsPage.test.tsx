@@ -191,18 +191,60 @@ test('检索回到第一页，空态、失败重试和迟到结果不混用；�
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
+test('末页缩减后回到新的最后一页，保留当前绑定和字段', async () => {
+  const seen: number[] = []
+  let total = rows.length
+  server.use(
+    http.get(sources, ({ request }) => {
+      const page = Number(new URL(request.url).searchParams.get('page'))
+      seen.push(page)
+      if (page === 3) total = 100
+      return HttpResponse.json({
+        items: rows.slice((page - 1) * 50, Math.min(total, page * 50)),
+        total,
+        page,
+        page_size: 50,
+      })
+    }),
+  )
+  const { user, dialog } = await openEditor()
+  await dialog.findByText('第 1 / 3 页')
+  await user.click(dialog.getByRole('button', { name: '下一页数据源' }))
+  await dialog.findByText('第 2 / 3 页')
+  await user.click(dialog.getByRole('button', { name: '下一页数据源' }))
+  await dialog.findByText('第 2 / 2 页')
+  expect(seen).toEqual([1, 2, 3, 2])
+  expect(dialog.getByRole('button', { name: '下一页数据源' })).toBeDisabled()
+  expect(dialog.queryByText('没有匹配的启用数据源')).not.toBeInTheDocument()
+  expect(dialog.getByRole('button', { name: /只读数据源/ })).toHaveAttribute('data-value', DS_ID)
+  expect(dialog.getByText('可用字段')).toBeInTheDocument()
+})
+
 test('已停用的绑定仅能回显，搜索结果不可重新选入它', async () => {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
   server.use(
     http.get(sources, () => HttpResponse.json({ items: [rows[0]], total: 1, page: 1, page_size: 100 })),
-    http.get(`${sources}/${DS_ID}`, () =>
-      HttpResponse.json(makeDataSourceItem({ status: 'disabled', name: '停用仓库' })),
-    ),
+    http.get(`${sources}/${DS_ID}`, async () => {
+      await pending
+      return HttpResponse.json(makeDataSourceItem({ status: 'disabled', name: '停用仓库' }))
+    }),
   )
   const { user, dialog } = await openEditor()
   const source = dialog.getByRole('button', { name: /只读数据源/ })
+  try {
+    expect(await dialog.findByText('正在加载当前绑定的数据源…')).toHaveAttribute('role', 'status')
+    expect(source).toHaveAttribute('data-value', DS_ID)
+    expect(dialog.queryByText('没有匹配的启用数据源')).not.toBeInTheDocument()
+  } finally {
+    release()
+  }
   await waitFor(() => {
     expect(source).toHaveTextContent('停用仓库')
   })
+  expect(dialog.queryByText('正在加载当前绑定的数据源…')).not.toBeInTheDocument()
   await user.click(source)
   expect(await screen.findByRole('option', { name: /停用仓库/ })).toHaveAttribute('aria-disabled', 'true')
   await user.click(screen.getByRole('option', { name: '业务库1' }))

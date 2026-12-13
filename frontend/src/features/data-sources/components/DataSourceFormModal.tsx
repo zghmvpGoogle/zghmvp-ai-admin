@@ -103,7 +103,7 @@ function DataSourceFormModalContent({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<{ fields: FormFieldErrors; message?: string } | null>(null)
   const fieldErrors = { ...saveFields, ...previewError?.fields }
-  const submitError = previewError?.message ?? saveError
+  const submitErrors = [...new Set([saveError, previewError?.message].filter((message) => message != null))]
   const [previewResult, setPreviewResult] = useState<DataSourceConnectionTestResponse | null>(null)
 
   const parsedTables = useMemo(() => parseAllowedTablesInput(allowedTablesText), [allowedTablesText])
@@ -321,11 +321,17 @@ function DataSourceFormModalContent({
       </Modal.Header>
 
       <Modal.Body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
-        {submitError ? (
+        {submitErrors.length > 0 ? (
           <Alert status="danger">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Description>{submitError}</Alert.Description>
+              <Alert.Description>
+                {submitErrors.map((message) => (
+                  <span key={message} className="block">
+                    {message}
+                  </span>
+                ))}
+              </Alert.Description>
             </Alert.Content>
           </Alert>
         ) : null}
