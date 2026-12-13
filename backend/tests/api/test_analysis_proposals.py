@@ -29,7 +29,12 @@ from tests.fixtures.permission_matrix_sample import GOLDEN_ACCOUNT_PASSWORD, bui
 
 @pytest.mark.parametrize(
     ("kind", "question"),
-    [("join", "关联已选数据集"), ("union", "追加合并已选数据集"), ("lookup", "查维后按部门统计人数")],
+    [
+        ("join", "关联已选数据集"),
+        ("union", "追加合并已选数据集"),
+        ("lookup", "查维后按部门统计人数"),
+        ("filtered_lookup", "查维后按部门统计人数"),
+    ],
 )
 def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: str, question: str) -> None:
     with temporary_platform_database(platform_admin_url) as (_, url):
@@ -37,6 +42,9 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
         asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        filtered = kind == "filtered_lookup"
+        if filtered:
+            kind = "lookup"
         config = {"type": kind}
         if kind != "union":
             config.update(left_key="D1.F1", right_key="D2.F1")
@@ -64,6 +72,18 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                         "config": {"type": "aggregate", "groups": ["D1.F1"], "operation": "distinct_person"},
                     },
                     {"op": "add_edge", "source": "N3", "target": "N4"},
+                ]
+            )
+        if filtered:
+            operations[2]["source"] = "N5"
+            operations.extend(
+                [
+                    {
+                        "op": "add_node",
+                        "node": "N5",
+                        "config": {"type": "filter", "column": "D2.F1", "op": "ne", "parameter": "P1"},
+                    },
+                    {"op": "add_edge", "source": "N2", "target": "N5"},
                 ]
             )
         requests: list[str] = []
@@ -106,6 +126,7 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                     "turn_id": str(uuid4()),
                     "draft": {
                         "dataset_versions": dict.fromkeys(sources, 1),
+                        "parameters": [{"name": "excluded", "kind": "dimension"}] if filtered else [],
                         "definition": {"schema_version": 2, "nodes": roots, "edges": []},
                     },
                 }
@@ -121,12 +142,46 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                     review = client.post(path, headers=headers, json=inspect)
                 assert review.status_code == 200, review.text
                 assert review.json()["state"] == "ready"
-                assert review.json()["output_count"] == (4 if kind == "lookup" else 3)
+                assert review.json()["output_count"] == (5 if filtered else 4 if kind == "lookup" else 3)
                 isolated.assert_called_once()
-                assert isolated.call_args.kwargs["structure_parameters"] == []
+                assert [p.name for p in isolated.call_args.kwargs["structure_parameters"]] == (
+                    ["excluded"] if filtered else []
+                )
                 views = isolated.call_args.args[2]
                 assert {str(key) for key in views} == set(sources)
                 assert all(v.frame.is_empty() for v in views.values())
+                if filtered:
+                    # 同一份模型提案排除销售一部。把两人小组在命中和未命中的部门间移动，
+                    # 审阅统计与候选预览均不得暴露小组位置。
+                    local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+                    plan = review.json()["candidate"]
+                    target = next(n["id"] for n in plan["nodes"] if n["type"] == "aggregate")
+                    preview = {
+                        **base["draft"],
+                        "definition": plan,
+                        "node_id": target,
+                        "port": "output",
+                        "values": {"excluded": "销售一部"},
+                    }
+                    for small in ("sales_1", "sales_2"):
+                        with local.begin() as db:
+                            db.exec_driver_sql(
+                                "UPDATE employees SET primary_department_id=CASE WHEN id IN "
+                                "(SELECT id FROM employees WHERE employee_type='member' ORDER BY id LIMIT 2) "
+                                "THEN %s ELSE %s END WHERE employee_type='member'",
+                                (tenant.departments[small], tenant.departments["finance"]),
+                            )
+                        with patch.object(service, "_load", wraps=service._load) as load:
+                            again = client.post(path, headers=headers, json=inspect)
+                        assert again.json() == review.json()
+                        assert len(load.await_args_list) == 2
+                        assert all(call.kwargs["structure_only"] for call in load.await_args_list)
+                        result = client.post(ANALYSIS + "/draft/preview", headers=headers, json=preview)
+                        assert result.status_code == 200, result.text
+                        (summary,) = result.json()["nodes"]
+                        assert summary["suppressed"]
+                        assert summary["small_groups"] == 1
+                        assert summary["rows"] == [{"department_name": None, "total": None}]
                 # 先令原提案失效，再验证连线缺失时不会发布新提案。
                 changed = {"id": sources[1], "version": 1, "name": "对照改名", "definition": {"kind": "departments"}}
                 assert client.post(ANALYSIS + "/datasets", headers=headers, json=changed).status_code == 200

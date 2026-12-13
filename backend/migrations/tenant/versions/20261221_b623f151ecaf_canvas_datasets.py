@@ -36,6 +36,7 @@ def upgrade() -> None:
             ), '{}'::jsonb)
         );
     """)
+    # 两列共同组成主键，ORM 替换依赖只会删除和插入，故不授予 UPDATE。
     op.execute(f"""DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_RUNTIME_ROLE}') THEN
             GRANT SELECT, INSERT, DELETE ON public.analysis_canvas_datasets TO {APP_RUNTIME_ROLE};

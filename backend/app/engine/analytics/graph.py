@@ -47,6 +47,7 @@ class PortState:
     protected: bool
     shape: State
     lookup_pending: bool = False
+    lookup_node: str | None = None
 
     @property
     def hidden(self) -> bool:
@@ -59,7 +60,7 @@ class PortState:
         internal = {identity, view.person_key, DEPARTMENT_MATCH} if person else {identity}
         if (
             not identifier
-            or view.lookup_labels
+            or view.lookup is not None
             or view.department_domain is None
             or view.department_identity != identity
             or view.frame.schema.get(identity) != pl.String
@@ -199,7 +200,8 @@ def combine_ports(node: JoinNode | UnionNode | LookupNode, inputs: list[PortStat
         )
         raise CombinationError(code) from exc
     shape = combine(node, [s.shape for s in inputs], limits)
-    return rules.propagate(inputs[0], shape)
+    port = rules.propagate(inputs[0], shape)
+    return replace(port, lookup_node=node.id) if isinstance(node, LookupNode) else port
 
 
 class PlanGraph:

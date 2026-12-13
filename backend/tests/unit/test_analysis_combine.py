@@ -13,7 +13,7 @@ from app.engine.analytics.combine import CombinationError, check_cardinality, co
 from app.engine.analytics.execution import Execution, PortCache
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolation import Pipe
-from app.engine.analytics.nodes import LookupNode
+from app.engine.analytics.nodes import JoinNode, LookupNode, UnionNode
 from app.engine.analytics.plan import Plan, State
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 from app.modules.analysis.schemas import Run
@@ -149,9 +149,11 @@ def test_join_forces_department_equality_and_unique_key(how: str) -> None:
 def test_scope_intersection_never_filters_person(kind: str) -> None:
     right = replace(TABLE, frame=TABLE.frame.head(1), authorized_departments=frozenset({"private_a"}))
     if kind == "lookup":
-        with pytest.raises(AppError) as err:
-            execute(graph(kind), person(), right)
-        assert "lookup_population" in str(err.value.detail)
+        result = execute(graph(kind, groups=("department_name", "right_score")), person(), right)[-1]
+        assert sorted((r["department_name"], r["people"], r["right_score"]) for r in result.rows) == [
+            ("乙", 5, None),
+            ("甲", 5, 11),
+        ]
     else:
         result = execute(graph(kind), right=right)[-1]
         assert [row["key"] for row in result.rows] == ["甲"] * (2 if kind == "union" else 1)
@@ -197,6 +199,7 @@ def test_sources_and_ownership(kind: str) -> None:
         (TABLE, person()),
         (TABLE, replace(TABLE, department_domain=uuid4())),
         (TABLE, replace(TABLE, department_identity=None)),
+        (replace(person() if kind == "lookup" else TABLE, authorized_departments=None), TABLE),
     ]:
         with pytest.raises(AppError):
             execute(graph(kind), left, right)
@@ -365,6 +368,104 @@ def test_lookup_labels_preserve_partition_in_code(kind: str, config: dict[str, o
         assert sorted((row["department_name"], row["right_score"]) for row in result.rows) == [("乙", 1), ("甲", 1)]
 
 
+def filtered_lookup() -> Plan:
+    plan = graph("lookup", groups=("department_name", "right_score")).plan.model_dump()
+    plan["nodes"].append(
+        {
+            "id": "filter_right",
+            "type": "filter",
+            "config_version": 1,
+            "config": {"column": "score", "op": "ne", "value": 1},
+        }
+    )
+    edge = next(e for e in plan["edges"] if e["source"] == "b")
+    edge["source"] = "filter_right"
+    plan["edges"].append({**edge, "id": "before", "source": "b", "target": "filter_right", "target_port": "main"})
+    return Plan.model_validate(plan)
+
+
+def three_departments(small: str, size: int = 2) -> tuple[View, View]:
+    scope = SCOPE | {"private_c"}
+    left = person(size)
+    if small == "丙":
+        left = replace(
+            left,
+            frame=left.frame.with_columns(
+                pl.col("department_key").replace({"private_a": "private_c"}),
+                pl.col("department_name", "_department_match").replace({"甲": "丙"}),
+            ),
+        )
+    right = pl.DataFrame(
+        {"key": ["甲", "乙", "丙"], "score": [1, 2, 3], ROW_DEPARTMENT: ["private_a", "private_b", "private_c"]}
+    )
+    return replace(left, authorized_departments=scope), replace(TABLE, frame=right, authorized_departments=scope)
+
+
+@pytest.mark.parametrize("target", [None, "agg"])
+def test_filtered_lookup_cannot_locate_a_suppressed_department(target: str | None) -> None:
+    baseline = graph("lookup", groups=("department_name", "right_score")).plan
+    for small in ("甲", "丙"):
+        left, right = three_departments(small)
+        for plan in (baseline, filtered_lookup()):
+            result = execute(PlanGraph(plan, target), left, right)[-1]
+            assert result.suppressed
+            assert result.small_groups == 1
+            assert result.rows == [{"department_name": None, "right_score": None, "total": None, "people": None}]
+
+
+@pytest.mark.parametrize("filtered", [True, False])
+def test_parent_verifies_labels_after_select_and_rename(monkeypatch: pytest.MonkeyPatch, filtered: bool) -> None:
+    left, right = three_departments("甲", size=5)
+    plan = (
+        filtered_lookup() if filtered else graph("lookup", groups=("department_name", "right_score")).plan
+    ).model_dump()
+    plan["nodes"].append(
+        {
+            "id": "show",
+            "type": "select_rename",
+            "config_version": 1,
+            "config": {"columns": {"department_name": "dept", "right_score": "label"}},
+        }
+    )
+    plan["edges"].append(
+        {"id": "end", "source": "agg", "source_port": "output", "target": "show", "target_port": "main", "ordinal": 0}
+    )
+    target = PlanGraph(Plan.model_validate(plan), "show")
+    (result,) = execute(target, left, right)
+    assert sorted((r["dept"], r["label"]) for r in result.rows) == [("乙", 2), ("甲", None if filtered else 1)]
+    read = Pipe.read_frame
+
+    def tamper(pipe: Pipe, rows: int) -> pl.DataFrame:
+        frame = read(pipe, rows)
+        if "label" not in frame.columns:
+            return frame
+        return frame.with_columns(pl.col("label").fill_null(99) if filtered else pl.col("label").reverse())
+
+    monkeypatch.setattr(Pipe, "read_frame", tamper)
+    with pytest.raises(AppError) as err:
+        execute(target, left, right)
+    assert str(err.value.__cause__) == "输出与授权部门分区不一致"
+
+
+def test_lookup_duplicates_in_unpopulated_department_always_fail() -> None:
+    for group in ("甲", "丙"):
+        left, right = three_departments(group)
+        left = replace(left, authorized_departments=frozenset(left.frame["department_key"]))
+        right = replace(right, frame=pl.concat([right.frame, right.frame.head(1)]))
+        with pytest.raises(AppError) as err:
+            execute(graph("lookup"), left, right)
+        assert "duplicate_right_key" in str(err.value.detail)
+
+
+@pytest.mark.parametrize("kind", ["join", "union"])
+def test_person_input_fails_before_join_or_union_row_checks(kind: str) -> None:
+    node = next(n for n in graph(kind).plan.nodes if isinstance(n, JoinNode | UnionNode))
+    duplicate = replace(TABLE, frame=pl.concat([TABLE.frame, TABLE.frame]))
+    for size in (0, 2, 5):
+        with pytest.raises(CombinationError, match="person_combination"):
+            combine(node, [State(person(size)), State(duplicate)], replace(LIMITS, source_max_rows=1))
+
+
 def test_lookup_matches_department_name_before_display_suffix() -> None:
     left = person()
     labeled = replace(
@@ -428,17 +529,11 @@ def test_lookup_preserves_partition_and_suppression() -> None:
     with pytest.raises(AppError) as err:
         execute(graph("lookup", measure="right_score"), person())
     assert "invalid_config" in str(err.value.detail)
-    # 缺少匹配行时由查维本身拒绝，不能留到下游汇总才报错。
-    with pytest.raises(AppError) as err:
-        execute(graph("lookup"), person(), replace(TABLE, frame=TABLE.frame.head(1)))
-    assert "lookup_unmatched" in str(err.value.detail)
-    assert "right_key" in str(err.value.detail)
+    # 查维不物化人员连接，即使右侧为空，也必须复用未经删改的同一份人员明细。
     v = person()
-    for frame in [
-        v.frame.head(1),
-        pl.concat([v.frame, v.frame]),
-        v.frame.reverse(),
-        v.frame.with_columns(pl.lit("other").alias("department_key")),
-    ]:
-        with pytest.raises(CombinationError):
-            check_cardinality(v, frame, True)
+    lookup = next(n for n in graph("lookup").plan.nodes if isinstance(n, LookupNode))
+    state = combine(lookup, [State(v), State(replace(TABLE, frame=TABLE.frame.clear()))], LIMITS)
+    assert state.view.frame is v.frame
+    for frame in (TABLE.frame.head(1), pl.concat([TABLE.frame, TABLE.frame])):
+        with pytest.raises(CombinationError, match="join_cardinality"):
+            check_cardinality(TABLE, frame, True)

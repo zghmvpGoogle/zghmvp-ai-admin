@@ -145,8 +145,8 @@ class State:
     grouped: bool = False
     small_groups: int = 0
     person_aggregate: bool = False
-    # 追踪选列、改名后的主部门列，附加分组标签不能代替它参与父进程复核。
-    department_label: str | None = None
+    # 与输出维度一一对应，父进程按选列、改名前的字段核对主部门及所有附加标签。
+    label_sources: tuple[str, ...] = ()
 
     @property
     def hidden(self) -> bool:
@@ -156,7 +156,11 @@ class State:
         frame = self.view.frame.drop(ROW_DEPARTMENT, strict=False)
         if self.view.person_key:
             public = set(self.view.dimensions) | self.view.measures
-            return frame.clear().select([name for name in frame.columns if name in public])
+            return (
+                frame.clear()
+                .select([name for name in frame.columns if name in public])
+                .with_columns(self.view.label_columns(list(self.view.lookup_labels)))
+            )
         if self.hidden:
             return frame.clear() if schema_only else frame.clear(1)
         return frame.clear() if schema_only else frame
@@ -193,7 +197,7 @@ def _derived(
     small_groups: int,
     dimensions: tuple[str, ...],
     person_aggregate: bool,
-    department_label: str | None = DEPARTMENT_NAME,
+    label_sources: tuple[str, ...] | None = None,
 ) -> State:
     if "suppressed" in frame.columns or (person_aggregate and DEPARTMENT_KEY in frame.columns) or frame.width > 64:
         raise ValueError("输出列无效")
@@ -205,7 +209,7 @@ def _derived(
         grouped,
         small_groups,
         person_aggregate,
-        department_label if person_aggregate else None,
+        (dimensions if label_sources is None else label_sources) if person_aggregate else (),
     )
 
 
@@ -231,7 +235,7 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool, run:
         raise ValueError("非涉人 Python 节点只接受逐行变换，不能覆盖维度")
     if small_groups or schema_only or (v.person_key and source.is_empty()):
         frame = (
-            (source.select(groups) if v.person_key else source)
+            (source.clear().with_columns(v.label_columns(groups)).select(groups) if v.person_key else source)
             .clear()
             .with_columns([pl.lit(None, dtype=pl.Float64).alias(k) for k in names])
         )
@@ -239,14 +243,16 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool, run:
             frame = frame.clear(1)
     elif v.person_key:
         # 子进程只接收本次计算的分区序号与获批度量，序号不在表达式白名单内。
-        labels = source.select(*partition, *groups).unique().with_row_index("_partition")
+        labels = source.select(*partition, DEPARTMENT_NAME).unique().with_row_index("_partition")
         partitions = labels.select(*partition, "_partition")
         inputs = source.join(partitions, on=partition, how="left").select("_partition", *sorted(measures))
         values = run(node.code, inputs, ["_partition"], measures, True, limits)
         frame = labels.join(values, on="_partition", validate="1:1")
         if frame.height != labels.height or frame.height != values.height:
             raise ValueError("Python 输出分区与授权输入不一致")
-        frame = frame.select(*groups, *names)
+        frame = v.attach_labels(frame.with_columns(v.label_columns(groups)), groups, hidden=False).select(
+            *groups, *names
+        )
     else:
         frame = run(node.code, source, groups, measures, False, limits)
     return _derived(
@@ -326,14 +332,18 @@ def step(
         )
         frame = result.drop("suppressed")
         if isinstance(node, AggregateNode):
+            dimensions = tuple(node.config.groups)
             frame = frame.rename({f"metric_{i}": m.alias for i, m in enumerate(node.config.measures)})
-        return _derived(
-            frame, True, small_groups, tuple(g for g in v.dimensions if g in frame.columns), bool(v.person_key)
-        )
+        elif v.lookup is not None:
+            # 未选的同名查维标签不能把 SQL 生成的 metric_0 等度量变成维度。
+            dimensions = tuple(frame.columns[: frame.columns.index("metric_0")])
+        else:
+            dimensions = tuple(g for g in v.dimensions if g in frame.columns)
+        return _derived(frame, True, small_groups, dimensions, bool(v.person_key))
     if v.person_key:
         raise ValueError("涉人数据须先汇总")
     dimensions = v.dimensions
-    department_label = state.department_label
+    label_sources = state.label_sources
     if isinstance(node, RatioNode):
         ratio = node.config
         if not state.grouped or not {ratio.numerator, ratio.denominator} <= v.measures or ratio.alias in frame.columns:
@@ -348,8 +358,10 @@ def step(
         if not columns.keys() <= set(frame.columns):
             raise ValueError("选列不存在")
         dimensions = tuple(columns[g] for g in v.dimensions if g in columns)
-        if department_label:
-            department_label = columns.get(department_label)
+        if state.person_aggregate:
+            label_sources = tuple(
+                name for field, name in zip(v.dimensions, label_sources, strict=True) if field in columns
+            )
         expressions = [pl.col(k).alias(alias) for k, alias in columns.items()]
         if ROW_DEPARTMENT in frame.columns:
             expressions.append(pl.col(ROW_DEPARTMENT))
@@ -370,4 +382,4 @@ def step(
                 measures=frozenset(frame.columns) - set(dimensions) - {ROW_DEPARTMENT},
             ),
         )
-    return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate, department_label)
+    return _derived(frame, state.grouped, state.small_groups, dimensions, state.person_aggregate, label_sources)
