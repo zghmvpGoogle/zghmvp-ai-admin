@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.ai.analysis import AssistantInput
+from app.ai.analysis import AssistantInput, parse_question
 from app.ai.proposal import DraftCode, ProposalBatch
 from app.engine.analytics.plan import Edge
 from app.modules.analysis.proposal import Change, Vocabulary, base_digest, draft_changes, normalize, replay
@@ -119,6 +119,39 @@ def test_no_unregistered_join_or_hidden_code_or_constant() -> None:
     ):
         with pytest.raises(ValidationError):
             ProposalBatch.model_validate({"operations": [{"op": "add_node", "node": "N3", "config": config}]})
+
+
+@pytest.mark.parametrize(
+    ("text", "intent"),
+    [
+        ("按第一个汇总指标降序排列", "sort"),
+        ("从当前节点新建一个分支输出", "branch"),
+        ("按部门统计人数并用柱状图展示", "bar"),
+        ("请把当前的图表改成折线图", "line"),
+        ("在选中节点后接一个输出节点", "output"),
+    ],
+)
+def test_workflow_questions(text: str, intent: str) -> None:
+    assert parse_question(text) == (intent, None)
+
+
+def test_sort_uses_selected_aggregate_alias_without_exposing_it() -> None:
+    base = _base()
+    base.anchor = "result"
+    base.draft.definition.nodes[1] = DraftNode(
+        id="result",
+        type="aggregate",
+        config_version=1,
+        config={"groups": ["department_name"], "measures": [{"op": "count", "alias": "custom_count"}]},
+    )
+    operations = [
+        {"op": "add_node", "node": "N3", "config": {"type": "sort", "column": "M1", "descending": True}},
+        {"op": "add_edge", "source": "N2", "target": "N3"},
+    ]
+    batch = ProposalBatch.model_validate({"operations": operations})
+    candidate = replay(base.draft.definition, normalize(base, batch, VOCABULARY, branch=False))
+    assert candidate.nodes[-1].config == {"column": "custom_count", "descending": True}
+    assert "custom_count" not in batch.model_dump_json()
 
 
 def test_anchored_branch_only_introduces_new_descendants() -> None:

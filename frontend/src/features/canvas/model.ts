@@ -84,7 +84,7 @@ export function ancestors(plan: Plan, id: string) {
   return [...nodes.values()]
 }
 // 工作副本经 JSONB 往返后属性次序可能改变。端口、参数与选列顺序仍参与比较。
-function canonical(_key: string, value: unknown): unknown {
+export function canonical(_key: string, value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value) || _key === 'columns') return value
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
 }

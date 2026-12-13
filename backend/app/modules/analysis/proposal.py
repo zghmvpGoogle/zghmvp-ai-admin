@@ -31,7 +31,7 @@ from app.ai.proposal import (
 )
 from app.engine.analytics.combine import check_lookup_key
 from app.engine.analytics.formula import expression
-from app.engine.analytics.nodes import PythonNode, SqlNode, registry
+from app.engine.analytics.nodes import AggregateConfig, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Edge, Parameter, Plan, Position, digest
 from app.engine.analytics.python_sandbox import expressions
 from app.engine.analytics.registry import Strict
@@ -104,7 +104,14 @@ def _configure(op: Configure, base: ProposalBase, vocabulary: Vocabulary, identi
         case Output(display=display):
             config = {"display": display}
         case Sort(column=field, descending=descending):
-            config = {"column": columns[field], "descending": descending}
+            # 已有汇总的首列别名由本地配置解析，不能假设等于新提案的默认别名 total。
+            anchor = next((n for n in base.draft.definition.nodes if n.id == base.anchor), None)
+            column = (
+                AggregateConfig.model_validate(anchor.config).measures[0].alias
+                if field == "M1" and anchor and anchor.type == "aggregate"
+                else columns[field]
+            )
+            config = {"column": column, "descending": descending}
         case Select(columns=selected):
             config = {"columns": {columns[k]: columns[k] for k in selected}}
         case Ratio(numerator=a, denominator=b):

@@ -157,12 +157,15 @@ _PATTERNS: dict[Intent, str] = {
     "formula_length": r"(?:起草|生成|写)?公式计算文本长度",
     "formula_year": r"(?:起草|生成|写)?公式提取年份",
     "summary": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)",
-    "bar": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数),?(?:并|再)?(?:画|绘制|生成)(?:一张)?柱状图",
-    "line": r"(?:把选中图表)?改为折线图",
-    "branch": r"从选中节点分支添加输出",
+    "bar": (
+        r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数),?(?:并|再|然后|并用)?"
+        r"(?:画|绘制|生成|做)?(?:一张|个)?柱状图(?:展示)?"
+    ),
+    "line": r"(?:把(?:当前|选中)(?:的)?图表)?(?:改为|换成|改成)折线图",
+    "branch": r"从(?:当前|选中)节点(?:的输出)?(?:新建|添加|增加)?(?:一个)?分支(?:添加|接)?输出(?:节点)?",
     "remove": r"删除选中节点",
-    "sort": r"按汇总值降序排列",
-    "output": r"添加输出节点",
+    "sort": r"按(?:第一个)?汇总(?:值|指标)(?:从高到低|从大到小|降序)(?:排列|排序)?",
+    "output": r"(?:在(?:当前|选中)节点后)?(?:添加|增加|接)(?:一个)?输出节点",
     "join": r"关联已选数据集",
     "union": r"追加合并已选数据集",
     "lookup": r"查维后按部门统计人数",
@@ -203,9 +206,11 @@ def parse_question(question: str) -> tuple[Intent, Comparison | None]:
     # 保留整句匹配，不能把筛选条件当成中文列名。
     if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
         raise AppError(ErrorCode.VALIDATION_FAILED, "分析对话不支持筛选条件或执行指令")
-    if comparison := parse_comparison(text):
-        return "facts", comparison
+    if re.fullmatch(r"(?:本次|当前|这个)?(?:节点|分组汇总|汇总)的结果(?:是什么|如何|怎么样)?", text):
+        return "facts", None
     for intent, pattern in _PATTERNS.items():
+        if intent == "facts" and (comparison := parse_comparison(text, question)):
+            return "facts", comparison
         if re.fullmatch(pattern, text):
             return intent, None
     raise AppError(ErrorCode.VALIDATION_FAILED, _GUIDANCE + "请去掉代码和筛选条件。")
@@ -283,6 +288,12 @@ class AnalysisTurn:
             "参数是含 operations 数组的对象。只用提供的目录，不调用其他工具。"
             "新节点代号从已有最大编号的下一号开始。add_edge 不要提供边代号。"
         )
+        if self.intent in {"branch", "output", "sort"}:
+            instruction += "只新增一个节点和一条连线。从 anchor 指定的节点和端口连到新节点的 main 端口。" + (
+                "新增 sort，用 M1 作 column，descending 为 true。"
+                if self.intent == "sort"
+                else "新增 output，display 为 table。"
+            )
         if self.intent in {"summary", "bar"}:
             instruction += (
                 "从 D1 的首个 roots 节点新建独立分支，空图才新增 dataset。不要从已有汇总或图表再汇总。"
@@ -424,24 +435,29 @@ class AnalysisTurn:
             if not self.facts:
                 raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少汇总依据")
             facts = self.facts
-            scope = "分析问答不展示个人数值，也未按问题中的姓名或部门筛选。要查看各部门的汇总，请在画布中按部门分组。"
             if facts.suppressed:
-                return f"{scope}\n节点 {facts.node} 的汇总受小样本保护，无法展示或推算。"
+                return (
+                    f"节点 {facts.node} 的汇总受小样本保护，无法展示或推算。"
+                    "不展示个人数值，也未按问题中的姓名或部门筛选。"
+                )
+            scope = f"节点 {facts.node} · 本次汇总（全部可见分组）"
+            if comparison and comparison.group is not None:
+                scope = f"节点 {facts.node} · 仅核对本次可见分组，不展示个人数值。"
             if groups is None:
+                if comparison and (comparison.group is not None or comparison.share or comparison.anomaly):
+                    return f"{scope}\n凭据未保留完整分组名称，无法核对。请查看本次节点结果。"
                 scope += "\n分组名称过长，已按原始序号显示，请对照本次节点结果。"
                 # 空值不签发事实，按最大原始组号留出空位，不能按有效值数量重新编号。
                 groups = ("",) * max((item.group for item in facts.items), default=0)
             if comparison:
                 result = comparison.render(facts, aliases, groups)
-                return f"{scope}\n比较范围为节点 {facts.node} 的全部可见分组。\n{result}"
+                return f"{scope}\n{result}"
             labels = {"distinct_person": "去重人数", "count": "计数", "avg": "平均值", "sum": "合计"}
             lines = [
                 f"第 {f.group} 组，指标 {f.metric} 的{labels[f.operation]}为 {format_value(f.value)}。"
                 for f in facts.items
             ]
-            return f"{scope}\n节点 {facts.node} 的本次汇总（全部可见分组）\n" + (
-                "\n".join(lines) or "没有可展示的数值。"
-            )
+            return f"{scope}\n" + ("\n".join(lines) or "没有可展示的数值。")
         if self.intent == "fields":
             return (
                 "\n".join(

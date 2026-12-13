@@ -76,6 +76,69 @@ def test_ratio_resolves_columns_by_name_or_code_and_keeps_ties() -> None:
     assert "未能匹配" in answer("M2 最高", values, ("M2", "other_metric"))
 
 
+@pytest.mark.parametrize(
+    "question", ["销售部有多少人？", "销售部人数是多少", "销售部的去重人数是多少", "销售部人数占比"]
+)
+def test_person_lookup_only_uses_authorized_distinct_person(question: str) -> None:
+    intent, comparison = parse_question(question)
+    facts = Facts(
+        node="N2",
+        suppressed=False,
+        items=(
+            Fact(group=1, metric=1, operation="distinct_person", value=10),
+            Fact(group=2, metric=1, operation="distinct_person", value=20),
+        ),
+    )
+    turn = AnalysisTurn(intent, Catalog(datasets=(), types=(), nodes={}, edges=()), facts, AsyncMock(), retry_limit=0)
+    turn.returned.add(READ_FACTS)
+    text = turn.answer("facts", comparison=comparison, aliases=("total",), groups=("销售部", "市场部"))
+    assert ("33.33%" if "占比" in question else "为 10") in text
+    assert "市场部" not in text
+    assert "销售部" not in str(turn.assemble("v3"))
+
+
+def test_share_and_lookup_only_use_the_identified_metric_and_group() -> None:
+    values = ((1, 3), (2, 6))
+    aliases = ("销售额", "revenue")
+    result = answer("华东的销售额占比是多少？", values, aliases)
+    assert "分母为本次全部可见分组的销售额合计" in result
+    assert "华东的销售额占比为 33.33%" in result
+    assert "华北" not in result
+    assert "华北的销售额占比最高，为 66.67%" in answer("哪个部门的M1占比最高", values, aliases)
+    assert "华东的销售额为 1" in answer("华东的销售额是多少？", values, aliases)
+    assert "华北" not in answer("华东的M1是多少", values, aliases)
+    assert "33.33%" in answer("M1/M2是多少", values, aliases)
+    assert "姓名" not in answer("M1最高", values, aliases)
+    assert "按部门" not in answer("解读本次汇总结果", values, aliases)
+
+
+@pytest.mark.parametrize("values", [((0,), (0,)), ((1,), (None,)), ((-1,), (5,)), ((1e308,), (1e308,))])
+def test_share_requires_complete_nonnegative_values_and_valid_total(values: tuple) -> None:
+    result = answer("华东的M1占比", values, ("total",))
+    assert "无法计算占比" in result
+    assert "%" not in result
+
+
+@pytest.mark.parametrize("question", ["异常诊断", "诊断本次汇总异常", "本次汇总有什么异常", "哪些组的 M1 异常？"])
+def test_anomaly_questions_match_first_metric(question: str) -> None:
+    _, comparison = parse_question(question)
+    assert comparison is not None
+    assert comparison.anomaly
+    assert comparison.numerator == "M1"
+
+
+def test_anomalies_are_candidates_not_causal_facts() -> None:
+    question = "诊断本次汇总异常"
+    result = answer(question, ((5,), (6,), (7,), (100,)), ("amount",))
+    assert "西南的amount为 100" in result
+    assert "华南" not in result
+    assert "四分位距" in result
+    assert "原因尚未核实" in result
+    assert "未发现" in answer(question, ((3,), (3,), (3,), (3,)), ("amount",))
+    for values in [((1,),), ((1,), (None,), (3,), (100,))]:
+        assert "至少四个分组" in answer(question, values, ("amount",))
+
+
 def test_suppression_and_card_number_format() -> None:
     hidden = answer("headcount 最高的是哪个部门？", (), (), suppressed=True)
     assert "小样本保护" in hidden

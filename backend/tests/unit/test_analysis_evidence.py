@@ -117,6 +117,28 @@ def test_missing_values_do_not_shift_labels_or_ordinals() -> None:
     assert "第 2 组的total最高，为 8" in answer(long, "M1 最高")
 
 
+@pytest.mark.parametrize("question", ["甲的M1是多少", "M1占比", "诊断本次汇总异常"])
+def test_no_guessing_when_suppressed_or_labels_omitted(question: str) -> None:
+    for receipt in [issue(["甲" * 3000], [123456]), issue(["甲"], [123456], suppressed=True)]:
+        text = answer(receipt, question)
+        assert "123" not in text
+        assert "%" not in text
+        assert "甲" not in text
+        assert "无法" in text
+
+
+def test_lookup_is_exact_unique_and_keeps_original_group_indices() -> None:
+    receipt = issue(["华东", "华东", "华 东", "华东北"], [None, 9, 12, 6])
+    for question in ["华东的M1是多少", "华的M1是多少", "「华  东」的M1是多少", "华东的M1占比"]:
+        text = answer(receipt, question)
+        assert "完整分组名称" in text
+        assert "12" not in text
+        assert "9" not in text
+        assert "华东" not in text
+    assert "华 东的total为 12" in answer(receipt, "「华 东」的M1是多少？")
+    assert "无法计算占比" in answer(receipt, "华东北的M1占比")
+
+
 def test_suppressed_result_has_no_labels_values_or_ordinal_fallback() -> None:
     receipt = issue(["甲" * 3000], [123456], suppressed=True)
     assert receipt.facts.suppressed
