@@ -17,6 +17,8 @@ export interface DraftPreview {
   definition: DraftPlan;
   /** @maxItems 32 */
   parameters?: Parameter[];
+  /** 仅单个非涉人数据集入口的授权样例行数 */
+  sample_size?: number | null;
   excel_inputs?: DraftPreviewExcelInputs;
   run_id?: string;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
