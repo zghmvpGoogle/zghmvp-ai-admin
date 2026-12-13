@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
+import { onTestFinished } from 'vitest'
 
 import { ErrorCode, type DatasetItem } from '@/api/generated/model'
 import { DatasetsPage } from '@/features/analysis/DatasetsPage'
@@ -225,6 +226,7 @@ test('已停用的绑定仅能回显，搜索结果不可重新选入它', async
   const pending = new Promise<void>((resolve) => {
     release = resolve
   })
+  onTestFinished(release)
   server.use(
     http.get(sources, () => HttpResponse.json({ items: [rows[0]], total: 1, page: 1, page_size: 100 })),
     http.get(`${sources}/${DS_ID}`, async () => {

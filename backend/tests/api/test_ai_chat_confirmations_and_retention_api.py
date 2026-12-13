@@ -30,7 +30,7 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, StartChunk
+from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, StartChunk, TextStartChunk
 from sqlalchemy import Executable, Update, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -1277,22 +1277,39 @@ def chat_db_url(platform_admin_url: str) -> Iterator[str]:
         yield db_url
 
 
-def _interrupt_response_start(
-    client: TestClient, path: str, headers: dict[str, str], payload: dict[str, Any], *, cancel: bool
+def _interrupt_response_send(
+    client: TestClient,
+    path: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    *,
+    cancel: bool,
+    after_first: bool = False,
 ) -> None:
-    """让真实 ASGI 响应在发出首个字节前中断，保留路由、适配器以及持久化路径。"""
+    """用真实适配器向模拟传输层发送，在响应头或第二段正文中断。"""
     original = StreamingResponse.__call__
     starts: list[int] = []
 
-    async def fail_start(message: Message) -> None:
-        assert message["type"] == "http.response.start"
-        starts.append(message["status"])
+    delivered: list[bytes] = []
+
+    async def fail_send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            starts.append(message["status"])
+            if after_first:
+                return
+        else:
+            assert after_first
+            assert message["type"] == "http.response.body"
+            assert message["more_body"]
+            if not delivered:
+                delivered.append(message["body"])
+                return
         if cancel:
             raise asyncio.CancelledError
         raise RuntimeError("响应头发送中断")
 
     async def interrupt(response: StreamingResponse, scope: Scope, receive: Receive, send: Send) -> None:
-        await original(response, {**scope, "asgi": {"version": "3.0", "spec_version": "2.4"}}, receive, fail_start)
+        await original(response, {**scope, "asgi": {"version": "3.0", "spec_version": "2.4"}}, receive, fail_send)
 
     with patch.object(StreamingResponse, "__call__", new=interrupt):
         if cancel:
@@ -1301,10 +1318,14 @@ def _interrupt_response_start(
         else:
             assert client.post(path, headers=headers, json=payload).status_code == 500
     assert starts == [200]
+    if after_first:
+        (first,) = delivered
+        assert b"first-frame" in first
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-def test_chat_response_start_failure_releases_lease(chat_db_url: str, tmp_path: Path, cancel: bool) -> None:
+@pytest.mark.parametrize("interruption", ["start_error", "start_cancel", "body_cancel"])
+def test_chat_response_send_failure_releases_lease(chat_db_url: str, tmp_path: Path, interruption: str) -> None:
+    cancel = interruption != "start_error"
     sample = asyncio.run(build_golden_sample(chat_db_url))
     try:
         settings = _build_settings(chat_db_url, tmp_path)
@@ -1330,7 +1351,32 @@ def test_chat_response_start_failure_releases_lease(chat_db_url: str, tmp_path: 
             base = "/api/v1/tenant/ai/conversations"
             cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
             path = f"{base}/{cid}/chat"
-            _interrupt_response_start(client, path, headers, {"messages": [_ui_user_msg("响应头中断")]}, cancel=cancel)
+            payload = {"messages": [_ui_user_msg("响应发送中断")]}
+            if interruption == "body_cancel":
+                drained = asyncio.Event()
+
+                async def upstream(**kwargs: object) -> AsyncIterator[BaseChunk]:
+                    try:
+                        yield StartChunk(message_id="first-frame")
+                        yield TextStartChunk(id="second-frame")
+                        await asyncio.Event().wait()
+                    finally:
+                        drained.set()
+
+                listener = app.state.platform_listener
+                with (
+                    patch.object(AdminVercelAIAdapter, "run_stream", side_effect=upstream),
+                    patch.object(listener, "add_channel_observer", wraps=listener.add_channel_observer) as added,
+                    patch.object(
+                        listener, "remove_channel_observer", wraps=listener.remove_channel_observer
+                    ) as removed,
+                ):
+                    _interrupt_response_send(client, path, headers, payload, cancel=True, after_first=True)
+                assert drained.is_set()
+                added.assert_called_once()
+                removed.assert_called_once_with(*added.call_args.args)
+            else:
+                _interrupt_response_send(client, path, headers, payload, cancel=cancel)
 
             async def check() -> None:
                 async with (
@@ -1344,6 +1390,7 @@ def test_chat_response_start_failure_releases_lease(chat_db_url: str, tmp_path: 
                     run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
                     assert run.status is (AiRunStatus.STOPPED if cancel else AiRunStatus.FAILED)
                     assert run.finished_at is not None
+                    assert not any(str(run.id) in task.get_name() for task in asyncio.all_tasks())
                     assert await ts.scalar(select(AiMessage).where(AiMessage.conversation_id == cid)) is None
                     assert await ts.scalar(select(AiModelCall).where(AiModelCall.conversation_id == cid)) is None
 
@@ -1486,7 +1533,7 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
                     raise RuntimeError("子运行写入中断")
 
             if fault == "response_start":
-                _interrupt_response_start(client, path, headers, resume, cancel=False)
+                _interrupt_response_send(client, path, headers, resume, cancel=False)
             elif fault == "after_commit":
                 with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("装配中断")):
                     assert client.post(path, headers=headers, json=resume).status_code == 500
