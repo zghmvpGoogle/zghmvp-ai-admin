@@ -424,7 +424,9 @@ class PlanGraph:
                         if isinstance(node, PythonNode)
                         else "measures"
                         if isinstance(node, AggregateNode)
-                        else {"rename": "columns", "ratio": "numerator"}.get(node.info.transform, "column")
+                        else {"rename": "columns", "ratio": "numerator", "formula": "expression"}.get(
+                            node.info.transform, "column"
+                        )
                     )
                     if isinstance(node, ChartNode):
                         dimensions = upstream.shape.view.dimensions

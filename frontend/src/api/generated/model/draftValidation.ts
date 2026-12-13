@@ -12,4 +12,6 @@ export interface DraftValidation {
   nodes: NodeResult[];
   status?: RunStatus | null;
   issues: Issue[];
+  /** @items.pattern ^[a-z][a-z0-9_]{0,62}$ */
+  sql_pending: string[];
 }

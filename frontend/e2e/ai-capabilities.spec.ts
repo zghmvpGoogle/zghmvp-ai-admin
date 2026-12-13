@@ -122,6 +122,158 @@ async function loginAndCompleteFirstPasswordChange(
   await page.getByRole('button', { name: '确认修改密码' }).click()
 }
 
+// #262 接续空图提案的保存。两个账号均由临时测试库创建，协作者只有本部门范围。
+async function acceptCodeRecipe(
+  page: Page,
+  browser: Browser,
+  env: FullstackEnv,
+  seed: OrgAuthGoldenSeedResult,
+  token: string,
+) {
+  const api = `${env.backendURL}/api/v1/tenant`
+  const headers = { Authorization: `Bearer ${token}` }
+  const viewer = 'org_only_viewer'
+  const users = await page.request.get(`${api}/users/employees?keyword=${viewer}`, { headers })
+  const [employee] = (
+    (await users.json()) as { items: { employee_id: string; primary_department: { department_id: string } }[] }
+  ).items
+  const role = await page.request.post(`${api}/roles`, {
+    headers,
+    data: {
+      code: 'recipe_runner',
+      name: '配方执行员',
+      permission_codes: [
+        'ai:assistant:use',
+        'analysis:dataset:read',
+        'analysis:canvas:read',
+        'analysis:canvas:manage',
+        'analysis:canvas:execute',
+        'org:department:read',
+      ],
+      data_scope: { type: 'department' },
+    },
+  })
+  expect(role.ok(), await role.text()).toBe(true)
+  const assignment = await page.request.post(`${api}/roles/assignments`, {
+    headers,
+    data: {
+      employee_id: employee.employee_id,
+      role_id: ((await role.json()) as { role_id: string }).role_id,
+      department_id: employee.primary_department.department_id,
+    },
+  })
+  expect(assignment.ok(), await assignment.text()).toBe(true)
+  const grants = [{ grantee_type: 'employee', grantee_id: employee.employee_id, access_level: 'read' }]
+  const definition = { kind: 'departments' }
+  const created = await page.request.post(`${api}/analysis/datasets`, {
+    headers,
+    data: { name: '代码验收部门', definition, grants },
+  })
+  expect(created.ok(), await created.text()).toBe(true)
+  const dataset = ((await created.json()) as { id: string }).id
+  await page.reload()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const library = page.getByRole('complementary', { name: '节点库' })
+  const dialog = page.getByRole('dialog')
+  const apply = dialog.getByRole('button', { name: '应用', exact: true })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '代码验收部门')
+  await apply.click()
+  const before = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).length
+  await library.getByRole('button', { name: 'SQL', exact: true }).click()
+  await button('AI 起草').click()
+  await button('按维度统计数量').click()
+  const card = dialog.getByRole('region', { name: '画布改动提案' })
+  await expect(card).toContainText('AI 起草·待确认', { timeout: 20000 })
+  await expect(card).toContainText('SELECT name, count(*) FROM dataset GROUP BY name')
+  await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'sql-assistant.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: resolve(SCREENSHOTS_DIR, 'sql-assistant-narrow.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await button('填入编辑器').click()
+  await expect(card).toHaveCount(0)
+  await apply.click()
+  await expect(button('运行画布')).toBeDisabled()
+  await button('保存画布').click()
+  await dialog.getByLabel('画布名称').fill('协作代码配方')
+  await dialog.getByText('设为分析配方').click()
+  await expect(save).toBeDisabled()
+  await dialog.getByText('已核对并确认以上 SQL').click()
+  const saved = page.waitForResponse((r) => r.url().endsWith('/analysis/canvases') && r.request().method() === 'POST')
+  await save.click()
+  const recipe = ((await (await saved).json()) as { id: string }).id
+  await expect(page.getByText('版本 1', { exact: true })).toBeVisible()
+  const run = async () => {
+    const result = page.waitForResponse((r) => r.url().endsWith('/execute'))
+    await button('运行画布').click()
+    const response = await result
+    expect(response.ok(), await response.text()).toBe(true)
+    return (await response.json()) as { nodes: { rows: unknown[] }[] }
+  }
+  await run()
+  await library.getByRole('button', { name: '公式', exact: true }).click()
+  await button('AI 起草').click()
+  await dialog.getByRole('textbox', { name: '起草指令' }).fill('将空值填零')
+  await button('起草候选').click()
+  await expect(card).toContainText('coalesce(metric_0, 0)', { timeout: 20000 })
+  await button('填入编辑器').click()
+  await expect(dialog.getByRole('textbox', { name: '公式' })).toHaveValue('coalesce(metric_0, 0)')
+  await apply.click()
+  await library.getByRole('button', { name: 'Python', exact: true }).click()
+  await button('AI 起草').click()
+  await button('将度量乘以二').click()
+  await expect(card).toContainText('AI 起草·待确认', { timeout: 20000 })
+  await expect(card).toContainText('metric_0')
+  await button('填入编辑器').click()
+  await expect(card).toHaveCount(0)
+  await apply.click()
+  await button('保存画布').click()
+  await save.click()
+  await expect(page.getByText('版本 2', { exact: true })).toBeVisible()
+  await expect(button('运行画布')).toBeDisabled()
+  await page.getByRole('button', { name: /核对并确认/ }).click()
+  await button('确认代码').click()
+  await expect(page.getByText('版本 3', { exact: true })).toBeVisible()
+  const ownerResult = await run()
+  expect(ownerResult.nodes.at(-1)?.rows.length).toBeGreaterThan(1)
+  const capture = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).slice(before).join('')
+  expect(capture).toContain('analysis_draft_formula')
+  expect(capture).toContain('analysis_draft_python')
+  expect(capture).toContain('analysis_draft_sql')
+  expect(capture).not.toMatch(/代码验收部门|协作代码配方|metric_0|SELECT name|department_name/)
+  const url = `${api}/analysis/canvases/${recipe}`
+  expect((await page.request.put(`${url}/grants`, { headers, data: { version: 3, grants } })).ok()).toBe(true)
+  const ctx = await openFreshContext(browser, env.baseURL)
+  try {
+    const peer = await ctx.newPage()
+    const login = trackLatestAccessToken(peer)
+    await loginAndCompleteFirstPasswordChange(peer, {
+      username: viewer,
+      initialPassword: requireValue(seed.initialPasswords[viewer], '协作者初始密码'),
+      newPassword: `Canvas!Viewer26#${RUN_TAG}`,
+    })
+    await expect(peer.getByTestId('tenant-header-name')).toBeVisible()
+    await clickSidebarMenuLink(peer, '租户工作区导航', '数据分析', '分析画布')
+    await expect(
+      peer.getByRole('complementary', { name: '节点库' }).getByRole('button', { name: 'Python' }),
+    ).toHaveCount(0)
+    const peerHeaders = { Authorization: `Bearer ${login.getToken()}` }
+    const execute = () => peer.request.post(`${url}/execute`, { headers: peerHeaders, data: { version: 4 } })
+    const result = await execute()
+    expect(result.ok(), await result.text()).toBe(true)
+    expect(((await result.json()) as { nodes: { rows: unknown[] }[] }).nodes.at(-1)?.rows).toHaveLength(1)
+    const revoke = await page.request.post(`${api}/analysis/datasets`, {
+      headers,
+      data: { id: dataset, version: 1, name: '代码验收部门', definition, grants: [] },
+    })
+    expect(revoke.ok(), await revoke.text()).toBe(true)
+    expect((await execute()).status()).toBe(403)
+  } finally {
+    await ctx.close()
+  }
+}
+
 async function loginWithPassword(page: Page, username: string, password: string): Promise<void> {
   await page.goto('/login')
   await expect(page.getByRole('heading', { name: '账号登录' })).toBeVisible()
@@ -295,7 +447,7 @@ test.describe
   let scenario2ConversationId = ''
 
   test('00a. 配置 6 场景默认路由，验证分析问答主备切换与历史', async ({ browser, fullstack }) => {
-    test.setTimeout(150_000)
+    test.setTimeout(360_000)
     expect(isProcessGroupAlive(fullstack.backendPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.workerPid)).toBe(true)
     expect(isProcessGroupAlive(fullstack.mockAiProviderPid)).toBe(true)
@@ -563,6 +715,7 @@ test.describe
       expect(persisted.savedProposals).toEqual([
         { proposal_id: decision.proposal_id, canvas_id: canvas.id, version: canvas.version },
       ])
+      await acceptCodeRecipe(page, browser, fullstack, seed, adminAlphaToken)
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])

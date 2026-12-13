@@ -11,12 +11,14 @@ import polars as pl
 from pydantic import Field, model_validator
 from pydantic_core import to_json
 
+from app.engine.analytics.formula import derive
 from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
     ChartNode,
     DatasetNode,
     FilterNode,
+    FormulaNode,
     Key,
     Node,
     OutputNode,
@@ -279,7 +281,7 @@ def step(
     if port not in {p.name for p in node.info.outputs}:
         raise ValueError("输出端口无效")
     # 隐藏后只允许展示。后续变换仅对空结构推导列，绝不计算占位行的值。
-    if state.hidden and isinstance(node, RatioNode | SelectNode | SortNode):
+    if state.hidden and isinstance(node, RatioNode | SelectNode | SortNode | FormulaNode):
         empty = replace(state, view=replace(v, frame=frame.clear()), small_groups=0)
         shape = step(node, empty, params, limits, schema_only=True)
         return replace(
@@ -300,6 +302,12 @@ def step(
         raise ValueError("已隐藏的结果只能展示")
     if isinstance(node, DatasetNode | OutputNode):
         return state
+    if isinstance(node, FormulaNode):
+        if v.person_key is not None or (state.person_aggregate and not state.grouped):
+            raise ValueError("涉人公式须先按部门保护汇总")
+        return replace(
+            state, view=derive(v, node.config.expression, node.config.alias, protected=state.person_aggregate)
+        )
     if isinstance(node, FilterNode | SplitNode):
         condition = node.config
         if (condition.parameter is None) == (condition.value is None) or condition.column not in frame.columns:

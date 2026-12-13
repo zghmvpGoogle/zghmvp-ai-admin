@@ -104,9 +104,9 @@ class Pipe:
         data = self.receive()
         try:
             declared = check_stream(data, rows)
-        except InvalidStream as exc:
+            frame = pl.read_ipc_stream(data, n_rows=rows + 1)
+        except (InvalidStream, pl.exceptions.PanicException, pl.exceptions.PolarsError) as exc:
             raise LimitExceeded("分析数据帧格式或声明长度不符合要求") from exc
-        frame = pl.read_ipc_stream(data, n_rows=rows + 1)
         if (
             frame.height != declared
             or frame.width > 68

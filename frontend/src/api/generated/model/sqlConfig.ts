@@ -4,8 +4,10 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { SqlConfigCodeSource } from './sqlConfigCodeSource';
 
 export interface SqlConfig {
+  code_source?: SqlConfigCodeSource;
   /**
      * 从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。
      * @minLength 1

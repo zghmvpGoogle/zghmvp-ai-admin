@@ -1416,5 +1416,13 @@ def _verify_canvas(
     assert item["confirmations"]["py"]["confirmed_code_sha256"] == digest(config["code"])
     assert item["confirmations"]["py"]["version"] == 1
     assert client.post(direct_url + "/execute", headers=admin, json={"version": 1}).status_code == 200
-    assert client.delete(direct_url + "?version=1", headers=admin).status_code == 200
+    config["code"] += "\n"
+    edited = client.post(canvases, headers=admin, json={**body, "id": item["id"], "version": 1})
+    assert edited.status_code == 200, edited.text
+    updated = client.get(direct_url, headers=admin).json()
+    assert updated["confirmations"] == {}
+    assert updated["python_provenance"]["py"]["origin"] == "user"
+    assert updated["python_provenance"]["py"]["version"] == 2
+    assert client.post(direct_url + "/execute", headers=admin, json={"version": 2}).status_code == 403
+    assert client.delete(direct_url + "?version=2", headers=admin).status_code == 200
     assert client.delete(datasets + "/" + dataset + "?version=2", headers=admin).status_code == 200

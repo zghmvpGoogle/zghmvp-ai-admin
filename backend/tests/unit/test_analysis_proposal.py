@@ -5,9 +5,10 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.ai.proposal import ProposalBatch
+from app.ai.analysis import AssistantInput
+from app.ai.proposal import DraftCode, ProposalBatch
 from app.engine.analytics.plan import Edge
-from app.modules.analysis.proposal import Change, Vocabulary, base_digest, normalize, replay
+from app.modules.analysis.proposal import Change, Vocabulary, base_digest, draft_changes, normalize, replay
 from app.modules.analysis.schemas import DraftContent, DraftNode, DraftPlan, ProposalBase
 
 
@@ -42,6 +43,23 @@ def test_lookup_rejects_person_attributes_from_model(key: str) -> None:
     batch = ProposalBatch.model_validate({"operations": [{"op": "add_node", "node": "N3", "config": config}]})
     with pytest.raises(ValueError, match="lookup_key"):
         normalize(_base(), batch, vocabulary, branch=False)
+
+
+def test_python_assistant_keeps_existing_groups() -> None:
+    base = _base()
+    base.anchor = "result"
+    base.draft.definition.nodes[1] = DraftNode(
+        id="result",
+        type="python",
+        config_version=1,
+        config={"groups": ["region", "category"], "code": "def compute(df): return 1", "code_source": "user"},
+    )
+    draft = DraftCode(code='def compute(df): return df.with_columns((pl.col("F1") * 2).alias("result"))')
+    context = AssistantInput(kind="python", columns={"F1": "number"}, protected=False)
+    (change,) = draft_changes(base, draft, context, ("score",))
+    assert isinstance(change.after, DraftNode)
+    assert change.after.config["groups"] == ["region", "category"]
+    assert change.after.config["code_source"] == "ai_draft"
 
 
 def test_selection_is_not_a_graph_change() -> None:

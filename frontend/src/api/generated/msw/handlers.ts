@@ -3486,6 +3486,7 @@ export const responseExamples = {
       },
       "is_recipe": false,
       "parameters": [],
+      "python_provenance": {},
       "id": "00000000-0000-4000-8000-000000000001",
       "version": 1,
       "updated_at": "2026-12-12T00:00:00Z",
@@ -6197,6 +6198,67 @@ export const responseExamples = {
           "can_add": true
         },
         {
+          "label": "公式",
+          "category": "计算",
+          "description": "用受限表达式新增一列，涉人数据须先保护汇总",
+          "icon": "braces",
+          "privacy": "post",
+          "transform": "formula",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "formula",
+          "config_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "alias": {
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "title": "新列名称",
+                "type": "string",
+                "x-initial": "calculated"
+              },
+              "expression": {
+                "description": "支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+                "maxLength": 1024,
+                "minLength": 1,
+                "title": "公式",
+                "type": "string",
+                "x-port": "main",
+                "x-widget": "formula"
+              }
+            },
+            "required": [
+              "alias",
+              "expression"
+            ],
+            "title": "FormulaConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
           "label": "SQL",
           "category": "代码",
           "description": "编写受限聚合查询",
@@ -6232,6 +6294,17 @@ export const responseExamples = {
           "config_schema": {
             "additionalProperties": false,
             "properties": {
+              "code_source": {
+                "default": "user",
+                "enum": [
+                  "user",
+                  "ai_draft"
+                ],
+                "title": "代码来源",
+                "type": "string",
+                "x-hidden": true,
+                "x-initial": "user"
+              },
               "sql": {
                 "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
                 "maxLength": 8192,
@@ -12188,7 +12261,8 @@ export const responseExamples = {
     "200": {
       "nodes": [],
       "status": null,
-      "issues": []
+      "issues": [],
+      "sql_pending": []
     }
   }
 } as const

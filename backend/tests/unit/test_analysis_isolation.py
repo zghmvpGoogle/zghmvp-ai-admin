@@ -138,6 +138,19 @@ def test_compressed_ipc_rejected_before_decode(compressed: str) -> None:
         decode.assert_not_called()
 
 
+def test_ipc_decode_panic_becomes_limit_error() -> None:
+    stream = io.BytesIO()
+    pl.DataFrame({"n": [1]}).write_ipc_stream(stream, compat_level=pl.CompatLevel.oldest())
+    payload = stream.getvalue()
+    wire = io.BytesIO(len(payload).to_bytes(4) + payload)
+    with (
+        patch("polars.read_ipc_stream", side_effect=pl.exceptions.PanicException) as decode,
+        pytest.raises(LimitExceeded),
+    ):
+        Pipe(wire, io.BytesIO(), 4096, 0).read_frame(1)
+    decode.assert_called_once()
+
+
 def test_ipc_checks_declared_body_before_decode() -> None:
     stream = io.BytesIO()
     pl.DataFrame({"n": [1, 2, 3]}).write_ipc_stream(stream)

@@ -1,18 +1,22 @@
 """将本轮代号解析为受检操作。全程在副本上计算，不执行图或写入画布。"""
 
+import ast
 import json
+import re
 import secrets
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from app.ai.analysis import AssistantInput
 from app.ai.proposal import (
     Chart,
     Condition,
     Configure,
     Connect,
     Disconnect,
+    DraftCode,
     Join,
     Lookup,
     Output,
@@ -26,9 +30,12 @@ from app.ai.proposal import (
     Union,
 )
 from app.engine.analytics.combine import check_lookup_key
-from app.engine.analytics.nodes import registry
+from app.engine.analytics.formula import expression
+from app.engine.analytics.nodes import PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Edge, Parameter, Plan, Position, digest
+from app.engine.analytics.python_sandbox import expressions
 from app.engine.analytics.registry import Strict
+from app.engine.analytics.sandbox import DEPARTMENT_NAME
 from app.modules.analysis.schemas import DraftNode, DraftPlan, ProposalBase
 
 
@@ -165,13 +172,77 @@ def normalize(base: ProposalBase, batch: ProposalBatch, vocabulary: Vocabulary, 
     return [change.model_copy(deep=True) for change in changes]
 
 
+def code_fingerprint(node: PythonNode | SqlNode) -> str:
+    if isinstance(node, SqlNode):
+        return digest("sql:" + re.sub(r'[\s"]+', "", node.config.sql.lower()))
+    try:
+        return digest("python:" + ast.dump(ast.parse(node.config.code)))
+    except (SyntaxError, RecursionError, ValueError) as exc:
+        raise ValueError("Python 代码无效") from exc
+
+
+def draft_changes(
+    base: ProposalBase, draft: DraftCode, context: AssistantInput, names: tuple[str, ...]
+) -> list[Change]:
+    graph = base.draft.definition
+    target = next((n for n in graph.nodes if n.id == base.anchor), None)
+    if not target:
+        raise ValueError("请选择输入或待修改节点")
+    kind = context.kind
+    old = target if target.type == kind else None
+    fields = {f"F{i}": name for i, name in enumerate(names, 1)}
+    if kind == "sql":
+        allowed = {"select", "from", "dataset", "count", "avg", "sum", "group", "by"}
+        if any(t.lower() not in allowed and t not in fields for t in re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", draft.code)):
+            raise ValueError("SQL 只能引用输入列代号")
+    elif kind == "formula":
+        expression(draft.code, set(fields))
+    else:
+        # 沙箱只接受小写标识符。先按临时代号验证列引用，拒绝猜测真实列名。
+        if "input_" in draft.code:
+            raise ValueError("请使用字段代号")
+        coded = re.sub(r"\bF([0-9]+)\b", r"input_\1", draft.code)
+        expressions(coded, {f"input_{i}" for i in range(1, len(names) + 1)}, context.protected)
+    code = re.sub(r"\bF[0-9]+\b", lambda match: fields[match[0]], draft.code)
+    config: dict[str, Any]
+    if kind == "sql":
+        config = {"sql": code, "code_source": "ai_draft"}
+    elif kind == "python":
+        groups = (
+            PythonNode.model_validate(old.model_dump()).config.groups
+            if old
+            else [DEPARTMENT_NAME]
+            if context.protected
+            else []
+        )
+        config = {"code": code, "code_source": "ai_draft", "groups": groups}
+    else:
+        config = {"expression": code, "alias": old.config.get("alias") if old else "calculated"}
+    parsed = registry.parse(kind, target.id if old else _id(), 1, config)
+    node = DraftNode.model_validate(parsed.model_dump(mode="json"))
+    changes = [Change(kind="node", before=old, after=node)]
+    if not old:
+        if not base.anchor_port:
+            raise ValueError("请选择输入端口")
+        edge = Edge(
+            id=_id(), source=target.id, target=node.id, source_port=base.anchor_port, target_port="main", ordinal=0
+        )
+        changes.append(Change(kind="edge", before=None, after=edge))
+    return changes
+
+
 def _same(a: BaseModel | None, b: BaseModel | None) -> bool:
     return fingerprint(a.model_dump(mode="json") if a else None) == fingerprint(
         b.model_dump(mode="json") if b else None
     )
 
 
-def replay(graph: DraftPlan, changes: list[Change]) -> DraftPlan:
+def rebuild(base: ProposalBase, changes: list[Change]) -> DraftPlan:
+    drafting = any(isinstance(c.after, DraftNode) and c.after.type in {"sql", "python", "formula"} for c in changes)
+    return replay(base.draft.definition, changes, drafting=drafting)
+
+
+def replay(graph: DraftPlan, changes: list[Change], *, drafting: bool = False) -> DraftPlan:
     nodes = {n.id: n for n in graph.nodes}
     edges = {e.id: e for e in graph.edges}
     if len(nodes) != len(graph.nodes) or len(edges) != len(graph.edges) or not changes:
@@ -192,14 +263,16 @@ def replay(graph: DraftPlan, changes: list[Change]) -> DraftPlan:
                 or (before and after)
                 or not _same(edges.get(item.id), before)
                 or item.target in locked
-                or (item.source in nodes and nodes[item.source].type in {"sql", "python"})
+                or (not drafting and item.source in nodes and nodes[item.source].type in {"sql", "python"})
             ):
                 raise ValueError("连线前置条件不符")
         elif (
             change.kind != "node"
             or not _same(nodes.get(item.id), before)
-            or item.id in locked
-            or item.type in {"sql", "python"}
+            or (
+                (item.id in locked or item.type in {"sql", "python"})
+                and not (drafting and after and item.type in {"sql", "python", "formula"})
+            )
             or (before and item.type == "dataset")
             or (
                 after

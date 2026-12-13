@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { CanvasSaveSqlConfirmations } from './canvasSaveSqlConfirmations';
 import type { Parameter } from './parameter';
 import type { Plan } from './plan';
 
@@ -17,6 +18,7 @@ export interface CanvasSave {
   is_recipe?: boolean;
   /** @maxItems 32 */
   parameters?: Parameter[];
+  sql_confirmations?: CanvasSaveSqlConfirmations;
   proposal_id?: string | null;
   draft_revision?: string | null;
   id?: string | null;

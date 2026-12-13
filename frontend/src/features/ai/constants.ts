@@ -182,6 +182,9 @@ export const CONNECTION_TEST_RESULT_META: Readonly<
 
 export const AI_TOOL_TITLES: Readonly<Record<string, string>> = {
   analysis_propose: '提出画布改动',
+  analysis_draft_python: '起草 Python',
+  analysis_draft_sql: '起草 SQL',
+  analysis_draft_formula: '起草公式',
   analysis_describe: '查看画布结构',
   analysis_read_facts: '读取受保护汇总',
   employee_search: '查询员工列表',

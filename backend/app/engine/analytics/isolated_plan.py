@@ -268,14 +268,28 @@ def run(
     *,
     structure_parameters: list[Parameter] | None = None,
 ) -> dict[Address, State]:
+    # 主计算与派生维表复核共用同一名额、取消信号和截止时间。复核结束前不返回任何输出。
+    with job:
+        return _run(job, graph, views, scope, selected, progress, structure_parameters)
+
+
+def _run(
+    job: Job,
+    graph: PlanGraph,
+    views: dict[UUID, View],
+    scope: str,
+    selected: str | None,
+    progress: Progress,
+    structure_parameters: list[Parameter] | None,
+) -> dict[Address, State]:
     limits = job.limits
     structure_only = structure_parameters is not None
     if structure_only and (graph.target or selected or graph.params or any(v.frame.height for v in views.values())):
         raise ValueError("提案结构推导只允许完整计划、参数声明和零行输入")
     checks: dict[UUID, Release] = {}
-    tables: dict[str, pl.DataFrame] = {}
+    pending: dict[str, list[tuple[Release, State, pl.DataFrame]]] = {}
     outputs: dict[Address, State] = {}
-    with job, job.process("plan") as pipe:
+    with job.process("plan") as pipe:
         _send_plan(pipe, graph, views, limits, scope, selected, parameters=structure_parameters)
         for node in graph.order:
             if pipe.receive() != node.id.encode():
@@ -314,11 +328,7 @@ def run(
                 if release:
                     lookup = checked.lookup_node
                     if lookup and not release.small and any(k != DEPARTMENT_NAME for k in shape.label_sources):
-                        if lookup not in tables:
-                            source = next(n for n in graph.order if isinstance(n, LookupNode) and n.id == lookup)
-                            right = _right_view(job, graph, source, views, scope)
-                            tables[lookup] = lookup_table(source, release.view, right)
-                        release.verify(shape, frame, tables[lookup])
+                        pending.setdefault(lookup, []).append((release, shape, frame))
                     else:
                         release.verify(shape, frame)
                 if not shape.view.person_key:
@@ -327,4 +337,13 @@ def run(
                 if shape.grouped and not small:
                     count += frame.height
             progress(node.id, True, count, hidden)
+    # 主进程组已退出并回收。每个查维节点只重放一次右支，按整行核对所有下游标签。
+    for lookup, results in pending.items():
+        job.check()
+        source = next(n for n in graph.order if isinstance(n, LookupNode) and n.id == lookup)
+        right = _right_view(job, graph, source, views, scope)
+        table = lookup_table(source, results[0][0].view, right)
+        for release, shape, frame in results:
+            release.verify(shape, frame, table)
+        job.check()
     return outputs

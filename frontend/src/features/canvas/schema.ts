@@ -15,7 +15,7 @@ const field = z.object({
   maxItems: z.number().optional(),
   items: z.object({ $ref: z.string().optional() }).optional(),
   'x-widget': z
-    .enum(['dataset', 'column', 'columns', 'param', 'number', 'code', 'table', 'display', 'mapping'])
+    .enum(['dataset', 'column', 'columns', 'param', 'number', 'code', 'formula', 'table', 'display', 'mapping'])
     .optional(),
   'x-language': z.enum(['sql', 'python']).optional(),
   'x-labels': z.record(z.string(), z.string()).optional(),
@@ -116,6 +116,8 @@ export function initialValues(spec: Spec, fields: Fields, dataset: DatasetItem, 
               initialValues(spec, rowFields(spec, f), dataset, inputs, i),
             ),
           ]
+        case 'formula':
+          return [key, s.measures[0] ?? s.columns[0] ?? '']
         case 'code':
           if (!f['x-language'] || typeof initial !== 'string') throw new Error('代码字段缺少语言或初始模板')
           return [key, initial.replace('{measure}', s.measures[0] ?? '')]
@@ -149,7 +151,9 @@ export function allowed(spec: Spec, s: Structure, port = spec.inputs[0]?.name) {
     case 'protect':
       return !s.personRelated || !s.grouped
     case 'post':
-      return !s.personal && s.columns.length > 0
+      return (
+        !s.personal && (spec.transform === 'formula' && s.personRelated ? s.measures.length > 0 : s.columns.length > 0)
+      )
     case 'source':
       return false
   }

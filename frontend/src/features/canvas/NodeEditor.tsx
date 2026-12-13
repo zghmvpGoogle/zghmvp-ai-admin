@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
+import type { AssistantProps } from '@/features/ai/components/AnalysisChatPanel'
+import { Button } from '@heroui/react'
 import { useController, useForm } from 'react-hook-form'
 import { formatNumber } from '@/lib/format'
 import type { DatasetItem, Parameter, Position } from '@/api/generated/model'
@@ -24,7 +26,12 @@ import {
   type Results,
 } from './model'
 
+const NodeAssistant = lazy(async () => ({
+  default: (await import('@/features/ai/components/AnalysisChatPanel')).NodeAssistant,
+}))
+
 interface Props {
+  assistant?: AssistantProps
   specs: Catalogue
   draft: Draft
   initial: Step
@@ -33,13 +40,14 @@ interface Props {
   schema: Results
   results: Results
   close: () => void
-  apply: (next: Draft) => void
+  apply: (next: Draft, proposal?: string) => void
   readOnly: boolean
   pending: boolean
   issues: Issue[]
   point?: Position
 }
 export function NodeEditor({
+  assistant,
   specs,
   draft,
   initial,
@@ -112,6 +120,14 @@ export function NodeEditor({
       ('column' in initial.config && s.measures.includes(initial.config.column) ? 'number' : 'dimension'),
   )
   const [error, fail] = useState('')
+  const [assisting, assist] = useState(false)
+  const [proposalId, setProposalId] = useState<string>()
+  const snapshot = (parameter?: Parameter) => {
+    const next = updateNode(draft, n, parameter)
+    next.plan.edges = plan.edges
+    if (point) next.plan.positions = { ...next.plan.positions, [n.id]: point }
+    return next
+  }
   const submit = () => {
     if ('display' in n.config && n.config.display === 'pivot' && pivotWarning) {
       fail('请更改默认展示或调整上游分组。')
@@ -130,10 +146,7 @@ export function NodeEditor({
       fail('请选择两个输入，或先在画布添加另一个数据集')
       return
     }
-    const next = updateNode(draft, n, parameter)
-    next.plan.edges = plan.edges
-    if (point) next.plan.positions = { ...next.plan.positions, [n.id]: point }
-    apply(next)
+    apply(snapshot(parameter), proposalId)
   }
   return (
     <Dialog
@@ -191,6 +204,8 @@ export function NodeEditor({
                 value={edge ? address(edge.source, edge.source_port) : ''}
                 options={edge ? [{ value: '', label: '断开连线' }, ...options] : options}
                 onChange={(value) => {
+                  assist(false)
+                  setProposalId(undefined)
                   if (!value) {
                     if (edge) setPlan(disconnect(plan, edge.id))
                     return
@@ -221,9 +236,46 @@ export function NodeEditor({
           {s.columns.map((k) => (s.types?.[k] ? `${k} (${s.types[k]})` : k)).join('、') || '结构待确定，请检查上游配置'}
         </p>
       )}
-      {pending && (
+      {assistant &&
+        !readOnly &&
+        parent &&
+        spec.can_add &&
+        (n.type === 'python' || (n.type === 'formula' && !s.personal) || n.type === 'sql') &&
+        (assisting ? (
+          <Suspense fallback={<p role="status">正在加载节点助手…</p>}>
+            <NodeAssistant
+              {...assistant}
+              target={{
+                kind: n.type,
+                snapshot,
+                apply: (node, id) => {
+                  assist(false)
+                  field.onChange(node)
+                  setProposalId(id)
+                },
+              }}
+            />
+          </Suspense>
+        ) : (
+          <Button
+            size="sm"
+            className="justify-self-start"
+            variant="secondary"
+            onPress={() => {
+              assist(true)
+            }}
+          >
+            AI 起草
+          </Button>
+        ))}
+      {(pending || proposalId) && (
         <p className="rounded-md bg-warning-soft p-3 text-warning-soft-foreground">
-          AI 起草的 Python 代码待确认。请核对已保存的代码，再由分析开发人员确认。
+          {proposalId && 'AI 起草·待确认。'}
+          {n.type === 'python'
+            ? '请在保存后由分析开发人员核对并确认代码。'
+            : n.type === 'sql'
+              ? '请在保存画布时确认 SQL。'
+              : '核对后应用到草稿。'}
         </p>
       )}
       <div className="grid min-w-0 grid-cols-1 gap-4" inert={readOnly && !code}>
@@ -237,6 +289,8 @@ export function NodeEditor({
           kind={kind}
           setKind={setKind}
           change={(config) => {
+            assist(false)
+            setProposalId(undefined)
             field.onChange({ ...n, config })
           }}
           readOnly={readOnly}

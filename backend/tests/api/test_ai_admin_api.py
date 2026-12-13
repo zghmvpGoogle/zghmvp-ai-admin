@@ -275,10 +275,11 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                 r_prompts = client.get("/api/v1/platform/ai/prompt-versions", headers=_auth(p_token))
                 assert r_prompts.status_code == 200, r_prompts.text
                 versions = r_prompts.json()["items"]
-                assert len(versions) == 7
+                assert len(versions) == 8
                 assert {(item["scene"], item["version"], item["is_default"]) for item in versions} == {
                     *((scene.value, "v1", scene != AiScene.ANALYSIS_CHAT) for scene in AiScene),
-                    ("analysis_chat", "v2", True),
+                    ("analysis_chat", "v2", False),
+                    ("analysis_chat", "v3", True),
                 }
 
                 # 主备相同 -> 422 ai_route_same_model

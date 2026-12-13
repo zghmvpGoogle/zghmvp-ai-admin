@@ -19,6 +19,7 @@ def test_privacy_and_contract() -> None:
         "join": "combine",
         "lookup": "lookup",
         "union": "combine",
+        "formula": "post",
         "aggregate": "protect",
         "sql": "protect",
         "python": "protect",
@@ -45,7 +46,7 @@ def test_privacy_and_contract() -> None:
         assert not {"id", "type"}.intersection(schema["properties"])
         for model in [schema, *schema.get("$defs", {}).values()]:
             for field in model.get("properties", {}).values():
-                if field.get("x-widget") in {"column", "columns", "mapping"}:
+                if field.get("x-widget") in {"column", "columns", "mapping", "formula"}:
                     assert field["x-port"] in {p.name for p in spec.inputs}
     assert not any(s.can_add for s in registry.specs(manage=False, author=True))
     assert [s.type for s in registry.specs(manage=True, author=False) if not s.can_add] == ["python"]
