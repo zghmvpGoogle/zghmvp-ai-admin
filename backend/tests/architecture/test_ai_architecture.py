@@ -18,6 +18,7 @@ from app.ai.tools.registry import (
     SIGNED_WRITING_ASSIST_KEYS,
     TOOL_MODULES,
     ToolRisk,
+    _make_pydantic_tool,
     list_registered_page_ai_keys,
     list_registered_tools,
 )
@@ -196,12 +197,17 @@ def test_c4_tool_registry_self_check_and_signed_page_ai_keys() -> None:
         leaked = out_fields & FORBIDDEN_OUTPUT_FIELD_NAMES
         assert not leaked, f"工具 {tool.name} 出参白名单泄露敏感字段：{leaked}"
 
+        runtime_tool = _make_pydantic_tool(tool, read_tool_retries=3)
         if tool.risk is ToolRisk.CONFIRM_WRITE:
+            assert runtime_tool.requires_approval is True
+            assert runtime_tool.max_retries == 0
             assert tool.requires_approval is True
             assert tool.fixed_retries == 0
             assert tool.target_resolver is not None
             assert tool.card_builder is not None
         else:
+            assert runtime_tool.requires_approval is False
+            assert runtime_tool.max_retries == 3
             assert tool.requires_approval is False
 
     # 页面 AI 签定键恒等断言（只随签定契约变更）

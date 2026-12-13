@@ -807,7 +807,6 @@ def _make_pydantic_tool(
             deps.analysis.returned.add(spec.name)
         return projected_dict
 
-    is_write = spec.risk is ToolRisk.CONFIRM_WRITE
     tool = Tool.from_schema(
         _wrapped,
         name=spec.name,
@@ -815,8 +814,9 @@ def _make_pydantic_tool(
         json_schema=spec.params_model.model_json_schema(),
         takes_ctx=True,
     )
-    tool.requires_approval = is_write
-    tool.max_retries = 0 if is_write else max(0, int(read_tool_retries))
+    tool.requires_approval = spec.requires_approval
+    fixed = spec.fixed_retries
+    tool.max_retries = fixed if fixed is not None else max(0, int(read_tool_retries))
     return tool
 
 
