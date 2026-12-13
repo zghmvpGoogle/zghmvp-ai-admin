@@ -345,4 +345,43 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
     expect(patchCalled).toBe(false)
   })
+  test.each([true, false])('连接参数已变更时丢弃上次预检结果，成功状态为 %s', async (ok) => {
+    let pendingResolve!: () => void
+    const pending = new Promise<void>((resolve) => {
+      pendingResolve = resolve
+    })
+    let startedResolve!: () => void
+    const started = new Promise<void>((resolve) => {
+      startedResolve = resolve
+    })
+    const user = userEvent.setup()
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: [makeDataSourceItem()], total: 1, page: 1, page_size: 20 }),
+      ),
+      http.post('/api/v1/tenant/data-sources/preview-connection', async () => {
+        startedResolve()
+        await pending
+        return HttpResponse.json({
+          ok,
+          latency_ms: 5,
+          server_version: '18.6',
+          message: '已过期的结果',
+          tested_at: '2026-12-10T02:00:00Z',
+        })
+      }),
+    )
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
+    const row = (await screen.findByText('销售业务数仓（只读）')).closest('tr')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.click(dialog.getByRole('button', { name: '测试连接' }))
+    await started
+    await user.type(dialog.getByLabelText(/PostgreSQL 主机地址/), '2')
+    pendingResolve()
+    await waitFor(() => {
+      expect(dialog.getByRole('button', { name: '保存修改' })).toBeEnabled()
+    })
+    expect(dialog.queryByText(/已过期的结果/)).not.toBeInTheDocument()
+  })
 })

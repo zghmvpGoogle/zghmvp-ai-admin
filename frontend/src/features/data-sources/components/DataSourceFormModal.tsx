@@ -1,6 +1,6 @@
 import { Alert, Button, Input, Modal, TextArea } from '@heroui/react'
 import { Database, PlugZap } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import {
   DataSourceDbKind,
@@ -117,76 +117,18 @@ function DataSourceFormModalContent({
   const isSubmitting = createMutation.isPending || updateMutation.isPending
   const isPreviewing = previewMutation.isPending
 
-  const validateConnectionFields = (requirePasswordOnCreate: boolean): boolean => {
-    const errors: FormFieldErrors = {}
-    const cleanHost = host.trim()
-    const cleanDb = databaseName.trim()
-    const cleanSchema = schemaName.trim()
-    const cleanUser = username.trim()
-
-    if (!cleanHost) {
-      errors.host = '请输入数据库主机地址'
-    } else if (cleanHost.length > 255) {
-      errors.host = '主机地址长度不能超过 255 个字符'
-    }
-
-    if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) {
-      errors.port = '端口须为 1–65535 之间的整数'
-    }
-
-    if (!cleanDb) {
-      errors.database_name = '请输入业务数据库名'
-    } else if (cleanDb.length > 63) {
-      errors.database_name = '数据库名长度不能超过 63 个字符'
-    }
-
-    if (!cleanSchema || !SCHEMA_REGEX.test(cleanSchema)) {
-      errors.schema_name = 'Schema 须为合法 SQL 标识符（字母或下划线开头）'
-    }
-
-    if (!cleanUser) {
-      errors.username = '请输入只读数据库账号'
-    } else if (cleanUser.length > 63) {
-      errors.username = '账号长度不能超过 63 个字符'
-    }
-
-    if (requirePasswordOnCreate && mode === 'create' && !password) {
-      errors.password = '请输入只读数据库密码'
-    } else if (mode === 'edit' && requiresPasswordOnEdit && !password.trim()) {
-      errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
-    }
-
-    setFieldErrors((prev) => ({ ...prev, ...errors }))
-    return Object.keys(errors).length === 0
+  const previewVersion = useRef(0)
+  const invalidatePreview = () => {
+    previewVersion.current += 1
+    setPreviewResult(null)
   }
 
-  const validateBeforeSubmit = (): boolean => {
+  const connectionErrors = (): FormFieldErrors => {
     const errors: FormFieldErrors = {}
-    const cleanCode = code.trim()
-    const cleanName = name.trim()
-    const cleanDesc = description.trim()
     const cleanHost = host.trim()
     const cleanDb = databaseName.trim()
     const cleanSchema = schemaName.trim()
     const cleanUser = username.trim()
-
-    if (mode === 'create') {
-      if (!cleanCode) {
-        errors.code = '请输入数据源编码'
-      } else if (!CODE_REGEX.test(cleanCode)) {
-        errors.code = '须以小写字母开头，仅含小写字母、数字、下划线或连字符，长度 2–32 位'
-      }
-    }
-
-    if (!cleanName) {
-      errors.name = '请输入数据源名称'
-    } else if (cleanName.length > 64) {
-      errors.name = '数据源名称长度不能超过 64 个字符'
-    }
-
-    if (cleanDesc.length > 200) {
-      errors.description = '用途说明长度不能超过 200 个字符'
-    }
 
     if (!cleanHost) {
       errors.host = '请输入数据库主机地址'
@@ -220,6 +162,32 @@ function DataSourceFormModalContent({
       errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
     }
 
+    return errors
+  }
+
+  const validateBeforeSubmit = (): boolean => {
+    const errors = connectionErrors()
+    const cleanCode = code.trim()
+    const cleanName = name.trim()
+    const cleanDesc = description.trim()
+    if (mode === 'create') {
+      if (!cleanCode) {
+        errors.code = '请输入数据源编码'
+      } else if (!CODE_REGEX.test(cleanCode)) {
+        errors.code = '须以小写字母开头，仅含小写字母、数字、下划线或连字符，长度 2–32 位'
+      }
+    }
+
+    if (!cleanName) {
+      errors.name = '请输入数据源名称'
+    } else if (cleanName.length > 64) {
+      errors.name = '数据源名称长度不能超过 64 个字符'
+    }
+
+    if (cleanDesc.length > 200) {
+      errors.description = '用途说明长度不能超过 200 个字符'
+    }
+
     if (parsedTables.invalidNames.length > 0) {
       errors.allowed_tables = `以下表名不是合法 SQL 标识符：${parsedTables.invalidNames.slice(0, 3).join('、')}`
     } else {
@@ -236,8 +204,10 @@ function DataSourceFormModalContent({
   const handlePreviewConnection = async () => {
     setSubmitError(null)
     setPreviewResult(null)
-    setFieldErrors({})
-    if (!validateConnectionFields(true)) {
+    const version = ++previewVersion.current
+    const errors = connectionErrors()
+    setFieldErrors(errors)
+    if (Object.keys(errors).length > 0) {
       return
     }
     try {
@@ -253,10 +223,11 @@ function DataSourceFormModalContent({
           ssl_mode: sslMode,
         },
       })
-      if (res.status === 200) {
+      if (version === previewVersion.current && res.status === 200) {
         setPreviewResult(res.data)
       }
     } catch (error) {
+      if (version !== previewVersion.current) return
       const fieldMap = extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS)
       if (Object.keys(fieldMap).length > 0) {
         setFieldErrors((prev) => ({ ...prev, ...fieldMap }))
@@ -420,6 +391,7 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="例如：10.0.10.21 或 pg-ro.internal"
               onChange={(event) => {
+                invalidatePreview()
                 setHost(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, host: undefined }))
               }}
@@ -437,6 +409,7 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               isInvalid={Boolean(fieldErrors.port)}
               onChange={(next) => {
+                invalidatePreview()
                 setPort(next)
                 setFieldErrors((prev) => ({ ...prev, port: undefined }))
               }}
@@ -458,6 +431,7 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="例如：sales_analytics"
               onChange={(event) => {
+                invalidatePreview()
                 setDatabaseName(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, database_name: undefined }))
               }}
@@ -471,6 +445,7 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="public"
               onChange={(event) => {
+                invalidatePreview()
                 setSchemaName(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, schema_name: undefined }))
               }}
@@ -486,6 +461,7 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="例如：analytics_ro"
               onChange={(event) => {
+                invalidatePreview()
                 setUsername(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, username: undefined }))
               }}
@@ -519,6 +495,7 @@ function DataSourceFormModalContent({
                   : '请输入只读账号密码'
               }
               onChange={(event) => {
+                invalidatePreview()
                 setPassword(event.target.value)
                 setFieldErrors((prev) => ({ ...prev, password: undefined }))
               }}
@@ -538,6 +515,7 @@ function DataSourceFormModalContent({
                   next === DataSourceSslMode.prefer ||
                   next === DataSourceSslMode.require
                 ) {
+                  invalidatePreview()
                   setSslMode(next)
                 }
               }}
