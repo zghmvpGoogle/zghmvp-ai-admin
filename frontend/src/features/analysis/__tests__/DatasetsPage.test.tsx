@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -210,4 +210,33 @@ test('已停用的绑定仅能回显，搜索结果不可重新选入它', async
   await user.click(source)
   expect(await screen.findByRole('option', { name: '业务库1' })).toBeInTheDocument()
   expect(screen.queryByRole('option', { name: /停用仓库/ })).not.toBeInTheDocument()
+})
+
+test('拼音组合期间提交保留当前页，上屏后只查询一次中文关键词', async () => {
+  const seen: string[] = []
+  server.use(
+    http.get(sources, ({ request }) => {
+      const params = new URL(request.url).searchParams
+      const page = Number(params.get('page'))
+      seen.push(`${params.get('keyword') ?? ''}/${String(page)}`)
+      return HttpResponse.json({ items: [rows[page - 1]], total: 2, page, page_size: 1 })
+    }),
+  )
+  const { user, dialog, client } = await openEditor()
+  await user.click(await dialog.findByRole('button', { name: '下一页数据源' }))
+  await dialog.findByText('第 2 / 2 页')
+  const search = dialog.getByRole('searchbox', { name: '搜索数据源' })
+  fireEvent.compositionStart(search)
+  fireEvent.change(search, { target: { value: 'ye' } })
+  fireEvent.submit(dialog.getByRole('search', { name: '检索数据源' }))
+  await waitFor(() => {
+    expect(client.isFetching()).toBe(0)
+  })
+  expect(seen).toEqual(['/1', '/2'])
+  expect(dialog.getByText('第 2 / 2 页')).toBeInTheDocument()
+  fireEvent.change(search, { target: { value: '业务' } })
+  fireEvent.compositionEnd(search, { data: '业务' })
+  await user.click(dialog.getByRole('button', { name: '查询' }))
+  await dialog.findByText('第 1 / 2 页')
+  expect(seen).toEqual(['/1', '/2', '业务/1'])
 })

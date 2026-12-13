@@ -1,11 +1,12 @@
 import { Button, Input } from '@heroui/react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { useDataSourceQuery, useDataSourcesListQuery } from '@/features/data-sources/hooks'
 import { formatNumber } from '@/lib/format'
 
 export function DataSourcePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const isComposing = useRef(false)
   const [keyword, setKeyword] = useState('')
   const [page, setPage] = useState(1)
   const sources = useDataSourcesListQuery({ page, page_size: 100, status: 'enabled', ...(keyword ? { keyword } : {}) })
@@ -32,8 +33,15 @@ export function DataSourcePicker({ value, onChange }: { value: string; onChange:
         role="search"
         aria-label="检索数据源"
         className="flex items-center gap-2"
+        onCompositionStart={() => {
+          isComposing.current = true
+        }}
+        onCompositionEnd={() => {
+          isComposing.current = false
+        }}
         onSubmit={(event) => {
           event.preventDefault()
+          if (isComposing.current) return
           const term = new FormData(event.currentTarget).get('keyword')
           if (typeof term === 'string') {
             setKeyword(term.trim())
