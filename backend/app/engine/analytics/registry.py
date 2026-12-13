@@ -46,7 +46,9 @@ class NodeInfo(Strict, frozen=True):
         "lookup",
     ]
     privacy: Privacy
-    transform: Literal["identity", "aggregate", "ratio", "rename", "sql", "python", "join", "lookup"] = "identity"
+    transform: Literal["identity", "aggregate", "ratio", "rename", "formula", "sql", "python", "join", "lookup"] = (
+        "identity"
+    )
     inputs: tuple[Port, ...] = (Port(name="main", label="输入"),)
     outputs: tuple[Port, ...] = (Port(name="output", label="输出", required=False, multiple=True),)
     min_measures: int = Field(default=0, ge=0)

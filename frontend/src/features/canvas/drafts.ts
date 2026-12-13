@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
-import type { AnalysisResult, CanvasItem, DraftContent, Plan } from '@/api/generated/model'
+import type { AnalysisResult, CanvasItem, DraftContent, DraftValidation, Plan } from '@/api/generated/model'
 import {
   deriveAnalysisSchema,
   discardAnalysisDraft,
@@ -13,6 +13,12 @@ import { sessionStore } from '@/stores/session-store'
 import { address, ancestors, issueList, type createWorkspace, type Draft, type Results } from './model'
 
 type Store = ReturnType<typeof createWorkspace>
+
+function validationState(result: AnalysisResult | DraftValidation) {
+  return 'issues' in result
+    ? { issues: issueList.parse(result.issues), sqlPending: result.sql_pending }
+    : { issues: [], sqlPending: [] }
+}
 
 export function indexResults(result: AnalysisResult): Results {
   return Object.fromEntries(result.nodes.map((n) => [address(n.node_id, n.port), n]))
@@ -187,7 +193,7 @@ export function useDraftSession(
     session.schedule(content, plan)
   }, [draftReady, editable, conflict, draftError, dirty, plan, parameters, versions, saved, session, store])
   useEffect(() => {
-    store.setState({ results: {}, schema: {} })
+    store.setState({ results: {}, schema: {}, sqlPending: undefined })
   }, [store, versions, execute])
   useEffect(() => {
     if (conflict || !versions || !plan.nodes.length) return
@@ -203,14 +209,14 @@ export function useDraftSession(
       const result = response.data
       store.setState({
         schema: indexResults(result),
-        issues: 'issues' in result ? issueList.parse(result.issues) : [],
+        ...validationState(result),
         validationError: '',
       })
     }
     const timer = window.setTimeout(() => {
       void validate().catch((error: unknown) => {
         if (!signal.aborted && store.getState().current.plan === plan)
-          store.setState({ validationError: message(error), schema: {}, results: {} })
+          store.setState({ validationError: message(error), schema: {}, results: {}, sqlPending: undefined })
       })
     }, 250)
     return () => {

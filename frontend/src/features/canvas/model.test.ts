@@ -104,6 +104,7 @@ const item: CanvasItem = {
   updated_at: '2026-12-12T00:00:00Z',
   version: 1,
   confirmations: {},
+  python_provenance: {},
   grants: [],
 }
 const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
@@ -347,6 +348,9 @@ describe('端口图画布', () => {
         },
       },
     }
+    const handwritten = { ...python, id: 'second', config: { ...python.config, code_source: 'user' as const } }
+    expect(needsConfirmation(handwritten, confirmed)).toBe(false)
+    expect(needsConfirmation(handwritten)).toBe(false)
     expect(needsConfirmation(python, confirmed)).toBe(false)
     expect(savedPythonPending(confirmed)).toBe(false)
     expect(

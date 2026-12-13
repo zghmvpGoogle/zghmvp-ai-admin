@@ -130,7 +130,21 @@ class SortConfig(Strict):
     descending: bool = Field(False, title="降序")
 
 
+class FormulaConfig(Strict):
+    alias: Key = Field(title="新列名称", json_schema_extra={"x-initial": "calculated"})
+    expression: str = Field(
+        min_length=1,
+        max_length=1024,
+        title="公式",
+        description="支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+        json_schema_extra={"x-widget": "formula", "x-port": "main"},
+    )
+
+
 class SqlConfig(Strict):
+    code_source: Literal["user", "ai_draft"] = Field(
+        "user", title="代码来源", json_schema_extra={"x-hidden": True, "x-initial": "user"}
+    )
     sql: str = Field(
         min_length=1,
         max_length=8192,
@@ -323,6 +337,20 @@ class SortNode(BaseNode):
 
 
 @registry.register
+class FormulaNode(BaseNode):
+    info = NodeInfo(
+        label="公式",
+        category="计算",
+        description="用受限表达式新增一列，涉人数据须先保护汇总",
+        icon="braces",
+        privacy="post",
+        transform="formula",
+    )
+    type: Literal["formula"]
+    config: FormulaConfig
+
+
+@registry.register
 class SqlNode(BaseNode):
     info = NodeInfo(
         label="SQL", category="代码", description="编写受限聚合查询", icon="query", privacy="protect", transform="sql"
@@ -383,6 +411,7 @@ if TYPE_CHECKING:
         | RatioNode
         | SelectNode
         | SortNode
+        | FormulaNode
         | SqlNode
         | PythonNode
         | OutputNode

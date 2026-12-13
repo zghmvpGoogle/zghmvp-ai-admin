@@ -1,6 +1,8 @@
 import { useChat } from '@ai-sdk/react'
-import { Button } from '@heroui/react'
+import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
+import { contentOf } from '@/features/canvas/drafts'
+import type { Draft, Step } from '@/features/canvas/model'
 import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
 import { ProposalCard, type Ticket } from './ProposalCard'
 import { DeleteConversationButton } from './AnalysisHistoryCleanup'
@@ -44,13 +46,31 @@ export default function AnalysisChatPanel({ sessionManager, tenant }: Props) {
   return <Conversation key={binding.canvasId ?? 'blank'} {...binding} tenant={tenant} sessionManager={sessionManager} />
 }
 
+const instructions = {
+  sql: ['按维度统计数量', '计算平均值'],
+  python: ['将度量乘以二', '计算平均值'],
+  formula: ['将度量乘以二', '将空值填零', '计算文本长度', '提取年份'],
+}
+export interface AssistantProps extends Props {
+  editor: ProposalEditor
+}
+interface Target {
+  kind: keyof typeof instructions
+  snapshot: () => Draft
+  apply: (node: Step, proposal: string) => void
+}
+export function NodeAssistant({ target, ...props }: AssistantProps & { target: Target }) {
+  return <Conversation {...props} canvasId={props.editor.store.getState().saved?.id} target={target} />
+}
+
 function Conversation({
+  target,
   tenant,
   canvasId,
   evidence,
   editor,
   sessionManager,
-}: Props & { canvasId?: string; evidence?: string | null; editor?: ProposalEditor }) {
+}: Props & { canvasId?: string; evidence?: string | null; editor?: ProposalEditor; target?: Target }) {
   const client = useQueryClient()
   const [datasetId, setDatasetId] = useState('')
   const dataset =
@@ -67,7 +87,7 @@ function Conversation({
   const log = useRef<HTMLDivElement>(null)
   const params = { canvas_id: canvasId, page_size: 100 }
   const history = useListAnalysisConversations(params, {
-    query: { queryKey: withTenantQueryKey(getListAnalysisConversationsQueryKey(params), tenant) },
+    query: { queryKey: withTenantQueryKey(getListAnalysisConversationsQueryKey(params), tenant), enabled: !target },
   })
   const items = history.data?.status === 200 ? history.data.data.items : []
   const controller = useRef(new AbortController())
@@ -150,8 +170,8 @@ function Conversation({
     }
   }
 
-  async function send() {
-    const text = input.trim()
+  async function send(instruction?: string) {
+    const text = instruction ?? input.trim()
     if (!text || pending || streaming) return
     setPending(true)
     setFailure('')
@@ -167,10 +187,17 @@ function Conversation({
         if (response.status !== 201) throw new Error('创建分析会话失败')
         conversationId = response.data.conversation_id
         setId(conversationId)
-        void history.refetch()
+        if (!target) void history.refetch()
       }
       const proposal = editor && dataset && !editor.blocked ? await captureBase(editor, dataset) : undefined
       if (controller.current.signal.aborted) return
+      if (target && proposal && dataset && editor) {
+        const snapshot = target.snapshot()
+        proposal.anchor = snapshot.selected
+        proposal.anchor_port = 'output'
+        proposal.draft = contentOf(snapshot, proposal.draft.dataset_versions, editor.store.getState().saved)
+        setTicket(undefined)
+      }
       received.current = false
       answered.current = false
       sending.current = proposal
@@ -184,6 +211,60 @@ function Conversation({
       setPending(false)
     }
   }
+
+  if (target && editor)
+    return (
+      <section
+        aria-label="节点助手"
+        className="grid min-w-0 gap-2 rounded-lg border border-separator bg-surface-secondary p-3 text-sm"
+      >
+        <p className="font-medium">节点助手</p>
+        <p className="text-xs text-muted">仅发送支持的指令、节点类型和输入字段代号与类型。请按下方示例描述计算。</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <TextArea
+            className="min-w-0 flex-1"
+            aria-label="起草指令"
+            placeholder={instructions[target.kind][0]}
+            rows={1}
+            maxLength={120}
+            value={input}
+            onChange={(event) => {
+              setInput(event.target.value)
+            }}
+          />
+          <Button
+            size="sm"
+            isDisabled={!input.trim() || pending || streaming || editor.blocked}
+            onPress={() => void send(`起草${target.kind === 'formula' ? '公式' : target.kind}${input.trim()}`)}
+          >
+            起草候选
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {instructions[target.kind].map((label) => (
+            <Button
+              key={label}
+              size="sm"
+              variant="outline"
+              isDisabled={pending || streaming || editor.blocked}
+              onPress={() => void send(`起草${target.kind === 'formula' ? '公式' : target.kind}${label}`)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {streaming && <p role="status">正在校验候选…</p>}
+        {(error || failure) && (
+          <p role="alert" className="text-danger">
+            {failure || failureMessage(error)}
+          </p>
+        )}
+        {ticket && <ProposalCard key={ticket.base.turn_id} editor={editor} ticket={ticket} onNode={target.apply} />}
+        {!streaming && !pending && !ticket && messages.length > 0 && !error && (
+          <p role="status">请检查输入列是否支持这项运算。</p>
+        )}
+      </section>
+    )
 
   return (
     <>
@@ -255,6 +336,9 @@ function Conversation({
           <div className="flex flex-col items-start gap-2">
             {[
               ...(dataset ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图'] : []),
+              ...(editor?.dataset
+                ? ['起草 SQL 按维度统计数量', ...(editor.specs.python?.can_add ? ['起草 Python 将度量乘以二'] : [])]
+                : []),
               '有哪些可用字段',
               '支持哪些节点类型',
               ...(canvasId ? ['解释当前画布结构'] : []),

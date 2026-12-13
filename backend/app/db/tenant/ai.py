@@ -248,6 +248,8 @@ class AnalysisProposal(TenantBase):
     base_digest: Mapped[str] = mapped_column(String(64))
     candidate_digest: Mapped[str] = mapped_column(String(64))
     operations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    # 独立于会话正文与操作清理，防止换节点、另存或删历史后伪装为手写。
+    code_fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
     state: Mapped[str] = mapped_column(String(20))
     decision_id: Mapped[UUID | None]
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

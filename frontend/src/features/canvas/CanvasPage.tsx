@@ -91,6 +91,7 @@ export function CanvasPage() {
     future,
     saved,
     schema: known,
+    sqlPending,
     results,
     undo,
     redo,
@@ -357,7 +358,14 @@ export function CanvasPage() {
               <Button
                 size="sm"
                 variant="outline"
-                isDisabled={!!comparison || !root || busy || conflict || !!draftError}
+                isDisabled={
+                  !!comparison ||
+                  !root ||
+                  busy ||
+                  conflict ||
+                  !!draftError ||
+                  (dirty && !sqlPending && plan.nodes.some((n) => n.type === 'sql'))
+                }
                 onPress={() => {
                   show({ type: 'save' })
                 }}
@@ -657,6 +665,7 @@ export function CanvasPage() {
                     draft={current}
                     fitRequest={fitRequest}
                     saved={saved}
+                    sqlPending={sqlPending}
                     results={execute && versions && dataset ? results : {}}
                     progress={execution.nodes}
                     disabled={busy || !editable}
@@ -719,6 +728,15 @@ export function CanvasPage() {
           specs={specs}
           draft={current}
           initial={modal.node}
+          assistant={
+            can('ai:assistant:use') && !draftError && tenant && versions
+              ? {
+                  sessionManager,
+                  tenant,
+                  editor: { store, specs, dataset, datasets, flush: () => drafts.flush(), blocked: busy },
+                }
+              : undefined
+          }
           point={modal.point}
           issues={problems.filter((i) => i.node_id === modal.node.id)}
           dataset={modal.dataset}
@@ -728,8 +746,8 @@ export function CanvasPage() {
           close={close}
           pending={needsConfirmation(modal.node, saved)}
           readOnly={!editable || (modal.node.type === 'python' && !author)}
-          apply={(next) => {
-            edit(next)
+          apply={(next, proposal) => {
+            edit(next, proposal)
             close()
           }}
         />
@@ -796,12 +814,16 @@ export function CanvasPage() {
           {...common}
           item={saved}
           parameters={parameters}
-          submit={(name, is_recipe) => {
+          sql={plan.nodes.filter((n) => n.type === 'sql').filter((n) => sqlPending?.includes(n.id))}
+          submit={(name, is_recipe, confirmed) => {
             action.mutate(async () => {
               const issue = validateDraft(current, specs)
               if (issue) throw new Error(issue)
               const draft_revision = await drafts.flush()
               const response = await saveAnalysisCanvas({
+                sql_confirmations: Object.fromEntries(
+                  await Promise.all(confirmed.map(async (n) => [n.id, await codeDigest(n.config.sql)] as const)),
+                ),
                 proposal_id: proposalId,
                 draft_revision,
                 id: saved?.id,

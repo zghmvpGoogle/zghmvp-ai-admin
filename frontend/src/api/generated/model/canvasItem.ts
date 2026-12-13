@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CanvasItemConfirmations } from './canvasItemConfirmations';
+import type { CanvasItemPythonProvenance } from './canvasItemPythonProvenance';
 import type { DatasetGrant } from './datasetGrant';
 import type { Parameter } from './parameter';
 import type { Plan } from './plan';
@@ -19,6 +20,7 @@ export interface CanvasItem {
   is_recipe?: boolean;
   /** @maxItems 32 */
   parameters?: Parameter[];
+  python_provenance: CanvasItemPythonProvenance;
   id: string;
   version: number;
   updated_at: string;

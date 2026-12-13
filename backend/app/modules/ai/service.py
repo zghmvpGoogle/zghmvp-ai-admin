@@ -1069,6 +1069,8 @@ async def stream_ai_chat(
             turn = AnalysisTurn(
                 intent, catalog, facts, recheck, anchor=anchor, anchor_port=base.anchor_port if base else None
             )
+            if base:
+                await analysis_service.proposals.node_input(fresh, t_sess, base, turn, secret_box, settings)
         await t_sess.rollback()
 
         # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
@@ -1453,6 +1455,16 @@ async def stream_ai_chat(
             open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
         ):
             await p_s.rollback()
+            checked = None
+            if base and turn and turn.batch and result.output == turn.intent:
+                try:
+                    checked = await analysis_service.proposals.prepare_proposal(
+                        ctx, t_s, base, turn, secret_box, settings
+                    )
+                except KeyError, ValueError:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
+                await turn.check()
+                end_now = effective_clock().astimezone(UTC)
             guard = await enter_tenant_write_guard(
                 ctx,
                 p_s,
@@ -1460,10 +1472,10 @@ async def stream_ai_chat(
                 required_permission=AI_ASSISTANT_USE,
                 clock=lambda: end_now,
             )
-            if base and turn and turn.batch and result.output == turn.intent:
+            if base and turn and checked:
                 try:
                     proposal_id = await analysis_service.proposals.publish_proposal(
-                        guard.ctx, t_s, conversation_id, run_id, base, turn, secret_box, settings, end_now
+                        guard.ctx, t_s, conversation_id, run_id, base, turn, checked, end_now
                     )
                 except KeyError, ValueError:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None

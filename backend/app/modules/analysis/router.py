@@ -164,6 +164,7 @@ async def list_canvases(ctx: TenantContextDep, db: TenantWriteSession, platform:
                 "can_edit": True,
                 "is_owner": True,
                 "confirmations": {},
+                "python_provenance": {},
             }
         )
     ),
@@ -304,7 +305,7 @@ async def discard_draft(
     operation_id="validateAnalysisDraft",
     summary="校验候选并推导可确定的端口结构",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
-    responses=contract_examples(dto.DraftValidation(nodes=[], issues=[])),
+    responses=contract_examples(dto.DraftValidation(nodes=[], issues=[], sql_pending=[])),
 )
 async def validate_draft(
     payload: dto.DraftContent,

@@ -27,6 +27,7 @@ const item: CanvasItem = {
   definition: { schema_version: 2, nodes: [node], edges: [] },
   grants: [],
   confirmations: {},
+  python_provenance: {},
 }
 const props = { item, node, author: true, submit: vi.fn(), close: vi.fn(), busy: false }
 

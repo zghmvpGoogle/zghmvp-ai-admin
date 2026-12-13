@@ -20,7 +20,7 @@ from pydantic import (
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.analytics.facts import RunFacts, Sentence
-from app.engine.analytics.graph import Issue
+from app.engine.analytics.graph import Issue, PortState
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
 from app.engine.analytics.registry import NodeSpec, Strict
@@ -127,6 +127,7 @@ class CanvasFields(Strict):
 
 
 class CanvasSave(CanvasFields):
+    sql_confirmations: dict[Identifier, str] = Field(default_factory=dict, max_length=64)
     proposal_id: UUID | None = None
     draft_revision: UUID | None = None
     id: UUID | None = None
@@ -195,7 +196,15 @@ class Stamp(CanvasVersion):
     confirmed_at: datetime
 
 
+class PythonProvenance(CanvasVersion):
+    author_account_id: UUID
+    code_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    origin: Literal["user", "ai_draft"]
+    migrated: bool = False
+
+
 class CanvasItem(CanvasFields):
+    python_provenance: dict[str, PythonProvenance]
     id: UUID
     version: int
     updated_at: datetime
@@ -362,6 +371,9 @@ class AnalysisResult(BaseModel):
 
 class DraftValidation(AnalysisResult):
     issues: list[Issue]
+    sql_pending: list[Identifier]
+    # 只供服务端节点助手判断实际输入端口的保护状态，不进入响应或外发上下文。
+    _ports: dict[tuple[str, str], PortState] = PrivateAttr(default_factory=dict)
 
 
 class DraftResult(AnalysisResult):

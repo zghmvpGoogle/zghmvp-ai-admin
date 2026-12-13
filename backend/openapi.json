@@ -30001,6 +30001,67 @@
                       "can_add": true
                     },
                     {
+                      "label": "公式",
+                      "category": "计算",
+                      "description": "用受限表达式新增一列，涉人数据须先保护汇总",
+                      "icon": "braces",
+                      "privacy": "post",
+                      "transform": "formula",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "formula",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "alias": {
+                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "title": "新列名称",
+                            "type": "string",
+                            "x-initial": "calculated"
+                          },
+                          "expression": {
+                            "description": "支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+                            "maxLength": 1024,
+                            "minLength": 1,
+                            "title": "公式",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "formula"
+                          }
+                        },
+                        "required": [
+                          "alias",
+                          "expression"
+                        ],
+                        "title": "FormulaConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "SQL",
                       "category": "代码",
                       "description": "编写受限聚合查询",
@@ -30036,6 +30097,17 @@
                       "config_schema": {
                         "additionalProperties": false,
                         "properties": {
+                          "code_source": {
+                            "default": "user",
+                            "enum": [
+                              "user",
+                              "ai_draft"
+                            ],
+                            "title": "代码来源",
+                            "type": "string",
+                            "x-hidden": true,
+                            "x-initial": "user"
+                          },
                           "sql": {
                             "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
                             "maxLength": 8192,
@@ -30459,6 +30531,7 @@
                   },
                   "is_recipe": false,
                   "parameters": [],
+                  "python_provenance": {},
                   "id": "00000000-0000-4000-8000-000000000001",
                   "version": 1,
                   "updated_at": "2026-12-12T00:00:00Z",
@@ -30899,7 +30972,8 @@
                 "example": {
                   "nodes": [],
                   "status": null,
-                  "issues": []
+                  "issues": [],
+                  "sql_pending": []
                 }
               }
             }
@@ -39353,6 +39427,13 @@
             "maxItems": 32,
             "title": "Parameters"
           },
+          "python_provenance": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PythonProvenance"
+            },
+            "type": "object",
+            "title": "Python Provenance"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -39395,6 +39476,7 @@
         "required": [
           "name",
           "definition",
+          "python_provenance",
           "id",
           "version",
           "updated_at",
@@ -39444,6 +39526,16 @@
             "type": "array",
             "maxItems": 32,
             "title": "Parameters"
+          },
+          "sql_confirmations": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Sql Confirmations"
           },
           "proposal_id": {
             "anyOf": [
@@ -43712,12 +43804,21 @@
             },
             "type": "array",
             "title": "Issues"
+          },
+          "sql_pending": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            },
+            "type": "array",
+            "title": "Sql Pending"
           }
         },
         "type": "object",
         "required": [
           "nodes",
-          "issues"
+          "issues",
+          "sql_pending"
         ],
         "title": "DraftValidation"
       },
@@ -45579,6 +45680,63 @@
           "config"
         ],
         "title": "FilterNode"
+      },
+      "FormulaConfig": {
+        "properties": {
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "新列名称",
+            "x-initial": "calculated"
+          },
+          "expression": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "公式",
+            "description": "支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。",
+            "x-port": "main",
+            "x-widget": "formula"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "alias",
+          "expression"
+        ],
+        "title": "FormulaConfig"
+      },
+      "FormulaNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "formula",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/FormulaConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "FormulaNode"
       },
       "GrantCopyCreatedCounts": {
         "properties": {
@@ -47765,6 +47923,7 @@
               "aggregate",
               "ratio",
               "rename",
+              "formula",
               "sql",
               "python",
               "join",
@@ -48865,6 +49024,9 @@
                   "$ref": "#/components/schemas/SortNode"
                 },
                 {
+                  "$ref": "#/components/schemas/FormulaNode"
+                },
+                {
                   "$ref": "#/components/schemas/SqlNode"
                 },
                 {
@@ -48884,6 +49046,7 @@
                   "chart": "#/components/schemas/ChartNode",
                   "dataset": "#/components/schemas/DatasetNode",
                   "filter": "#/components/schemas/FilterNode",
+                  "formula": "#/components/schemas/FormulaNode",
                   "join": "#/components/schemas/JoinNode",
                   "lookup": "#/components/schemas/LookupNode",
                   "output": "#/components/schemas/OutputNode",
@@ -51287,6 +51450,47 @@
         ],
         "title": "PythonNode"
       },
+      "PythonProvenance": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "author_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Author Account Id"
+          },
+          "code_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Code Sha256"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ai_draft"
+            ],
+            "title": "Origin"
+          },
+          "migrated": {
+            "type": "boolean",
+            "title": "Migrated",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "author_account_id",
+          "code_sha256",
+          "origin"
+        ],
+        "title": "PythonProvenance"
+      },
       "RatioConfig": {
         "properties": {
           "numerator": {
@@ -53396,6 +53600,17 @@
       },
       "SqlConfig": {
         "properties": {
+          "code_source": {
+            "type": "string",
+            "enum": [
+              "user",
+              "ai_draft"
+            ],
+            "title": "代码来源",
+            "default": "user",
+            "x-hidden": true,
+            "x-initial": "user"
+          },
           "sql": {
             "type": "string",
             "maxLength": 8192,

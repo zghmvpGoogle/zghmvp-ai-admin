@@ -1,6 +1,6 @@
 import { Button } from '@heroui/react'
 import { useState } from 'react'
-import type { CanvasItem, DatasetGrant, Parameter, RunParameters } from '@/api/generated/model'
+import type { CanvasItem, DatasetGrant, Parameter, RunParameters, SqlNode } from '@/api/generated/model'
 import { getListAnalysisCanvasesQueryKey, useListAnalysisCanvases } from '@/api/generated/react-query/analysis/analysis'
 import { ProTable } from '@/components/common/ProTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
@@ -127,9 +127,17 @@ export function Library({
 export function SaveDialog({
   item,
   parameters,
+  sql,
   submit,
   ...common
-}: Common & { item?: CanvasItem; parameters: Parameter[]; submit: (name: string, recipe: boolean) => void }) {
+}: Common & {
+  item?: CanvasItem
+  parameters: Parameter[]
+  sql: SqlNode[]
+  submit: (name: string, recipe: boolean, confirmed: SqlNode[]) => void
+}) {
+  const [confirmed, confirm] = useState(false)
+  const requiresCheck = sql.length > 0
   const [name, setName] = useState(item?.name ?? '')
   const [recipe, setRecipe] = useState(!!item?.is_recipe || parameters.length > 0)
   return (
@@ -137,12 +145,26 @@ export function SaveDialog({
       title="保存画布"
       {...common}
       action="保存"
-      disabled={!name.trim()}
+      disabled={!name.trim() || (requiresCheck && !confirmed)}
       submit={() => {
-        submit(name.trim(), recipe)
+        submit(name.trim(), recipe, confirmed ? sql : [])
       }}
     >
       <Text label="画布名称" value={name} maxLength={80} change={setName} />
+      {requiresCheck && (
+        <div className="grid gap-2">
+          <p className="text-warning-soft-foreground">AI 起草·待确认</p>
+          {sql.map((n) => (
+            <pre
+              key={n.id}
+              className="max-h-48 overflow-auto rounded-md bg-surface-secondary p-3 text-xs wrap-anywhere whitespace-pre-wrap"
+            >
+              {n.config.sql}
+            </pre>
+          ))}
+          <ProCheckbox label="已核对并确认以上 SQL" checked={confirmed} onChange={confirm} />
+        </div>
+      )}
       <ProCheckbox label="设为分析配方" checked={recipe} disabled={parameters.length > 0} onChange={setRecipe} />
       {recipe && (
         <p className="text-muted">

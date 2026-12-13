@@ -13,6 +13,7 @@ export const NodeSpecTransform = {
   aggregate: 'aggregate',
   ratio: 'ratio',
   rename: 'rename',
+  formula: 'formula',
   sql: 'sql',
   python: 'python',
   join: 'join',

@@ -849,6 +849,7 @@ async def canvases(
                     "parameters": row.parameters,
                     "updated_at": row.updated_at,
                     "confirmations": row.confirmations,
+                    "python_provenance": row.python_provenance,
                     "can_edit": access.can_edit and _check(ctx, ANALYSIS_CANVAS_MANAGE),
                     "is_owner": access.is_owner,
                     "grants": await grant_names(ctx, db, _CANVAS, row.id) if access.is_owner else [],
@@ -953,6 +954,22 @@ def _check_constants(plan: Plan, parameters: list[Parameter], name: str = "") ->
         raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
 
 
+def _pending_sql(plan: Plan, original: Plan | None, known: set[str]) -> list[str]:
+    previous = {n.id: n for n in original.nodes if isinstance(n, SqlNode)} if original else {}
+    pending = []
+    for node in plan.nodes:
+        if not isinstance(node, SqlNode):
+            continue
+        before = previous.get(node.id)
+        if before != node and (
+            node.id in known
+            or node.config.code_source == "ai_draft"
+            or (before and before.config.code_source == "ai_draft")
+        ):
+            pending.append(node.id)
+    return pending
+
+
 async def save_canvas(
     ctx: TenantContext,
     db: AsyncSession,
@@ -988,6 +1005,9 @@ async def save_canvas(
     if not await _dependencies(ctx, db, row.dataset_ids | plan.dataset_ids, lock=True):
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
     confirmations = {}
+    provenance = {}
+    known = await proposals.known_drafts(ctx, db, plan)
+    pending_sql = _pending_sql(plan, original, known)
     if old:
         _require(ctx, ANALYSIS_PYTHON_AUTHOR)
     drafts = {
@@ -1001,13 +1021,29 @@ async def save_canvas(
         if isinstance(n, PythonNode) and n.config.code_source == "ai_draft" and old.get(n.id) != n
     )
     for node in plan.nodes:
+        if isinstance(node, SqlNode) and node.id in pending_sql:
+            if payload.sql_confirmations.get(node.id) != digest(node.config.sql):
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请先核对并确认 SQL 草稿")
+            node.config.code_source = "ai_draft"
         if isinstance(node, PythonNode):
             _require(ctx, ANALYSIS_PYTHON_AUTHOR)
             previous = old.get(node.id)
+            if previous != node and node.id in known and node.config.code_source != "ai_draft":
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请保留 AI 起草的 Python 来源并另行确认")
+            provenance[node.id] = (
+                row.python_provenance[node.id]
+                if previous == node
+                else dto.PythonProvenance(
+                    version=row.version,
+                    author_account_id=ctx.require_human_account_id(),
+                    code_sha256=digest(node.config.code),
+                    origin=node.config.code_source,
+                ).model_dump(mode="json")
+            )
             if previous and previous.config.code_source == "ai_draft" and node.config.code_source != "ai_draft":
                 raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
-            if node.config.code_source == "user":
-                if previous != node and digest(node.config.code) in drafts:
+            if node.config.code_source == "user" and previous is None:
+                if digest(node.config.code) in drafts:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请先显式确认相同代码的 Python 草稿")
                 confirmations[node.id] = _stamp(ctx, node, row.version, clock)
             elif (
@@ -1028,6 +1064,7 @@ async def save_canvas(
     row.is_recipe = payload.is_recipe
     row.parameters = [p.model_dump(mode="json") for p in payload.parameters]
     row.confirmations = confirmations
+    row.python_provenance = provenance
     if payload.proposal_id:
         await proposals.link_save(ctx, db, payload, row, proposal)
     db.add(row)
@@ -1258,7 +1295,7 @@ async def _evaluate(
     execution: Execution | None = None,
     tracker: runs.RunTracker | None = None,
     issues: list[Issue] | None = None,
-    isolate_structure: bool = False,
+    inference: runs.RunTracker | None = None,
     other_sources: dict[UUID, bool] | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
@@ -1278,21 +1315,26 @@ async def _evaluate(
             raise _invalid(graph.issues)
         facts = None if schema_only else RunFacts(graph, limits.threshold)
         outputs: dict[tuple[str, str], State] = {}
-        if isolate_structure:
+        if inference:
             if not schema_only or request is not None:
                 raise RuntimeError("隔离结构推导不允许传入运行请求")
             if issues:
                 return dto.AnalysisResult(nodes=[])
-            outputs = await asyncio.to_thread(
-                run,
-                Job(limits, deadline=deadline),
-                graph,
-                views,
-                digest(graph.plan.model_dump_json()),
-                None,
-                lambda *_: None,
-                structure_parameters=parameters,
-            )
+            job = Job(limits, deadline=deadline)
+
+            def infer(_progress: Progress) -> dict[tuple[str, str], State]:
+                return run(
+                    job,
+                    graph,
+                    views,
+                    digest(graph.plan.model_dump_json()),
+                    None,
+                    lambda *_: None,
+                    structure_parameters=parameters,
+                )
+
+            # 取消时等隔离进程退出再释放名额，不产生业务执行记录。
+            outputs = await inference.supervise(job, infer)
         elif not schema_only:
             if execution is None or request is None:
                 raise RuntimeError("运行缺少授权输入")
@@ -1319,7 +1361,7 @@ async def _evaluate(
                     raise TimeoutError("画布超时")
                 if target and target != node.id:
                     continue
-                state = graph.states[address].shape if schema_only and not isolate_structure else outputs[address]
+                state = graph.states[address].shape if schema_only and not inference else outputs[address]
                 if monotonic() > deadline:
                     raise TimeoutError("画布超时")
                 visible = state.visible(schema_only)
@@ -1380,7 +1422,7 @@ async def _candidate(
     box: SecretBox,
     settings: Settings,
     *,
-    proposal: bool = False,
+    inference: runs.RunTracker | None = None,
 ) -> tuple[AnalysisCanvas | None, Plan | None, dto.DraftValidation]:
     row = await _base(ctx, db, payload)
     issues = []
@@ -1399,7 +1441,7 @@ async def _candidate(
                 issues.append(Issue(code="invalid_config", node_id=item.id, field=field))
     await _check_draft_sources(ctx, db, payload.dataset_versions)
     if not any(isinstance(n, DatasetNode) for n in nodes):
-        return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")])
+        return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")], sql_pending=[])
     # 不完整配置不进入受检计划。保留合法上游的结构，任何问题都阻断整图预览。
     ids = {n.id for n in nodes}
     plan = Plan(
@@ -1414,15 +1456,17 @@ async def _candidate(
     views = await _sources(ctx, db, plan.dataset_ids, box, settings, structure_only=True, executing=False)
     graph = PlanGraph(plan)
     result = await _evaluate(
-        graph, payload.parameters, None, views, _limits(ctx), True, [], issues=issues, isolate_structure=proposal
+        graph, payload.parameters, None, views, _limits(ctx), True, [], issues=issues, inference=inference
     )
-    if proposal:
+    if inference:
         # 手工搭图可暂留仅有结构的涉人分支。提案不得把未汇总的涉人端口当作输出。
         connected = {(edge.source, edge.source_port) for edge in plan.edges}
         for address, state in graph.states.items():
             if state.person_related and not state.protected and address not in connected:
                 issues.append(Issue(code="person_needs_aggregate", node_id=address[0], port=address[1]))
-    return row, plan, dto.DraftValidation(nodes=result.nodes, issues=issues)
+    validation = dto.DraftValidation(nodes=result.nodes, issues=issues, sql_pending=[])
+    validation._ports = graph.states
+    return row, plan, validation
 
 
 async def validate_draft(
@@ -1434,16 +1478,26 @@ async def validate_draft(
     settings: Settings,
 ) -> dto.DraftValidation:
     ctx = await _snapshot(ctx, db, platform)
-    _, _, result = await _candidate(ctx, db, payload, box, settings)
+    row, plan, result = await _candidate(ctx, db, payload, box, settings)
+    if plan and any(isinstance(n, SqlNode) for n in plan.nodes):
+        known = await proposals.known_drafts(ctx, db, plan, sql_only=True)
+        result.sql_pending = _pending_sql(plan, _stored(row) if row else None, known)
     return result
 
 
 def _check_python(row: AnalysisCanvas, plan: Plan) -> None:
     for node in plan.nodes:
         if isinstance(node, PythonNode):
+            source = dto.PythonProvenance.model_validate(row.python_provenance[node.id])
             raw = row.confirmations.get(node.id)
             stamp = dto.Stamp.model_validate(raw) if raw else None
-            if not stamp or stamp.version > row.version or stamp.confirmed_code_sha256 != digest(node.config.code):
+            if (
+                not stamp
+                or not source.version <= stamp.version <= row.version
+                or source.origin != node.config.code_source
+                or source.code_sha256 != digest(node.config.code)
+                or stamp.confirmed_code_sha256 != source.code_sha256
+            ):
                 raise AppError(ErrorCode.PERMISSION_DENIED, "Python 代码尚未确认")
 
 

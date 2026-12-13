@@ -1,18 +1,19 @@
 """提案只属于发起人的分析会话。只有 receive_proposal 是工具，其余入口由流终帧或用户操作调用。"""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.analysis import PROPOSAL_INTENTS, AnalysisTurn, Catalog, Dataset
+from app.ai.analysis import PROPOSAL_INTENTS, PROPOSE, AnalysisTurn, AssistantInput, Catalog, Dataset, draft_kind
 from app.ai.gateway import resolve_scene_route
-from app.ai.proposal import ProposalBatch, Proposed
+from app.ai.proposal import DraftCode, ProposalBatch, Proposed
 from app.ai.quota import shanghai_month_start
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
-from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_MANAGE, ANALYSIS_DATASET_READ
+from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_MANAGE, ANALYSIS_DATASET_READ, ANALYSIS_PYTHON_AUTHOR
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
@@ -21,13 +22,38 @@ from app.db.ai_enums import AiKeySource, AiScene
 from app.db.platform.ai import AiQuotaMonth
 from app.db.tenant.ai import AiConversation, AnalysisProposal
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft
+from app.engine.analytics.nodes import PythonNode, SqlNode
 from app.engine.analytics.plan import Plan
-from app.modules.analysis import proposal, service
+from app.modules.analysis import proposal, runs, service
 from app.modules.analysis import schemas as dto
 
 
-async def receive_proposal(turn: AnalysisTurn | None, batch: ProposalBatch) -> Proposed:
-    if turn is None or turn.intent not in PROPOSAL_INTENTS:
+async def known_drafts(ctx: TenantContext, db: AsyncSession, plan: Plan, *, sql_only: bool = False) -> set[str]:
+    try:
+        fingerprints = {
+            n.id: proposal.code_fingerprint(n)
+            for n in plan.nodes
+            if isinstance(n, SqlNode) or (not sql_only and isinstance(n, PythonNode))
+        }
+    except ValueError as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请检查代码语法") from exc
+    if not fingerprints:
+        return set()
+    found = set(
+        await db.scalars(
+            sa.select(AnalysisProposal.code_fingerprint).where(
+                AnalysisProposal.account_id == ctx.account_id,
+                AnalysisProposal.code_fingerprint.in_(list(fingerprints.values())),
+            )
+        )
+    )
+    return {key for key, value in fingerprints.items() if value in found}
+
+
+async def receive_proposal(
+    turn: AnalysisTurn | None, batch: ProposalBatch | DraftCode, tool: str = PROPOSE
+) -> Proposed:
+    if turn is None or turn.intent not in PROPOSAL_INTENTS or turn.proposal_tool != tool:
         raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可提出改动")
     await turn.check()
     # 同轮并发工具只接收一个批次，任何不同的第二批均使整轮失败。
@@ -126,12 +152,13 @@ async def _validate(
     box: SecretBox,
     settings: Settings,
     protected: bool,
+    tracker: runs.RunTracker,
 ) -> tuple[Plan, dto.DraftValidation]:
-    graph = proposal.replay(base.draft.definition, changes)
+    graph = proposal.rebuild(base, changes)
     candidate = dto.DraftContent.model_validate(
         {**base.draft.model_dump(), "definition": graph, "dataset_versions": base.dataset_versions}
     )
-    _, plan, stats = await service._candidate(ctx, db, candidate, box, settings, proposal=True)
+    _, plan, stats = await service._candidate(ctx, db, candidate, box, settings, inference=tracker)
     if not plan or stats.issues or plan.dataset_ids != base.dataset_versions.keys():
         raise _conflict()
     if protected and not any(n.info.privacy == "protect" for n in plan.nodes):
@@ -168,6 +195,101 @@ async def _audit(db: AsyncSession, row: AnalysisProposal, failure: str | None = 
     )
 
 
+async def node_input(
+    ctx: TenantContext, db: AsyncSession, base: dto.ProposalBase, turn: AnalysisTurn, box: SecretBox, settings: Settings
+) -> None:
+    kind = draft_kind(turn.intent)
+    if not kind:
+        return
+    if kind == "python":
+        service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+    graph = base.draft.definition
+    selected = next((n for n in graph.nodes if n.id == base.anchor), None)
+    if not selected:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请选择要起草的节点或上游端口")
+    source, port = selected.id, base.anchor_port
+    if selected.type == kind:
+        edges = [e for e in graph.edges if e.target == selected.id and e.target_port == "main"]
+        if len(edges) != 1:
+            raise _conflict()
+        source, port = edges[0].source, edges[0].source_port
+    _, _, stats = await service._candidate(ctx, db, base.draft, box, settings)
+    result = next((n for n in stats.nodes if n.node_id == source and n.port == port), None)
+    upstream = stats._ports.get((source, port)) if port else None
+    if not result or not upstream:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请先补全上游节点")
+    columns = result.columns
+    if kind == "formula" and upstream.person_related:
+        if not upstream.protected:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "涉人公式须先按部门保护汇总")
+        columns = {name: dtype for name, dtype in columns.items() if name in upstream.shape.view.measures}
+        if not columns:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "请选择含有汇总度量的输入端口")
+    turn.input_names = tuple(columns)
+    turn.node_input = AssistantInput.model_validate(
+        {
+            "kind": kind,
+            "protected": upstream.person_related,
+            "columns": {
+                f"F{i}": (
+                    "number"
+                    if dtype.startswith(("Int", "UInt", "Float", "Decimal"))
+                    else "date"
+                    if dtype.startswith("Date")
+                    else "text"
+                    if dtype == "String"
+                    else "boolean"
+                    if dtype == "Boolean"
+                    else "other"
+                )
+                for i, dtype in enumerate(columns.values(), 1)
+            },
+        }
+    )
+
+
+@dataclass(frozen=True)
+class Inferred:
+    plan: Plan
+    stats: dto.DraftValidation
+    changes: list[proposal.Change]
+    vocabulary: proposal.Vocabulary
+    digest: str
+
+
+async def infer(
+    ctx: TenantContext,
+    db: AsyncSession,
+    base: dto.ProposalBase,
+    changes: list[proposal.Change],
+    vocabulary: proposal.Vocabulary,
+    box: SecretBox,
+    settings: Settings,
+) -> Inferred:
+    # 名额的登记与释放各自提交短事务。调用方尚未进入写守卫或持有任何行锁。
+    await db.rollback()
+    async with runs.RunTracker(ctx, db, uuid4(), service._limits(ctx), base.draft.canvas_id, candidate=True) as tracker:
+        plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected, tracker)
+        return Inferred(plan, stats, changes, vocabulary, proposal.candidate_digest(plan, base.draft.parameters))
+
+
+async def prepare_proposal(
+    ctx: TenantContext, db: AsyncSession, base: dto.ProposalBase, turn: AnalysisTurn, box: SecretBox, settings: Settings
+) -> Inferred:
+    catalog, anchor, vocabulary = await proposal_input(ctx, db, base.draft.canvas_id, base)
+    if (catalog, anchor) != (turn.catalog, turn.anchor):
+        raise _conflict()
+    if isinstance(turn.batch, DraftCode) and turn.node_input:
+        if turn.node_input.kind == "python":
+            service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+        changes = proposal.draft_changes(base, turn.batch, turn.node_input, turn.input_names)
+    elif isinstance(turn.batch, ProposalBatch):
+        changes = proposal.normalize(base, turn.batch, vocabulary, branch=turn.intent == "branch")
+    else:
+        raise _conflict()
+    return await infer(ctx, db, base, changes, vocabulary, box, settings)
+
+
 async def publish_proposal(
     ctx: TenantContext,
     db: AsyncSession,
@@ -175,8 +297,7 @@ async def publish_proposal(
     run_id: UUID,
     base: dto.ProposalBase,
     turn: AnalysisTurn,
-    box: SecretBox,
-    settings: Settings,
+    checked: Inferred,
     now: datetime,
 ) -> UUID:
     conv = await db.get(AiConversation, conversation_id, with_for_update=True)
@@ -187,8 +308,15 @@ async def publish_proposal(
     catalog, anchor, vocabulary = await proposal_input(ctx, db, conv.canvas_id, base, lock=True)
     if (catalog, anchor) != (turn.catalog, turn.anchor):
         raise _conflict()
-    changes = proposal.normalize(base, turn.batch, vocabulary, branch=turn.intent == "branch")
-    plan, _ = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected)
+    # 锁内只重放已校验操作，对比当前基线重建的定义，不生成第二批节点编号或启动进程。
+    changes = checked.changes
+    plan = Plan.model_validate(proposal.rebuild(base, changes).model_dump())
+    if vocabulary != checked.vocabulary or checked.digest != proposal.candidate_digest(plan, base.draft.parameters):
+        raise _conflict()
+    if any(isinstance(n, PythonNode) for n in plan.nodes):
+        service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+    updated = {c.after.id for c in changes if isinstance(c.after, dto.DraftNode)}
+    code = next((n for n in plan.nodes if n.id in updated and isinstance(n, PythonNode | SqlNode)), None)
     row = AnalysisProposal(
         run_id=run_id,
         conversation_id=conversation_id,
@@ -201,7 +329,8 @@ async def publish_proposal(
         canvas_id=conv.canvas_id,
         base_version=base.draft.version,
         base_digest=proposal.base_digest(base),
-        candidate_digest=proposal.candidate_digest(plan, base.draft.parameters),
+        candidate_digest=checked.digest,
+        code_fingerprint=proposal.code_fingerprint(code) if code else None,
         operations=[c.model_dump(mode="json") for c in changes],
         state="ready",
         expires_at=now + timedelta(minutes=15),
@@ -231,9 +360,8 @@ async def review_proposal(
     settings: Settings,
     clock: UtcClock,
 ) -> dto.ProposalReview:
-    ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=AI_ASSISTANT_USE, clock=clock)).ctx
     base, action = payload.base, payload.action
-    row = await db.scalar(
+    query = (
         sa.select(AnalysisProposal)
         .join(AiConversation)
         .where(
@@ -245,8 +373,32 @@ async def review_proposal(
             AiConversation.account_id == ctx.account_id,
             AiConversation.employee_id == ctx.employee_id,
         )
-        .with_for_update()
     )
+    checked = None
+    if action in {"inspect", "accept"}:
+        snapshot = await db.scalar(query)
+        if (
+            snapshot
+            and snapshot.state in {"ready", "accepted"}
+            and snapshot.expires_at > read_clock(clock)
+            and snapshot.base_digest == proposal.base_digest(base)
+            and snapshot.policy_version == ctx.grants.policy_version
+        ):
+            try:
+                _, _, vocabulary = await proposal_input(ctx, db, snapshot.canvas_id, base)
+                changes = [proposal.Change.model_validate(c) for c in snapshot.operations]
+                checked = await infer(ctx, db, base, changes, vocabulary, box, settings)
+            except (AppError, ValueError, KeyError) as exc:
+                if isinstance(exc, AppError) and exc.code not in {
+                    ErrorCode.VALIDATION_FAILED,
+                    ErrorCode.PERMISSION_DENIED,
+                    ErrorCode.OBJECT_VERSION_CONFLICT,
+                    ErrorCode.NOT_FOUND,
+                }:
+                    raise
+        await db.rollback()
+    ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=AI_ASSISTANT_USE, clock=clock)).ctx
+    row = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
     if not row or ctx.is_support_session or (payload.proposal_id and payload.proposal_id != row.id):
         raise AppError(ErrorCode.NOT_FOUND, "未找到本人提案")
     if action != "inspect" and row.decision_id and row.decision_id != payload.decision_id:
@@ -271,8 +423,12 @@ async def review_proposal(
                 raise _conflict()
             _, _, vocabulary = await proposal_input(ctx, db, row.canvas_id, base, lock=True)
             changes = [proposal.Change.model_validate(c) for c in row.operations]
-            plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected)
-            if row.candidate_digest != proposal.candidate_digest(plan, base.draft.parameters):
+            if not checked or checked.vocabulary != vocabulary or checked.changes != changes:
+                raise _conflict()
+            plan, stats = checked.plan, checked.stats
+            if any(isinstance(n, PythonNode) for n in plan.nodes):
+                service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+            if row.candidate_digest != checked.digest:
                 raise _conflict()
         except (AppError, ValueError, KeyError) as exc:
             # 隔离进程或资源暂不可用不代表基线已变更，原样返回错误，允许重新复核。

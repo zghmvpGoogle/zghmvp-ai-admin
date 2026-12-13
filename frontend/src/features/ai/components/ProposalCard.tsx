@@ -53,9 +53,30 @@ function Changes({ editor, base, plan }: { editor: ProposalEditor; base: Proposa
     <ul className="flex flex-col gap-1 break-words">
       {diff.plan.nodes.map((n) => {
         const change = diff.nodes.get(n.id)
-        if (!change || n.type === 'sql' || n.type === 'python') return null
+        if (!change) return null
         const old: Record<string, unknown> = { ...before.nodes.find((b) => b.id === n.id)?.config }
         const next: Record<string, unknown> = { ...plan.nodes.find((b) => b.id === n.id)?.config }
+        if (n.type === 'sql' || n.type === 'python' || n.type === 'formula') {
+          const key = n.type === 'sql' ? 'sql' : n.type === 'python' ? 'code' : 'expression'
+          if (old[key] === next[key] && old.code_source === next.code_source) return null
+          return (
+            <li key={n.id} className="grid min-w-0 gap-1">
+              <strong>
+                {change} · {label(n.id)} · AI 起草·待确认
+              </strong>
+              {old[key] != null && (
+                <pre className="max-h-48 overflow-auto rounded-md bg-surface-secondary p-2 wrap-anywhere whitespace-pre-wrap">
+                  原文{'\n'}
+                  {display(old[key])}
+                </pre>
+              )}
+              <pre className="max-h-48 overflow-auto rounded-md bg-accent-soft p-2 wrap-anywhere whitespace-pre-wrap text-accent-soft-foreground">
+                候选{'\n'}
+                {display(next[key])}
+              </pre>
+            </li>
+          )
+        }
         const fields = editor.specs[n.type]?.form.properties ?? {}
         return (
           <li key={n.id}>
@@ -105,7 +126,15 @@ async function decide(ticket: Ticket, action: ProposalRequestAction, proposalId?
   return result.data
 }
 
-export function ProposalCard({ ticket, editor }: { ticket: Ticket; editor: ProposalEditor }) {
+export function ProposalCard({
+  ticket,
+  editor,
+  onNode,
+}: {
+  ticket: Ticket
+  editor: ProposalEditor
+  onNode?: (node: Plan['nodes'][number], proposal: string) => void
+}) {
   const { base } = ticket
   const [review, setReview] = useState<ProposalReview>()
   const [busy, setBusy] = useState(false)
@@ -165,13 +194,22 @@ export function ProposalCard({ ticket, editor }: { ticket: Ticket; editor: Propo
     const signal = controller.current.signal
     try {
       const decision =
-        action === 'accept' && dataset ? { ...ticket, base: await captureBase(editor, dataset, base.turn_id) } : ticket
+        action === 'accept' && dataset && !onNode
+          ? { ...ticket, base: await captureBase(editor, dataset, base.turn_id) }
+          : ticket
       signal.throwIfAborted()
       const result = await decide(decision, action, id, signal)
       signal.throwIfAborted()
       if (result.state === 'accepted' && action === 'accept') {
         const latest = analysisBinding.getState().editor
-        if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
+        if (onNode) {
+          const node = result.candidate?.nodes.find((n) => n.id === base.anchor)
+          if (!node || !latest || latest.store !== editor.store || !isCurrent(editor, base) || editor.blocked) {
+            setReview(await decide(ticket, 'cancel', id, signal))
+            return
+          }
+          onNode(node, id)
+        } else if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
           setReview(await decide(ticket, 'cancel', id, signal))
           return
         }
@@ -222,27 +260,31 @@ export function ProposalCard({ ticket, editor }: { ticket: Ticket; editor: Propo
       </p>
       <Changes editor={editor} base={base} plan={candidate} />
       <div className="flex flex-wrap gap-1">
-        <Button
-          size="sm"
-          variant="outline"
-          onPress={() => {
-            editor.store.setState({ comparison: comparing ? undefined : copy })
-          }}
-        >
-          {comparing ? '返回草稿' : '查看差异'}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          isDisabled={branch?.proposalId === id}
-          onPress={() => {
-            editor.store.setState({ branch: copy, comparison: copy })
-          }}
-        >
-          {branch?.proposalId === id ? '已保留分支' : '保留为分支'}
-        </Button>
+        {!onNode && (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={() => {
+                editor.store.setState({ comparison: comparing ? undefined : copy })
+              }}
+            >
+              {comparing ? '返回草稿' : '查看差异'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={branch?.proposalId === id}
+              onPress={() => {
+                editor.store.setState({ branch: copy, comparison: copy })
+              }}
+            >
+              {branch?.proposalId === id ? '已保留分支' : '保留为分支'}
+            </Button>
+          </>
+        )}
         <Button size="sm" isDisabled={busy || editor.blocked} onPress={() => void act('accept')}>
-          应用到草稿
+          {onNode ? '填入编辑器' : '应用到草稿'}
         </Button>
         <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => void act('reject')}>
           放弃

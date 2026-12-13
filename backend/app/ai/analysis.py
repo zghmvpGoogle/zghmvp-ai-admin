@@ -12,11 +12,19 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 
 from app.ai.prompts import get_prompt_version
-from app.ai.proposal import ProposalBatch, Proposed
+from app.ai.proposal import DraftCode, ProposalBatch, Proposed
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiScene
 
 type Intent = Literal[
+    "sql_count",
+    "sql_avg",
+    "python_double",
+    "python_mean",
+    "formula_double",
+    "formula_null",
+    "formula_length",
+    "formula_year",
     "graph",
     "fields",
     "nodes",
@@ -47,6 +55,7 @@ type NodeKind = Literal[
     "chart",
     "sql",
     "python",
+    "formula",
 ]
 type NodeCode = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
 
@@ -64,6 +73,17 @@ class Dataset(Fragment):
     columns: dict[Annotated[str, Field(pattern=r"^F[1-9][0-9]?$", max_length=3)], Literal["dimension", "measure"]]
     protected: bool
     roots: tuple[NodeCode, ...] = ()
+
+
+class AssistantInput(Fragment):
+    source: Literal["node_input"] = "node_input"
+    kind: Literal["python", "sql", "formula"]
+    port: Literal["main"] = "main"
+    columns: dict[
+        Annotated[str, Field(pattern=r"^F[1-9][0-9]?$", max_length=3)],
+        Literal["number", "text", "date", "boolean", "other"],
+    ]
+    protected: bool
 
 
 class Catalog(Fragment):
@@ -89,6 +109,14 @@ class Facts(Fragment):
 
 
 QUESTIONS: dict[Intent, str] = {
+    "sql_count": "起草 SQL 按维度统计数量",
+    "sql_avg": "起草 SQL 计算平均值",
+    "python_double": "起草 Python 将度量乘以二",
+    "python_mean": "起草 Python 计算平均值",
+    "formula_double": "起草公式将度量乘以二",
+    "formula_null": "起草公式将空值填零",
+    "formula_length": "起草公式计算文本长度",
+    "formula_year": "起草公式提取年份",
     "summary": "按部门统计数量",
     "bar": "按部门统计数量并画柱状图",
     "line": "改为折线图",
@@ -105,6 +133,14 @@ QUESTIONS: dict[Intent, str] = {
     "facts": "解读本次汇总结果",
 }
 _PATTERNS: dict[Intent, str] = {
+    "sql_count": r"(?:起草|生成|写)?(?i:sql)(?:按(?:部门|维度))?(?:统计(?:人数|数量|记录数)|计数)?",
+    "sql_avg": r"(?:起草|生成|写)?(?i:sql)(?:计算|求)平均值",
+    "python_double": r"(?:起草|生成|写)?(?i:python)(?:将度量乘以[二2]|翻倍)?",
+    "python_mean": r"(?:起草|生成|写)?(?i:python)(?:计算|求)平均值",
+    "formula_double": r"(?:起草|生成|写)?公式(?:将度量乘以[二2]|翻倍)?",
+    "formula_null": r"(?:起草|生成|写)?公式将空值填[零0]",
+    "formula_length": r"(?:起草|生成|写)?公式计算文本长度",
+    "formula_year": r"(?:起草|生成|写)?公式提取年份",
     "summary": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)",
     "bar": r"按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)(?:并|，)?(?:画|绘制|生成)(?:一张)?柱状图",
     "line": r"(?:把选中图表)?改为折线图",
@@ -144,12 +180,32 @@ def parse_intent(question: str) -> Intent:
 DESCRIBE = "analysis_describe"
 READ_FACTS = "analysis_read_facts"
 PROPOSE = "analysis_propose"
+DRAFT_SQL = "analysis_draft_sql"
+DRAFT_PYTHON = "analysis_draft_python"
+DRAFT_FORMULA = "analysis_draft_formula"
+DRAFT_TOOLS = {"sql": DRAFT_SQL, "python": DRAFT_PYTHON, "formula": DRAFT_FORMULA}
+
+
+def draft_kind(intent: Intent) -> Literal["python", "sql", "formula"] | None:
+    if intent.startswith("python_"):
+        return "python"
+    if intent.startswith("sql_"):
+        return "sql"
+    return "formula" if intent.startswith("formula_") else None
+
+
 PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts"}
 DESCRIPTIONS = {
     PROPOSE: (
         "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集。"
         "多源用 roots 找入口，列用 D1.F1、D2.F1 等代号，M1 为汇总度量，不保存或执行。"
     ),
+    DRAFT_SQL: "起草只读聚合 SQL。仅从 dataset 读取，按维度分组，禁止别名、筛选及子查询。",
+    DRAFT_PYTHON: (
+        "起草受限 Python，单个 compute(df) 函数，仅有一条 return。引用度量用 pl.col('F1')，"
+        "非涉人返回 df.with_columns((pl.col('F1') * 2).alias('result'))，涉人返回汇总字典。"
+    ),
+    DRAFT_FORMULA: "起草单列公式，使用 F 代号、四则运算、比较、if、coalesce、length 或 year。",
     DESCRIBE: "读取授权数据集、字段代号、节点类型与连接关系",
     READ_FACTS: "读取已运行节点的受保护汇总",
 }
@@ -163,7 +219,14 @@ class AnalysisTurn:
     check: Callable[[], Awaitable[None]]
     anchor: NodeCode | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
-    batch: ProposalBatch | None = None
+    batch: ProposalBatch | DraftCode | None = None
+    node_input: AssistantInput | None = None
+    input_names: tuple[str, ...] = ()
+
+    @property
+    def proposal_tool(self) -> str:
+        return DRAFT_TOOLS.get(draft_kind(self.intent) or "", PROPOSE)
+
     returned: set[str] = field(default_factory=set)
     attempts: int = 0
     audit: dict[str, int] = field(default_factory=dict)
@@ -172,12 +235,18 @@ class AnalysisTurn:
         # 不转发 SDK 的历史、思考、工具调用参数、错误、动态描述、元数据或输出 Schema。
         # 仅用静态签名。提案不回放工具参数或本地字段映射。
         proposing = self.intent in PROPOSAL_INTENTS
-        name = PROPOSE if proposing else READ_FACTS if self.intent == "facts" else DESCRIBE
+        name = self.proposal_tool if proposing else READ_FACTS if self.intent == "facts" else DESCRIBE
         if self.intent not in QUESTIONS:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析意图无效")
         fragments: list[dict[str, object]] = [{"source": "intent", "intent": self.intent}]
         tools: list[ToolDefinition] = []
-        if proposing:
+        if draft_kind(self.intent):
+            if self.node_input is None or self.node_input.kind != draft_kind(self.intent):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "未授权起草该节点")
+            fragments.append(
+                AssistantInput.model_validate_json(self.node_input.model_dump_json()).model_dump(mode="json")
+            )
+        elif proposing:
             fragments.append(Catalog.model_validate_json(self.catalog.model_dump_json()).model_dump(mode="json"))
             if self.anchor is not None:
                 if self.anchor_port not in ("output", "matched", "unmatched"):
@@ -199,7 +268,9 @@ class AnalysisTurn:
                 ToolDefinition(
                     name=name,
                     description=DESCRIPTIONS[name],
-                    parameters_json_schema=(ProposalBatch if proposing else NoArguments).model_json_schema(),
+                    parameters_json_schema=(
+                        DraftCode if draft_kind(self.intent) else ProposalBatch if proposing else NoArguments
+                    ).model_json_schema(),
                 )
             )
             if self.attempts:
@@ -229,7 +300,12 @@ class AnalysisTurn:
         return messages, ModelRequestParameters(function_tools=tools), schema_chars
 
     def answer(self, output: object) -> str:
-        if self.intent in PROPOSAL_INTENTS and self.batch and PROPOSE in self.returned and output == self.intent:
+        if (
+            self.intent in PROPOSAL_INTENTS
+            and self.batch
+            and self.proposal_tool in self.returned
+            and output == self.intent
+        ):
             return "提案已通过结构校验，请查看差异。"
         if output == "clarify":
             return "请说明你想了解画布结构、可用字段、节点类型还是本次汇总结果。"
@@ -271,6 +347,7 @@ class AnalysisTurn:
             "sort": "排序",
             "output": "输出",
             "chart": "图表展示",
+            "formula": "公式",
             "sql": "SQL",
             "python": "Python",
         }

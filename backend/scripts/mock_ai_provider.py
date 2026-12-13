@@ -167,6 +167,23 @@ def _decide_response(
 
     if user_text.startswith('[{"source":"intent","intent":'):
         intent = json.loads(user_text)[0]["intent"]
+        for kind in ("python", "sql", "formula"):
+            tool = f"analysis_draft_{kind}"
+            if not _has_tool_named(tool_list, tool):
+                continue
+            context = json.loads(user_text)[1]
+            measure = next((k for k, t in context["columns"].items() if t == "number"), None)
+            codes = {
+                "sql_count": "SELECT F1, count(*) FROM dataset GROUP BY F1",
+                "sql_avg": f"SELECT avg({measure}) FROM dataset",
+                "python_double": f'def compute(df): return df.with_columns((pl.col("{measure}") * 2).alias("result"))',
+                "python_mean": f'def compute(df): return {{"result": df["{measure}"].mean()}}',
+                "formula_double": f"{measure} * 2",
+                "formula_null": f"coalesce({measure}, 0)",
+                "formula_year": "year(F1)",
+                "formula_length": "length(F1)",
+            }
+            return 200, None, [_make_tool_call(tool, {"code": codes[intent]})]
         if _has_tool_named(tool_list, "analysis_propose"):
             source = json.loads(user_text)[1]["datasets"][0]
             operation = "distinct_person" if source["protected"] else "count"

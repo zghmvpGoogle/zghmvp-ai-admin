@@ -268,7 +268,8 @@ export function savedPythonPending(item?: CanvasItem) {
 export function needsConfirmation(node: Step, item?: CanvasItem) {
   return (
     node.type === 'python' &&
-    node.config.code_source === 'ai_draft' &&
+    (node.config.code_source === 'ai_draft' ||
+      !!item?.definition.nodes.some((n) => n.type === 'python' && n.id === node.id)) &&
     (!item?.confirmations[node.id] ||
       JSON.stringify(
         item.definition.nodes.find((n) => n.id === node.id),
@@ -378,6 +379,7 @@ export function structure(
           columns = config.success ? [...dimensions, ...config.data.measures.map((m) => m.alias)] : []
           break
         }
+        case 'formula':
         case 'ratio': {
           const parsed = ratio.safeParse(node.config)
           columns = parsed.success ? [...columns, parsed.data.alias] : []
@@ -423,6 +425,7 @@ interface Workspace {
   draftError: string
   conflict: boolean
   validationError: string
+  sqlPending?: string[]
   current: Draft
   past: Draft[]
   future: Draft[]
@@ -450,6 +453,7 @@ function invalidate(s: Workspace, current: Draft) {
   return {
     current,
     schema,
+    sqlPending: undefined,
     issues: [],
     results: {},
     validationError: '',
@@ -509,6 +513,7 @@ export function createWorkspace() {
           branch: undefined,
           ...(keepHistory ? {} : { past: [], future: [] }),
           schema: {},
+          sqlPending: undefined,
           results: {},
           issues: [],
           validationError: '',

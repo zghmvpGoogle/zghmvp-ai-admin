@@ -49,7 +49,9 @@ function Form({
         columns: [...person.columns, 'level'],
       }
     : personal
-      ? person
+      ? type === 'formula'
+        ? { ...person, grouped: true, personal: false }
+        : person
       : main
   const [values, change] = useState<Values>(() => ({ ...createNode(spec, 'node', dataset, source).config }))
   const [kind, setKind] = useState<Parameter['kind']>('dimension')
@@ -85,6 +87,22 @@ describe('按节点目录生成表单', () => {
   ] as const)('渲染 %s 的配置控件', (type, text) => {
     render(<Form type={type} />)
     expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+  })
+  it('在光标处替换公式字段，涉人输入只列出度量', async () => {
+    const user = userEvent.setup()
+    const formula = specFor(specs, 'formula')
+    expect(allowed(formula, main)).toBe(true)
+    expect(allowed(formula, person)).toBe(false)
+    expect(allowed(formula, { ...person, grouped: true, personal: false })).toBe(true)
+    expect(allowed(formula, { ...person, grouped: true, personal: false, measures: [] })).toBe(false)
+    render(<Form type="formula" personal />)
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '公式' })
+    expect(field).toHaveValue('sales')
+    await user.type(field, ' + sales')
+    field.setSelectionRange(8, 13)
+    await user.click(screen.getByRole('button', { name: 'cost' }))
+    expect(field).toHaveValue('sales + cost')
+    expect(screen.queryByRole('button', { name: 'department_name' })).toBeNull()
   })
   it('图表要求上游已汇总，分类和度量按列角色初始化', () => {
     const spec = specFor(specs, 'chart')

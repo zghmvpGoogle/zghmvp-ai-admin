@@ -7,7 +7,7 @@ from sqlalchemy.pool import NullPool
 
 from app.db.audit_partitioning import APP_RUNTIME_ROLE
 from app.engine.analytics.graph import PlanGraph
-from app.engine.analytics.plan import Plan
+from app.engine.analytics.plan import Plan, digest
 from tests.conftest import ALEMBIC_INI, temporary_tenant_database
 
 
@@ -90,6 +90,17 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
             ).all()
             == before
         )
+        source, account = db.exec_driver_sql("""
+            SELECT python_provenance->'next', account_id FROM analysis_canvases c
+            JOIN employees e ON e.id=c.created_by WHERE c.name='画布'
+        """).one()
+        assert source == {
+            "author_account_id": str(account),
+            "version": 5,
+            "origin": "user",
+            "migrated": True,
+            "code_sha256": digest("def compute(df): return 1"),
+        }
         assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 3
         definitions = db.exec_driver_sql("SELECT definition FROM analysis_canvases").scalars().all()
         assert len(definitions) == 3

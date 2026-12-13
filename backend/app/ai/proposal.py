@@ -112,5 +112,9 @@ class ProposalBatch(Closed):
     )
 
 
+class DraftCode(Closed):
+    code: str = Field(min_length=1, max_length=8192, description="节点候选正文，只能用输入端口的 F 代号引用列")
+
+
 class Proposed(Closed):
     status: Literal["received"] = "received"

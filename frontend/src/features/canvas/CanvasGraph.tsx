@@ -86,6 +86,7 @@ interface Props {
   fitRequest: number
   draft: Draft
   saved?: CanvasItem
+  sqlPending?: string[]
   results: Results
   progress: NodeStatus[]
   disabled: boolean
@@ -307,6 +308,7 @@ const Flow = lazy(async () => {
     draft,
     fitRequest,
     saved,
+    sqlPending,
     results,
     progress,
     select,
@@ -335,14 +337,16 @@ const Flow = lazy(async () => {
         (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
       )
       const result = spec.outputs.map((p) => results[address(node.id, p.name)]).find(Boolean),
-        pending = needsConfirmation(node, saved)
+        pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
       const run = progress.find((n) => n.node_id === node.id)
       const status = problems.some((i) => i.code === 'required_input')
         ? '请连接输入端口'
         : problems.length
           ? '请检查端口或配置'
           : pending
-            ? 'Python 待确认'
+            ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
+              ? 'AI 起草·待确认'
+              : 'Python 待确认'
             : result?.suppressed
               ? protection(result)
               : result?.schema_only

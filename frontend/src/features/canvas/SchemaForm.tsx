@@ -1,4 +1,5 @@
-import { Button } from '@heroui/react'
+import { Button, TextArea } from '@heroui/react'
+import { useRef } from 'react'
 import { z } from 'zod'
 import type { DatasetItem, Parameter } from '@/api/generated/model'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
@@ -28,6 +29,7 @@ const mapping = z.record(z.string(), z.string())
 
 export function SchemaForm(props: Props) {
   const { spec, fields, values, inputs, dataset, kind, setKind, change, readOnly, pivotWarning } = props
+  const expression = useRef<HTMLTextAreaElement>(null)
   return Object.entries(fields).map(([key, f]) => {
     const s = f['x-port'] ? input(f, inputs) : inputs.main
     if (
@@ -211,6 +213,54 @@ export function SchemaForm(props: Props) {
         case 'number':
           return (
             <ProNumberInput key={key} label={label} value={typeof value === 'number' ? value : null} onChange={set} />
+          )
+        case 'formula':
+          return (
+            <div key={key} className="grid min-w-0 gap-2">
+              <label className="grid gap-1">
+                {label}
+                <TextArea
+                  ref={expression}
+                  value={text}
+                  maxLength={1024}
+                  rows={3}
+                  readOnly={readOnly}
+                  spellCheck={false}
+                  className="w-full font-mono"
+                  onChange={(event) => {
+                    set(event.target.value)
+                  }}
+                />
+              </label>
+              <p className="text-xs text-muted">{f.description}</p>
+              {!readOnly && (
+                <div className="flex flex-wrap gap-1" role="group" aria-label="插入字段">
+                  {(s.personRelated ? s.measures : s.columns).map((name) => (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      key={name}
+                      onPress={() => {
+                        const field = expression.current
+                        if (!field) return
+                        const start = field.selectionStart
+                        const next = text.slice(0, start) + name + text.slice(field.selectionEnd)
+                        if (next.length > 1024) return
+                        set(next)
+                        requestAnimationFrame(() => {
+                          if (field.isConnected) {
+                            field.focus()
+                            field.setSelectionRange(start + name.length, start + name.length)
+                          }
+                        })
+                      }}
+                    >
+                      {name}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
           )
         case 'code': {
           if (!f['x-language']) throw new Error('代码字段缺少语言')

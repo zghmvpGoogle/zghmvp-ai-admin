@@ -65,6 +65,7 @@ class AnalysisCanvas(TenantBase):
     is_recipe: Mapped[bool]
     parameters: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     confirmations: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    python_provenance: Mapped[dict[str, Any]] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

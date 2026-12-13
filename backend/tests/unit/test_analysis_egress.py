@@ -2,6 +2,7 @@
 
 import asyncio
 from decimal import Decimal
+from typing import Literal
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -26,7 +27,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.tools import ToolDefinition
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Fact, Facts, parse_intent
+from app.ai.analysis import AnalysisTurn, AssistantInput, Catalog, Dataset, Fact, Facts, parse_intent
 from app.ai.gateway import GatewayModel, ResolvedModelTarget, ResolvedSceneRoute
 from app.core.errors import AppError
 from app.db.ai_enums import AiKeySource, AiProviderCode, AiScene
@@ -34,7 +35,10 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import _make_streami
 
 
 @pytest.mark.parametrize("stream", [True, False])
-def test_final_request_rebuilt_on_primary_fallback_and_retry(stream: bool) -> None:
+@pytest.mark.parametrize("kind", [None, "sql", "python", "formula"])
+def test_final_request_rebuilt_on_primary_fallback_and_retry(
+    stream: bool, kind: Literal["sql", "python", "formula"] | None
+) -> None:
     injected = "李华 E07 人事部 alias99 SELECT salary FROM private_table"
     observed: list[str] = []
 
@@ -79,11 +83,15 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(stream: bool) -> No
         None,
         check,
     )
+    if kind:
+        turn.intent = "sql_count" if kind == "sql" else "python_double" if kind == "python" else "formula_double"
+        turn.node_input = AssistantInput(kind=kind, columns={"F1": "number"}, protected=False)
+        turn.input_names = (injected,)
     gateway = GatewayModel(
         route=ResolvedSceneRoute(
             scene=AiScene.ANALYSIS_CHAT,
             key_source=AiKeySource.PLATFORM,
-            prompt_version="v1",
+            prompt_version="v3",
             primary=target("primary"),
             backup=target("fallback"),
             monthly_token_quota=100000,
@@ -128,7 +136,7 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(stream: bool) -> No
     async def run() -> None:
         for step in range(3):
             if step == 2:
-                turn.returned.add("analysis_describe")
+                turn.returned.add(turn.proposal_tool if kind else "analysis_describe")
             if stream:
                 async with gateway.request_stream(history, {"extra_body": {"raw": injected}}, params) as events:
                     async for _ in events:
@@ -149,7 +157,14 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(stream: bool) -> No
         assert marker not in str(observed)
     assert "issue_code" in observed[2]
     assert "F1" in observed[4]
-    assert "dimension" in observed[4]
+    if kind:
+        assert f"analysis_draft_{kind}" in observed[0]
+        assert "node_input" in observed[4]
+        assert "number" in observed[4]
+        if kind != "python":
+            assert "analysis_draft_python" not in observed[0]
+    else:
+        assert "dimension" in observed[4]
 
 
 def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
