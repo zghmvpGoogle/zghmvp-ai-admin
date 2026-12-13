@@ -534,6 +534,36 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                             assert log["row_count"] == 0
                         assert all(secret not in str(log) for secret in ("销售部", "办事处", "score", "compute("))
                     assert all(secret not in str(logs) for secret in ("department_key", str(a), str(b)))
+                if source == "employee_no":
+                    # 模拟收紧前已保存、已确认的涉人代码。空表也必须在校验时拒绝，不能改写原定义。
+                    for fn in ("median", "std", "var"):
+                        code = f'def compute(df): return df["score"].{fn}()'
+                        with local.begin() as c:
+                            c.execute(
+                                text("""
+                                    UPDATE analysis_canvases SET
+                                        definition = jsonb_set(definition, '{nodes,3,config,code}',
+                                            to_jsonb(CAST(:code AS text))),
+                                        python_provenance = jsonb_set(python_provenance, '{py,code_sha256}',
+                                            to_jsonb(CAST(:hash AS text))),
+                                        confirmations = jsonb_set(confirmations, '{py,confirmed_code_sha256}',
+                                            to_jsonb(CAST(:hash AS text)))
+                                    WHERE id = :id
+                                """),
+                                {"id": created.json()["id"], "code": code, "hash": sha256(code.encode()).hexdigest()},
+                            )
+                        for action in ("schema", "execute"):
+                            rejected = client.post(f"{path}/{action}", headers=viewer, json={"version": 2})
+                            assert rejected.status_code == 422, rejected.text
+                            assert "涉人 Python 汇总仅支持 mean 和 sum" in rejected.json()["message"]
+                            (issue,) = rejected.json()["detail"]["issues"]
+                            assert (issue["code"], issue["node_id"], issue["field"]) == (
+                                "person_reduction_forbidden",
+                                "py",
+                                "code",
+                            )
+                        stored = client.get(path, headers=owner).json()["definition"]
+                        assert stored["nodes"][3]["config"]["code"] == code
         finally:
             local.dispose()
             biz.dispose()

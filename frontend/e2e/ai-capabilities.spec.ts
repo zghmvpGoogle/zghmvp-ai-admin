@@ -237,6 +237,8 @@ async function acceptCodeRecipe(
   await expect(page.getByText('版本 3', { exact: true })).toBeVisible()
   const ownerResult = await run()
   expect(ownerResult.nodes.at(-1)?.rows.length).toBeGreaterThan(1)
+  const formula = page.locator('.react-flow__node').filter({ hasText: '公式' })
+  await expect(formula).toHaveAccessibleName(/calculated最高，为 /)
   const capture = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).slice(before).join('')
   expect(capture).toContain('analysis_draft_formula')
   expect(capture).toContain('analysis_draft_python')

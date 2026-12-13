@@ -236,7 +236,9 @@ it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空�
     server.use(http.delete(`${path}/:id`, () => new HttpResponse(null, { status: 204 })))
     fireEvent.click(screen.getByRole('button', { name: /删除分析会话 当前对话/ }))
     fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
-    await waitFor(() => { expect(queryClient.getQueryState(cleanup)?.isInvalidated).toBe(true); })
+    await waitFor(() => {
+      expect(queryClient.getQueryState(cleanup)?.isInvalidated).toBe(true)
+    })
     act(() => {
       analysisBinding.setState({ tenant }, true)
     })

@@ -22,6 +22,7 @@ from app.engine.analytics.nodes import (
     UnionNode,
 )
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
+from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
 
@@ -415,6 +416,10 @@ class PlanGraph:
                         declarations=declarations,
                     )
                     self.states[node.id, port.name] = upstream.advance(shape)
+                except PersonReductionError as exc:
+                    issue.code, issue.field = exc.code, "code"
+                    self.issues.append(issue)
+                    break
                 except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
                     issue.code = "invalid_config"
                     issue.field = (
