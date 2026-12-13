@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+
 import { describe, expect, it, vi } from 'vitest'
 
 import { operationContracts } from '@/api/generated/response-schemas'
@@ -363,4 +365,48 @@ it('流读完不在会话信号上遗留手工监听，读取时仍能由会话�
   session.controller.abort('会话切换')
   expect(signal?.aborted).toBe(true)
   expect(signal?.reason).toBe('会话切换')
+})
+
+it.each(['会话切换', '调用方取消'])('收到流式响应头和第一段正文后，%s 会终止挂起的读取', async (source) => {
+  const disconnected = deferred<undefined>()
+  const server = createServer((_req, res) => {
+    res.on('close', () => {
+      disconnected.resolve(undefined)
+    })
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write('data: first\n\n')
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('缺少临时 HTTP 端口')
+    const session: FakeSession = { version: 1, token: 'test', controller: new AbortController() }
+    const caller = new AbortController()
+    const origin = `http://127.0.0.1:${String(address.port)}`
+    const send = createApiStreamFetch({ getRuntime: () => createRuntime(session, undefined), allowedOrigin: origin })
+    const response = await send('/api/v1/tenant/ai/conversations/c1/messages', { signal: caller.signal })
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error('响应正文缺失')
+    try {
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n')
+      const pending = reader.read()
+      const [trigger, other] = source === '会话切换' ? [session.controller, caller] : [caller, session.controller]
+      trigger.abort()
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      expect(other.signal.aborted).toBe(false)
+      await disconnected.promise
+    } finally {
+      reader.releaseLock()
+    }
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve()
+      })
+    })
+  }
 })
