@@ -59,7 +59,7 @@ from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdm
 from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
-from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.audit import TenantAuditEvent, TenantAuditOutcome
 from app.db.tenant.rbac import EmployeeDenyRule, TenantDenyRuleType
 from app.main import create_app
 from app.modules.announcements import service as announcements_service
@@ -1755,7 +1755,9 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
         asyncio.run(cleanup_golden_sample(sample))
 
 
-@pytest.mark.parametrize("fault", ["before_commit", "after_commit", "after_result", "late_error", "late_timeout"])
+@pytest.mark.parametrize(
+    "fault", ["before_commit", "after_commit", "after_result", "after_audit", "late_error", "late_timeout", "success"]
+)
 def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path: Path, fault: str) -> None:
     """真实写工具在提交前后或结果交接时中断。凭证、卡片、草稿与业务审计必须一致。"""
     from app.auth.tenant_audit import get_current_tenant_audit_ai_context
@@ -1851,12 +1853,23 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                     raise RuntimeError("草稿已提交，返回结果前发生异常")
                 raise asyncio.CancelledError
 
-            if fault == "after_result":
-                with patch("app.ai.tools.registry._record_tool_audit", side_effect=asyncio.CancelledError) as audit:
+            if fault in {"after_result", "after_audit"}:
+                from app.ai.tools import registry
+
+                record = registry._record_tool_audit
+
+                async def interrupt_audit(deps: AiRunDeps, **kwargs: str) -> None:
+                    if fault == "after_audit":
+                        await record(deps, **kwargs)
+                    raise asyncio.CancelledError
+
+                with patch("app.ai.tools.registry._record_tool_audit", side_effect=interrupt_audit) as audit:
                     reply = client.post(path, headers=headers, json=resume)
                     audit.assert_awaited_once()
                     assert audit.await_args is not None
                     assert audit.await_args.kwargs["result_status"] == "ok"
+            elif fault == "success":
+                reply = client.post(path, headers=headers, json=resume)
             else:
                 with patch.object(AsyncSession, "commit", interrupt_commit):
                     reply = client.post(path, headers=headers, json=resume)
@@ -1870,6 +1883,8 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                 assert output == {"ok": True, "message": "写入已提交，详情返回中断，请刷新页面核对。"}
                 (final_card,) = [e["data"] for e in events if e.get("type") == "data-ai-confirmation"]
                 assert final_card["outcome"] == "executed"
+            elif fault == "success":
+                assert any(e.get("type") == "finish" for e in events)
             else:
                 assert not any(e.get("type") == "finish" for e in events)
             written = fault != "before_commit"
@@ -1904,18 +1919,41 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                     conf = await ts.get(AiConfirmation, confirm_id)
                     assert conf is not None
                     assert conf.state is AiConfirmationState.CONSUMED
-                    if fault in {"late_error", "late_timeout"}:
-                        (audit_row,) = (
-                            await ts.scalars(
-                                select(TenantAuditEvent).where(
-                                    TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
-                                    TenantAuditEvent.detail["confirmation_id"].astext == str(confirm_id),
-                                )
+                    (child,) = [run for run in runs if run.parent_run_id == conf.paused_run_id]
+                    (audit_row,) = (
+                        await ts.scalars(
+                            select(TenantAuditEvent).where(
+                                TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                TenantAuditEvent.detail["confirmation_id"].astext == str(confirm_id),
                             )
-                        ).all()
-                        assert audit_row.detail["status"] == "committed_response_failed"
+                        )
+                    ).all()
+                    expected_status = {
+                        "before_commit": "cancelled",
+                        "after_commit": "committed_response_failed",
+                        "after_result": "ok",
+                        "after_audit": "ok",
+                        "late_error": "committed_response_failed",
+                        "late_timeout": "committed_response_failed",
+                        "success": "ok",
+                    }[fault]
+                    assert audit_row.target_id == str(child.id)
+                    assert audit_row.outcome == (TenantAuditOutcome.ALLOWED if written else TenantAuditOutcome.DENIED)
+                    assert audit_row.denied_reason == (None if written else "cancelled")
+                    assert audit_row.detail == {
+                        "tool_name": "announcement_update_draft",
+                        "args_hash": conf.args_hash,
+                        "status": expected_status,
+                        "run_id": str(child.id),
+                        "via_ai": True,
+                        "confirmation_id": str(confirm_id),
+                    }
                     expected = AiConfirmationOutcome.EXECUTED if written else AiConfirmationOutcome.FAILED
-                    status = AiRunStatus.COMPLETED if fault in {"late_error", "late_timeout"} else AiRunStatus.STOPPED
+                    status = (
+                        AiRunStatus.COMPLETED
+                        if fault in {"late_error", "late_timeout", "success"}
+                        else AiRunStatus.STOPPED
+                    )
                     assert all(run.status is status for run in runs)
                     assert conf.outcome is expected
                     assert conf.card_payload is not None
