@@ -379,24 +379,35 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     // 浏览器在取消送达后会中止原 fetch。转发这次真实执行并保留上游响应，
     // 即使浏览器不再触发 response 事件，仍核对服务端取消状态与错误码。
     let execution: Promise<APIResponse> | undefined
+    let runPath: string | undefined
     await page.route(
       '**/execute',
       async (route) => {
+        const body = route.request().postDataJSON() as { run_id: string }
+        runPath = `/api/v1/tenant/analysis/runs/${body.run_id}`
         execution = route.fetch()
         await route.fulfill({ response: await execution })
       },
       { times: 1 },
     )
-    const cancellation = page.waitForResponse((r) => r.url().endsWith('/cancel') && r.status() === 200)
+    // 本地“等待中”早于服务端登记。等首个同编号的进度响应，再验证真实运行的取消。
+    const registered = page.waitForResponse(
+      (r) => runPath !== undefined && new URL(r.url()).pathname === runPath && r.request().method() === 'GET',
+    )
+    const cancellation = page.waitForResponse(
+      (r) =>
+        runPath !== undefined && new URL(r.url()).pathname === `${runPath}/cancel` && r.request().method() === 'POST',
+    )
     await button('运行').click()
     await expect(split.getByText('等待中')).toBeVisible()
+    expect((await registered).status()).toBe(200)
     cancelling = true
-    // 短作业可能在按钮布局稳定前完成，出现等待状态时立即用键盘取消。
+    // 短作业可能在按钮布局稳定前完成，登记后立即用键盘取消。
     await button('取消运行').press('Enter')
     await expect(button('配置节点')).toBeEnabled()
     await button('配置节点').click()
     await expect(dialog).toBeVisible()
-    await cancellation
+    expect((await cancellation).status()).toBe(200)
     if (!execution) throw new Error('取消前未发送画布执行请求')
     const cancelled = await execution
     expect(cancelled.status()).toBe(409)
