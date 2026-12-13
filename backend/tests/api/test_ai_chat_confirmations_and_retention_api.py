@@ -19,6 +19,7 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, SecretStr
 from pydantic_ai.messages import (
@@ -29,12 +30,13 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from sqlalchemy import event, select, update
+from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, StartChunk
+from sqlalchemy import Executable, Update, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.ai.agent import AiRunDeps
-from app.ai.protocol import AiConfirmationCardField
+from app.ai.protocol import AdminVercelAIAdapter, AiConfirmationCardField
 from app.ai.tools.registry import RegisteredAiTool, TargetPrecheckResult, ToolCardDescription, ToolRisk
 from app.auth.permissions import ANNOUNCEMENT_DRAFT_EDIT
 from app.auth.tenant_audit import TenantAuditAction
@@ -1450,5 +1452,139 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
             else:
                 assert again.status_code == 200, again.text
                 assert [op["op_key"] for op in executed] == ["one"]
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("interrupt", ["self", "swallow", "drain", "release"])
+def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
+    chat_db_url: str, tmp_path: Path, interrupt: str
+) -> None:
+    """保留真实路由、授权、运行与租约。截取编码前的流，独立控制生产者和消费者的取消时序。"""
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            return ModelResponse(parts=[TextPart(content="正常回复")])
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        delivered = asyncio.Event()
+        cleaning = asyncio.Event()
+        proceed = asyncio.Event()
+        captured: list[AsyncIterator[BaseChunk]] = []
+
+        async def upstream(**kwargs: object) -> AsyncIterator[BaseChunk]:
+            yield StartChunk(message_id="第一帧")
+            yield StartChunk(message_id="第二帧")
+            if interrupt in ("self", "swallow"):
+                task = asyncio.current_task()
+                assert task is not None
+                task.cancel()
+                try:
+                    await asyncio.sleep(0)
+                except asyncio.CancelledError:
+                    if interrupt == "swallow":
+                        return
+                    raise
+            try:
+                await asyncio.Event().wait()
+            finally:
+                if interrupt == "drain":
+                    cleaning.set()
+                    await proceed.wait()
+
+        def capture(stream: AsyncIterator[BaseChunk]) -> StreamingResponse:
+            captured.append(stream)
+            return StreamingResponse(iter(()))
+
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=tenant.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+            )
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            with (
+                patch.object(AdminVercelAIAdapter, "run_stream", side_effect=upstream),
+                patch.object(AdminVercelAIAdapter, "streaming_response", side_effect=capture),
+            ):
+                assert (
+                    client.post(path, headers=headers, json={"messages": [_ui_user_msg("取消测试")]}).status_code == 200
+                )
+            (stream,) = captured
+
+            async def drive() -> None:
+                seen: list[str | None] = []
+                execute = AsyncSession.execute
+
+                async def delayed_release(session: AsyncSession, statement: Executable) -> object:
+                    if (
+                        interrupt == "release"
+                        and isinstance(statement, Update)
+                        and getattr(statement.table, "name", None) == AiConversation.__tablename__
+                    ):
+                        cleaning.set()
+                        await proceed.wait()
+                    return await execute(session, statement)
+
+                async def consume() -> None:
+                    async for chunk in stream:
+                        assert isinstance(chunk, StartChunk)
+                        seen.append(chunk.message_id)
+                        if len(seen) == 2:
+                            delivered.set()
+
+                with patch.object(AsyncSession, "execute", new=delayed_release):
+                    consumer = asyncio.create_task(consume())
+                    try:
+                        async with asyncio.timeout(3):
+                            await delivered.wait()
+                            if interrupt in ("drain", "release"):
+                                consumer.cancel("首次关闭")
+                                await cleaning.wait()
+                                consumer.cancel("再次关闭")
+                                await asyncio.sleep(0)
+                                proceed.set()
+                            done, _ = await asyncio.wait({consumer}, timeout=1)
+                            assert consumer in done
+                            with pytest.raises(asyncio.CancelledError) as cancelled:
+                                await consumer
+                            if interrupt in ("drain", "release"):
+                                assert cancelled.value.args == ("首次关闭",)
+                    finally:
+                        proceed.set()
+                        if not consumer.done():
+                            consumer.cancel()
+                        await asyncio.gather(consumer, return_exceptions=True)
+                assert seen == ["第一帧", "第二帧"]
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
+                    assert run.status is AiRunStatus.STOPPED
+                    assert run.finished_at is not None
+                    assert not any(str(run.id) in task.get_name() for task in asyncio.all_tasks())
+
+            assert client.portal is not None
+            client.portal.call(drive)
+            retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("新一轮")]})
+            assert retry.status_code == 200, retry.text
+            assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
     finally:
         asyncio.run(cleanup_golden_sample(sample))

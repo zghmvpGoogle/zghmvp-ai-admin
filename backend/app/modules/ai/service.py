@@ -86,6 +86,7 @@ from app.auth.guard import enter_tenant_write_guard
 from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE
 from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
+from app.core.cancellation import await_completion
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
 from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
@@ -947,7 +948,7 @@ async def _append_messages_in_tx(
 async def _pump_chat_chunks(
     stream: AsyncIterator[BaseChunk], queue: asyncio.Queue[BaseChunk | BaseException | None]
 ) -> None:
-    """消费者关闭时直接退出，避免向无人读取的满队列写入取消异常。"""
+    """生产者被取消时由消费者观察任务终态，避免向无人读取的满队列写入取消异常。"""
     task = asyncio.current_task()
     try:
         async for chunk in stream:
@@ -959,7 +960,7 @@ async def _pump_chat_chunks(
             raise
         await queue.put(exc)
     else:
-        # 上游可能捕获取消后正常结束，此时已经没有消费者读取结束标记。
+        # 即使上游捕获取消后正常结束，也要保留取消终态。
         if task is not None and task.cancelling():
             raise asyncio.CancelledError
         await queue.put(None)
@@ -1052,9 +1053,11 @@ async def stream_ai_chat(
         # 提交与会话退出之间仍可抛错。先让原事务完成收尾，再用独立会话按运行号释放。
         try:
             yield
-        except BaseException:
+        except BaseException as exc:
             if claimed_conv is not None:
-                await _release_lease()
+                await await_completion(
+                    _release_lease(), cancel_sink=[exc] if isinstance(exc, asyncio.CancelledError) else None
+                )
             raise
 
     async with (
@@ -1479,11 +1482,32 @@ async def stream_ai_chat(
         )
         emitted_any = False
         get_task: asyncio.Task[BaseChunk | BaseException | None] | None = None
+        interruption: BaseException | None = None
+
+        async def _close_stream() -> None:
+            try:
+                stream_done.set()
+                if platform_listener is not None:
+                    platform_listener.remove_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
+                pending: list[asyncio.Task[Any]] = [invalid_wait_task, watchdog_task, producer_task]
+                if get_task is not None:
+                    pending.append(get_task)
+                for bg_task in pending:
+                    if not bg_task.done():
+                        bg_task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                if isinstance(interruption, asyncio.CancelledError | GeneratorExit):
+                    await _mark_run_terminated(AiRunStatus.STOPPED, "cancelled")
+                elif interruption is not None:
+                    await _mark_run_terminated(AiRunStatus.FAILED, "stream_failed")
+            finally:
+                await _release_lease()
+
         try:
             while True:
                 get_task = asyncio.create_task(chunk_queue.get())
                 done, _ = await asyncio.wait(
-                    {get_task, invalid_wait_task},
+                    {get_task, invalid_wait_task, producer_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if invalid_wait_task in done:
@@ -1504,25 +1528,26 @@ async def stream_ai_chat(
                         )
                     break
 
-                item = get_task.result()
+                # 上游可能自行取消且没有结束标记。先按序交付缓冲帧，再传播生产者的终态。
+                if producer_task in done and not get_task.done() and chunk_queue.empty():
+                    producer_task.result()
+                    break
+                item = await get_task
                 if item is None:
                     break
                 if isinstance(item, BaseException):
                     raise item
                 emitted_any = True
                 yield item
+        except BaseException as exc:
+            interruption = exc
+            raise
         finally:
-            stream_done.set()
-            if platform_listener is not None:
-                platform_listener.remove_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
-            pending: list[asyncio.Task[Any]] = [invalid_wait_task, watchdog_task, producer_task]
-            if get_task is not None:
-                pending.append(get_task)
-            for bg_task in pending:
-                if not bg_task.done():
-                    bg_task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            await _release_lease()
+            # 收尾在独立任务完成。已有取消由原调用栈传播，后续取消不得抢先中断收尾。
+            await await_completion(
+                _close_stream(),
+                cancel_sink=[interruption] if isinstance(interruption, asyncio.CancelledError) else None,
+            )
 
     async def safe_stream() -> AsyncIterator[BaseChunk]:
         # 只放行提交后由服务端生成的答案。工具参数、思考、原始文本和错误绝不进入浏览器。
@@ -1557,6 +1582,15 @@ async def stream_ai_chat(
                     yield FinishChunk()
                 elif isinstance(event, DoneChunk):
                     yield DoneChunk()
+
+    async def _finish_setup_failure(cancelled: bool) -> None:
+        try:
+            if cancelled:
+                await _mark_run_terminated(AiRunStatus.STOPPED, "cancelled")
+            else:
+                await _mark_run_terminated(AiRunStatus.FAILED, "setup_failed")
+        finally:
+            await _release_lease()
 
     try:
         async with (
@@ -1779,13 +1813,10 @@ async def stream_ai_chat(
         return adapter.streaming_response(safe_stream() if turn else _guarded_event_stream())
     except BaseException as exc:
         # 响应尚未交给流，流的 finally 不会运行。只处理本次运行并立即交还租约。
-        try:
-            if isinstance(exc, asyncio.CancelledError):
-                await _mark_run_terminated(AiRunStatus.STOPPED, "cancelled")
-            else:
-                await _mark_run_terminated(AiRunStatus.FAILED, "setup_failed")
-        finally:
-            await _release_lease()
+        await await_completion(
+            _finish_setup_failure(isinstance(exc, asyncio.CancelledError)),
+            cancel_sink=[exc] if isinstance(exc, asyncio.CancelledError) else None,
+        )
         raise
 
 
