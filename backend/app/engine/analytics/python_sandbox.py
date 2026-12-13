@@ -157,7 +157,7 @@ def worker(pipe: Pipe) -> None:
     result = query.collect()
     if result.width > 64:
         raise ValueError(_ERROR)
-    pipe.write_frame(result, meta.rows)
+    pipe.write_frame(result, meta.rows if person else meta.source_rows)
 
 
 def compute(
@@ -171,7 +171,7 @@ def compute(
     job: Job | None = None,
 ) -> pl.DataFrame:
     names = expressions(code, measures, person)
-    if set(names).intersection(groups) or (not person and frame.height > limits.max_rows):
+    if set(names).intersection(groups) or frame.height > limits.source_max_rows:
         raise ValueError(_ERROR)
     meta = PythonRequest(
         code=code,
@@ -184,7 +184,7 @@ def compute(
     with nullcontext(job) if job else Job(limits) as active, active.process("python") as pipe:
         pipe.send(meta.model_dump_json().encode())
         pipe.write_frame(frame, limits.source_max_rows)
-        result = pipe.read_frame(limits.max_rows)
+        result = pipe.read_frame(limits.max_rows if person else limits.source_max_rows)
     if set(result.columns) != set(names).union(groups if person else frame.columns):
         raise ValueError(_ERROR)
     if not person and result.height != frame.height:

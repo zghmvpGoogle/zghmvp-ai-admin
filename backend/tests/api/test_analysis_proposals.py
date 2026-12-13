@@ -178,7 +178,8 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                         assert all(call.kwargs["structure_only"] for call in load.await_args_list)
                         result = client.post(ANALYSIS + "/draft/preview", headers=headers, json=preview)
                         assert result.status_code == 200, result.text
-                        (summary,) = result.json()["nodes"]
+                        summary = result.json()["nodes"][-1]
+                        assert summary["node_id"] == preview["node_id"]
                         assert summary["suppressed"]
                         assert summary["small_groups"] == 1
                         assert summary["rows"] == [{"department_name": None, "total": None}]

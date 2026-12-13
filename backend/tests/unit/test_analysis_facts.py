@@ -168,10 +168,14 @@ def test_chart_and_card_use_the_same_protected_execution(threshold: int) -> None
         mode="preview",
     )
     result = asyncio.run(evaluate(graph, [], request, views, limits, False, [], execution=execution))
-    (chart,) = result.nodes
+    root, aggregate, chart = result.nodes
+    assert [root.node_id, aggregate.node_id, chart.node_id] == ["root", "agg", "chart"]
+    assert root.schema_only
+    assert not root.rows
+    assert all(n.row_count is None and n.truncated is None for n in result.nodes)
     assert chart.insight
     assert chart.insight.node_ids == ["agg"]
-    fact = result.facts.issued[0]
+    fact = next(f for f in result.facts.issued if f.node_id == "chart")
     assert result.facts.render_sentence(fact.kind, [fact.ref]) == chart.insight
     assert fact.ref not in result.model_dump_json()
     assert str(fact.run_id) not in result.model_dump_json()

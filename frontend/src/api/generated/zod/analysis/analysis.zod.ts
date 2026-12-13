@@ -1964,6 +1964,8 @@ export const ValidateAnalysisDraftBody = zod.object({
 })).max(validateAnalysisDraftBodyParametersMax).optional()
 })
 
+export const validateAnalysisDraft200ResponseNodesItemRowCountOneMin = 0;
+
 export const validateAnalysisDraft200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const validateAnalysisDraft200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -1977,6 +1979,8 @@ export const ValidateAnalysisDraft200Response = zod.object({
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
   "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))),
+  "row_count": zod.union([zod.int().min(validateAnalysisDraft200ResponseNodesItemRowCountOneMin),zod.null()]).optional().describe('仅非涉人明细返回抽样前行数'),
+  "truncated": zod.union([zod.boolean(),zod.null()]).optional().describe('仅非涉人明细标记是否只返回前部分行'),
   "suppressed": zod.boolean(),
   "small_groups": zod.int(),
   "min_group_size": zod.int(),
@@ -2142,6 +2146,8 @@ export const PreviewAnalysisDraftBody = zod.object({
 }).optional()
 })
 
+export const previewAnalysisDraft200ResponseNodesItemRowCountOneMin = 0;
+
 export const previewAnalysisDraft200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const previewAnalysisDraft200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -2154,6 +2160,8 @@ export const PreviewAnalysisDraft200Response = zod.object({
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
   "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))),
+  "row_count": zod.union([zod.int().min(previewAnalysisDraft200ResponseNodesItemRowCountOneMin),zod.null()]).optional().describe('仅非涉人明细返回抽样前行数'),
+  "truncated": zod.union([zod.boolean(),zod.null()]).optional().describe('仅非涉人明细标记是否只返回前部分行'),
   "suppressed": zod.boolean(),
   "small_groups": zod.int(),
   "min_group_size": zod.int(),
@@ -2208,6 +2216,8 @@ export const DeriveAnalysisSchemaBody = zod.object({
 }).optional()
 })
 
+export const deriveAnalysisSchema200ResponseNodesItemRowCountOneMin = 0;
+
 export const deriveAnalysisSchema200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const deriveAnalysisSchema200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -2220,6 +2230,8 @@ export const DeriveAnalysisSchema200Response = zod.object({
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
   "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))),
+  "row_count": zod.union([zod.int().min(deriveAnalysisSchema200ResponseNodesItemRowCountOneMin),zod.null()]).optional().describe('仅非涉人明细返回抽样前行数'),
+  "truncated": zod.union([zod.boolean(),zod.null()]).optional().describe('仅非涉人明细标记是否只返回前部分行'),
   "suppressed": zod.boolean(),
   "small_groups": zod.int(),
   "min_group_size": zod.int(),
@@ -2273,6 +2285,8 @@ export const ExecuteAnalysisCanvasBody = zod.object({
 }).optional()
 })
 
+export const executeAnalysisCanvas200ResponseNodesItemRowCountOneMin = 0;
+
 export const executeAnalysisCanvas200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const executeAnalysisCanvas200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -2285,6 +2299,8 @@ export const ExecuteAnalysisCanvas200Response = zod.object({
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
   "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))),
+  "row_count": zod.union([zod.int().min(executeAnalysisCanvas200ResponseNodesItemRowCountOneMin),zod.null()]).optional().describe('仅非涉人明细返回抽样前行数'),
+  "truncated": zod.union([zod.boolean(),zod.null()]).optional().describe('仅非涉人明细标记是否只返回前部分行'),
   "suppressed": zod.boolean(),
   "small_groups": zod.int(),
   "min_group_size": zod.int(),

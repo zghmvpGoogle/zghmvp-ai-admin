@@ -347,6 +347,12 @@ class NodeResult(BaseModel):
     port: str
     columns: dict[str, str]
     rows: list[dict[str, Scalar | None]]
+    row_count: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None, description="仅非涉人明细返回抽样前行数"
+    )
+    truncated: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None, description="仅非涉人明细标记是否只返回前部分行"
+    )
     suppressed: bool
     small_groups: int
     min_group_size: int

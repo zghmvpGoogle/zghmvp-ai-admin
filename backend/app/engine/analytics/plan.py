@@ -149,6 +149,8 @@ class State:
     person_aggregate: bool = False
     # 与输出维度一一对应，父进程按选列、改名前的字段核对主部门及所有附加标签。
     label_sources: tuple[str, ...] = ()
+    # 仅父进程接收的非涉人明细样本有原表行数。计算进程始终持有完整输入。
+    row_count: int | None = None
 
     @property
     def hidden(self) -> bool:

@@ -3,12 +3,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { AnalysisResult, Plan } from '@/api/generated/model'
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { cancelAnalysisRun, getAnalysisRun } from '@/api/generated/react-query/analysis/analysis'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, apiStreamFetch } from '@/lib/api-client'
 import { useCanvasRun } from './run'
 
-vi.mock('@/api/generated/react-query/analysis/analysis', () => ({
+vi.mock('@/api/generated/react-query/analysis/analysis', async (original) => ({
+  ...(await original<typeof import('@/api/generated/react-query/analysis/analysis')>()),
   getAnalysisRun: vi.fn(),
   cancelAnalysisRun: vi.fn(),
+}))
+vi.mock('@/lib/api-client', async (original) => ({
+  ...(await original<typeof import('@/lib/api-client')>()),
+  apiStreamFetch: vi.fn(),
 }))
 
 const plan: Plan = {
@@ -93,3 +98,244 @@ it('按运行号核对超时节点，换图清除旧状态', async () => {
   rerender({ ...plan })
   expect(result.current.nodes).toHaveLength(0)
 })
+
+const sample = {
+  node_id: 'root',
+  port: 'output',
+  columns: { name: 'String' },
+  rows: [{ name: '部门' }],
+  suppressed: false,
+  small_groups: 0,
+  min_group_size: 5,
+  dimensions: ['name'],
+  schema_only: false,
+  protected_display: null,
+  row_count: 1,
+  truncated: false,
+}
+const line = (value: unknown) => new TextEncoder().encode(JSON.stringify(value) + '\n')
+const success = (run_id: string, candidate: boolean) => ({
+  type: 'done',
+  run_id,
+  candidate,
+  status: { run_id, state: 'succeeded', nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 20 }] },
+  ports: [{ node_id: 'root', port: 'output', evidence: null }],
+})
+function openStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c
+    },
+  })
+  vi.mocked(apiStreamFetch).mockResolvedValueOnce(
+    new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } }),
+  )
+  return controller
+}
+
+it('预检编号贯穿正式 POST、轮询、逐端口回调和终态，分块中文可提前显示', async () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useCanvasRun(plan))
+  const run_id = crypto.randomUUID()
+  const received = vi.fn()
+  const channel = openStream()
+  const done = success(run_id, false)
+  let work!: Promise<AnalysisResult | undefined>
+  vi.mocked(getAnalysisRun).mockResolvedValue({
+    status: 200,
+    data: { run_id, state: 'running', nodes: [] },
+    headers: new Headers(),
+  })
+  await act(async () => {
+    work = result.current.start(
+      plan,
+      undefined,
+      (id, transport) => {
+        expect(id).toBe(run_id)
+        return transport.execute('canvas', { version: 1, run_id: id })
+      },
+      received,
+      run_id,
+    )
+    const data = line({ type: 'port', run_id, node: sample })
+    const split = data.indexOf(0xe9) + 1
+    channel.enqueue(data.slice(0, split))
+    channel.enqueue(data.slice(split))
+    await vi.advanceTimersByTimeAsync(150)
+  })
+  expect(apiStreamFetch).toHaveBeenCalledTimes(1)
+  expect(apiStreamFetch).toHaveBeenCalledWith(
+    '/api/v1/tenant/analysis/canvases/canvas/execute',
+    expect.objectContaining({
+      body: JSON.stringify({ version: 1, run_id }),
+      method: 'POST',
+      headers: { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' },
+    }),
+  )
+  expect(getAnalysisRun).toHaveBeenCalledWith(run_id)
+  expect(received).toHaveBeenCalledWith(run_id, sample)
+  expect(result.current.running).toBe(true)
+  await act(async () => {
+    channel.enqueue(line(done))
+    channel.close()
+    expect(await work).toEqual({ status: done.status, nodes: [{ ...sample, evidence: null }] })
+  })
+  expect(received).toHaveBeenCalledTimes(1)
+})
+
+it('未预检时生成一次编号，候选端口沿用此编号，取消后丢弃旧请求的后续帧', async () => {
+  const { result } = renderHook(() => useCanvasRun(plan))
+  const old = openStream()
+  const receive = vi.fn()
+  let previous!: Promise<AnalysisResult | undefined>
+  let first = ''
+  act(() => {
+    previous = result.current.start(
+      plan,
+      undefined,
+      (run_id, stream) => {
+        first = run_id
+        return stream.execute('canvas', { version: 1 })
+      },
+      receive,
+    )
+  })
+  await act(async () => {
+    await result.current.cancel()
+  })
+  expect(cancelAnalysisRun).toHaveBeenCalledWith(first)
+  const next = openStream()
+  await act(async () => {
+    const current = result.current.start(
+      plan,
+      'root',
+      (run_id, stream) => {
+        expect(run_id).not.toBe(first)
+        next.enqueue(line({ type: 'port', run_id, node: sample }))
+        next.enqueue(line(success(run_id, true)))
+        next.close()
+        return stream.preview({
+          run_id,
+          node_id: 'root',
+          port: 'output',
+          dataset_versions: {},
+          definition: { ...plan, nodes: plan.nodes.map((n) => ({ ...n, config: { ...n.config } })) },
+        })
+      },
+      receive,
+    )
+    old.enqueue(line({ type: 'port', run_id: first, node: sample }))
+    old.enqueue(line(success(first, false)))
+    old.close()
+    expect(await previous).toBeUndefined()
+    const finished = await current
+    expect(receive).toHaveBeenCalledTimes(1)
+    expect(receive).toHaveBeenCalledWith(finished?.status?.run_id, sample)
+    const [url, init] = vi.mocked(apiStreamFetch).mock.calls.at(-1) ?? []
+    expect(url).toBe('/api/v1/tenant/analysis/draft/preview')
+    expect(init?.body).toContain(String(finished?.status?.run_id))
+  })
+})
+
+it('定点运行只接收连向目标的分流端口，成功终帧的凭据不会回写进度回调', async () => {
+  const graph: Plan = {
+    ...plan,
+    nodes: [
+      ...plan.nodes,
+      { id: 'split', type: 'split', config_version: 1, config: { column: 'name', parameter: 'choice' } },
+      {
+        id: 'agg',
+        type: 'aggregate',
+        config_version: 1,
+        config: { groups: [], measures: [{ op: 'count', alias: 'total' }] },
+      },
+    ],
+    edges: [
+      { id: 'a', source: 'root', target: 'split', source_port: 'output', target_port: 'main', ordinal: 0 },
+      { id: 'b', source: 'split', target: 'agg', source_port: 'matched', target_port: 'main', ordinal: 0 },
+    ],
+  }
+  const { result } = renderHook(() => useCanvasRun(graph))
+  const received = vi.fn()
+  const channel = openStream()
+  await act(async () => {
+    const done = await result.current.start(
+      graph,
+      'agg',
+      (run_id, stream) => {
+        const nodes = [
+          sample,
+          { ...sample, node_id: 'split', port: 'matched' },
+          { ...sample, node_id: 'agg', row_count: null, truncated: null },
+        ]
+        for (const node of nodes) channel.enqueue(line({ type: 'port', run_id, node }))
+        channel.enqueue(
+          line({
+            ...success(run_id, false),
+            status: {
+              run_id,
+              state: 'succeeded',
+              nodes: nodes.map(({ node_id }) => ({ node_id, state: 'succeeded', duration_ms: 42 })),
+            },
+            ports: nodes.map(({ node_id, port }) => ({
+              node_id,
+              port,
+              evidence: node_id === 'agg' ? 'receipt' : null,
+            })),
+          }),
+        )
+        channel.close()
+        return stream.execute('canvas', { version: 1, node_id: 'agg', port: 'output', run_id })
+      },
+      received,
+    )
+    expect(received).toHaveBeenCalledTimes(3)
+    expect(received.mock.calls.at(-1)?.[1]).not.toHaveProperty('evidence')
+    expect(done?.nodes.map((n) => n.evidence)).toEqual([null, null, 'receipt'])
+  })
+})
+
+it.each(['异轮', '旁支', '错误端口', '重复', '提前凭据', '缺失终态', '终态后追加', '失败'])(
+  '拒绝无效流或失败终态，%s',
+  async (kind) => {
+    const { result } = renderHook(() => useCanvasRun(plan))
+    const channel = openStream()
+    const received = vi.fn()
+    await act(async () => {
+      const pending = result.current.start(
+        plan,
+        undefined,
+        (run_id, stream) => {
+          const node = {
+            ...sample,
+            node_id: kind === '旁支' ? 'other' : 'root',
+            port: kind === '错误端口' ? 'other' : 'output',
+            evidence: kind === '提前凭据' ? 'invalid' : undefined,
+          }
+          const port = line({ type: 'port', run_id: kind === '异轮' ? crypto.randomUUID() : run_id, node })
+          channel.enqueue(port)
+          if (kind === '重复') channel.enqueue(port)
+          if (kind === '失败')
+            channel.enqueue(
+              line({
+                type: 'error',
+                run_id,
+                status_code: 422,
+                error: { code: 'ANALYSIS_TIMEOUT', message: '运行超时' },
+              }),
+            )
+          else if (kind !== '缺失终态') channel.enqueue(line(success(run_id, false)))
+          if (kind === '终态后追加') channel.enqueue(port)
+          channel.close()
+          return stream.execute('canvas', { version: 1 })
+        },
+        received,
+      )
+      if (kind === '失败') await expect(pending).rejects.toMatchObject({ code: 'ANALYSIS_TIMEOUT' })
+      else await expect(pending).rejects.toThrow()
+    })
+    expect(received).toHaveBeenCalledTimes(['异轮', '旁支', '错误端口', '提前凭据'].includes(kind) ? 0 : 1)
+    expect(result.current.running).toBe(false)
+  },
+)

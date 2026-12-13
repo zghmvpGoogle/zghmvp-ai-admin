@@ -15,6 +15,10 @@ export interface NodeResult {
   port: string;
   columns: NodeResultColumns;
   rows: NodeResultRowsItem[];
+  /** 仅非涉人明细返回抽样前行数 */
+  row_count?: number | null;
+  /** 仅非涉人明细标记是否只返回前部分行 */
+  truncated?: boolean | null;
   suppressed: boolean;
   small_groups: number;
   min_group_size: number;

@@ -2,7 +2,8 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import StreamingResponse
 
 from app.auth.guard import ClockDep, TenantContextDep
 from app.auth.permissions import (
@@ -20,6 +21,7 @@ from app.core.openapi import contract_examples
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
 from app.modules.analysis.schemas import DatasetChange, DatasetList, DatasetRename, DatasetSave
+from app.modules.analysis.stream import MEDIA_TYPE, RunStream
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
@@ -343,14 +345,30 @@ async def cancel_run(run_id: UUID, ctx: TenantContextDep, db: TenantWriteSession
     return await service.run_status(ctx, db, run_id, cancel=True)
 
 
+def _run_responses(example: dto.AnalysisResult) -> dict[int | str, dict[str, object]]:
+    responses = contract_examples(example)
+    responses[200]["description"] = (
+        "默认返回完整 JSON。Accept 为 application/x-ndjson 时，每行一个 JSON 对象，均含 run_id。"
+        "port 帧含已复核的 node，done 帧含 status、candidate 和按拓扑顺序排列的 ports（node_id、port、evidence）。"
+        "首帧前按 HTTP 错误处理，首帧后 error 帧含 status_code 与 error。仅 done 表示成功。"
+    )
+    responses[200]["content"] = {
+        "application/json": {"example": example.model_dump(mode="json")},
+        MEDIA_TYPE: {},
+    }
+    return responses
+
+
 @router.post(
     "/draft/preview",
     operation_id="previewAnalysisDraft",
     summary="按端口预览通过校验的结构化候选",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
-    responses=contract_examples(dto.DraftResult(nodes=[])),
+    responses=_run_responses(dto.DraftResult(nodes=[])),
+    response_model=dto.DraftResult,
 )
 async def preview_draft(
+    request: Request,
     payload: dto.DraftPreview,
     box: SecretBoxDep,
     settings: SettingsDep,
@@ -358,8 +376,10 @@ async def preview_draft(
     db: TenantWriteSession,
     platform: PlatformSessionDep,
     clock: ClockDep,
-) -> dto.DraftResult:
-    return await service.preview_draft(ctx, db, platform, payload, box, settings, clock)
+) -> dto.DraftResult | StreamingResponse:
+    stream = RunStream(payload.run_id) if request.headers.get("accept") == MEDIA_TYPE else None
+    work = service.preview_draft(ctx, db, platform, payload, box, settings, clock, stream=stream)
+    return await stream.open(work) if stream else await work
 
 
 @router.post(
@@ -387,9 +407,11 @@ async def schema_canvas(
     operation_id="executeAnalysisCanvas",
     summary="运行画布或配方",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
-    responses=contract_examples(dto.AnalysisResult(nodes=[])),
+    responses=_run_responses(dto.AnalysisResult(nodes=[])),
+    response_model=dto.AnalysisResult,
 )
 async def execute_canvas(
+    request: Request,
     canvas_id: UUID,
     payload: dto.Run,
     box: SecretBoxDep,
@@ -398,5 +420,9 @@ async def execute_canvas(
     db: TenantWriteSession,
     platform: PlatformSessionDep,
     clock: ClockDep,
-) -> dto.AnalysisResult:
-    return await service.run_canvas(ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=False)
+) -> dto.AnalysisResult | StreamingResponse:
+    stream = RunStream(payload.run_id) if request.headers.get("accept") == MEDIA_TYPE else None
+    work = service.run_canvas(
+        ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=False, stream=stream
+    )
+    return await stream.open(work) if stream else await work

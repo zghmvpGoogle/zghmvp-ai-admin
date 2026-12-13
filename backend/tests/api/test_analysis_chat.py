@@ -442,8 +442,8 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     },
                 )
                 assert preview.status_code == 200, preview.text
-                assert preview.json()["nodes"][0]["rows"]
-                assert preview.json()["nodes"][0]["evidence"] is None
+                assert preview.json()["nodes"][-1]["rows"]
+                assert all(n["evidence"] is None for n in preview.json()["nodes"])
                 scoped = execute(manager)
                 full = execute(owner)
                 assert 0 < len(scoped["rows"]) < len(full["rows"])

@@ -67,6 +67,7 @@ from app.modules.analysis.schemas import (
     DatasetRename,
     DatasetSave,
 )
+from app.modules.analysis.stream import RunStream
 from app.modules.analysis.validation import (
     BUILTIN_FIELDS,
     CANVAS_OBJECT,
@@ -876,10 +877,12 @@ async def preview_draft(
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
+    *,
+    stream: RunStream | None = None,
 ) -> dto.DraftResult:
     require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     async with runs.RunTracker(
-        ctx, db, payload.run_id, analysis_limits(ctx), payload.canvas_id, candidate=True
+        ctx, db, payload.run_id, analysis_limits(ctx), payload.canvas_id, candidate=True, stream=stream
     ) as tracker:
         ctx = await _snapshot(ctx, db, platform, tracker)
         require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
@@ -923,13 +926,14 @@ async def run_canvas(
     clock: UtcClock,
     *,
     schema_only: bool,
+    stream: RunStream | None = None,
 ) -> dto.AnalysisResult:
     if not schema_only:
         require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     async with (
         nullcontext()
         if schema_only
-        else runs.RunTracker(ctx, db, request.run_id, analysis_limits(ctx), identifier, candidate=False)
+        else runs.RunTracker(ctx, db, request.run_id, analysis_limits(ctx), identifier, candidate=False, stream=stream)
     ) as tracker:
         ctx = await _snapshot(ctx, db, platform, tracker)
         row = await load_canvas(ctx, db, identifier, request.version)
@@ -1039,7 +1043,16 @@ async def _run(
         )
         if binding is not None:
             evidence.attach_evidence(result, plan, box, binding, clock)
-            if len(result.model_dump_json().encode()) > limits.output_bytes:
+        if tracker.stream:
+            tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)
+        else:
+            status = tracker.status.model_copy(update={"state": "succeeded"})
+            response = (
+                dto.DraftResult(nodes=result.nodes, status=status)
+                if candidate
+                else dto.AnalysisResult(nodes=result.nodes, status=status)
+            )
+            if len(response.model_dump_json().encode()) > limits.output_bytes:
                 raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析响应超过字节上限，请缩小范围")
         return result
     logs: list[NodeLog] = []

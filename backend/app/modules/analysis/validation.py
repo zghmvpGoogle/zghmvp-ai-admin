@@ -46,16 +46,16 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.execution import Execution
-from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
-from app.engine.analytics.nodes import ChartNode, DatasetNode, Node, PythonNode, registry
+from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, registry
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
 from app.modules.analysis import runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.results import PortResults
 from app.modules.analysis.schemas import (
     Classification,
     DatasetDefinition,
@@ -611,7 +611,7 @@ async def evaluate(
             issues.extend(graph.issues)
         elif graph.issues:
             raise invalid_plan(graph.issues)
-        facts = None if schema_only else RunFacts(graph, limits.threshold)
+        results = PortResults(graph, limits, schema_only=schema_only, stream=tracker.stream if tracker else None)
         outputs: dict[tuple[str, str], State] = {}
         if inference:
             if not schema_only or request is not None:
@@ -638,64 +638,31 @@ async def evaluate(
                 raise RuntimeError("运行缺少授权输入")
             job = Job(limits, deadline=deadline)
 
-            def work(progress: Progress) -> dict[tuple[str, str], State]:
-                return run(job, graph, views, execution.scope, request.port, progress)
+            def work(progress: Progress) -> None:
+                run(job, graph, views, execution.scope, request.port, progress, on_port=results.capture)
 
-            outputs = await tracker.supervise(job, work) if tracker else await asyncio.to_thread(work, lambda *_: None)
-        results = []
-        remaining_bytes = limits.output_bytes
+            if tracker:
+                await tracker.supervise(job, work)
+            else:
+                await asyncio.to_thread(work, lambda *_: None)
+            job.check()
+            return results.result()
+        # 结构推导不进入执行回调，也不产生样本与凭据。
         for node in graph.order:
             start = monotonic()
             logs.append((node, 0, 0, False, False))
-            count = 0
             for port in node.info.outputs:
                 address = (node.id, port.name)
-                if target == node.id and request and request.port and request.port != port.name:
+                if target and (target != node.id or (request and request.port and request.port != port.name)):
                     continue
-                if schema_only and address not in graph.states:
+                if address not in graph.states:
                     continue
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("画布超时")
-                if target and target != node.id:
-                    continue
-                state = graph.states[address].shape if schema_only and not inference else outputs[address]
+                state = outputs[address] if inference else graph.states[address].shape
+                results.capture(node, port.name, state)
                 if monotonic() > deadline:
                     raise TimeoutError("画布超时")
-                visible = state.visible(schema_only)
-                count += visible.height
-                logs[-1] = (node, int((monotonic() - start) * 1000), count, state.hidden, True)
-                if tracker:
-                    tracker.current = next(n for n in tracker.status.nodes if n.node_id == node.id)
-                if visible.height > limits.max_rows:
-                    raise LimitExceeded("预览超过行数上限，请指定筛选后的节点")
-                insight = await asyncio.to_thread(facts.capture, node, port.name, state) if facts else None
-                if isinstance(node, ChartNode) and facts:
-                    visible = facts.chart_data(node.id, port.name, visible.clear())
-                if monotonic() > deadline:
-                    raise TimeoutError("画布超时")
-                results.append(
-                    dto.NodeResult(
-                        insight=insight,
-                        node_id=node.id,
-                        port=port.name,
-                        columns={k: str(v) for k, v in visible.schema.items()},
-                        rows=visible.to_dicts(),
-                        suppressed=state.hidden and not schema_only,
-                        small_groups=0 if schema_only else state.small_groups,
-                        min_group_size=limits.threshold,
-                        dimensions=list(state.view.dimensions),
-                        schema_only=schema_only or state.view.person_key is not None,
-                        protected_display="—" if state.hidden and not schema_only else None,
-                    )
-                )
-                # Arrow 中的列名只占一次，转成逐行 JSON 后还需核对实际响应体积。
-                remaining_bytes -= len(results[-1].model_dump_json().encode())
-                if remaining_bytes < 0:
-                    raise LimitExceeded("分析响应超过字节上限")
-        result = dto.AnalysisResult(nodes=results)
-        result._facts = facts
-        return result
+                logs[-1] = (node, int((monotonic() - start) * 1000), 0, False, True)
+        return results.result()
     except CombinationError as exc:
         raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
     except WorkerCrashed as exc:

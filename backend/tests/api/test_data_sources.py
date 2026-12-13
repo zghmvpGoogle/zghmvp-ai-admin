@@ -1227,7 +1227,7 @@ def _verify_canvas(
     run_multi = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "combined"}
     response = client.post(multi_url + "/execute", headers=runners[1], json=run_multi)
     assert response.status_code == 200, response.text
-    assert sorted(row["sales_actual"] for row in response.json()["nodes"][0]["rows"]) == [10000, 60000, 125000, 125000]
+    assert sorted(row["sales_actual"] for row in response.json()["nodes"][-1]["rows"]) == [10000, 60000, 125000, 125000]
     assert "_system_department" not in response.text
     assert client.delete(datasets + "/" + second + "?version=1", headers=admin).json()["code"] == "VALIDATION_FAILED"
     with database.begin() as c:
@@ -1284,7 +1284,9 @@ def _verify_canvas(
         json={"version": 1, "node_id": "filtered", "parameters": {"minimum": 90000}},
     )
     assert response.status_code == 200, response.text
-    ports = {r["port"]: [row["sales_actual"] for row in r["rows"]] for r in response.json()["nodes"]}
+    upstream, matched, unmatched = response.json()["nodes"]
+    assert upstream["node_id"] == "root"
+    ports = {r["port"]: [row["sales_actual"] for row in r["rows"]] for r in (matched, unmatched)}
     assert set(ports) == {"matched", "unmatched"}
     assert ports["matched"]
     assert all(value >= 90000 for value in ports["matched"])
@@ -1301,12 +1303,12 @@ def _verify_canvas(
     preview_url = "/api/v1/tenant/analysis/draft/preview"
     preview = client.post(preview_url, headers=admin, json=draft)
     assert preview.status_code == 200, preview.text
-    assert preview.json()["nodes"] == [response.json()["nodes"][0]]
+    assert preview.json()["nodes"] == [upstream, matched]
     assert client.post(
         split_url + "/execute",
         headers=admin,
         json={"version": 1, "node_id": "filtered", "port": "unmatched", "parameters": draft["values"]},
-    ).json()["nodes"] == [response.json()["nodes"][1]]
+    ).json()["nodes"] == [upstream, unmatched]
     assert client.delete(split_url + "?version=1", headers=admin).status_code == 200
     created = client.post(canvases, headers=admin, json=recipe)
     assert created.status_code == 200, created.text
@@ -1321,7 +1323,7 @@ def _verify_canvas(
     for runner, expected in zip(runners, [[90000, 125000, 145000], [125000]], strict=True):
         result = client.post(url + "/execute", headers=runner, json=request)
         assert result.status_code == 200, result.text
-        assert sorted(r["sales_actual"] for r in result.json()["nodes"][0]["rows"]) == expected
+        assert sorted(r["sales_actual"] for r in result.json()["nodes"][-1]["rows"]) == expected
     code = 'def compute(df): return df.with_columns((pl.col("sales_actual") * 2).alias("twice"))'
     config = {"code": code, "code_source": "ai_draft"}
     python = {"type": "python", "id": "py", "config_version": 1, "config": config}
@@ -1388,7 +1390,7 @@ def _verify_canvas(
     assert client.post(preview_url, headers=admin, json=changed_input).status_code == 403
     run = client.post(url + "/execute", headers=runners[1], json={"version": 4, "node_id": "py"})
     assert run.status_code == 200, run.text
-    assert sorted(r["twice"] for r in run.json()["nodes"][0]["rows"]) == [20000, 120000, 250000]
+    assert sorted(r["twice"] for r in run.json()["nodes"][-1]["rows"]) == [20000, 120000, 250000]
     with database.begin() as c:
         confirmation = c.execute(
             text(

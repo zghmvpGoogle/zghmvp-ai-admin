@@ -50,10 +50,38 @@ class Checked(Strict):
     verify_right: bool = False
 
 
-def _ports(node: Node, target: str | None, selected: str | None) -> Iterator[str]:
+def _ports(node: Node, graph: PlanGraph, selected: str | None) -> Iterator[str]:
+    # 定点运行只沿实际依赖的输出端口回溯，分流节点未接入目标的另一侧不计算、不回传。
     for port in node.info.outputs:
-        if node.id != target or selected is None or port.name == selected:
+        if not graph.target:
             yield port.name
+        elif node.id == graph.target:
+            if selected is None or port.name == selected:
+                yield port.name
+        elif any(e.source == node.id and e.source_port == port.name for n in graph.order for e in graph.inputs[n.id]):
+            yield port.name
+
+
+def _sample_limit(limits: Limits) -> int:
+    return min(50, limits.max_rows)
+
+
+def _check_schema(graph: PlanGraph, address: Address, frame: pl.DataFrame, shape: State) -> None:
+    expected = shape.visible(True).schema
+    if frame.schema == expected and not (shape.view.person_key and frame.height):
+        return
+    # 上游帧现在先于组合节点到达。输入类型漂移仍按受影响的组合节点和字段报告，拒绝发布此帧。
+    for child in graph.order:
+        for edge in graph.inputs[child.id]:
+            if (edge.source, edge.source_port) != address:
+                continue
+            if isinstance(child, UnionNode):
+                raise CombinationError("union_schema", node_id=child.id)
+            if isinstance(child, JoinNode | LookupNode):
+                key = child.config.left_key if edge.target_port == "left" else child.config.right_key
+                if frame.schema.get(key) != expected.get(key):
+                    raise CombinationError("join_type", "right_key", node_id=child.id)
+    raise ValueError("分析输出与授权结构不一致")
 
 
 # 结构错误在父进程定位。只有依赖实际行的失败需要跨进程传递，节点和字段均由父进程确定。
@@ -79,16 +107,16 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
         raise ValueError("维表复核只接受非涉人入口")
 
     def python_step(
-        _code: str, frame: pl.DataFrame, _groups: list[str], _measures: set[str], _person: bool, _limits: Limits
+        _code: str, frame: pl.DataFrame, _groups: list[str], _measures: set[str], person: bool, _limits: Limits
     ) -> pl.DataFrame:
         pipe.send(b"python")
         pipe.write_frame(frame, limits.source_max_rows)
-        return pipe.read_frame(limits.max_rows)
+        return pipe.read_frame(limits.max_rows if person else limits.source_max_rows)
 
     for node in graph.order:
         if not request.verify_right:
             pipe.send(node.id.encode())
-        for port in _ports(node, request.target, request.port):
+        for port in _ports(node, graph, request.port):
             key = cache.key(graph, node, port)
             if key not in cache.states:
                 if isinstance(node, DatasetNode):
@@ -115,8 +143,13 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
                     pipe.write_frame(state.view.frame, limits.source_max_rows)
                 continue
             pipe.send(state.small_groups.to_bytes(4))
-            if not graph.target or node.id == graph.target:
-                pipe.write_frame(state.visible(False), limits.max_rows)
+            visible = state.visible(False)
+            if not state.grouped and state.view.person_key is None:
+                pipe.send(visible.height.to_bytes(4))
+                size = _sample_limit(limits)
+                pipe.write_frame(visible.head(size), size)
+            else:
+                pipe.write_frame(visible, limits.max_rows)
 
 
 def worker(pipe: Pipe) -> None:
@@ -252,10 +285,11 @@ def _python(job: Job, pipe: Pipe, node: PythonNode, upstream: State, release: Re
     if set(frame.columns) != expected:
         raise ValueError("Python 输入与授权结构不一致")
     result = compute(node.config.code, frame, groups, measures, person, limits, job=job)
-    pipe.write_frame(result, limits.max_rows)
+    pipe.write_frame(result, limits.max_rows if person else limits.source_max_rows)
 
 
 type Progress = Callable[[str, bool, int, bool], None]
+type OnPort = Callable[[Node, str, State], None]
 
 
 def run(
@@ -267,10 +301,11 @@ def run(
     progress: Progress,
     *,
     structure_parameters: list[Parameter] | None = None,
+    on_port: OnPort | None = None,
 ) -> dict[Address, State]:
-    # 主计算与派生维表复核共用同一名额、取消信号和截止时间。复核结束前不返回任何输出。
+    # 主计算与派生维表复核共用同一名额、取消信号和截止时间。只发布父进程已核准的端口。
     with job:
-        return _run(job, graph, views, scope, selected, progress, structure_parameters)
+        return _run(job, graph, views, scope, selected, progress, structure_parameters, on_port)
 
 
 def _run(
@@ -281,6 +316,7 @@ def _run(
     selected: str | None,
     progress: Progress,
     structure_parameters: list[Parameter] | None,
+    on_port: OnPort | None,
 ) -> dict[Address, State]:
     limits = job.limits
     structure_only = structure_parameters is not None
@@ -288,7 +324,7 @@ def _run(
         raise ValueError("提案结构推导只允许完整计划、参数声明和零行输入")
     checks: dict[UUID, Release] = {}
     pending: dict[str, list[tuple[Release, State, pl.DataFrame]]] = {}
-    deferred: list[tuple[str, int, bool]] = []
+    deferred: list[tuple[Node, int, bool]] = []
     outputs: dict[Address, State] = {}
     with job.process("plan") as pipe:
         _send_plan(pipe, graph, views, limits, scope, selected, parameters=structure_parameters)
@@ -298,7 +334,7 @@ def _run(
             progress(node.id, False, 0, False)
             count, hidden = 0, False
             needs_verification = False
-            for port in _ports(node, graph.target, selected):
+            for port in _ports(node, graph, selected):
                 address = node.id, port
                 checked = graph.states[address]
                 shape = checked.shape
@@ -322,26 +358,40 @@ def _run(
                 if event != small.to_bytes(4):
                     raise ValueError("分析保护判定不一致")
                 hidden |= bool(small)
-                if graph.target and graph.target != node.id:
-                    continue
-                frame = pipe.read_frame(limits.max_rows)
-                if frame.schema != shape.visible(True).schema or (shape.view.person_key and frame.height):
-                    raise ValueError("分析输出与授权结构不一致")
+                row_count = None
+                if checked.grain == "record" and not checked.person_related:
+                    raw_count = pipe.receive()
+                    if len(raw_count) != 4 or (row_count := int.from_bytes(raw_count)) > limits.source_max_rows:
+                        raise ValueError("明细行数无效")
+                    size = min(row_count, _sample_limit(limits))
+                    frame = pipe.read_frame(size)
+                    if frame.height != size:
+                        raise ValueError("明细样本行数不一致")
+                else:
+                    frame = pipe.read_frame(0 if shape.view.person_key else limits.max_rows)
+                _check_schema(graph, address, frame, shape)
                 if release:
                     lookup = checked.lookup_node
                     if lookup and not release.small and any(k != DEPARTMENT_NAME for k in shape.label_sources):
                         pending.setdefault(lookup, []).append((release, shape, frame))
-                        needs_verification = True
                     else:
                         release.verify(shape, frame)
+                    # 下游即使去掉了标签列，也不能抢在其上游查维复核之前发布。
+                    if lookup in pending:
+                        needs_verification = True
                 if not shape.view.person_key:
-                    shape = replace(shape, view=replace(shape.view, frame=frame), small_groups=small)
+                    shape = replace(
+                        shape, view=replace(shape.view, frame=frame), small_groups=small, row_count=row_count
+                    )
                 outputs[address] = shape
+                if on_port and not needs_verification:
+                    job.check()
+                    on_port(node, port, shape)
                 if shape.grouped and not small:
                     count += release.labels.len() if release else frame.height
             # 任一端口待复核时，整个节点只报运行中，避免未核准的计数进入审计。
             if needs_verification:
-                deferred.append((node.id, count, hidden))
+                deferred.append((node, count, hidden))
             else:
                 progress(node.id, True, count, hidden)
     # 主进程组已退出并回收。每个查维节点只重放一次右支，按整行核对所有下游标签。
@@ -353,6 +403,10 @@ def _run(
         for release, shape, frame in results:
             release.verify(shape, frame, table)
         job.check()
-    for identifier, count, hidden in deferred:
-        progress(identifier, True, count, hidden)
+    for node, count, hidden in deferred:
+        if on_port:
+            for port in _ports(node, graph, selected):
+                job.check()
+                on_port(node, port, outputs[node.id, port])
+        progress(node.id, True, count, hidden)
     return outputs
