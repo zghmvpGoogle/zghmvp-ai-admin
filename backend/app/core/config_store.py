@@ -751,16 +751,17 @@ class ConfigStore:
             return
 
         from app.tenancy.routing import open_tenant_session
+        from app.tenancy.status import TenantUnavailableReason
 
         semaphore = asyncio.Semaphore(_CALIBRATION_CONCURRENCY_LIMIT)
 
         async def _calibrate_one(tid: UUID) -> None:
             async with semaphore:
+                with self._lock:
+                    cached = self._tenant_snapshots.get(tid)
+                if cached is None:
+                    return
                 try:
-                    with self._lock:
-                        cached = self._tenant_snapshots.get(tid)
-                    if cached is None:
-                        return
                     async with (
                         asyncio.timeout(_CALIBRATION_TIMEOUT_SECONDS),
                         platform_factory() as p_sess,
@@ -778,6 +779,16 @@ class ConfigStore:
                         if db_version is not None and int(db_version) != cached.version:
                             await self.load_tenant_snapshot(tid, tenant_session=t_sess)
                 except Exception as exc:
+                    # 只有平台确认登记不存在时才淘汰，维护、停用和断连保留快照等待下轮校准。
+                    if (
+                        isinstance(exc, AppError)
+                        and exc.code == ErrorCode.TENANT_UNAVAILABLE
+                        and exc.detail == {"reason": TenantUnavailableReason.NOT_FOUND.value}
+                    ):
+                        with self._lock:
+                            if self._tenant_snapshots.get(tid) is cached:
+                                del self._tenant_snapshots[tid]
+                        return
                     logger.warning(
                         "租户配置版本周期校准失败，等待下轮校准重试",
                         extra={"tenant_id": str(tid), "error_type": type(exc).__name__},
