@@ -1,4 +1,4 @@
-import { Alert, Button, CloseButton, Input, Switch } from '@heroui/react'
+import { Alert, Button, CloseButton, Dropdown, Input, Switch } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Download, Plus, Users } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -12,6 +12,7 @@ import {
   TenantMembershipStatus,
   type EmployeeListItem,
 } from '@/api/generated/model'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { Can, hasPermission } from '@/components/common/Can'
 import { ExportDialog } from '@/components/common/ExportDialog'
 import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
@@ -138,9 +139,9 @@ function UsersFilterBar({
         key: 'department',
         label: '归属部门',
         htmlFor: 'filter-user-department',
-        className: 'min-w-[250px]',
+        className: 'sm:w-[270px] sm:shrink-0',
         content: (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ProSelect
               id="filter-user-department"
               aria-label="归属部门"
@@ -148,7 +149,7 @@ function UsersFilterBar({
               onChange={(nextValue) => {
                 setDraftDeptId(nextValue)
               }}
-              className="min-w-0 flex-1"
+              className="min-w-[144px] flex-1"
               options={[
                 { value: '', label: '全部可见部门' },
                 ...filterDepartments.map((dept) => {
@@ -385,6 +386,7 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
 
   const searchFilterSignature = `${search.keyword ?? ''}|${search.department_id ?? ''}|${String(search.include_descendants ?? true)}|${search.member_status ?? ''}|${search.role_id ?? ''}`
 
+  const compactActions = useMediaQuery('(width < 40rem)')
   const columns = useMemo<readonly ProTableColumn<EmployeeListItem>[]>(
     () => [
       {
@@ -576,11 +578,38 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
             })
           }
 
-          return <ProRowActions items={actions} />
+          if (!compactActions || actions.length <= 2) return <ProRowActions items={actions} />
+          return (
+            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+              <ProRowActions items={actions.slice(0, 1)} />
+              <Dropdown>
+                <Button size="sm" variant="ghost" className="shrink-0 px-1 text-link">
+                  更多
+                </Button>
+                <Dropdown.Popover placement="bottom end">
+                  <Dropdown.Menu
+                    aria-label="更多员工操作"
+                    onAction={(key) => actions.find((action) => action.key === key)?.onPress()}
+                  >
+                    {actions.slice(1).map((action) => (
+                      <Dropdown.Item
+                        key={action.key}
+                        id={action.key}
+                        textValue={action.label}
+                        variant={action.tone === 'danger' ? 'danger' : 'default'}
+                      >
+                        {action.label}
+                      </Dropdown.Item>
+                    ))}
+                  </Dropdown.Menu>
+                </Dropdown.Popover>
+              </Dropdown>
+            </div>
+          )
         },
       },
     ],
-    [canReadEffective],
+    [canReadEffective, compactActions],
   )
 
   return (

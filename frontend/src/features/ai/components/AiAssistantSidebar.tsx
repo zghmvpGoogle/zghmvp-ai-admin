@@ -20,7 +20,7 @@ const LazyAiAssistantSidebarPanel = lazy(() =>
 
 function AiSidebarLoadingFallback({ onClose }: { onClose: () => void }) {
   return (
-    <AiAssistantFrame onClose={onClose} loading>
+    <>
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <Sparkles className="size-4 shrink-0 text-accent" aria-hidden="true" />
@@ -34,7 +34,7 @@ function AiSidebarLoadingFallback({ onClose }: { onClose: () => void }) {
         <Spinner size="sm" />
         <span>正在加载 AI 助手…</span>
       </div>
-    </AiAssistantFrame>
+    </>
   )
 }
 
@@ -66,19 +66,14 @@ export function AiAssistantSidebar({
     return null
   }
 
+  const close = () => {
+    contextStore.getState().setSidebarOpen(false)
+  }
   return (
-    <Suspense
-      fallback={
-        sidebarOpen ? (
-          <AiSidebarLoadingFallback
-            onClose={() => {
-              contextStore.getState().setSidebarOpen(false)
-            }}
-          />
-        ) : null
-      }
-    >
-      <LazyAiAssistantSidebarPanel sessionManager={sessionManager} contextStore={contextStore} />
-    </Suspense>
+    <AiAssistantFrame open={sidebarOpen} onClose={close}>
+      <Suspense fallback={sidebarOpen ? <AiSidebarLoadingFallback onClose={close} /> : null}>
+        <LazyAiAssistantSidebarPanel sessionManager={sessionManager} contextStore={contextStore} />
+      </Suspense>
+    </AiAssistantFrame>
   )
 }

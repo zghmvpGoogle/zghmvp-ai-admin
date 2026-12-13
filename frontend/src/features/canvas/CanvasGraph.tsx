@@ -243,7 +243,16 @@ const Flow = lazy(async () => {
             </Chip>
           )}
         </div>
-        {data.insight ? (
+        <span className="truncate text-xs" title={data.title}>
+          {data.title}
+        </span>
+        <span
+          className={`truncate text-xs tabular-nums ${data.warning ? 'text-warning-soft-foreground' : 'text-muted'}`}
+          title={data.status}
+        >
+          {data.status}
+        </span>
+        {data.insight && (
           <InsightButton
             insight={data.insight}
             warning={data.warning}
@@ -252,18 +261,6 @@ const Flow = lazy(async () => {
               void fitView({ nodes: [{ id }], padding: 18, maxZoom: 1 })
             }}
           />
-        ) : (
-          <>
-            <span className="truncate text-xs" title={data.title}>
-              {data.title}
-            </span>
-            <span
-              className={`truncate text-xs tabular-nums ${data.warning ? 'text-warning-soft-foreground' : 'text-muted'}`}
-              title={data.status}
-            >
-              {data.status}
-            </span>
-          </>
         )}
         {ports('source')}
       </div>
