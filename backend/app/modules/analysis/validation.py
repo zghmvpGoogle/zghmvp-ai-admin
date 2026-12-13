@@ -683,19 +683,25 @@ async def evaluate(
             return results.result()
         # 结构推导不进入执行回调，也不产生样本与凭据。
         for node in graph.order:
+            if target and target != node.id:
+                continue
+            ports = [
+                port.name
+                for port in node.info.outputs
+                if (not request or not request.port or request.port == port.name)
+                and (node.id, port.name) in graph.states
+            ]
+            if not ports:
+                continue
             start = monotonic()
             logs.append((node, 0, 0, False, False))
-            for port in node.info.outputs:
-                address = (node.id, port.name)
-                if target and (target != node.id or (request and request.port and request.port != port.name)):
-                    continue
-                if address not in graph.states:
-                    continue
+            for name in ports:
+                address = (node.id, name)
                 state = outputs[address] if inference else graph.states[address].shape
-                results.capture(node, port.name, state)
+                results.capture(node, name, state)
                 if monotonic() > deadline:
                     raise TimeoutError("画布超时")
-                logs[-1] = (node, int((monotonic() - start) * 1000), 0, False, True)
+            logs[-1] = (node, int((monotonic() - start) * 1000), 0, False, True)
         return results.result()
     except (CombinationError, ProcessingError) as exc:
         raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
