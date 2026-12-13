@@ -670,7 +670,16 @@ test.describe.serial('权限治理、高危审批与平台排障全栈端到端�
       // 3. 管理员在第二后端实例（secondaryBaseURL）停用王芳成员关系
       await loginWithPassword(admin2Page, seed.adminUsername, PASSWORDS.adminA)
       await enterTenantFromSelectPage(admin2Page, TENANT_ALPHA_CODE)
-      await admin2Page.goto('/system/users')
+      // 切换后立即直达员工页，第二实例首次加载页面模块后才会发出列表请求。
+      const [employees] = await Promise.all([
+        admin2Page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === '/api/v1/tenant/users/employees' &&
+            response.request().method() === 'GET',
+        ),
+        admin2Page.goto('/system/users'),
+      ])
+      expect(employees.status()).toBe(200)
       const admin2Grid = admin2Page.getByRole('grid', { name: '员工列表' })
       await expect(admin2Grid).toBeVisible()
       await admin2Grid.getByRole('row', { name: 'SUBJ_WF' }).getByRole('button', { name: '停用' }).click()
