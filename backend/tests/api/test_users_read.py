@@ -40,6 +40,7 @@ from app.auth import (
     bump_policy_version,
     load_tenant_grants,
 )
+from app.auth.authorization import align_read_grants_to_snapshot
 from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
 from app.auth.permissions import (
     USER_EMPLOYEE_EDIT,
@@ -57,6 +58,7 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.audit import TenantAuditCategory, TenantAuditEvent
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.exports import ExportScope
 from app.db.tenant.rbac import (
     EmployeeRoleAssignment,
     Role,
@@ -779,8 +781,8 @@ def test_inv8_filters_scope_intersection_single_sql_paging_validation_and_platfo
                 assert r_active_after.status_code == 200
                 assert "R1" not in {it["employee_no"] for it in r_active_after.json()["items"]}
 
-            # 校验直接调用 M5 复用函数 fetch_employee_page 在未开启事务的 platform_session 上同样正常工作
-            async def _verify_direct_m5_helper_reuse() -> None:
+            # 校验列表服务 list_employees 在未开启事务的 platform_session 上同样正常工作
+            async def _verify_list_paging() -> None:
                 eng = create_platform_engine(p_url)
                 fac = create_platform_session_factory(eng)
                 pool = TenantEnginePool()
@@ -830,7 +832,7 @@ def test_inv8_filters_scope_intersection_single_sql_paging_validation_and_platfo
                             assert not fresh_p_sess.in_transaction()
                             event.listen(tenant_engine.sync_engine, "before_cursor_execute", _record_sql)
                             try:
-                                page_res = await users_service.fetch_employee_page(
+                                page_res = await users_service.list_employees(
                                     ctx,
                                     t_sess,
                                     fresh_p_sess,
@@ -839,7 +841,7 @@ def test_inv8_filters_scope_intersection_single_sql_paging_validation_and_platfo
                                 assert len(executed_employee_sql) == 1
                                 executed_employee_sql.clear()
 
-                                oot_res = await users_service.fetch_employee_page(
+                                oot_res = await users_service.list_employees(
                                     ctx,
                                     t_sess,
                                     fresh_p_sess,
@@ -857,7 +859,7 @@ def test_inv8_filters_scope_intersection_single_sql_paging_validation_and_platfo
                     await pool.dispose_all()
                     await eng.dispose()
 
-            asyncio.run(_verify_direct_m5_helper_reuse())
+            asyncio.run(_verify_list_paging())
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
@@ -1241,26 +1243,26 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                         )
 
                         # M5 导出双权限过滤：张明仅在 sales_1 具读+导出权（含 R1、过滤 R2）；李华被拒导出（0 行）
-                        async with fac() as p_read_1, fac() as p_read_2:
-                            zm_export = await users_service.fetch_employee_page(
-                                zm_ctx,
-                                t_sess,
-                                p_read_1,
-                                ListEmployeesQuery(),
-                                permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT),
-                            )
-                            zm_export_nos = {it.employee_no for it in zm_export.items} & {"R1", "R2", "R3"}
-                            assert zm_export_nos == {"R1"}
-
-                            lh_export = await users_service.fetch_employee_page(
-                                lh_ctx,
-                                t_sess,
-                                p_read_2,
-                                ListEmployeesQuery(),
-                                permission_codes=(USER_EMPLOYEE_READ, USER_EMPLOYEE_EXPORT),
-                            )
-                            assert lh_export.total == 0
-                            assert lh_export.items == []
+                        source = users_service.EMPLOYEE_EXPORT_DATA_SOURCE
+                        query = ListEmployeesQuery()
+                        for subject in (zm_ctx, lh_ctx):
+                            aligned = await align_read_grants_to_snapshot(subject, t_sess)
+                            async with fac() as platform, platform.begin():
+                                await platform.execute(
+                                    text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                                )
+                                for scope in (ExportScope.ALL_FILTERED, ExportScope.CURRENT_PAGE):
+                                    count = await source.count_eligible_rows(
+                                        aligned, t_sess, platform, query, scope=scope
+                                    )
+                                    rows = await source.fetch_eligible_rows_batch(
+                                        aligned, t_sess, platform, query, scope=scope, batch_offset=0, batch_limit=100
+                                    )
+                                    if subject is zm_ctx:
+                                        assert {row.cells[0] for row in rows} & {"R1", "R2", "R3"} == {"R1"}
+                                    else:
+                                        assert count == 0
+                                        assert rows == []
                         await t_sess.rollback()
 
                     # 构造孤立员工行（无平台成员关系）-> 严禁静默给默认状态，必须抛 RuntimeError
@@ -1308,7 +1310,7 @@ def test_users_read_m5_export_filter_clause_and_missing_membership_fail_fast(pla
                         )
                         async with fac() as p_orphan:
                             with pytest.raises(RuntimeError, match="缺少对应的平台成员关系记录"):
-                                await users_service.fetch_employee_page(
+                                await users_service.list_employees(
                                     zm_ctx,
                                     t_sess,
                                     p_orphan,
@@ -1571,7 +1573,7 @@ def test_b1_c5_causal_t_then_p_snapshot_with_concurrent_create_and_rc_platform_g
                     assert r_after.status_code == 200, r_after.text
                     assert r_after.json()["total"] == 1
 
-                # 直接向 fetch_employee_page 传入已处于 READ COMMITTED 的 platform_session -> 立即 Fail-Fast
+                # 直接向 list_employees 传入已处于 READ COMMITTED 的 platform_session -> 立即 Fail-Fast
                 eng = create_platform_engine(p_url)
                 fac = create_platform_session_factory(eng)
                 pool = TenantEnginePool()
@@ -1606,7 +1608,7 @@ def test_b1_c5_causal_t_then_p_snapshot_with_concurrent_create_and_rc_platform_g
                             await p_rc.execute(text("SELECT 1"))
                             assert p_rc.in_transaction()
                             with pytest.raises(RuntimeError, match="REPEATABLE READ, READ ONLY"):
-                                await users_service.fetch_employee_page(
+                                await users_service.list_employees(
                                     ctx,
                                     t_sess,
                                     p_rc,

@@ -265,7 +265,7 @@ describe('平台排障限时授权与排障模式横幅', () => {
         return HttpResponse.json(platformToken)
       }),
       http.get('*/api/v1/session/me', () => HttpResponse.json(exitedToPlatform ? platformSession : supportSession)),
-      http.get('/api/v1/session/my-tenants', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 })),
+      http.get('*/api/v1/session/tenants', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 100 })),
       http.get('/api/v1/platform/support-access', () => HttpResponse.json({ items: [] })),
       http.get('/api/v1/tenant/users/employees', () =>
         HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 }),

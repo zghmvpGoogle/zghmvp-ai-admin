@@ -1,4 +1,4 @@
-"""租户数据字典领域服务层：字典类型与字典项 CRUD、拖拽排序、内置只读保护与启用项只读查询。
+"""租户数据字典领域服务层：字典类型与字典项 CRUD、拖拽排序、内置只读保护。
 
 v1 尚无业务表引用字典项，首个引用字典项的业务模块须同 PR 为删除字典项加上引用检查。
 """
@@ -6,7 +6,6 @@ v1 尚无业务表引用字典项，首个引用字典项的业务模块须同 P
 import contextlib
 import json
 import re
-from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
@@ -61,17 +60,6 @@ from app.tenancy.builtin_dictionaries import (
 MAX_DICTIONARY_ITEMS_PER_TYPE: Final[int] = 500
 _TYPE_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _ITEM_VALUE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-
-
-@dataclass(frozen=True, slots=True)
-class EnabledDictionaryItem:
-    """只读启用字典项条目，供业务表单与 AI form_fill 枚举来源使用。"""
-
-    item_id: UUID
-    value: str
-    label: str
-    color: DictionaryItemColor
-    sort_order: int
 
 
 def _field_err(loc: list[str | int], code: str, message: str) -> dict[str, JsonValue]:
@@ -200,45 +188,6 @@ async def _rollback_write_sessions(tenant_session: AsyncSession, platform_sessio
     if platform_session.in_transaction():
         with contextlib.suppress(Exception):
             await platform_session.rollback()
-
-
-# 作为 AI form_fill 场景字典枚举项来源（只读、非工具）。
-async def get_enabled_items(
-    tenant_session: AsyncSession,
-    type_code: str,
-) -> list[EnabledDictionaryItem]:
-    """按排序返回指定启用字典类型下的全部启用字典项（类型不存在或已停用返回空列表）。"""
-    clean_code = type_code.strip()
-    if not clean_code:
-        return []
-
-    rows = (
-        (
-            await tenant_session.execute(
-                select(DictionaryItem)
-                .join(DictionaryType, DictionaryType.id == DictionaryItem.type_id)
-                .where(
-                    DictionaryType.code == clean_code,
-                    DictionaryType.status == DictionaryStatus.ENABLED.value,
-                    DictionaryItem.status == DictionaryStatus.ENABLED.value,
-                )
-                .order_by(DictionaryItem.sort_order.asc(), DictionaryItem.id.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-
-    return [
-        EnabledDictionaryItem(
-            item_id=row.id,
-            value=row.value,
-            label=row.label,
-            color=DictionaryItemColor(row.color),
-            sort_order=int(row.sort_order),
-        )
-        for row in rows
-    ]
 
 
 # 签定为禁止 AI 调用：数据字典管理列表与维护接口不向 AI 智能体开放。
@@ -1143,13 +1092,11 @@ __all__ = [
     "BuiltinDictionaryItemSpec",
     "BuiltinDictionarySyncResult",
     "BuiltinDictionaryTypeSpec",
-    "EnabledDictionaryItem",
     "create_dictionary_item",
     "create_dictionary_type",
     "delete_dictionary_item",
     "delete_dictionary_type",
     "get_dictionary_type",
-    "get_enabled_items",
     "list_dictionary_types",
     "reorder_dictionary_items",
     "sync_builtin_dictionaries",

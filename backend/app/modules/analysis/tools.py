@@ -66,7 +66,7 @@ async def read_facts(deps: AiRunDeps, params: BaseModel) -> Facts:
     scenes=(AiScene.ANALYSIS_CHAT,),
 )
 async def propose(deps: AiRunDeps, params: BaseModel) -> Proposed:
-    return await service.proposals.receive_proposal(deps.analysis, ProposalBatch.model_validate(params))
+    return await service.receive_proposal(deps.analysis, ProposalBatch.model_validate(params))
 
 
 @ai_tool(
@@ -80,7 +80,7 @@ async def propose(deps: AiRunDeps, params: BaseModel) -> Proposed:
     scenes=(AiScene.ANALYSIS_CHAT,),
 )
 async def draft_sql(deps: AiRunDeps, params: BaseModel) -> Proposed:
-    return await service.proposals.receive_proposal(deps.analysis, DraftCode.model_validate(params), DRAFT_SQL)
+    return await service.receive_proposal(deps.analysis, DraftCode.model_validate(params), DRAFT_SQL)
 
 
 @ai_tool(
@@ -94,7 +94,7 @@ async def draft_sql(deps: AiRunDeps, params: BaseModel) -> Proposed:
     scenes=(AiScene.ANALYSIS_CHAT,),
 )
 async def draft_formula(deps: AiRunDeps, params: BaseModel) -> Proposed:
-    return await service.proposals.receive_proposal(deps.analysis, DraftCode.model_validate(params), DRAFT_FORMULA)
+    return await service.receive_proposal(deps.analysis, DraftCode.model_validate(params), DRAFT_FORMULA)
 
 
 @ai_tool(
@@ -108,4 +108,4 @@ async def draft_formula(deps: AiRunDeps, params: BaseModel) -> Proposed:
     scenes=(AiScene.ANALYSIS_CHAT,),
 )
 async def draft_python(deps: AiRunDeps, params: BaseModel) -> Proposed:
-    return await service.proposals.receive_proposal(deps.analysis, DraftCode.model_validate(params), DRAFT_PYTHON)
+    return await service.receive_proposal(deps.analysis, DraftCode.model_validate(params), DRAFT_PYTHON)

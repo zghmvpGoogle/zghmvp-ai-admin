@@ -5,7 +5,7 @@ from dataclasses import replace
 import polars as pl
 import pytest
 
-from app.engine.analytics.sandbox import Limits, View, aggregate, aggregate_with_protection
+from app.engine.analytics.sandbox import Limits, View, aggregate_with_protection
 
 LIMITS = Limits(5, 128, 1, 5, 100)
 
@@ -29,8 +29,12 @@ def view(n: int) -> View:
 
 @pytest.mark.parametrize("sql", ["select department_name,avg(score) from external group by department_name"])
 def test_protection(sql: str) -> None:
-    assert aggregate(sql, view(4), LIMITS).to_dict(as_series=False)["metric_0"] == [None]
-    assert not aggregate(sql, view(5), LIMITS)["suppressed"].any()
+    hidden, small = aggregate_with_protection(sql, view(4), LIMITS)
+    assert hidden.to_dict(as_series=False)["metric_0"] == [None]
+    assert small == 1
+    visible, small = aggregate_with_protection(sql, view(5), LIMITS)
+    assert not visible["suppressed"].any()
+    assert small == 0
 
 
 @pytest.mark.parametrize(
@@ -57,7 +61,7 @@ def test_protection(sql: str) -> None:
 )
 def test_reject(sql: str) -> None:
     with pytest.raises(ValueError, match="分析"):
-        aggregate(sql, view(5), LIMITS)
+        aggregate_with_protection(sql, view(5), LIMITS)
 
 
 def test_department_identity_required() -> None:
@@ -67,7 +71,7 @@ def test_department_identity_required() -> None:
         *[v.frame.with_columns(pl.lit(value).alias("department_key")) for value in (None, " ", "same")],
     ]:
         with pytest.raises(ValueError, match="部门"):
-            aggregate(
+            aggregate_with_protection(
                 "select department_name,count(*) from external group by department_name", replace(v, frame=bad), LIMITS
             )
 
@@ -79,28 +83,34 @@ def test_empty_total_and_validation() -> None:
     assert small == 0
     assert result.schema == {"metric_0": pl.Int64, "suppressed": pl.Boolean}
     with pytest.raises(ValueError, match="分析"):
-        aggregate("select count(secret) from departments", public, LIMITS)
+        aggregate_with_protection("select count(secret) from departments", public, LIMITS)
 
 
 def test_distinct_count_limits_and_non_person_union() -> None:
 
     sql = "select department_name,count(*) from employees group by department_name"
     employees = replace(view(5), name="employees", frame=view(5).frame.drop("score"), measures=frozenset())
-    assert aggregate(sql, employees, LIMITS)["metric_0"].to_list() == [5, 5]
-    assert aggregate(sql, employees, replace(LIMITS, threshold=6))["suppressed"].item()
+    result, small = aggregate_with_protection(sql, employees, LIMITS)
+    assert result["metric_0"].to_list() == [5, 5]
+    assert small == 0
+    hidden, small = aggregate_with_protection(sql, employees, replace(LIMITS, threshold=6))
+    assert hidden["suppressed"].item()
+    assert small == 2
     with pytest.raises(ValueError, match="行数上限"):
-        aggregate(
+        aggregate_with_protection(
             "select department_name,count(*) from external group by department_name",
             view(5),
             replace(LIMITS, max_rows=1),
         )
     with pytest.raises(TimeoutError, match="超时"):
-        aggregate(sql, employees, replace(LIMITS, timeout_seconds=1e-9))
+        aggregate_with_protection(sql, employees, replace(LIMITS, timeout_seconds=1e-9))
     public = View(
         "departments", pl.DataFrame({"department_name": ["甲", "乙"]}), frozenset(), ("department_name",), None
     )
     branch = "select count(*) from departments"
-    assert aggregate(f"{branch} union all {branch}", public, LIMITS)["metric_0"].to_list() == [2, 2]
+    result, small = aggregate_with_protection(f"{branch} union all {branch}", public, LIMITS)
+    assert result["metric_0"].to_list() == [2, 2]
+    assert small == 0
 
 
 def test_tenant_can_only_raise_threshold() -> None:

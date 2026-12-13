@@ -21,7 +21,7 @@ from app.core.errors import AppError, ErrorCode
 from app.engine.analytics.isolated_plan import Release, run
 from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, Pipe, _reserve_thread_stack
 from app.engine.analytics.plan import step
-from app.modules.analysis.service import _input
+from app.modules.analysis.validation import _input
 from tests.unit.test_analysis_graph import ROOT, check, link
 from tests.unit.test_analysis_plan import AGG, LIMITS, PY, source
 

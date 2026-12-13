@@ -115,7 +115,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                     assert release.wait(15)
                     return result
 
-                with patch("app.modules.analysis.service.run", side_effect=wait_for_cancel):
+                with patch("app.modules.analysis.validation.run", side_effect=wait_for_cancel):
                     work = pool.submit(client.post, execute, headers=owner, json=request)
                     try:
                         assert ready.wait(15)
@@ -184,7 +184,7 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
                     (TimeoutError, "ANALYSIS_TIMEOUT"),
                     (WorkerCrashed, "INTERNAL_ERROR"),
                 ):
-                    with patch("app.modules.analysis.service.run", side_effect=error("绝不回传异常内容")):
+                    with patch("app.modules.analysis.validation.run", side_effect=error("绝不回传异常内容")):
                         failed = client.post(execute, headers=owner, json={"version": 1})
                     assert failed.json()["code"] == code
                     assert "绝不回传" not in failed.text

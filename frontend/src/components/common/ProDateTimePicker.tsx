@@ -27,16 +27,6 @@ function pad2(num: number): string {
   return String(num).padStart(2, '0')
 }
 
-export function getCurrentShanghaiDateTimeString(): string {
-  const current = now(DEFAULT_TIME_ZONE)
-  return `${String(current.year)}-${pad2(current.month)}-${pad2(current.day)}T${pad2(current.hour)}:${pad2(current.minute)}`
-}
-
-export function getCurrentShanghaiDateString(): string {
-  const current = today(DEFAULT_TIME_ZONE)
-  return `${String(current.year)}-${pad2(current.month)}-${pad2(current.day)}`
-}
-
 export function getCurrentShanghaiMonthString(): string {
   const current = today(DEFAULT_TIME_ZONE)
   return `${String(current.year)}-${pad2(current.month)}`

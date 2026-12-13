@@ -10,7 +10,6 @@ from uuid import uuid4
 
 import httpx2 as httpx
 import pytest
-from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.exceptions import RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.messages import (
@@ -427,10 +426,6 @@ def test_c5_mock_ai_provider_endpoints_streaming_fail_next_and_capture(tmp_path:
 # ---------------------------------------------------------------------------
 # B1: ADR 0014 §10 六项运行参数单元测试（基于 FunctionModel）
 # ---------------------------------------------------------------------------
-
-
-class _LoopArg(BaseModel):
-    step: int = Field(description="步骤号")
 
 
 def test_b1_request_limit_and_tool_calls_limit() -> None:

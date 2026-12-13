@@ -144,9 +144,6 @@ class PlatformNotifyListener:
         with contextlib.suppress(ValueError):
             observers.remove(callback)
 
-    def list_channels(self) -> tuple[str, ...]:
-        return tuple(self._handlers.keys())
-
     async def start(self) -> None:
         """非阻塞启动后台监听协程（立即返回，不阻塞应用启动）。"""
         if self._task is not None and not self._task.done():

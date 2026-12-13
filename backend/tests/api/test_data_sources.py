@@ -36,9 +36,10 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.data_sources import TenantDataSource
 from app.engine.analytics.readonly_pg import PgTableExtractSpec
-from app.engine.analytics.sandbox import aggregate
+from app.engine.analytics.sandbox import aggregate_with_protection
 from app.main import create_app
-from app.modules.analysis.service import load_authorized_view
+from app.modules.analysis import service as analysis_service
+from app.modules.analysis import validation
 from app.modules.data_sources.connector import BusinessPgTarget, open_verified_readonly_pg_connection
 from app.tenancy import TenantEnginePool, open_tenant_session, tenant_identity_marker
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
@@ -429,16 +430,19 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                 )
                                 await ts.rollback()
                                 await ps.rollback()
-                                await ts.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                                aligned = await analysis_service._snapshot(ctx, ts, ps)
+                                views = await validation.authorized_sources(
+                                    aligned,
+                                    ts,
+                                    set(identifiers.values()),
+                                    app.state.secret_box,
+                                    settings,
+                                    structure_only=False,
+                                    executing=True,
+                                )
+                                limits = validation.analysis_limits(aligned)
                                 for source, identifier in identifiers.items():
-                                    view, limits = await load_authorized_view(
-                                        ctx,
-                                        ts,
-                                        ps,
-                                        identifier,
-                                        app.state.secret_box,
-                                        settings,
-                                    )
+                                    view = views[identifier]
                                     assert not {"employee_name", "phone", "employee_no"}.intersection(
                                         view.frame.columns
                                     )
@@ -448,11 +452,12 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                                         assert view.dimensions == ("department_name",)
                                         (label,) = view.frame["department_name"].unique().to_list()
                                         assert label == "销售一部"
-                                        result = aggregate(
+                                        result, small = aggregate_with_protection(
                                             "select department_name,count(*) from dataset group by department_name",
                                             view,
                                             limits,
                                         )
+                                        assert small == 1
                                         assert result["metric_0"].to_list() == [None]
                                         assert result["suppressed"].to_list() == [True]
                                     if source == "employees":

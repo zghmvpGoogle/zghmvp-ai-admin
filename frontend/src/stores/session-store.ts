@@ -1,4 +1,3 @@
-import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 
 import type { CurrentSessionResponse, ErrorCode, SessionType } from '@/api/generated/model'
@@ -272,7 +271,3 @@ export function createSessionStore(): SessionStore {
 }
 
 export const sessionStore = createSessionStore()
-
-export function useSessionStore<T>(selector: (state: SessionStoreState) => T): T {
-  return useStore(sessionStore, selector)
-}

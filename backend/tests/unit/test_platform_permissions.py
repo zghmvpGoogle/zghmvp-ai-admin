@@ -422,6 +422,20 @@ def test_platform_permission_catalog_declares_admin_and_plan_codes_with_metadata
         get_permission_descriptor("platform:admin:nonexistent")
 
 
+@pytest.mark.parametrize(
+    ("permissions", "paths"),
+    [
+        ({ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_READ, DATA_SOURCE_READ}, ["datasets", "canvas", "data-sources"]),
+        ({ANALYSIS_DATASET_READ, DATA_SOURCE_READ}, ["datasets", "data-sources"]),
+        ({ANALYSIS_CANVAS_READ, DATA_SOURCE_READ}, ["canvas", "data-sources"]),
+        ({DATA_SOURCE_READ}, ["data-sources"]),
+    ],
+)
+def test_analysis_landing_follows_visible_sidebar_order(permissions: set[str], paths: list[str]) -> None:
+    menus = filter_menus_for_session(SessionType.TENANT, permissions)
+    assert [menu.path for menu in menus] == [f"/analysis/{path}" for path in paths]
+
+
 def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -> None:
     assert any(
         item.key == "platform.admins"
@@ -483,7 +497,7 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
     # 待选租户会话即便传入全部平台权限码也固定返回空菜单
     assert filter_menus_for_session(SessionType.PENDING_TENANT, PLATFORM_PERMISSION_CODES) == []
 
-    # 租户会话按持有的租户权限码过滤出全部 15 项租户菜单（按 order 排列）
+    # 租户会话按持有的租户权限码过滤出全部租户菜单（按 order 排列）
     tenant_visible = filter_menus_for_session(
         SessionType.TENANT,
         list_permission_codes(scope=PermissionScope.TENANT),
@@ -507,9 +521,9 @@ def test_platform_menu_catalog_and_filtering_by_session_type_and_permissions() -
         ("tenant.ai_settings", "AI 管理", "/system/ai-settings"),
         ("tenant.files", "文件管理", "/system/files"),
         ("tenant.audit", "审计日志", "/system/audit"),
-        ("tenant.analysis.data_sources", "数据源", "/analysis/data-sources"),
         ("tenant.analysis.datasets", "数据集", "/analysis/datasets"),
         ("tenant.analysis.canvas", "分析画布", "/analysis/canvas"),
+        ("tenant.analysis.data_sources", "数据源", "/analysis/data-sources"),
     ]
     assert [(m.key, m.title, m.path) for m in filter_menus_for_session(SessionType.TENANT, {USER_EMPLOYEE_READ})] == [
         ("tenant.users.employees", "用户管理", "/system/users"),

@@ -1,3 +1,4 @@
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 import app.tasks.dispatch as dispatch_facade
@@ -13,6 +14,17 @@ from tests.architecture.import_rules import (
 )
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def test_analysis_service_and_proposals_have_no_import_cycle() -> None:
+    package = "app.modules.analysis"
+    dependencies = TopologicalSorter[str]()
+    for edge in collect_imports(BACKEND_DIR / "app/modules/analysis", package):
+        if edge.imported.startswith(f"{package}."):
+            dependencies.add(edge.importer, edge.imported)
+    # prepare 检测所有环，包括经由共享校验模块形成的间接依赖。
+    dependencies.prepare()
+    assert dependencies.is_active()
 
 
 def test_app_imports_follow_layering() -> None:

@@ -1335,7 +1335,7 @@ _REGISTERED_MENUS: Final[tuple[MenuDescriptor, ...]] = (
         path="/analysis/data-sources",
         session_type=SessionType.TENANT,
         permission=DATA_SOURCE_READ,
-        order=80,
+        order=87,
     ),
     MenuDescriptor(
         key="tenant.analysis.datasets",

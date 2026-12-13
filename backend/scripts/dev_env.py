@@ -498,10 +498,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers.add_parser(
         "seed-ai",
-        help="仅开发环境：按本地配置幂等录入 dev_local 开发测试用模型与 5 场景默认路由（缺项跳过，不输出密钥）",
+        help="仅开发环境：幂等录入 dev_local 模型与全部场景（含分析问答）的默认路由（缺项跳过，不输出密钥）",
         description=(
             "仅在 APP_ENV=development 时在进程内读取 DEV_AI_BASE_URL / DEV_AI_API_KEY / DEV_AI_MODEL，"
-            "经 secret_box 加密写入 dev_local 并设为 5 场景默认主路由；"
+            "经 secret_box 加密写入 dev_local 并设为全部场景（含分析问答）的默认主路由；"
             "任一缺失则跳过且绝不输出密钥、地址、模型名或末四位。"
         ),
     )

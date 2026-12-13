@@ -15,6 +15,16 @@ def _collect_docs() -> list[Path]:
     return sorted(files)
 
 
+def test_acceptance_checklist_references_existing_test_files() -> None:
+    checklist = REPO_ROOT / "docs/ops/v1-验收清单.md"
+    references = re.findall(
+        r"`((?:backend/tests|frontend/(?:src|e2e))/[^`\n]+)`", checklist.read_text(encoding="utf-8")
+    )
+    assert references, "验收清单未匹配到测试文件，检查追溯表格式"
+    missing = sorted({path for path in references if not (REPO_ROOT / path).is_file()})
+    assert not missing, "验收清单引用了不存在的文件：\n" + "\n".join(missing)
+
+
 def test_markdown_links_never_point_at_local_machine_paths() -> None:
     docs = _collect_docs()
     assert docs, "未找到任何文档，守卫扫描范围失效"

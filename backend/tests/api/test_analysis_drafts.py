@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.secret_box import generate_encryption_key
 from app.main import create_app
-from app.modules.analysis import service
+from app.modules.analysis import validation
 from tests.api.test_data_sources import _auth, _login_tenant, _make_settings
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup_golden_sample
@@ -127,7 +127,7 @@ def test_discard_unavailable_draft(platform_admin_url: str, reason: str) -> None
                     assert (node["node_id"], node["port"], node["columns"]) == ("merged", "output", {"name": "String"})
                     assert node["rows"]
                     assert all(set(row) == {"name"} for row in node["rows"])
-                    with patch.object(service, "_load", wraps=service._load) as load:
+                    with patch.object(validation, "_load", wraps=validation._load) as load:
                         single = client.post(DRAFT + "/preview", headers=author, json={**preview, "node_id": "root"})
                         assert single.status_code == 200, single.text
                         assert [

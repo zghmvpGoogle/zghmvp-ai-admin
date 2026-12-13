@@ -196,10 +196,6 @@ export function setDefaultApiRuntime(runtime: ApiClientRuntime | null): void {
   defaultApiRuntime = runtime
 }
 
-export function getDefaultApiRuntime(): ApiClientRuntime | null {
-  return defaultApiRuntime
-}
-
 export function matchOperationContract(
   contracts: readonly OperationContract[],
   method: string,
@@ -964,7 +960,3 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
     return executeAttempt(null, false)
   }
 }
-
-export const apiStreamFetch = createApiStreamFetch({
-  getRuntime: () => defaultApiRuntime,
-})

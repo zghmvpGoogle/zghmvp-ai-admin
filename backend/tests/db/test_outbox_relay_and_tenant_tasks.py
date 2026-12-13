@@ -59,8 +59,6 @@ from app.tasks.tenant_context import (
     TenantTaskMaintenanceError,
     TenantTaskUnavailableError,
     bind_task_runtime,
-    open_tenant_task_session,
-    run_tenant_task_context,
 )
 from app.tasks.worker import WorkerSubsystemError, run_worker_async
 from app.tenancy import (
@@ -75,6 +73,7 @@ from app.tenancy import (
 from tests.conftest import ALEMBIC_INI, BACKEND_DIR, TEST_STORAGE_ROOT, temporary_platform_database
 from tests.support.pg import set_database_comment as _set_database_comment
 from tests.support.pg import temporary_tenant_database
+from tests.support.tenant_tasks import open_tenant_task_session, run_tenant_task_context
 
 _PREVIOUS_PLATFORM_REVISION = "b576e8202ba1"
 

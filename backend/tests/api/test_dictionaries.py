@@ -240,7 +240,7 @@ def test_dictionaries_f1_f2_f3_f4_f5_and_security_matrix(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """验收 F1–F5、内置字典开通/迁移同步、get_enabled_items 与 10 个路由权限矩阵。"""
+    """验收 F1–F5、内置字典开通/迁移同步、字典项状态与 10 个路由权限矩阵。"""
     signing_key = secrets.token_urlsafe(32)
     pw = "Dict#Pass2026!"
 
@@ -440,19 +440,11 @@ def test_dictionaries_f1_f2_f3_f4_f5_and_security_matrix(
                 assert r_upd_i.status_code == 200
                 assert r_upd_i.json()["version"] == 2
 
-                # get_enabled_items 只返回启用项（item1 已停用，仅返回 paid）
-                async def _check_enabled_items() -> list[str]:
-                    eng = create_platform_engine(p_url)
-                    sf = create_platform_session_factory(eng)
-                    try:
-                        async with sf() as ps, open_tenant_session(ta_id, platform_session=ps) as ts:
-                            enabled = await dictionaries_service.get_enabled_items(ts, "order_status")
-                            return [e.value for e in enabled]
-                    finally:
-                        await dispose_all_tenant_engines()
-                        await eng.dispose()
-
-                assert asyncio.run(_check_enabled_items()) == ["paid"]
+                detail = client.get(f"/api/v1/tenant/dictionaries/types/{t_id}", headers=_auth(tok_a))
+                assert detail.status_code == 200
+                items = detail.json()["items"]
+                assert [item["value"] for item in items if item["status"] == "enabled"] == ["paid"]
+                assert [item["item_id"] for item in items if item["status"] == "disabled"] == [item1_id]
 
                 # 3) F3: 排序集合不符 -> item_set_mismatch；旧 type_version -> 409；正确排序成功
                 r_bad_set = client.put(

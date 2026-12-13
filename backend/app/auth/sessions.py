@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
@@ -187,45 +187,6 @@ async def revoke_account_sessions(
         notify_reason=notify_reason,
     )
     return len(target_sessions)
-
-
-# 不注册为 AI 工具：鉴权与会话安全操作（撤销单条服务端会话）严禁开放给 AI 智能体调用。
-async def revoke_session_by_id(
-    session: AsyncSession,
-    session_id: UUID,
-    *,
-    reason: str,
-    revoked_at: datetime | None = None,
-    notify_reason: SessionCloseReason | None = None,
-) -> bool:
-    """按会话编号原子撤销单条活跃服务端会话，写入撤销原因与时间并发送 session_changed 通知。"""
-    clean_reason, effective_revoked_at = _validate_revocation_args(reason, revoked_at)
-    close_reason = _resolve_notify_reason(clean_reason, notify_reason)
-
-    stmt = (
-        update(ServerSession)
-        .where(
-            ServerSession.id == session_id,
-            ServerSession.status == SessionStatus.ACTIVE,
-        )
-        .values(
-            status=SessionStatus.REVOKED,
-            revoked_reason=clean_reason,
-            revoked_at=effective_revoked_at,
-        )
-        .returning(ServerSession.id, ServerSession.session_version)
-        .execution_options(synchronize_session="evaluate")
-    )
-    row = (await session.execute(stmt)).one_or_none()
-    if row is None:
-        return False
-    await emit_session_changed(
-        session,
-        session_id=row[0],
-        session_version=int(row[1]),
-        reason=close_reason,
-    )
-    return True
 
 
 # 不注册为 AI 工具：鉴权与会话安全操作（禁用平台管理员时撤销其平台与排障会话）严禁开放给 AI 智能体调用。

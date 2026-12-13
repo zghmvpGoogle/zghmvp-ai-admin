@@ -1010,15 +1010,6 @@ def role_coverage_for_department(
     raise InvalidAuthorizationDataError(f"不支持的数据范围类型：{role.data_scope_type!r}")
 
 
-def _assignment_coverage(
-    assignment: RoleAssignment,
-    role: RoleDefinition,
-    departments: DepartmentClosure,
-) -> tuple[frozenset[EntityId], bool]:
-    """计算单条角色分配覆盖的部门集合与是否覆盖保留域 @self。"""
-    return role_coverage_for_department(assignment.department_id, role, departments)
-
-
 def _enforce_domain_slice(
     *,
     emp_sub: str,

@@ -407,7 +407,7 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                     tenant_id=tenant_a.tenant_id,
                 )
 
-                # 获取租户 AI 配置：含平台启用模型、2 个核准供应商密钥、5 场景默认、提示词清单
+                # 获取租户 AI 配置：含平台启用模型、2 个核准供应商密钥、全部场景默认（含分析问答）、提示词清单
                 r_ts = client.get("/api/v1/tenant/ai/settings", headers=_auth(ta_token))
                 assert r_ts.status_code == 200, r_ts.text
                 ts_data = r_ts.json()
@@ -459,6 +459,32 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                         await eng.dispose()
 
                 asyncio.run(_check_tenant_key_db())
+
+                # 两级路由均不可选用只支持部分分析意图的历史版本，拒绝后版本号不变。
+                for scope, token, extra in (
+                    ("platform", p_token, {}),
+                    ("tenant", ta_token, {"key_source": "platform"}),
+                ):
+                    for version in ("v1", "v2", "v3"):
+                        response = client.put(
+                            f"/api/v1/{scope}/ai/scene-routes/analysis_chat",
+                            headers=_auth(token),
+                            json={
+                                **extra,
+                                "primary_model_id": m1_id,
+                                "backup_model_id": None,
+                                "prompt_version": version,
+                                "expected_version": 0,
+                            },
+                        )
+                        if version == "v3":
+                            assert response.status_code == 200, response.text
+                            assert response.json()["prompt_version"] == version
+                        else:
+                            assert response.status_code == 422, response.text
+                            field = response.json()["detail"]["fields"][0]
+                            assert field["code"] == "ai_prompt_version_incompatible"
+                            assert "不支持分析代码起草" in field["message"]
 
                 # 租户使用未配置自有密钥的供应商保存 key_source=tenant 路由 -> 422 ai_tenant_key_missing
                 r_missing_tk = client.put(

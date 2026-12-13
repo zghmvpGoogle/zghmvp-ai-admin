@@ -29,6 +29,7 @@ import {
   formatAiErrorMessage,
   formatCnyAmount,
   getCurrentShanghaiMonth,
+  routePromptOption,
 } from '@/features/ai/constants'
 import {
   getTenantScopedAiSettingsQueryKey,
@@ -559,10 +560,7 @@ function TenantSceneRouteCard({
             options={
               scenePrompts.length === 0
                 ? [{ value: promptVersion, label: promptVersion }]
-                : scenePrompts.map((p) => ({
-                    value: p.version,
-                    label: `${p.version} · ${p.title}`,
-                  }))
+                : scenePrompts.map(routePromptOption)
             }
           />
         </div>

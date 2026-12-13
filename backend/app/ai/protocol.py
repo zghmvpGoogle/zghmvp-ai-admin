@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass
 from datetime import datetime
 from enum import StrEnum
 from functools import cached_property
@@ -302,7 +302,6 @@ class AdminVercelAIEventStream(VercelAIEventStream[Any, Any]):
     _: KW_ONLY
     context_summary: AiContextSummaryPayload | None = None
     on_stream_error: StreamErrorCallback | None = None
-    _stream_error_emitted: bool = field(default=False, init=False)
 
     @property
     def response_headers(self) -> Mapping[str, str]:
@@ -324,7 +323,6 @@ class AdminVercelAIEventStream(VercelAIEventStream[Any, Any]):
         payload = map_stream_error_to_payload(error)
         if self.on_stream_error is not None:
             await self.on_stream_error(payload, error)
-        self._stream_error_emitted = True
         # 先走父类收尾未闭合工具流，再以脱敏后的 data-ai-error 与 ErrorChunk 替换原始错误文本
         async for chunk in super().on_error(error):
             if isinstance(chunk, ErrorChunk):

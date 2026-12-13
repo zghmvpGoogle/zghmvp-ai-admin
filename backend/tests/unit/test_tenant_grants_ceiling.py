@@ -244,8 +244,8 @@ def test_grants_cache_epoch_monotonic_calibration_and_failed_tenant_isolation() 
     tid_fail = uuid4()
     emp_id = uuid4()
 
-    # 1. 初始未连接时：lookup 计入 bypasses，store 拒绝写入
-    kv0, hit0, ep0 = cache.lookup(tid_ok, emp_id)
+    # 1. 初始未连接时：lookup_entry 计入 bypasses，store 拒绝写入
+    kv0, hit0, ep0 = cache.lookup_entry(tid_ok, emp_id)
     assert (kv0, hit0) == (0, None)
     assert cache.stats.bypasses == 1
     assert cache.store(tid_ok, emp_id, 1, sample_grants, epoch=ep0) is False
@@ -259,13 +259,13 @@ def test_grants_cache_epoch_monotonic_calibration_and_failed_tenant_isolation() 
     assert tid_fail in cache.failed_tenants
 
     # 3. 校准前或上轮 miss 携带的旧 epoch 在校准完成后尝试 store -> 必须因纪元不匹配被拒绝
-    kv_miss, hit_miss, ep_before_recal = cache.lookup(tid_ok, emp_id)
+    kv_miss, hit_miss, ep_before_recal = cache.lookup_entry(tid_ok, emp_id)
     assert (kv_miss, hit_miss) == (3, None)
     assert cache.stats.misses == 1
 
     cache.begin_calibration()
     # 校准进行中（_calibrating=True）任何读取均走旁路，且拒绝回填
-    kv_cal, hit_cal, _ = cache.lookup(tid_ok, emp_id)
+    kv_cal, hit_cal, _ = cache.lookup_entry(tid_ok, emp_id)
     assert (kv_cal, hit_cal) == (0, None)
     assert cache.store(tid_ok, emp_id, 3, sample_grants, epoch=ep_before_recal) is False
 
@@ -282,7 +282,7 @@ def test_grants_cache_epoch_monotonic_calibration_and_failed_tenant_isolation() 
     # 4. 失败租户即使收到 NOTIFY 也不得进入 _known，直至后续持久校准真正成功
     cache.observe_committed_version(tid_fail, 5)
     assert cache.known(tid_fail) is None
-    kv_f, hit_f, _ = cache.lookup(tid_fail, emp_id)
+    kv_f, hit_f, _ = cache.lookup_entry(tid_fail, emp_id)
     assert (kv_f, hit_f) == (0, None)
 
     # 下一轮周期校准 tid_fail 恢复正常（版本 6）-> 移出 failed_tenants 并允许缓存命中
@@ -291,12 +291,14 @@ def test_grants_cache_epoch_monotonic_calibration_and_failed_tenant_isolation() 
     assert tid_fail not in cache.failed_tenants
     assert cache.known(tid_fail) == 6
 
-    kv_f2, hit_f2, ep_f2 = cache.lookup(tid_fail, emp_id)
+    kv_f2, hit_f2, ep_f2 = cache.lookup_entry(tid_fail, emp_id)
     assert (kv_f2, hit_f2) == (6, None)
     assert cache.store(tid_fail, emp_id, 6, sample_grants, epoch=ep_f2) is True
-    kv_f3, hit_f3, _ = cache.lookup(tid_fail, emp_id)
+    kv_f3, hit_f3, _ = cache.lookup_entry(tid_fail, emp_id)
     assert kv_f3 == 6
-    assert hit_f3 is sample_grants
+    assert hit_f3 is not None
+    assert hit_f3.raw is sample_grants
+    assert hit_f3.delegator_account_ids == {}
 
     # 5. 非法重叠集合直接报错
     with pytest.raises(ValueError, match="不得重叠"):

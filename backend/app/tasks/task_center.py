@@ -89,10 +89,6 @@ def find_task_kind_descriptor(kind: str) -> TaskKindDescriptor | None:
     return _TASK_KIND_REGISTRY.get(kind)
 
 
-def list_registered_task_kinds() -> tuple[TaskKindDescriptor, ...]:
-    return tuple(_TASK_KIND_REGISTRY.values())
-
-
 def _kinds_for_workspace(workspace: TaskWorkspace) -> tuple[str, ...]:
     return tuple(sorted(k for k, desc in _TASK_KIND_REGISTRY.items() if desc.workspace is workspace))
 
@@ -319,7 +315,7 @@ async def emit_task_updated_after_commit(platform_session: AsyncSession, dispatc
 
 
 # ---------------------------------------------------------------------------
-# 状态写入入口（mark_running / report_progress / mark_succeeded / mark_failed）
+# 状态写入入口（mark_running_by_job_id / report_progress / mark_succeeded / mark_failed）
 # ---------------------------------------------------------------------------
 
 
@@ -351,44 +347,6 @@ async def _find_dispatch_by_job_id_for_update(
         .execution_options(populate_existing=True)
     )
     return (await platform_session.execute(stmt)).scalar_one_or_none()
-
-
-async def mark_running(
-    platform_session: AsyncSession,
-    *,
-    tenant_id: UUID | None,
-    business_op_id: UUID,
-    stage_label: str | None = None,
-    progress_total: int | None = None,
-    increment_attempts: bool = True,
-    clock: UtcClock = _utc_now,
-) -> TaskDispatch | None:
-    """标记任务进入 running 状态（自动重试期间保持 running 并累计 attempts），提交后广播 task.updated。"""
-    dispatch = await _find_dispatch_for_update(
-        platform_session,
-        tenant_id=tenant_id,
-        business_op_id=business_op_id,
-    )
-    if dispatch is None:
-        return None
-    now = clock()
-    dispatch.status = TaskStatus.RUNNING.value
-    if dispatch.started_at is None:
-        dispatch.started_at = now
-    dispatch.finished_at = None
-    dispatch.error_message = None
-    dispatch.retryable = False
-    if increment_attempts:
-        dispatch.attempts += 1
-    if stage_label is not None:
-        dispatch.stage_label = stage_label[:64]
-    if progress_total is not None:
-        dispatch.progress_total = max(0, progress_total)
-    dispatch.state_version += 1
-    dispatch.updated_at = now
-    await platform_session.flush()
-    await emit_task_updated_after_commit(platform_session, dispatch)
-    return dispatch
 
 
 async def mark_running_by_job_id(

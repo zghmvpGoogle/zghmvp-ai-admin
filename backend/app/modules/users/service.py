@@ -2,8 +2,7 @@
 # 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
 """租户受限员工服务层：逐域范围查询、逐行手机号策略、新建跨库补偿、编辑、调岗及成员停启用撤销会话。
 
-列表与详情查询函数（build_employee_filter_clause / fetch_employee_page / project_employee_row）保持公开，
-供员工正式导出（#56）数据源直接复用；列表与详情注册为只读 AI 工具（`list_filter` / `record_summary`）。
+列表与当前页导出共用快照内分页与字段投影。列表与详情注册为只读 AI 工具（`list_filter` / `record_summary`）。
 写入函数不注册为 AI 工具，签定表禁止 AI 执行员工写入与成员状态变更。
 """
 
@@ -648,47 +647,6 @@ async def _fetch_employee_page_in_snapshot(
     )
 
 
-# 供员工导出（#56）数据源与本模块列表接口共用的分页查询函数；列表注册为只读 AI 工具（list_filter）。
-async def fetch_employee_page(
-    ctx: TenantContext,
-    tenant_session: AsyncSession,
-    platform_session: AsyncSession,
-    query: ListEmployeesQuery,
-    *,
-    permission_codes: Sequence[str] = (USER_EMPLOYEE_READ,),
-) -> EmployeeListResponse:
-    """按 T -> P 因果序对齐租户只读快照与平台 REPEATABLE READ 只读快照，执行单页查询与逐行脱敏投影。"""
-    if platform_session.in_transaction():
-        p_state = (
-            await platform_session.execute(
-                text("SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')")
-            )
-        ).one()
-        p_iso = str(p_state[0]).strip().lower()
-        p_ro = str(p_state[1]).strip().lower()
-        if p_ro != "on" or p_iso not in {"repeatable read", "serializable"}:
-            raise RuntimeError("员工分页查询要求已开启事务的平台库会话必须为 REPEATABLE READ, READ ONLY")
-        aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
-        return await _fetch_employee_page_in_snapshot(
-            aligned_ctx,
-            tenant_session,
-            platform_session,
-            query,
-            permission_codes=permission_codes,
-        )
-
-    aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
-    async with platform_session.begin():
-        await platform_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        return await _fetch_employee_page_in_snapshot(
-            aligned_ctx,
-            tenant_session,
-            platform_session,
-            query,
-            permission_codes=permission_codes,
-        )
-
-
 async def _write_sensitive_viewed_in_tx(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -759,6 +717,8 @@ async def list_employees(
     clock: UtcClock = utc_now,
 ) -> EmployeeListResponse:
     """分页查询受限员工列表（先冻结 T 快照对齐授权，后冻结 P 快照）；含明文手机号时提交访问审计后返回。"""
+    if platform_session.in_transaction():
+        raise RuntimeError("员工列表须使用独立的平台库会话开启 REPEATABLE READ, READ ONLY 事务")
     aligned_ctx = await align_read_grants_to_snapshot(ctx, tenant_session)
     async with platform_session.begin():
         await platform_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
@@ -3012,7 +2972,6 @@ __all__ = [
     "disable_employee",
     "download_employee_export",
     "enable_employee",
-    "fetch_employee_page",
     "get_employee",
     "get_employee_export",
     "get_my_employee_profile",

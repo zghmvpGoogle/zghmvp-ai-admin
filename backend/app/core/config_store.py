@@ -434,10 +434,6 @@ class ConfigStore:
     def secret_box(self) -> SecretBox:
         return self._secret_box
 
-    def is_tenant_loaded(self, tenant_id: UUID) -> bool:
-        with self._lock:
-            return tenant_id in self._tenant_snapshots
-
     def tenant_version(self, tenant_id: UUID) -> int | None:
         with self._lock:
             snap = self._tenant_snapshots.get(tenant_id)
@@ -449,10 +445,6 @@ class ConfigStore:
         if snap is None:
             raise ConfigStoreNotReady("平台配置快照尚未加载，请先完成应用启动初始化")
         return snap
-
-    def get_tenant_snapshot(self, tenant_id: UUID) -> TenantConfigSnapshot | None:
-        with self._lock:
-            return self._tenant_snapshots.get(tenant_id)
 
     def subscribe(
         self,

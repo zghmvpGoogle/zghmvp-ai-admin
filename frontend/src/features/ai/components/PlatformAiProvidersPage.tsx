@@ -30,6 +30,7 @@ import {
   formatAiErrorMessage,
   formatCnyAmount,
   getCurrentShanghaiMonth,
+  routePromptOption,
 } from '@/features/ai/constants'
 import {
   getListPlatformAiProvidersQueryKey,
@@ -599,10 +600,7 @@ function PlatformSceneRouteRow({
             options={
               scenePrompts.length === 0
                 ? [{ value: draft.promptVersion, label: draft.promptVersion }]
-                : scenePrompts.map((p) => ({
-                    value: p.version,
-                    label: `${p.version} · ${p.title}`,
-                  }))
+                : scenePrompts.map(routePromptOption)
             }
           />
         </div>

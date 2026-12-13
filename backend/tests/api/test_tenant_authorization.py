@@ -314,13 +314,13 @@ def test_inv3_inv6_and_refresh_tenant_grants_end_to_end(platform_admin_url: str)
                     {"key": "tenant.ai_settings", "title": "AI 管理", "path": "/system/ai-settings"},
                     {"key": "tenant.files", "title": "文件管理", "path": "/system/files"},
                     {"key": "tenant.audit", "title": "审计日志", "path": "/system/audit"},
+                    {"key": "tenant.analysis.datasets", "title": "数据集", "path": "/analysis/datasets"},
+                    {"key": "tenant.analysis.canvas", "title": "分析画布", "path": "/analysis/canvas"},
                     {
                         "key": "tenant.analysis.data_sources",
                         "title": "数据源",
                         "path": "/analysis/data-sources",
                     },
-                    {"key": "tenant.analysis.datasets", "title": "数据集", "path": "/analysis/datasets"},
-                    {"key": "tenant.analysis.canvas", "title": "分析画布", "path": "/analysis/canvas"},
                 ]
 
                 # 缩减套餐至仅含 org:department:read 与 user:employee:create -> getCurrentSession 实时封顶生效

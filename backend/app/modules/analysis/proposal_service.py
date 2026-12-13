@@ -24,7 +24,7 @@ from app.db.tenant.ai import AiConversation, AnalysisProposal
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft
 from app.engine.analytics.nodes import PythonNode, SqlNode
 from app.engine.analytics.plan import Plan
-from app.modules.analysis import proposal, runs, service
+from app.modules.analysis import proposal, runs, validation
 from app.modules.analysis import schemas as dto
 
 
@@ -73,17 +73,17 @@ async def proposal_input(
     if ctx.is_support_session or ctx.is_service_account or ctx.session_id is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅限本人分析会话")
     for permission in (AI_ASSISTANT_USE, ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_MANAGE):
-        service._require(ctx, permission)
+        validation.require_permission(ctx, permission)
     draft = base.draft
     if draft.canvas_id != canvas_id:
         raise _conflict()
     if lock and canvas_id:
         await db.get(AnalysisCanvas, canvas_id, with_for_update={"read": True})
-    await service._base(ctx, db, draft)
+    await validation.draft_base(ctx, db, draft)
     # 与正式保存、自动保存保持相同锁序：画布、按编号排序的数据集、个人草稿。
     versions = base.dataset_versions
-    await service._check_draft_sources(ctx, db, versions, lock=lock)
-    query = sa.select(AnalysisDraft.revision).where(*service._owner(ctx, canvas_id))
+    await validation.check_draft_sources(ctx, db, versions, lock=lock)
+    query = sa.select(AnalysisDraft.revision).where(*validation.draft_owner(ctx, canvas_id))
     revision = await db.scalar(query.with_for_update(read=True) if lock else query)
     if revision != base.draft_revision:
         raise _conflict()
@@ -111,7 +111,9 @@ async def proposal_input(
             raise _conflict()
         definition = dto.DatasetDefinition.model_validate(row.definition)
         binding = definition.external
-        fields = service._external_fields(binding) if binding else service._FIELDS[definition.kind]
+        fields = (
+            validation.external_fields_for_binding(binding) if binding else validation.BUILTIN_FIELDS[definition.kind]
+        )
         code = f"D{index}"
         names = {f"F{i}": name for i, name in enumerate(fields, 1)}
         columns.update({f"{code}.{ref}": name for ref, name in names.items()})
@@ -129,7 +131,7 @@ async def proposal_input(
         {
             "datasets": tuple(datasets),
             "types": tuple(
-                s.type for s in service.node_types(ctx).items if s.can_add and s.type not in {"sql", "python"}
+                s.type for s in validation.node_types(ctx).items if s.can_add and s.type not in {"sql", "python"}
             ),
             "nodes": {refs[n.id]: n.type for n in graph.nodes},
             "edges": tuple((refs[e.source], refs[e.target]) for e in graph.edges),
@@ -158,10 +160,10 @@ async def _validate(
     candidate = dto.DraftContent.model_validate(
         {**base.draft.model_dump(), "definition": graph, "dataset_versions": base.dataset_versions}
     )
-    _, plan, stats = await service._candidate(ctx, db, candidate, box, settings, inference=tracker)
+    _, plan, stats = await validation.validate_candidate(ctx, db, candidate, box, settings, inference=tracker)
     # 候选图自身的配置或连线错误与基线并发变更分开。基线由 proposal_input 在推导前和发布锁内复核。
     if stats.issues:
-        raise service._invalid(stats.issues)
+        raise validation.invalid_plan(stats.issues)
     if not plan or plan.dataset_ids != base.dataset_versions.keys():
         raise AppError(ErrorCode.VALIDATION_FAILED, "提案必须使用当前草稿的数据集")
     if protected and not any(n.info.privacy == "protect" for n in plan.nodes):
@@ -205,7 +207,7 @@ async def node_input(
     if not kind:
         return
     if kind == "python":
-        service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+        validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
     graph = base.draft.definition
     selected = next((n for n in graph.nodes if n.id == base.anchor), None)
     if not selected:
@@ -216,7 +218,7 @@ async def node_input(
         if len(edges) != 1:
             raise _conflict()
         source, port = edges[0].source, edges[0].source_port
-    _, _, stats = await service._candidate(ctx, db, base.draft, box, settings)
+    _, _, stats = await validation.validate_candidate(ctx, db, base.draft, box, settings)
     result = next((n for n in stats.nodes if n.node_id == source and n.port == port), None)
     upstream = stats._ports.get((source, port)) if port else None
     if not result or not upstream:
@@ -271,7 +273,9 @@ async def infer(
 ) -> Inferred:
     # 名额的登记与释放各自提交短事务。调用方尚未进入写守卫或持有任何行锁。
     await db.rollback()
-    async with runs.RunTracker(ctx, db, uuid4(), service._limits(ctx), base.draft.canvas_id, candidate=True) as tracker:
+    async with runs.RunTracker(
+        ctx, db, uuid4(), validation.analysis_limits(ctx), base.draft.canvas_id, candidate=True
+    ) as tracker:
         plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected, tracker)
         return Inferred(plan, stats, changes, vocabulary, proposal.candidate_digest(plan, base.draft.parameters))
 
@@ -284,7 +288,7 @@ async def prepare_proposal(
         raise _conflict()
     if isinstance(turn.batch, DraftCode) and turn.node_input:
         if turn.node_input.kind == "python":
-            service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+            validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
         changes = proposal.draft_changes(base, turn.batch, turn.node_input, turn.input_names)
     elif isinstance(turn.batch, ProposalBatch):
         changes = proposal.normalize(base, turn.batch, vocabulary, branch=turn.intent == "branch")
@@ -317,7 +321,7 @@ async def publish_proposal(
     if vocabulary != checked.vocabulary or checked.digest != proposal.candidate_digest(plan, base.draft.parameters):
         raise _conflict()
     if any(isinstance(n, PythonNode) for n in plan.nodes):
-        service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+        validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
     updated = {c.after.id for c in changes if isinstance(c.after, dto.DraftNode)}
     code = next((n for n in plan.nodes if n.id in updated and isinstance(n, PythonNode | SqlNode)), None)
     row = AnalysisProposal(
@@ -430,7 +434,7 @@ async def review_proposal(
                 raise _conflict()
             plan, stats = checked.plan, checked.stats
             if any(isinstance(n, PythonNode) for n in plan.nodes):
-                service._require(ctx, ANALYSIS_PYTHON_AUTHOR)
+                validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
             if row.candidate_digest != checked.digest:
                 raise _conflict()
         except (AppError, ValueError, KeyError) as exc:

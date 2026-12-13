@@ -91,13 +91,6 @@ def _get_int_config(key: str) -> int:
     return value
 
 
-def _get_bool_config(key: str) -> bool:
-    value = get_config_value(key)
-    if not isinstance(value, bool):
-        raise TypeError(f"配置项 {key} 必须为布尔值")
-    return value
-
-
 def _count_char_classes(password: str) -> int:
     has_upper = any("A" <= ch <= "Z" for ch in password)
     has_lower = any("a" <= ch <= "z" for ch in password)

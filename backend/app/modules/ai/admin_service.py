@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.gateway import ConnectionTestResult, probe_provider_connection
 from app.ai.prompts import get_default_prompt_version, get_prompt_version, list_prompt_versions
+from app.ai.prompts.base import PromptVersion
 from app.ai.providers import (
     APPROVED_PROVIDERS,
     build_provider_key_aad,
@@ -685,6 +686,18 @@ async def _validate_route_model_choice(
     return model
 
 
+def _route_prompt(scene: AiScene, version: str) -> PromptVersion:
+    prompt = get_prompt_version(scene, version)
+    # 分析路由同时服务只读、提案和代码起草，已发布的早期版本仅供查阅。
+    if scene is AiScene.ANALYSIS_CHAT and prompt.version in {"v1", "v2"}:
+        raise _field_error(
+            ["body", "prompt_version"],
+            "ai_prompt_version_incompatible",
+            "该版本不支持分析代码起草，请选择 v3。",
+        )
+    return prompt
+
+
 async def update_platform_ai_scene_route(
     platform_session: AsyncSession,
     *,
@@ -696,7 +709,7 @@ async def update_platform_ai_scene_route(
 ) -> PlatformAiSceneRouteItem:
     """更新指定 AI 场景的平台默认主备模型与提示词版本。"""
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
-    pv = get_prompt_version(scene, payload.prompt_version)
+    pv = _route_prompt(scene, payload.prompt_version)
 
     if payload.backup_model_id is not None and payload.backup_model_id == payload.primary_model_id:
         raise _field_error(["body", "backup_model_id"], "ai_route_same_model", "备用模型不能与主用模型相同")
@@ -1340,7 +1353,7 @@ async def update_tenant_ai_scene_route(
 ) -> TenantAiSceneRouteItem:
     """保存租户场景覆盖路由（校验模型启停、提示词版本与租户自有密钥齐全）。"""
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
-    pv = get_prompt_version(scene, payload.prompt_version)
+    pv = _route_prompt(scene, payload.prompt_version)
 
     if payload.backup_model_id is not None and payload.backup_model_id == payload.primary_model_id:
         raise _field_error(["body", "backup_model_id"], "ai_route_same_model", "备用模型不能与主用模型相同")

@@ -348,7 +348,6 @@ async def run_tenant_restore(
                         migration_database_url=migration_database_url,
                         run_id=run_id,
                         tenant_id=tenant_id,
-                        tenant_db_name=tenant_db_name,
                         dump_path=resolved_dump_path,
                     )
                 elif step == "swap":
@@ -593,7 +592,6 @@ async def _step_restore_database(
     migration_database_url: str,
     run_id: UUID,
     tenant_id: UUID,
-    tenant_db_name: str,
     dump_path: Path,
 ) -> None:
     async with session_factory() as p_sess:
