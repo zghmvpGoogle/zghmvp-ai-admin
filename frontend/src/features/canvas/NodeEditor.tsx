@@ -47,7 +47,18 @@ interface Props {
   pending: boolean
   issues: Issue[]
 }
-export function NodeEditor({
+export function NodeEditor(props: Props) {
+  if (props.readOnly && unconfigured(props.initial)) {
+    return (
+      <Dialog title={`查看${specFor(props.specs, props.initial.type).label}`} close={props.close}>
+        <p role="status">该节点尚未配置。</p>
+      </Dialog>
+    )
+  }
+  return <NodeForm {...props} />
+}
+
+function NodeForm({
   assistant,
   specs,
   draft,

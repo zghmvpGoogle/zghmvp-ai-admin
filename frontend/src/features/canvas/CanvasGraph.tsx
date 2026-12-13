@@ -346,23 +346,25 @@ const Flow = lazy(async () => {
         ? '待连线 · 请连接输入端口'
         : unconfigured(node)
           ? '待配置 · 双击配置'
-          : problems.length
-            ? '请检查端口或配置'
-            : pending
-              ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
-                ? 'AI 起草·待确认'
-                : 'Python 待确认'
-              : result?.suppressed && !insight
-                ? protection(result)
-                : result?.schema_only
-                  ? '仅列结构'
-                  : run
-                    ? run.state === 'queued' || run.state === 'skipped'
-                      ? ''
-                      : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
-                    : result
-                      ? '已运行'
-                      : '待运行'
+          : problems.some((i) => i.code === 'pending_upstream')
+            ? '上游待配置'
+            : problems.length
+              ? '请检查端口或配置'
+              : pending
+                ? node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
+                  ? 'AI 起草·待确认'
+                  : 'Python 待确认'
+                : result?.suppressed && !insight
+                  ? protection(result)
+                  : result?.schema_only
+                    ? '仅列结构'
+                    : run
+                      ? run.state === 'queued' || run.state === 'skipped'
+                        ? ''
+                        : `耗时 ${formatNumber(run.duration_ms)} 毫秒`
+                      : result
+                        ? '已运行'
+                        : '待运行'
       const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
       const title = unconfigured(node) ? spec.description : summary(node, source?.name ?? '数据集不可用', spec)
       const size = sizeOf(node)
@@ -451,7 +453,8 @@ const Flow = lazy(async () => {
           setFlow(instance)
         }}
         onDragOver={(event) => {
-          if (!disabled && event.dataTransfer.types.includes('application/x-canvas-node')) event.preventDefault()
+          if (!disabled && flow && event.dataTransfer.types.includes('application/x-canvas-node'))
+            event.preventDefault()
         }}
         onDrop={(event) => {
           event.preventDefault()

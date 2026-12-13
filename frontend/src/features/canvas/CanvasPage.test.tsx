@@ -64,7 +64,7 @@ function mount() {
   return { discard, write, user: userEvent.setup() }
 }
 
-it('拖入只放置，草稿保留落点和空配置，双击可补连上游并读取字段', async () => {
+it('选中涉人入口仍可拖入筛选，草稿保留落点和空配置，双击仅可补连非涉人入口', async () => {
   const id = '00000000-0000-4000-8000-000000000502'
   const dataset = {
     id,
@@ -78,15 +78,19 @@ it('拖入只放置，草稿保留落点和空配置，双击可补连上游并�
     version: 1,
   }
   const root = { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: id } }
+  const person = { ...dataset, id: '00000000-0000-4000-8000-000000000503', name: '员工明细', person_related: true }
+  const employee = { ...root, id: 'employee', config: { dataset_id: person.id } }
   server.use(
-    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [dataset, person], can_manage: true }),
+    ),
     http.get(draftUrl, () =>
       HttpResponse.json({
         ...unavailable,
         unavailable: false,
         draft: {
-          definition: { schema_version: 2, nodes: [root], edges: [] },
-          dataset_versions: { [id]: 1 },
+          definition: { schema_version: 2, nodes: [root, employee], edges: [] },
+          dataset_versions: { [id]: 1, [person.id]: 1 },
           parameters: [],
         },
       }),
@@ -97,15 +101,28 @@ it('拖入只放置，草稿保留落点和空配置，双击可补连上游并�
   await graph.findByText('销售明细')
   const library = within(screen.getByRole('complementary', { name: '节点库' }))
   const data = new Map<string, string>()
-  const dataTransfer = { setData: data.set.bind(data), getData: data.get.bind(data) }
+  const dataTransfer = {
+    setData: data.set.bind(data),
+    getData: data.get.bind(data),
+    types: ['application/x-canvas-node'],
+  }
+  expect(library.getByRole('button', { name: '员工明细' })).toHaveAttribute('aria-pressed', 'true')
   const filter = library.getByRole('button', { name: '筛选' })
   expect(filter).toBeEnabled()
+  expect(filter.closest('[draggable]')).toHaveAttribute('draggable', 'true')
   fireEvent.dragStart(filter, { dataTransfer })
   expect(data.get('application/x-canvas-node')).toBe('filter')
-  const drop = new MouseEvent('drop', { bubbles: true, clientX: 321, clientY: 123 })
-  Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
   const flow = document.querySelector('.react-flow')
   if (!flow) throw new Error('画布未初始化')
+  // React Flow 挂载后异步初始化视口，等待画布接受拖入再投放。
+  await waitFor(() => {
+    expect(fireEvent.dragOver(flow, { dataTransfer })).toBe(false)
+  })
+  const transform = flow.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform
+  const [x, y, zoom] = transform?.match(/-?[\d.]+/g)?.map(Number) ?? []
+  if (x === undefined || y === undefined || !zoom) throw new Error('未找到画布视口变换')
+  const drop = new MouseEvent('drop', { bubbles: true, clientX: x + 321 * zoom, clientY: y + 123 * zoom })
+  Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
   fireEvent(flow, drop)
   const status = await graph.findByText(/待连线/)
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -118,13 +135,15 @@ it('拖入只放置，草稿保留落点和空配置，双击可补连上游并�
   await screen.findByText('个人草稿已保存')
   expect(write.mock.calls[0]?.[0]).toMatchObject({
     definition: {
-      nodes: [root, { id: 'step_2', type: 'filter', config_version: 1, config: {} }],
+      nodes: [root, employee, { id: 'step_3', type: 'filter', config_version: 1, config: {} }],
       edges: [],
-      positions: { step_2: { x: 321, y: 123 } },
+      positions: { step_3: { x: 321, y: 123 } },
     },
   })
   await user.click(dialog.getByRole('button', { name: /上游节点/ }))
-  await user.click(await screen.findByRole('option', { name: /销售明细/ }))
+  const sales = await screen.findByRole('option', { name: /销售明细/ })
+  expect(screen.queryByRole('option', { name: /员工明细/ })).toBeNull()
+  await user.click(sales)
   expect(dialog.getByRole('button', { name: /筛选列/ })).toHaveTextContent('region')
   await user.click(dialog.getByRole('button', { name: '应用' }))
   await waitFor(() => {
@@ -139,8 +158,8 @@ it('拖入只放置，草稿保留落点和空配置，双击可补连上游并�
   })
   expect(write.mock.calls[1]?.[0]).toMatchObject({
     definition: {
-      edges: [{ source: 'root', target: 'step_2', target_port: 'main' }],
-      nodes: [root, { config: { column: 'region' } }],
+      edges: [{ source: 'root', target: 'step_3', target_port: 'main' }],
+      nodes: [root, employee, { config: { column: 'region' } }],
     },
   })
 })

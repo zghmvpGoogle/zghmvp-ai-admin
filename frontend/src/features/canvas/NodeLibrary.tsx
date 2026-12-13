@@ -2,17 +2,14 @@ import { Button, Input } from '@heroui/react'
 import { useState } from 'react'
 import { formatNumber } from '@/lib/format'
 import { icons } from './CanvasGraph'
-import type { Structure } from './model'
-import { allowed, type Catalogue, type Spec } from './schema'
+import type { Catalogue, Spec } from './schema'
 
 export function NodeLibrary({
   specs,
-  info,
   disabled,
   add,
 }: {
   specs: Catalogue
-  info?: Structure
   disabled: boolean
   add: (spec: Spec) => void
 }) {
@@ -58,7 +55,7 @@ export function NodeLibrary({
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(160px,100%),1fr))] gap-1">
               {items.map((spec) => {
                 const Icon = icons[spec.icon]
-                const enabled = !disabled && spec.can_add && (!info || allowed(spec, info))
+                const enabled = !disabled && spec.can_add
                 return (
                   <div
                     className="grid min-w-0"

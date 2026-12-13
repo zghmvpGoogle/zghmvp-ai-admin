@@ -33,6 +33,15 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(card(name === '添加空白数据源' ? '读取数据集' : name)).toBeVisible()
     await expect(dialog).toHaveCount(0)
   }
+  const placeWithoutAttachment = async (name: string) => {
+    const edges = graph.locator('.react-flow__edge')
+    const count = await edges.count()
+    await library.getByRole('button', { name, exact: true }).click()
+    await expect(card(name)).toContainText('待连线')
+    await expect(edges).toHaveCount(count)
+    await button('撤销').click()
+    await expect(card(name)).toHaveCount(0)
+  }
   const shot = async (name: string) => {
     await page.screenshot({ path: testInfo.outputPath(name + '.png'), fullPage: true, animations: 'disabled' })
   }
@@ -398,7 +407,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('新建').click()
     await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工分布')
     await expect(dialog).toHaveCount(0)
-    await expect(library.getByRole('button', { name: '条件分流' })).toBeDisabled()
+    await placeWithoutAttachment('条件分流')
     await add('分组汇总')
     await expect(dialog.getByText('仅按部门汇总')).toBeVisible()
     await button('应用').click()
@@ -435,8 +444,34 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       await addSource('部门对照')
       await addSource(left)
       if (operation === '查维') {
-        await expect(library.getByRole('button', { name: '关联', exact: true })).toBeDisabled()
-        await expect(library.getByRole('button', { name: '追加合并' })).toBeDisabled()
+        await placeWithoutAttachment('关联')
+        await placeWithoutAttachment('追加合并')
+        await expect(library.getByRole('button', { name: left, exact: true })).toHaveAttribute('aria-pressed', 'true')
+        await drop('筛选')
+        await button('适应画布').click()
+        const input = card('筛选').locator('[data-handleid="main"]')
+        const sourcePort = (name: string) =>
+          card('读取数据集').filter({ hasText: name }).locator('[data-handleid="output"]')
+        await sourcePort(left).dragTo(input)
+        await expect(graph.locator('.react-flow__edge')).toHaveCount(0)
+        await expect(card('筛选')).toContainText('待连线')
+        await sourcePort('部门对照').dragTo(input)
+        await expect(card('筛选')).toContainText('待配置')
+        const validated = page.waitForResponse(
+          (r) =>
+            r.url().endsWith('/analysis/draft/validate') &&
+            r.request().postData()?.includes('"type":"output"') === true,
+        )
+        await library.getByRole('button', { name: '输出', exact: true }).click()
+        expect((await validated).ok()).toBe(true)
+        await expect(graph.locator('.react-flow__edge')).toHaveCount(2)
+        await expect(card('输出')).toContainText('上游待配置')
+        await expect(button('预览节点')).toBeDisabled()
+        await shot('上游待配置')
+        await button('撤销').click()
+        await button('撤销').click()
+        await button('撤销').click()
+        await expect(card('筛选')).toHaveCount(0)
       }
       if (operation === '关联') {
         await drop(operation)
@@ -466,7 +501,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       const combined = page.locator('.react-flow__node').filter({ hasText: operation })
       for (const port of ['left', 'right']) await expect(combined.locator(`[data-handleid="${port}"]`)).toHaveCount(1)
       if (operation === '查维') {
-        await expect(library.getByRole('button', { name: '输出', exact: true })).toBeDisabled()
+        await placeWithoutAttachment('输出')
         await add('分组汇总')
         await expect(dialog.getByText('仅按部门汇总')).toBeVisible()
         await button('应用').click()

@@ -11,6 +11,7 @@ import {
   connect,
   createWorkspace,
   disconnect,
+  draftIssues,
   draftOf,
   fingerprint,
   issueMessage,
@@ -204,6 +205,26 @@ describe('端口图画布', () => {
     expect(linked.plan.edges.at(-1)).toMatchObject({ source: 'split', source_port: 'unmatched', target: 'step_3' })
     expect(validateDraft(linked, specs)).toBe('筛选（step_3）请双击节点完成配置')
     expect(linked.parameters).toEqual(split.parameters)
+  })
+  it('静态推导跳过待配置上游时保留真实连线，仍阻断正式保存并保留其他诊断', () => {
+    const pending = placeNode({ ...root, port: 'output' }, specFor(specs, 'filter'))
+    const output = add(pending, out)
+    const partial = add(
+      { ...output, selected: pending.selected },
+      { id: 'union', type: 'union', config_version: 1, config: {} },
+    )
+    const plan = connect(partial.plan, link('root', 'union'))
+    const required = { node_id: 'out', port: 'main', code: 'required_input' }
+    const union = { node_id: 'union', port: 'main', code: 'union_inputs' }
+    const other = { node_id: 'union', code: 'union_schema' }
+    expect(draftIssues(plan, specs, [required, union, other])).toEqual([
+      { node_id: pending.selected, code: 'pending_config' },
+      { node_id: 'out', code: 'pending_upstream' },
+      { node_id: 'union', code: 'pending_upstream' },
+      other,
+    ])
+    expect(validateDraft({ ...partial, plan }, specs)).toContain('筛选（step_2）请双击节点完成配置')
+    expect(draftIssues(partial.plan, specs, [union]).filter((i) => i.node_id === 'union')).toEqual([union])
   })
   it('追加合并至少两条边，关联须连完左右表再配置，空白入口也不能正式保存', () => {
     expect(validateDraft(placeNode(draftOf(), specFor(specs, 'dataset')), specs)).toContain('请双击节点完成配置')

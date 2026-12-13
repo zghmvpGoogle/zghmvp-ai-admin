@@ -257,6 +257,22 @@ export function missingInputs(plan: Plan, specs: Catalogue): Issue[] {
     return issues
   })
 }
+export function draftIssues(plan: Plan, specs: Catalogue, issues: Issue[]): Issue[] {
+  const local = missingInputs(plan, specs)
+  const unresolved = new Set(plan.nodes.filter(unconfigured).map((n) => n.id))
+  // 静态推导会移除空配置节点及其连线。端口是否缺线以工作副本为准。
+  const waiting = new Set(plan.edges.filter((e) => unresolved.has(e.source)).map((e) => e.target))
+  const remaining = issues.filter((issue) => {
+    if (issue.node_id && unresolved.has(issue.node_id)) return false
+    if (issue.node_id && waiting.has(issue.node_id) && ['required_input', 'union_inputs'].includes(issue.code))
+      return false
+    return !local.some((p) => p.node_id === issue.node_id && p.code === issue.code && p.port === issue.port)
+  })
+  for (const id of waiting) {
+    if (!local.some((p) => p.node_id === id)) local.push({ node_id: id, code: 'pending_upstream' })
+  }
+  return [...local, ...remaining]
+}
 export function describeIssue(plan: Plan, specs: Catalogue, issue: Issue) {
   const node = plan.nodes.find((n) => n.id === issue.node_id)
   if (!node) return issueMessage(issue)
@@ -323,6 +339,7 @@ const aggregation = z.object({
 const rename = z.object({ columns: z.record(z.string(), z.string()) })
 const ratio = z.object({ alias: z.string() })
 const messages: Record<string, string> = {
+  pending_upstream: '请先完成上游节点配置',
   pending_config: '请双击节点完成配置',
   required_input: '请连接标记的必填输入端口',
   union_inputs: '追加合并至少需要两个输入',

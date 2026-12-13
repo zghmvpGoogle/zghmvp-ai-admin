@@ -44,7 +44,7 @@ import {
   issueList,
   issueMessage,
   ancestors,
-  missingInputs,
+  draftIssues,
   describeIssue,
   placeNode,
   unconfigured,
@@ -152,20 +152,7 @@ export function CanvasPage() {
   const diff = comparison && difference(plan, comparison.draft.plan)
   const ready = plan.nodes.every((n) => specs[n.type])
   const info = connectedRoot && dataset && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
-  const problems = useMemo(() => {
-    if (!ready) return issues
-    const local = missingInputs(plan, specs)
-    // 静态推导会跳过空配置，优先提示实际缺少的连线或配置。
-    const unresolved = new Set(plan.nodes.filter(unconfigured).map((n) => n.id))
-    return [
-      ...local,
-      ...issues.filter(
-        (i) =>
-          !(i.node_id && unresolved.has(i.node_id)) &&
-          !local.some((p) => p.node_id === i.node_id && p.code === i.code && p.port === i.port),
-      ),
-    ]
-  }, [ready, issues, plan, specs])
+  const problems = useMemo(() => (ready ? draftIssues(plan, specs, issues) : issues), [ready, issues, plan, specs])
   const selectedProblem = problems.find((i) => i.node_id === selected)
   const [modal, show] = useState<ModalState | null>(null)
   const action = useMutation({
@@ -270,8 +257,8 @@ export function CanvasPage() {
   }
   const add = (spec: Spec, point?: Position, item?: DatasetItem) => {
     if (!editable || busy || plan.nodes.length >= 64 || !spec.can_add) return
-    if (spec.privacy !== 'source' && info && !allowed(spec, info)) return
-    edit(placeNode({ ...current, port: info ? port : undefined }, spec, point, item))
+    const attach = !point && info && allowed(spec, info)
+    edit(placeNode({ ...current, port: attach ? port : undefined }, spec, point, item))
     if (!point) requestFit((n) => n + 1)
   }
   const hint = !execute
@@ -571,7 +558,7 @@ export function CanvasPage() {
             !datasets.length &&
             !query.isLoading && <p className="text-xs text-muted">暂无可用数据集，请联系管理员授权。</p>
           )}
-          <NodeLibrary specs={specs} info={info} add={add} disabled={busy || !editable || plan.nodes.length >= 64} />
+          <NodeLibrary specs={specs} add={add} disabled={busy || !editable || plan.nodes.length >= 64} />
         </aside>
         <section
           aria-label="分析计划"
