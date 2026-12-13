@@ -139,6 +139,15 @@ class Job:
         self._closed.set()
         self._watchdog.join()
 
+    def _stop_watched_group(self, proc: subprocess.Popen[bytes]) -> bool:
+        # 看门狗在后台线程执行。把失败交给作业检查点，同时继续清理其他进程组。
+        try:
+            self._kill(proc)
+        except IsolationError, OSError:
+            self._failure = IsolationError("无法终止分析进程组")
+            return False
+        return True
+
     def _watch(self) -> None:
         while not self._closed.wait(0.01):
             with self._lock:
@@ -154,15 +163,22 @@ class Job:
                             continue
                         # Darwin 可能先撤销常驻记录，稍后才交付退出码。监测失败仍立即停组，
                         # 确认正常退出或校验失败后仍由管道核对结束帧或还原业务错误。
-                        self._kill(proc)
-                        with suppress(subprocess.TimeoutExpired):
+                        if not self._stop_watched_group(proc):
+                            for sibling in tuple(self._groups):
+                                if sibling is not proc:
+                                    self._stop_watched_group(sibling)
+                            return
+                        try:
                             if proc.wait(timeout=_EXIT_WAIT_SECONDS) in (0, Exit.INVALID):
                                 continue
+                        except subprocess.TimeoutExpired, OSError:
+                            # 退出状态未知时保留原始监测失败。
+                            pass
                         self._failure = exc
                         break
                 if self._failure or monotonic() >= self.deadline:
                     for proc in tuple(self._groups):
-                        self._kill(proc)
+                        self._stop_watched_group(proc)
                     return
 
     def check(self) -> None:

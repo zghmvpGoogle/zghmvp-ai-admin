@@ -345,3 +345,28 @@ def test_zero_exit_without_done_is_still_a_broken_pipe() -> None:
     assert not job._groups
     assert proc.stdin.closed
     assert proc.stdout.closed
+
+
+def test_monitor_failure_still_stops_sibling_when_first_group_cannot_exit() -> None:
+    job = Job(LIMITS)
+    first = Mock(spec=subprocess.Popen, pid=123, returncode=None)
+    second = Mock(spec=subprocess.Popen, pid=456, returncode=None)
+    first.poll.return_value = None
+    first.wait.side_effect = subprocess.TimeoutExpired("worker", 1)
+    job._groups = {first: 1024, second: 1024}
+
+    def stop(pid: int, sig: int) -> None:
+        assert sig == signal.SIGKILL
+        if pid == first.pid:
+            raise PermissionError
+
+    with (
+        patch.object(job._closed, "wait", return_value=False),
+        patch("app.engine.analytics.isolation._resident", side_effect=IsolationError("无法监测")),
+        patch("os.killpg", side_effect=stop) as kill,
+    ):
+        job._watch()
+    with pytest.raises(IsolationError, match="无法终止分析进程组"):
+        job.check()
+    assert [call.args[0] for call in kill.call_args_list] == [first.pid, second.pid]
+    assert list(job._groups) == [first]
