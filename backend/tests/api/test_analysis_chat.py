@@ -162,6 +162,7 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                 for bad in [
                     {"question": "E07 销售二部"},
                     {"question": "画布结构", "messages": []},
+                    {"question": "汇总结果", "evidence": None},
                     {"question": "汇总结果", "evidence": "forged"},
                 ]:
                     assert client.post(path + "/chat", headers=owner, json=bad).status_code == 422

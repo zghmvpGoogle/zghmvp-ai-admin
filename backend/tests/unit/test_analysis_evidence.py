@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.engine.analytics.facts import RunFacts
 from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.nodes import AggregateNode
 from app.engine.analytics.plan import Plan, State
 from app.modules.ai.schemas import AnalysisChatRequest
 from app.modules.analysis.evidence import Receipt, attach_evidence, open_evidence
@@ -19,14 +20,17 @@ from app.modules.analysis.schemas import AnalysisResult, NodeResult
 from tests.unit.test_analysis_graph import PUBLIC, ROOT, link
 from tests.unit.test_analysis_plan import AGG
 
+TOTAL = AGG.model_copy(update={"config": AGG.config.model_copy(update={"measures": AGG.config.measures[:1]})})
 
-def issue(labels: list[str], values: list[int | None], *, suppressed: bool = False) -> Receipt:
-    agg = AGG.model_copy(update={"config": AGG.config.model_copy(update={"measures": AGG.config.measures[:1]})})
-    plan = Plan(schema_version=2, nodes=[ROOT, agg], edges=[link("root", "agg")])
+
+def capture(
+    facts: RunFacts, agg: AggregateNode, labels: list[str], values: list[int | None], *, suppressed: bool = False
+) -> NodeResult:
     frame = pl.DataFrame({"department_name": labels, "total": values})
     view = replace(PUBLIC, frame=frame, dimensions=("department_name",), measures=frozenset({"total"}))
     state = State(view, grouped=True, small_groups=int(suppressed))
-    output = NodeResult(
+    facts.capture(agg, "output", state)
+    return NodeResult(
         node_id=agg.id,
         port="output",
         dimensions=list(view.dimensions),
@@ -38,9 +42,14 @@ def issue(labels: list[str], values: list[int | None], *, suppressed: bool = Fal
         schema_only=False,
         protected_display="—" if suppressed else None,
     )
+
+
+def issue(labels: list[str], values: list[int | None], *, suppressed: bool = False) -> Receipt:
+    plan = Plan(schema_version=2, nodes=[ROOT, TOTAL], edges=[link("root", "agg")])
+    facts = RunFacts(PlanGraph(plan), 5)
+    output = capture(facts, TOTAL, labels, values, suppressed=suppressed)
     result = AnalysisResult(nodes=[output])
-    result._facts = RunFacts(PlanGraph(plan), 5)
-    result.facts.capture(agg, "output", state)
+    result._facts = facts
     box = SecretBox(generate_encryption_key())
     attach_evidence(result, plan, box, b"canvas", utc_now)
     assert output.evidence
@@ -58,6 +67,28 @@ def answer(receipt: Receipt, question: str) -> str:
     )
     turn.returned.add(READ_FACTS)
     return turn.answer("facts", comparison=comparison, aliases=receipt.aliases, groups=receipt.groups)
+
+
+def test_still_oversized_skips_only_that_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.modules.analysis.evidence.MAX_EVIDENCE_LENGTH", 512)
+    other = TOTAL.model_copy(update={"id": "other"})
+    plan = Plan(schema_version=2, nodes=[ROOT, TOTAL, other], edges=[link("root", "agg"), link("root", "other")])
+    facts = RunFacts(PlanGraph(plan), 5)
+    large = capture(facts, TOTAL, [f"部门{i}" for i in range(10)], list(range(10)))
+    small = capture(facts, other, ["乙"], [42])
+    result = AnalysisResult(nodes=[large, small])
+    result._facts = facts
+    before = large.model_dump()
+    box = SecretBox(generate_encryption_key())
+    attach_evidence(result, plan, box, b"canvas", utc_now)
+    first, second = result.nodes
+    assert first.evidence is None
+    assert first.model_dump() == before
+    assert second.evidence
+    assert len(second.evidence) <= 512
+    receipt = open_evidence(second.evidence, box, b"canvas", utc_now)
+    assert receipt.facts.node == "N3"
+    assert "乙的total最高，为 42" in answer(receipt, "total 最高")
 
 
 def test_long_labels_keep_all_authorized_values_and_original_ordinals() -> None:

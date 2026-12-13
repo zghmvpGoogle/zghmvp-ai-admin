@@ -94,9 +94,8 @@ def attach_evidence(result: AnalysisResult, plan: Plan, box: SecretBox, aad: byt
         if len(token) > MAX_EVIDENCE_LENGTH:
             receipt.groups = None
             token = receipt.seal(box, aad)
-            if len(token) > MAX_EVIDENCE_LENGTH:
-                raise ValueError("汇总凭据移除分组标签后仍超过长度上限")
-        output.evidence = token
+        # 省略组名后仍超长时，仅此节点无法用于问答，保留画布执行结果。
+        output.evidence = token if len(token) <= MAX_EVIDENCE_LENGTH else None
 
 
 def open_evidence(token: str, box: SecretBox, aad: bytes, clock: UtcClock) -> Receipt:
