@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,7 +17,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.auth.policy_cache as auth_policy_cache
 import app.auth.policy_runtime as auth_policy_runtime
@@ -956,6 +957,10 @@ def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_
                 file_storage_root=TEST_STORAGE_ROOT,
             )
 
+            # 显式推进一轮校准，避免两次命中探测之间恰好开始下一轮扫描。保留真实监听、数据库和授权链路。
+            mono_now = 99.0
+            monkeypatch.setattr("app.main.PolicyRuntime", partial(PolicyRuntime, clock=lambda: mono_now))
+
             # === B2：租户 A 在 SELECT version 成功后会话退出抛错 -> 绝不进入 FAILED，A 旁路且 B 正常命中 ===
             app_b2 = _build_probe_app(settings)
             with TestClient(app_b2) as client:
@@ -995,7 +1000,10 @@ def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_
                 fail_a_exit = False
                 monkeypatch.setattr(auth_policy_cache, "get_policy_calibration_interval_seconds", lambda: 5)
                 monkeypatch.setattr(auth_policy_runtime, "get_policy_calibration_interval_seconds", lambda: 1)
+                mono_now = 100.0
                 _wait_until(lambda: rt.cache.known(env_a.tenant_id) == 4, timeout=3.0)
+                assert rt.cache.is_connected
+                assert not rt.cache.is_calibrating
                 assert env_a.tenant_id not in rt.cache.failed_tenants
 
                 assert client.get("/api/v1/tenant/probe/cache-read", headers=_auth_header(tok_a)).status_code == 200
@@ -1007,11 +1015,6 @@ def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_
             monkeypatch.setattr(auth_policy_cache, "get_policy_calibration_interval_seconds", lambda: 5)
             monkeypatch.setattr(auth_policy_runtime, "get_policy_calibration_interval_seconds", lambda: 5)
 
-            mono_now = 100.0
-
-            def _fake_mono() -> float:
-                return mono_now
-
             def _advance_for_slow_b() -> None:
                 nonlocal mono_now
                 # 仅在首轮扫描（t=100.0）模拟慢兄弟 B 将整轮扫描结束时刻拖延到 t=104.0
@@ -1019,28 +1022,6 @@ def test_b2_and_b3_session_exit_failure_disjointness_and_slow_sibling_staleness_
                     mono_now = 104.0
 
             slow_b_hook = _advance_for_slow_b
-
-            # 注入带可控单调时钟的 PolicyRuntime，使 GrantsCache 与 PolicyListener 共用 _fake_mono
-            orig_rt_init = PolicyRuntime.__init__
-
-            def _clocked_rt_init(
-                self: PolicyRuntime,
-                *,
-                platform_engine: AsyncEngine,
-                engine_pool: TenantEnginePool | None = None,
-                instance_id: str | None = None,
-                clock: Callable[[], float] = time.monotonic,
-            ) -> None:
-                _ = clock
-                orig_rt_init(
-                    self,
-                    platform_engine=platform_engine,
-                    engine_pool=engine_pool,
-                    instance_id=instance_id,
-                    clock=_fake_mono,
-                )
-
-            monkeypatch.setattr(PolicyRuntime, "__init__", _clocked_rt_init)
 
             app_b3 = _build_probe_app(settings)
             with TestClient(app_b3) as client3:
@@ -1125,29 +1106,7 @@ def test_r2_b3_non_advancing_notify_does_not_extend_staleness_ttl(
 
             mono_now = 100.0
 
-            def _fake_mono() -> float:
-                return mono_now
-
-            orig_rt_init = PolicyRuntime.__init__
-
-            def _clocked_rt_init(
-                self: PolicyRuntime,
-                *,
-                platform_engine: AsyncEngine,
-                engine_pool: TenantEnginePool | None = None,
-                instance_id: str | None = None,
-                clock: Callable[[], float] = time.monotonic,
-            ) -> None:
-                _ = clock
-                orig_rt_init(
-                    self,
-                    platform_engine=platform_engine,
-                    engine_pool=engine_pool,
-                    instance_id=instance_id,
-                    clock=_fake_mono,
-                )
-
-            monkeypatch.setattr(PolicyRuntime, "__init__", _clocked_rt_init)
+            monkeypatch.setattr("app.main.PolicyRuntime", partial(PolicyRuntime, clock=lambda: mono_now))
 
             settings = Settings(
                 app_env=AppEnv.TEST,
