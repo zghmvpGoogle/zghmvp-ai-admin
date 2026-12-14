@@ -1,23 +1,7 @@
 import { Button } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import {
-  Crosshair,
-  Database,
-  FileSpreadsheet,
-  FolderOpen,
-  GitBranch,
-  LayoutDashboard,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Play,
-  Plus,
-  Redo2,
-  RotateCcw,
-  Save,
-  TableProperties,
-  Undo2,
-} from 'lucide-react'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Crosshair, Database, FileSpreadsheet, GitBranch, RotateCcw, TableProperties, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { CanvasItem, DatasetItem, Position, RunParameters } from '@/api/generated/model'
 import {
@@ -44,7 +28,10 @@ import {
   resolveScopedCanvasId,
 } from '@/lib/workspace-switch-guard'
 import { describeSelection } from './assistant'
+import { CanvasBanners } from './CanvasBanners'
 import { CanvasGraph, layout } from './CanvasGraph'
+import { CanvasHeader, ShortcutsDialog } from './CanvasHeader'
+import { formatShortcut, isEditableShortcutTarget, type CanvasCommandMap } from './commands'
 import { Dialog } from './Dialogs'
 import { contentOf, useDraftSession } from './drafts'
 import { useExcelPreflight } from './ExcelPreflight'
@@ -84,7 +71,8 @@ import { useCanvasRun } from './run'
 import { allowed, catalogue, type Spec } from './schema'
 
 type ModalState =
-  | { type: 'library' | 'save' | 'remove' | 'confirm' | 'discard' }
+  | { type: 'library' | 'save' | 'confirm' | 'discard' | 'shortcuts' }
+  | { type: 'remove'; nodeId: string }
   | { type: 'edit'; node: Step }
   | { type: 'run'; target?: string; port?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
@@ -96,9 +84,11 @@ interface CanvasPageProps {
 }
 
 function SourceEntryIcon({ entry }: { entry: Step }) {
-  if (entry.type === 'excel') return <FileSpreadsheet size={14} className="shrink-0 text-link" aria-hidden />
-  if (isDatabaseInput(entry)) return <TableProperties size={14} className="shrink-0 text-link" aria-hidden />
-  return <Database size={14} className="shrink-0 text-link" aria-hidden />
+  if (entry.type === 'excel')
+    return <FileSpreadsheet size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
+  if (isDatabaseInput(entry))
+    return <TableProperties size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
+  return <Database size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
 }
 
 export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps) {
@@ -156,14 +146,30 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
+  const [dockAutoExpand, setDockAutoExpand] = useState(0)
+  const [dockToggleSignal, setDockToggleSignal] = useState(0)
   const [revealRequest, requestReveal] = useState<{ id: string }>()
   const [liveMessage, setLiveMessage] = useState('')
-  const [addFeedback, setAddFeedback] = useState('')
+  const [toastMessage, setToastMessage] = useState('')
   const narrow = useRef<boolean | undefined>(undefined)
 
   const announce = useCallback((text: string) => {
     setLiveMessage(text)
   }, [])
+
+  const showToast = useCallback((text: string) => {
+    setToastMessage(text)
+  }, [])
+
+  useEffect(() => {
+    if (!toastMessage) return
+    const timer = window.setTimeout(() => {
+      setToastMessage('')
+    }, 3000)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [toastMessage])
 
   const observeWidth = useCallback((container: HTMLDivElement | null) => {
     if (!container) return
@@ -217,8 +223,15 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
   const execution = useCanvasRun(plan, catalog)
   const excel = useExcelPreflight(store)
   const pendingRun = useRef<{ canvasId?: string; values: RunParameters } | null>(null)
-  const saveReasonId = useId()
-  const runReasonId = useId()
+  const hadNodesRef = useRef(false)
+
+  useEffect(() => {
+    const hasNodes = plan.nodes.length > 0
+    if (hasNodes && !hadNodesRef.current) {
+      setDockAutoExpand((n) => n + 1)
+    }
+    hadNodesRef.current = hasNodes
+  }, [plan.nodes.length])
 
   useLayoutEffect(() => {
     // 路由可能先于工作区切换。配方从列表直接运行时，路由同步到本次画布仍然有效。
@@ -446,6 +459,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
     if (!candidate && !item) throw new Error('请先选择要预览的端口')
     const ports = runPorts(snapshot.current.plan, { specs, datasets, schema: snapshot.schema }, target, output)
     show(null)
+    setDockAutoExpand((n) => n + 1)
     // 运行值仅属于本次提交。预检期间换画布或重新提交后，旧文件不能用于执行。
     const submission = { canvasId: item?.id, values }
     const signature = JSON.stringify([snapshot.current.plan, snapshot.current.parameters, values])
@@ -529,7 +543,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
     if (!item) return
     if (effectiveCanvasId !== id) syncRouteCanvasId(id)
     if (!keep) requestFit((n) => n + 1)
-    setAddFeedback('')
+    setToastMessage('')
     show(null)
     if (execute && start) {
       if (item.parameters?.length) show({ type: 'run' })
@@ -546,7 +560,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
       }
       if (abandon) await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
       else await drafts.open(undefined, false, true, undefined, { specs: catalog })
-      setAddFeedback('')
+      setToastMessage('')
       syncRouteCanvasId()
       show(null)
     })
@@ -559,6 +573,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
 
   const preview = (target?: string, output?: string, keepSelection = false) => {
     if (execution.cancelling) return
+    setDockAutoExpand((n) => n + 1)
     if (target && !keepSelection) select(target, output)
     if (parameters.length) show({ type: 'run', target, port: output })
     else action.mutate(() => run({}, target, output))
@@ -566,6 +581,26 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
 
   const configure = (step: Step) => {
     if (!busy && planSafe) show({ type: 'edit', node: step })
+  }
+
+  const requestDeleteNode = (nodeId: string, forceBranchDialog = false) => {
+    if (!editable || busy || !planSafe) return
+    const targetNode = plan.nodes.find((n) => n.id === nodeId)
+    if (!targetNode) return
+    const affected = affectedByRemoveBranch(plan, nodeId)
+    const downstream = affected.filter((n) => n.id !== nodeId)
+    if (downstream.length === 0 && !forceBranchDialog) {
+      const removedName = nodeDisplayName(plan, nodeId, specs)
+      const next = removeBranch({ ...current, selected: nodeId })
+      edit(next)
+      if (next.selected) requestReveal({ id: next.selected })
+      const message = `已删除「${removedName}」，可按 ${formatShortcut('⌘Z')} 撤销`
+      showToast(message)
+      announce(message)
+      return
+    }
+    if (nodeId !== selected) select(nodeId)
+    show({ type: 'remove', nodeId })
   }
 
   const add = (spec: Spec, point?: Position, item?: DatasetItem) => {
@@ -586,7 +621,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
     } else {
       notice = `已添加「${addedLabel}」（未自动连线，请手动连接上游端口）`
     }
-    setAddFeedback(notice)
+    showToast(notice)
     announce(notice)
   }
 
@@ -669,8 +704,217 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
   const visibleResults = execute && versions && !conflict && !corruptedMessage ? results : {}
   const catalogLoading = !tenant || !canRead || types.isPending
   const catalogFailed = !catalogLoading && (!source || types.isError)
-  const affectedNodes = modal?.type === 'remove' ? affectedByRemoveBranch(plan, selected) : []
-  const affectedDownstream = affectedNodes.filter((n) => n.id !== selected)
+  const removeTargetId = modal?.type === 'remove' ? modal.nodeId : ''
+  const removeTargetNode = removeTargetId ? plan.nodes.find((n) => n.id === removeTargetId) : undefined
+  const affectedNodes = removeTargetId ? affectedByRemoveBranch(plan, removeTargetId) : []
+  const affectedDownstream = affectedNodes.filter((n) => n.id !== removeTargetId)
+
+  const runAutoLayout = () => {
+    if (!editable || !root || busy || !planSafe) return
+    action.mutate(async () => {
+      edit({ ...current, plan: await layout(plan, specs, visibleResults) })
+      requestFit((n) => n + 1)
+      announce('已完成自动布局')
+    })
+  }
+
+  const commands: CanvasCommandMap = {
+    undo: {
+      id: 'undo',
+      label: '撤销',
+      shortcut: '⌘Z',
+      enabled: editable && !catalogFailed && !busy && past.length > 0,
+      run: () => {
+        setToastMessage('')
+        undo()
+      },
+    },
+    redo: {
+      id: 'redo',
+      label: '重做',
+      shortcut: '⇧⌘Z',
+      enabled: editable && !catalogFailed && !busy && future.length > 0,
+      run: () => {
+        setToastMessage('')
+        redo()
+      },
+    },
+    autoLayout: {
+      id: 'autoLayout',
+      label: '自动布局',
+      enabled: editable && !catalogFailed && Boolean(root) && !busy && planSafe,
+      run: runAutoLayout,
+    },
+    fitView: {
+      id: 'fitView',
+      label: '适应画布',
+      shortcut: '⇧1',
+      enabled: plan.nodes.length > 0,
+      run: () => {
+        requestFit((n) => n + 1)
+      },
+    },
+    save: {
+      id: 'save',
+      label: '保存画布',
+      shortcut: '⌘S',
+      enabled: editable && !catalogFailed && !saveDisabledReason,
+      disabledReason: saveDisabledReason,
+      run: () => {
+        show({ type: 'save' })
+      },
+    },
+    run: {
+      id: 'run',
+      label: '运行画布',
+      shortcut: '⌘↵',
+      enabled: execute && !catalogFailed && !execution.running && !execution.cancelling && !runDisabledReason,
+      disabledReason: runDisabledReason,
+      run: () => {
+        preview()
+      },
+    },
+    previewNode: {
+      id: 'previewNode',
+      label: '预览当前节点',
+      shortcut: '⌘↵',
+      enabled: execute && !catalogFailed && !blocked && Boolean(node) && Boolean(port),
+      disabledReason: hint,
+      run: () => {
+        if (node && port) preview(node.id, port)
+      },
+    },
+    configureNode: {
+      id: 'configureNode',
+      label: editable ? '配置节点' : '查看节点',
+      enabled: Boolean(node) && !busy && planSafe,
+      run: () => {
+        if (node) configure(node)
+      },
+    },
+    deleteNode: {
+      id: 'deleteNode',
+      label: '删除节点',
+      shortcut: 'Delete',
+      danger: true,
+      enabled: editable && !busy && planSafe && Boolean(node),
+      run: () => {
+        if (node) requestDeleteNode(node.id, false)
+      },
+    },
+    deleteBranch: {
+      id: 'deleteBranch',
+      label: '删除分支',
+      shortcut: '⇧Delete',
+      danger: true,
+      enabled: editable && !busy && planSafe && Boolean(node),
+      run: () => {
+        if (node) requestDeleteNode(node.id, true)
+      },
+    },
+    locateNode: {
+      id: 'locateNode',
+      label: '定位节点',
+      enabled: Boolean(node),
+      run: () => {
+        if (node) locateNode(node.id)
+      },
+    },
+    toggleLibrary: {
+      id: 'toggleLibrary',
+      label: collapsed ? '展开节点库' : '收起节点库',
+      shortcut: '⌘B',
+      enabled: editable && !catalogFailed,
+      run: () => {
+        requestReveal(collapsed && narrow.current ? { id: (comparison?.draft ?? current).selected } : undefined)
+        collapse(!collapsed)
+      },
+    },
+    toggleDock: {
+      id: 'toggleDock',
+      label: '切换结果区',
+      shortcut: '⌘J',
+      enabled: !catalogFailed,
+      run: () => {
+        setDockToggleSignal((n) => n + 1)
+      },
+    },
+    openShortcuts: {
+      id: 'openShortcuts',
+      label: '快捷键说明',
+      shortcut: '?',
+      enabled: true,
+      run: () => {
+        show({ type: 'shortcuts' })
+      },
+    },
+  }
+
+  const commandsRef = useRef(commands)
+  const modalRef = useRef(modal)
+  useLayoutEffect(() => {
+    commandsRef.current = commands
+    modalRef.current = modal
+  })
+
+  // 画布全局快捷键：严格屏蔽输入框、代码编辑器、弹窗与中文输入法组合态。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || modalRef.current || isEditableShortcutTarget(event.target)) return
+      const mod = event.metaKey || event.ctrlKey
+      const keyLower = event.key.toLowerCase()
+      const cmds = commandsRef.current
+
+      if (mod && keyLower === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) {
+          if (cmds.redo.enabled) cmds.redo.run()
+        } else if (cmds.undo.enabled) {
+          cmds.undo.run()
+        }
+        return
+      }
+      if (mod && keyLower === 'y') {
+        event.preventDefault()
+        if (cmds.redo.enabled) cmds.redo.run()
+        return
+      }
+      if (mod && keyLower === 's') {
+        event.preventDefault()
+        if (cmds.save.enabled) cmds.save.run()
+        return
+      }
+      if (mod && event.key === 'Enter') {
+        event.preventDefault()
+        if (cmds.run.enabled) cmds.run.run()
+        else if (cmds.previewNode.enabled) cmds.previewNode.run()
+        return
+      }
+      if (mod && keyLower === 'b') {
+        event.preventDefault()
+        if (cmds.toggleLibrary.enabled) cmds.toggleLibrary.run()
+        return
+      }
+      if (mod && keyLower === 'j') {
+        event.preventDefault()
+        if (cmds.toggleDock.enabled) cmds.toggleDock.run()
+        return
+      }
+      if (!mod && event.shiftKey && (event.key === '!' || event.key === '1' || event.code === 'Digit1')) {
+        event.preventDefault()
+        if (cmds.fitView.enabled) cmds.fitView.run()
+        return
+      }
+      if (!mod && event.key === '?') {
+        event.preventDefault()
+        cmds.openShortcuts.run()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
 
   if (catalogLoading) {
     return (
@@ -680,182 +924,118 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
     )
   }
 
-  const hasStatusBanners = Boolean(
-    execution.warning ||
-    conflict ||
-    draftError ||
-    validationError ||
-    pendingDraft ||
-    ((dirty || draftUnavailable) && draftReady && !corruptedMessage) ||
-    (error && !modal) ||
-    pending.length > 0 ||
-    (addFeedback && !error && !corruptedMessage),
+  // 只读协作者自动隐藏左侧不可操作的节点库，释放更多画布视野；具备编辑权限但在恢复异常草稿期间保留禁用态侧栏。
+  const hasEditRole =
+    manage && (!saved || saved.can_edit) && (author || !saved?.definition.nodes.some((n) => n.type === 'python'))
+  const showLibraryPanel = hasEditRole || !draftReady
+  const libraryVisible = showLibraryPanel && !collapsed
+
+  const datasetSlot = (
+    <div className="grid shrink-0 gap-1.5 border-b border-separator/70 pb-2">
+      {(editable || !root) && source && (
+        <ProSelect
+          aria-label={source.label}
+          searchable
+          placeholder={root ? '添加数据集…' : '选择数据集开始…'}
+          disabled={!editable || !source.can_add || busy || plan.nodes.length >= 64}
+          value=""
+          options={datasets.filter((d) => !d.person_related || !hasPerson).map((d) => ({ label: d.name, value: d.id }))}
+          onChange={(id) => {
+            const d = datasets.find((v) => v.id === id)
+            if (d) add(source, undefined, d)
+          }}
+        />
+      )}
+      {roots.length > 0 && (
+        <div className="grid gap-0.5">
+          {roots.map((entry) => {
+            const item = datasets.find((d) => d.id === entry.config.dataset_id)
+            const entryLabel = isDatabaseInput(entry)
+              ? '数据库外表 · 待选表'
+              : item?.name
+                ? `${entry.type === 'excel' ? 'Excel · ' : ''}${item.name}`
+                : unconfigured(entry)
+                  ? `${nodeDisplayName(plan, entry.id, specs)}（待选）`
+                  : '数据集不可用'
+            return (
+              <Button
+                key={entry.id}
+                size="sm"
+                variant={entry.id === selected ? 'secondary' : 'ghost'}
+                aria-pressed={entry.id === selected}
+                className="grid h-7 w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_0.875rem] items-center gap-1.5 px-1.5 text-start"
+                onPress={() => {
+                  locateNode(entry.id)
+                }}
+              >
+                <SourceEntryIcon entry={entry} />
+                <span className="min-w-0 truncate text-xs" title={entryLabel}>
+                  {entryLabel}
+                </span>
+                <Crosshair size={12} className="shrink-0 text-muted" aria-hidden />
+              </Button>
+            )
+          })}
+        </div>
+      )}
+      {query.isError ? (
+        <p role="alert" className="text-xs text-danger">
+          数据集加载失败
+        </p>
+      ) : (
+        !datasets.length && !query.isLoading && <p className="text-xs text-muted">暂无可用数据集，请联系管理员授权。</p>
+      )}
+    </div>
   )
 
   return (
-    <div ref={observeWidth} className="flex h-[calc(100dvh-84px)] min-h-[620px] min-w-0 flex-col gap-2 text-sm">
+    <div ref={observeWidth} className="flex h-[calc(100dvh-52px)] min-h-[540px] min-w-0 flex-col bg-surface text-sm">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {liveMessage}
       </div>
-      <header className="flex flex-wrap items-center gap-2 bg-surface pb-1">
-        <div className="me-auto flex min-w-0 items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            aria-controls="canvas-library"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? '展开节点库' : '收起节点库'}
-            isDisabled={catalogFailed}
-            onPress={() => {
-              requestReveal(collapsed && narrow.current ? { id: (comparison?.draft ?? current).selected } : undefined)
-              collapse(!collapsed)
-            }}
-          >
-            {collapsed ? <PanelLeftOpen size={15} aria-hidden /> : <PanelLeftClose size={15} aria-hidden />}节点库
-          </Button>
-          <h1 className="truncate text-base font-semibold" title={saved?.name}>
-            {saved?.name ?? '分析画布'}
-          </h1>
-          <span className="shrink-0 text-xs whitespace-nowrap text-muted">
-            {corruptedMessage
-              ? '定义异常'
-              : dirty
-                ? draftError
-                  ? '未同步'
-                  : draftStatus || '未保存'
-                : pendingDraft
-                  ? '正式版（含未恢复草稿）'
-                  : saved
-                    ? `版本 ${formatNumber(saved.version)}`
-                    : '新建'}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          {manage && (
-            <Button
-              size="sm"
-              variant="ghost"
-              isDisabled={busy}
-              onPress={() => {
-                requestOpen()
-              }}
-            >
-              <Plus size={15} aria-hidden />
-              新建
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            isDisabled={busy}
-            onPress={() => {
-              show({ type: 'library' })
-            }}
-          >
-            <FolderOpen size={15} aria-hidden />
-            画布与配方
-          </Button>
-          {editable && !catalogFailed && (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                aria-label="撤销"
-                isDisabled={busy || !past.length}
-                onPress={() => {
-                  setAddFeedback('')
-                  undo()
-                }}
-              >
-                <Undo2 size={16} aria-hidden />
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                aria-label="重做"
-                isDisabled={busy || !future.length}
-                onPress={() => {
-                  setAddFeedback('')
-                  redo()
-                }}
-              >
-                <Redo2 size={16} aria-hidden />
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                isDisabled={!root || busy || !planSafe}
-                onPress={() => {
-                  action.mutate(async () => {
-                    edit({ ...current, plan: await layout(plan, specs, visibleResults) })
-                    requestFit((n) => n + 1)
-                    announce('已完成自动布局')
-                  })
-                }}
-              >
-                <LayoutDashboard size={15} aria-hidden />
-                自动布局
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                isDisabled={Boolean(saveDisabledReason)}
-                aria-describedby={saveDisabledReason ? saveReasonId : undefined}
-                onPress={() => {
-                  show({ type: 'save' })
-                }}
-              >
-                <Save size={15} aria-hidden />
-                保存画布
-              </Button>
-            </>
-          )}
-          {execution.running ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onPress={() => {
-                action.reset()
-                if (lastRun) store.getState().stopRun(lastRun.id, 'cancelled')
-                announce('正在取消运行…')
-                void execution.cancel()
-              }}
-            >
-              取消运行
-            </Button>
-          ) : execution.cancelling ? (
-            <Button size="sm" variant="outline" isDisabled isPending aria-describedby={runReasonId}>
-              正在取消…
-            </Button>
-          ) : (
-            execute &&
-            !catalogFailed && (
-              <Button
-                size="sm"
-                isDisabled={Boolean(runDisabledReason)}
-                aria-describedby={runDisabledReason ? runReasonId : undefined}
-                onPress={() => {
-                  preview()
-                }}
-              >
-                <Play size={14} aria-hidden />
-                运行画布
-              </Button>
-            )
-          )}
-        </div>
-        {!catalogFailed &&
-          ((editable && saveDisabledReason) || (execute && !execution.running && runDisabledReason)) && (
-            <div className="flex w-full flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-muted">
-              {editable && saveDisabledReason && <span id={saveReasonId}>保存不可用：{saveDisabledReason}</span>}
-              {execute && !execution.running && runDisabledReason && (
-                <span id={runReasonId}>运行不可用：{runDisabledReason}</span>
-              )}
-            </div>
-          )}
-      </header>
+
+      <CanvasHeader
+        saved={saved}
+        collapsed={collapsed}
+        canToggleLibrary={showLibraryPanel}
+        catalogFailed={catalogFailed}
+        manage={manage}
+        editable={editable}
+        execute={execute}
+        busy={busy}
+        dirty={dirty}
+        corruptedMessage={corruptedMessage}
+        draftError={draftError}
+        draftStatus={draftStatus}
+        draftReady={draftReady}
+        draftUnavailable={draftUnavailable}
+        conflict={conflict}
+        pendingDraft={Boolean(pendingDraft)}
+        problemCount={problems.length}
+        running={execution.running}
+        cancelling={execution.cancelling}
+        commands={commands}
+        onToggleLibrary={commands.toggleLibrary.run}
+        onNew={() => {
+          requestOpen()
+        }}
+        onOpenLibrary={() => {
+          show({ type: 'library' })
+        }}
+        onDiscardDraft={() => {
+          show({ type: 'discard' })
+        }}
+        onLocateFirstProblem={() => {
+          const first = problems[0]
+          if (first?.node_id) locateNode(first.node_id)
+        }}
+        onCancelRun={() => {
+          action.reset()
+          if (lastRun) store.getState().stopRun(lastRun.id, 'cancelled')
+          announce('正在取消运行…')
+          void execution.cancel()
+        }}
+      />
 
       {busy && !modal && (
         <p role="status" className="sr-only">
@@ -863,184 +1043,59 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
         </p>
       )}
 
-      {hasStatusBanners && (
-        <div
-          role="region"
-          aria-label="画布状态"
-          className="grid max-h-36 shrink-0 gap-1.5 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface-secondary/50 p-2 text-xs"
-        >
-          {execution.warning && (
-            <p role="alert" className="rounded-md bg-warning-soft px-2.5 py-1.5 text-warning-soft-foreground">
-              {execution.warning}
-            </p>
-          )}
-          {(conflict || draftError || validationError) && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-2 rounded-md bg-warning-soft px-2.5 py-1.5 text-warning-soft-foreground"
-            >
-              <span>
-                {conflict ? '正式画布或数据集已更新。已保留原草稿，不能覆盖新版本。' : draftError || validationError}
-              </span>
-              {draftError && !draftConflictError && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onPress={() => {
-                    store.setState({ draftError: '', draftConflictError: false })
-                  }}
-                >
-                  重试同步
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                onPress={() => {
-                  if (!draftReady) {
-                    store.setState({ draftError: '', draftConflictError: false })
-                    return
-                  }
-                  action.mutate(async () => {
-                    if (saved) await load(saved.id, false, false, { abandon: true })
-                    else await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
-                  })
-                }}
-              >
-                重新打开
-              </Button>
-              {draftConflictError && draftReady && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onPress={() => {
-                    show({ type: 'discard' })
-                  }}
-                >
-                  丢弃个人草稿
-                </Button>
-              )}
-            </div>
-          )}
-          {pendingDraft && !corruptedMessage && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center gap-2 rounded-md bg-accent-soft px-2.5 py-1.5 text-accent-soft-foreground"
-            >
-              <span>
-                {pendingDraft.unavailable
-                  ? '当前查看正式版本。检测到一份已失效的个人草稿，丢弃不会影响正式版本。'
-                  : '当前运行并查看正式版本。检测到您有一份未恢复的个人草稿。'}
-              </span>
-              {!pendingDraft.unavailable && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  isDisabled={busy}
-                  onPress={() => {
-                    drafts.restorePendingDraft(catalog)
-                    announce('已恢复个人草稿')
-                  }}
-                >
-                  恢复个人草稿
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                isDisabled={busy}
-                onPress={() => {
-                  show({ type: 'discard' })
-                }}
-              >
-                丢弃个人草稿
-              </Button>
-            </div>
-          )}
-          {(dirty || conflict || draftUnavailable) && draftReady && !corruptedMessage && (
-            <div className="flex flex-wrap items-center gap-2 px-1 text-muted">
-              {draftUnavailable ? (
-                <span role="alert" className="text-foreground">
-                  个人草稿依赖的数据集或权限已不可用。
-                  {saved ? '当前显示正式版本。丢弃草稿不会修改正式版本。' : '丢弃草稿后可重新创建画布。'}
-                </span>
-              ) : (
-                <span role="status">仅本人可见。正式保存后协作者才能查看更新。</span>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                isDisabled={busy}
-                onPress={() => {
-                  show({ type: 'discard' })
-                }}
-              >
-                {draftUnavailable && !saved ? '丢弃草稿并重新开始' : '丢弃个人草稿'}
-              </Button>
-            </div>
-          )}
-          {error && !modal && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-2 rounded-md bg-danger-soft px-2.5 py-1.5 text-danger-soft-foreground"
-            >
-              <span>{error}</span>
-              {failed && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => {
-                    locateNode(failed.node_id)
-                  }}
-                >
-                  查看失败节点 · {nodeDisplayName(plan, failed.node_id, specs)}
-                </Button>
-              )}
-            </div>
-          )}
-          {pending.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md bg-warning-soft px-2.5 py-1.5 text-warning-soft-foreground">
-              <span>Python 代码待确认，画布暂不能运行。</span>
-              {pending.map((n) => (
-                <Button
-                  key={n.id}
-                  size="sm"
-                  variant="outline"
-                  onPress={() => {
-                    locateNode(n.id)
-                    if (author && saved?.can_edit && !dirty) show({ type: 'confirm' })
-                    else configure(n)
-                  }}
-                >
-                  {author && saved?.can_edit && !dirty ? '核对并确认' : '查看代码'} ·{' '}
-                  {nodeDisplayName(plan, n.id, specs)}
-                </Button>
-              ))}
-            </div>
-          )}
-          {addFeedback && !error && !corruptedMessage && (
-            <div className="flex items-center justify-between gap-2 px-1 text-muted">
-              <span>{addFeedback}</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-auto px-1.5 py-0.5 text-xs"
-                onPress={() => {
-                  setAddFeedback('')
-                }}
-              >
-                关闭提示
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+      <CanvasBanners
+        executionWarning={execution.warning}
+        conflict={conflict}
+        draftError={draftError}
+        draftConflictError={draftConflictError}
+        validationError={validationError}
+        draftReady={draftReady}
+        draftUnavailable={draftUnavailable}
+        corruptedMessage={corruptedMessage}
+        pendingDraft={pendingDraft}
+        saved={saved}
+        dirty={dirty}
+        busy={busy}
+        error={error}
+        hasModal={Boolean(modal)}
+        failed={failed}
+        pending={pending}
+        author={author}
+        plan={plan}
+        specs={specs}
+        onRetrySync={() => {
+          store.setState({ draftError: '', draftConflictError: false })
+        }}
+        onReopen={() => {
+          if (!draftReady) {
+            store.setState({ draftError: '', draftConflictError: false })
+            return
+          }
+          action.mutate(async () => {
+            if (saved) await load(saved.id, false, false, { abandon: true })
+            else await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
+          })
+        }}
+        onDiscard={() => {
+          show({ type: 'discard' })
+        }}
+        onRestorePendingDraft={() => {
+          drafts.restorePendingDraft(catalog)
+          announce('已恢复个人草稿')
+        }}
+        onLocateNode={locateNode}
+        onInspectPendingPython={(n) => {
+          locateNode(n.id)
+          if (author && saved?.can_edit && !dirty) show({ type: 'confirm' })
+          else configure(n)
+        }}
+      />
 
       {catalogFailed ? (
         <section
           role="alert"
           aria-label="节点目录不可用"
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-separator bg-surface p-6 text-center"
+          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-surface p-6 text-center"
         >
           <p className="text-base font-semibold text-foreground">节点目录不可用</p>
           <p className="max-w-md text-sm text-muted">无法加载分析节点目录，请重试加载或打开其他已保存画布。</p>
@@ -1068,6 +1123,10 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
         </section>
       ) : (
         <Workbench
+          defaultCollapsed={plan.nodes.length === 0}
+          autoExpandSignal={dockAutoExpand}
+          toggleSignal={dockToggleSignal}
+          collapsedSummary={node ? nodeDisplayName(plan, node.id, specs) : undefined}
           dock={
             <ResultDock
               draft={comparison || !ready ? { ...current, selected: '' } : current}
@@ -1094,69 +1153,26 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
           }
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[640px]:flex-row">
-            <aside
-              id="canvas-library"
-              aria-label="节点库"
-              className={`${collapsed ? 'hidden' : 'flex'} max-h-40 min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain border-b border-separator bg-surface p-3 @min-[640px]:max-h-none @min-[640px]:w-[216px] @min-[640px]:border-e @min-[640px]:border-b-0`}
-            >
-              <h2 className="text-xs font-semibold text-muted">数据来源</h2>
-              {roots.map((entry) => {
-                const item = datasets.find((d) => d.id === entry.config.dataset_id)
-                const entryLabel = isDatabaseInput(entry)
-                  ? '数据库外表 · 待选表'
-                  : item?.name
-                    ? `${entry.type === 'excel' ? 'Excel · ' : ''}${item.name}`
-                    : unconfigured(entry)
-                      ? `${nodeDisplayName(plan, entry.id, specs)}（待选）`
-                      : '数据集不可用'
-                return (
-                  <Button
-                    key={entry.id}
-                    size="sm"
-                    variant={entry.id === selected ? 'secondary' : 'ghost'}
-                    aria-pressed={entry.id === selected}
-                    className="grid h-auto w-full min-w-0 grid-cols-[1.5rem_minmax(0,1fr)_1rem] items-center gap-2 px-1.5 py-1.5 text-start"
-                    onPress={() => {
-                      locateNode(entry.id)
-                    }}
-                  >
-                    <span className="grid size-6 shrink-0 place-items-center rounded-sm bg-accent-soft">
-                      <SourceEntryIcon entry={entry} />
-                    </span>
-                    <span className="min-w-0 truncate text-sm" title={entryLabel}>
-                      {entryLabel}
-                    </span>
-                    <Crosshair size={13} className="shrink-0 text-muted" aria-hidden />
-                  </Button>
-                )
-              })}
-              {(editable || !root) && source && (
-                <ProSelect
-                  aria-label={source.label}
-                  searchable
-                  placeholder={root ? '添加数据集' : '选择数据集'}
-                  disabled={!editable || !source.can_add || busy || plan.nodes.length >= 64}
-                  value=""
-                  options={datasets
-                    .filter((d) => !d.person_related || !hasPerson)
-                    .map((d) => ({ label: d.name, value: d.id }))}
-                  onChange={(id) => {
-                    const d = datasets.find((v) => v.id === id)
-                    if (d) add(source, undefined, d)
-                  }}
+            {showLibraryPanel && (
+              <aside
+                id="canvas-library"
+                aria-label="节点库"
+                className={`${libraryVisible ? 'flex' : 'hidden'} max-h-48 min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-b border-separator bg-surface p-2.5 @min-[640px]:max-h-none @min-[640px]:w-[216px] @min-[640px]:border-e @min-[640px]:border-b-0`}
+              >
+                <NodeLibrary
+                  specs={specs}
+                  add={add}
+                  disabled={busy || !editable || plan.nodes.length >= 64}
+                  activeInfo={info}
+                  headerSlot={datasetSlot}
                 />
-              )}
-              {query.isError ? (
-                <p role="alert" className="text-xs text-danger">
-                  数据集加载失败
-                </p>
-              ) : (
-                !datasets.length &&
-                !query.isLoading && <p className="text-xs text-muted">暂无可用数据集，请联系管理员授权。</p>
-              )}
-              <NodeLibrary specs={specs} add={add} disabled={busy || !editable || plan.nodes.length >= 64} />
-            </aside>
-            <section aria-label="分析计划" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
+              </aside>
+            )}
+
+            <section
+              aria-label="分析计划"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
+            >
               {corruptedMessage ? (
                 <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                   <h2 className="text-base font-semibold text-foreground">当前画布或草稿无法安全渲染</h2>
@@ -1201,7 +1217,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
               ) : (
                 <>
                   {branch && !comparison && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator p-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator px-3 py-1.5 text-xs">
                       <span>已保留提案分支（仅本次编辑）</span>
                       <div className="flex items-center gap-1">
                         <Button
@@ -1227,9 +1243,9 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
                   )}
                   {comparison && diff ? (
                     <>
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator p-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator px-3 py-1.5 text-xs">
                         <strong>{comparison === branch ? '分支对比' : '提案差异'}</strong>
-                        <span>仅预览，当前草稿未改变</span>
+                        <span className="text-muted">仅预览，当前草稿未改变</span>
                         <Button
                           size="sm"
                           variant="outline"
@@ -1263,93 +1279,60 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
                         </div>
                       </div>
                     </>
-                  ) : node ? (
-                    <>
-                      <div className="flex flex-wrap items-center gap-2 border-b border-separator p-2">
-                        <span className="me-auto flex min-w-0 items-center gap-1.5 text-xs text-muted">
-                          <GitBranch size={15} className="shrink-0" aria-hidden />
-                          <span className="min-w-0 truncate">
-                            {selectedProblem
-                              ? describeIssue(plan, specs, selectedProblem)
-                              : `从「${nodeDisplayName(plan, node.id, specs)}」添加分支`}
-                          </span>
-                        </span>
-                        {outputs &&
-                          outputs.length > 1 &&
-                          outputs.map((p) => (
+                  ) : plan.nodes.length > 0 ? (
+                    <div className="relative min-h-0 flex-1">
+                      <div className="absolute inset-0">
+                        <CanvasGraph
+                          specs={specs}
+                          draft={current}
+                          fitRequest={fitRequest}
+                          revealRequest={revealRequest}
+                          saved={saved}
+                          sqlPending={sqlPending}
+                          results={visibleResults}
+                          stale={stale}
+                          progress={progress}
+                          disabled={busy || !editable}
+                          edit={edit}
+                          select={select}
+                          onClearSelection={() => {
+                            if (selected) select('')
+                          }}
+                          datasets={datasets}
+                          schema={known}
+                          preview={blocked ? undefined : preview}
+                          issues={problems}
+                          drop={add}
+                          configure={configure}
+                          onDeleteNode={requestDeleteNode}
+                          onAutoLayout={runAutoLayout}
+                          onUndo={commands.undo.run}
+                          onRedo={commands.redo.run}
+                          canUndo={commands.undo.enabled}
+                          canRedo={commands.redo.enabled}
+                          onAnnounce={announce}
+                        />
+                      </div>
+                      {toastMessage && !error && !corruptedMessage && (
+                        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+                          <div className="pointer-events-auto flex max-w-md items-center gap-2 rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs text-foreground shadow-overlay">
+                            <span className="truncate">{toastMessage}</span>
                             <Button
-                              key={p.name}
                               size="sm"
-                              variant={port === p.name ? 'secondary' : 'ghost'}
-                              aria-pressed={port === p.name}
+                              variant="ghost"
+                              isIconOnly
+                              className="size-5 min-w-5"
+                              aria-label="关闭提示"
                               onPress={() => {
-                                select(selected, p.name)
+                                setToastMessage('')
                               }}
                             >
-                              {p.label}
+                              <X size={12} aria-hidden />
                             </Button>
-                          ))}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`定位${nodeDisplayName(plan, node.id, specs)}`}
-                          onPress={() => {
-                            locateNode(node.id)
-                          }}
-                        >
-                          <Crosshair size={14} aria-hidden />
-                          定位节点
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          isDisabled={busy}
-                          onPress={() => {
-                            configure(node)
-                          }}
-                        >
-                          {editable ? '配置节点' : '查看节点'}
-                        </Button>
-                        {editable && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-danger"
-                            isDisabled={busy}
-                            onPress={() => {
-                              show({ type: 'remove' })
-                            }}
-                          >
-                            删除分支
-                          </Button>
-                        )}
-                      </div>
-                      <div className="relative min-h-0 flex-1">
-                        <div className="absolute inset-0">
-                          <CanvasGraph
-                            specs={specs}
-                            draft={current}
-                            fitRequest={fitRequest}
-                            revealRequest={revealRequest}
-                            saved={saved}
-                            sqlPending={sqlPending}
-                            results={visibleResults}
-                            stale={stale}
-                            progress={progress}
-                            disabled={busy || !editable}
-                            edit={edit}
-                            select={select}
-                            datasets={datasets}
-                            schema={known}
-                            preview={blocked ? undefined : preview}
-                            issues={problems}
-                            drop={add}
-                            configure={configure}
-                            onAnnounce={announce}
-                          />
+                          </div>
                         </div>
-                      </div>
-                    </>
+                      )}
+                    </div>
                   ) : (
                     <div
                       className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center"
@@ -1369,7 +1352,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
                       <h2 className="text-base font-semibold">从一个数据集开始分析</h2>
                       <p className="max-w-md text-muted">
                         {editable
-                          ? '选择数据集或拖入空白数据源。拖入节点后，先连线，再双击配置。'
+                          ? '从左侧选择数据集或拖入空白数据源，连线后双击配置；选中节点后可直接按 Delete 或右键删除。'
                           : '打开已获授权的画布或配方，按你的数据权限运行。'}
                       </p>
                       {editable && source?.can_add && collapsed && (
@@ -1418,6 +1401,8 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
         </Workbench>
       )}
 
+      {modal?.type === 'shortcuts' && <ShortcutsDialog close={close} />}
+
       {modal?.type === 'edit' && planSafe && (
         <NodeEditor
           specs={specs}
@@ -1446,7 +1431,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
           }}
         />
       )}
-      {modal?.type === 'remove' && node && (
+      {modal?.type === 'remove' && removeTargetNode && (
         <Dialog
           {...common}
           title={affectedDownstream.length > 0 ? '删除分支' : '删除节点'}
@@ -1458,8 +1443,10 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
                   label: '仅删此节点',
                   variant: 'outline',
                   onPress: () => {
-                    const removedName = nodeDisplayName(plan, node.id, specs)
-                    edit(removeNodeOnly(current))
+                    const removedName = nodeDisplayName(plan, removeTargetNode.id, specs)
+                    const next = removeNodeOnly({ ...current, selected: removeTargetNode.id })
+                    edit(next)
+                    if (next.selected) requestReveal({ id: next.selected })
                     announce(`已删除节点「${removedName}」，下游节点已保留为待连线`)
                     close()
                   },
@@ -1468,13 +1455,15 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
           }
           submit={() => {
             const removedCount = affectedNodes.length
-            edit(removeBranch(current))
+            const next = removeBranch({ ...current, selected: removeTargetNode.id })
+            edit(next)
+            if (next.selected) requestReveal({ id: next.selected })
             announce(`已删除 ${formatNumber(removedCount)} 个节点，可通过撤销恢复`)
             close()
           }}
         >
           <p>
-            即将删除节点「{nodeDisplayName(plan, node.id, specs)}」
+            即将删除节点「{nodeDisplayName(plan, removeTargetNode.id, specs)}」
             {affectedDownstream.length > 0
               ? `及仅依赖此分支的 ${formatNumber(affectedDownstream.length)} 个下游节点`
               : ''}
@@ -1502,7 +1491,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
           submit={() => {
             action.mutate(async () => {
               await drafts.discard()
-              setAddFeedback('')
+              setToastMessage('')
               show(null)
               announce('已丢弃个人草稿')
             })

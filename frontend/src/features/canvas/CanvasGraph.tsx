@@ -1,43 +1,52 @@
 import { Button, Chip } from '@heroui/react'
-import { stateLabels } from './run'
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Crosshair,
   Eye,
   Grid2x2,
+  LayoutDashboard,
   Loader2,
+  Map as MapIcon,
+  Redo2,
   Scan,
   SkipForward,
+  SlidersHorizontal,
+  Trash2,
+  Undo2,
+  X,
   XCircle,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { createElement, lazy, Suspense, useEffect, useState, useRef, useMemo } from 'react'
-import { formatNumber } from '@/lib/format'
+import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasItem, DatasetItem, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
+import { formatNumber } from '@/lib/format'
+import { formatShortcut, isEditableShortcutTarget } from './commands'
+import { InsightButton } from './InsightButton'
 import {
+  address,
+  affectedByRemoveBranch,
   canConnect,
+  connect,
+  disconnect,
   isDatabaseInput,
   isSource,
   locate,
   needsConfirmation,
   nodeDisplayName,
-  unconfigured,
   protection,
   rowSummary,
-  address,
-  connect,
-  disconnect,
+  unconfigured,
+  type Draft,
   type Issue,
   type Link,
-  type Draft,
   type Results,
   type Step,
 } from './model'
-
-import { InsightButton } from './InsightButton'
+import { stateLabels } from './run'
 import { iconFor, icons, specFor, type Catalogue, type Spec } from './schema'
 
 export { icons }
@@ -107,6 +116,7 @@ export async function layout(plan: Plan, specs?: Catalogue, results?: Results) {
     ),
   }
 }
+
 interface Props {
   diff?: ReturnType<typeof import('./proposal').difference>
   fitRequest: number
@@ -119,9 +129,16 @@ interface Props {
   progress: NodeStatus[]
   disabled: boolean
   select: (id: string, port?: string) => void
+  onClearSelection?: () => void
   preview?: (id: string, port: string) => void
   edit: (draft: Draft) => void
   configure: (step: Step) => void
+  onDeleteNode?: (nodeId: string, forceBranchDialog?: boolean) => void
+  onAutoLayout?: () => void
+  onUndo?: () => void
+  onRedo?: () => void
+  canUndo?: boolean
+  canRedo?: boolean
   datasets: DatasetItem[]
   schema: Results
   issues: Issue[]
@@ -129,6 +146,12 @@ interface Props {
   specs: Catalogue
   onAnnounce?: (message: string) => void
 }
+
+type ContextMenuState =
+  | { kind: 'node'; nodeId: string; x: number; y: number }
+  | { kind: 'edge'; edgeId: string; x: number; y: number }
+  | { kind: 'pane'; x: number; y: number }
+
 function summary(n: Step, name: string, spec: Spec) {
   if (spec.privacy === 'source' || isDatabaseInput(n)) return name
   const entries = Object.entries(spec.form.properties)
@@ -175,19 +198,107 @@ function StatusIcon({ tone }: { tone: StatusTone }) {
 }
 
 const Flow = lazy(async () => {
+  const stopFlowEvents = (el: HTMLDivElement | null) => {
+    if (!el) return
+    el.classList.add('nodrag', 'nopan')
+  }
+
   const [
     {
-      ReactFlow,
-      Handle,
-      Position,
       Background,
+      BaseEdge,
+      EdgeLabelRenderer,
+      getBezierPath,
+      Handle,
+      MiniMap,
+      Position,
+      ReactFlow,
       useReactFlow,
       useReactFlowStoreApi,
       useUpdateNodeInternals,
       useViewportStore,
-      MiniMap,
     },
   ] = await Promise.all([import('@xyflow/react'), import('@xyflow/react/base.css')])
+
+  function DeletableEdge({
+    id,
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    style,
+    label,
+    selected,
+    data,
+  }: {
+    id: string
+    sourceX: number
+    sourceY: number
+    targetX: number
+    targetY: number
+    sourcePosition: (typeof Position)[keyof typeof Position]
+    targetPosition: (typeof Position)[keyof typeof Position]
+    style?: React.CSSProperties
+    label?: React.ReactNode
+    selected?: boolean
+    data?: { deletable?: boolean; onDeleteEdge?: (edgeId: string) => void }
+  }) {
+    const [edgePath, labelX, labelY] = getBezierPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+    })
+    const showDelete = Boolean(selected && data?.deletable && data.onDeleteEdge)
+    return (
+      <>
+        <BaseEdge id={id} path={edgePath} style={style} />
+        {(label !== undefined || showDelete) && (
+          <EdgeLabelRenderer>
+            <div
+              ref={stopFlowEvents}
+              style={{
+                position: 'absolute',
+                transform: `translate(-50%, -50%) translate(${String(labelX)}px, ${String(labelY)}px)`,
+                pointerEvents: 'all',
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation()
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation()
+              }}
+              className="flex items-center gap-1"
+            >
+              {label !== undefined && (
+                <span className="rounded-sm border border-separator bg-surface px-1.5 py-0.5 text-[11px] font-medium text-foreground shadow-surface">
+                  {label}
+                </span>
+              )}
+              {showDelete && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isIconOnly
+                  className="size-5 min-w-5 rounded-full p-0"
+                  aria-label="删除连线"
+                  onPress={() => {
+                    data?.onDeleteEdge?.(id)
+                  }}
+                >
+                  <X size={12} aria-hidden />
+                </Button>
+              )}
+            </div>
+          </EdgeLabelRenderer>
+        )}
+      </>
+    )
+  }
 
   function Card({
     data,
@@ -205,7 +316,11 @@ const Flow = lazy(async () => {
       warning: boolean
       isStale: boolean
       active: boolean
-      select: (id?: string) => void
+      readOnly: boolean
+      select: (id?: string, port?: string) => void
+      activePort?: string
+      configure: () => void
+      onDelete?: () => void
       insight?: Sentence | null
       portSummary: Record<string, string>
       preview?: (port: string) => void
@@ -431,26 +546,47 @@ const Flow = lazy(async () => {
       </div>
     )
   }
+
   const nodeTypes = { step: Card }
+  const edgeTypes = { default: DeletableEdge }
+
   function Navigation({
     fitRequest,
     revealRequest,
     snapToGrid,
     onToggleSnap,
-  }: Pick<Props, 'fitRequest' | 'revealRequest'> & { snapToGrid: boolean; onToggleSnap: () => void }) {
-    const { fitView, getNodesBounds, zoomIn, zoomOut } = useReactFlow()
+    showMiniMap,
+    onToggleMiniMap,
+  }: Pick<Props, 'fitRequest' | 'revealRequest'> & {
+    snapToGrid: boolean
+    onToggleSnap: () => void
+    showMiniMap: boolean
+    onToggleMiniMap: () => void
+  }) {
+    const { fitView, getNodesBounds, zoomIn, zoomOut, zoomTo } = useReactFlow()
     const { viewportStore } = useReactFlowStoreApi()
     const lastReveal = useRef(revealRequest)
+    const initialFitDone = useRef(false)
+    const lastFitRequest = useRef(fitRequest)
     const width = useViewportStore((state) => state.width)
-    // 调节底部面板、选中节点或移动节点时不重置缩放与平移。
+    const zoom = useViewportStore((state) => state.transform[2])
+
+    // 仅在首次拿到有效宽度或收到显式 fitRequest 时适应画布；展开/收起侧栏导致 width 变化不重置用户视角。
     useEffect(() => {
+      if (!width) return
+      const isInitial = !initialFitDone.current
+      const isExplicit = fitRequest !== lastFitRequest.current
+      if (!isInitial && !isExplicit) return
       const frame = requestAnimationFrame(() => {
-        if (width) void fitView({ padding: 18, maxZoom: 1 })
+        initialFitDone.current = true
+        lastFitRequest.current = fitRequest
+        void fitView({ padding: 18, maxZoom: 1 })
       })
       return () => {
         cancelAnimationFrame(frame)
       }
     }, [fitView, fitRequest, width])
+
     // 仅响应手动展开或定位节点。等节点库占位和 React Flow 的尺寸观察器更新后再核对选中节点。
     useEffect(() => {
       if (!revealRequest?.id || lastReveal.current === revealRequest) return
@@ -458,31 +594,52 @@ const Flow = lazy(async () => {
         frame = requestAnimationFrame(() => {
           lastReveal.current = revealRequest
           const {
-            width,
+            width: vpWidth,
             height,
-            transform: [x, y, zoom],
+            transform: [x, y, vpZoom],
           } = viewportStore.getState()
           const bounds = getNodesBounds([revealRequest.id])
           if (!bounds.width || !bounds.height) return
-          const left = x + bounds.x * zoom
-          const top = y + bounds.y * zoom
-          if (left >= 0 && top >= 0 && left + bounds.width * zoom <= width && top + bounds.height * zoom <= height)
+          const left = x + bounds.x * vpZoom
+          const top = y + bounds.y * vpZoom
+          if (
+            left >= 0 &&
+            top >= 0 &&
+            left + bounds.width * vpZoom <= vpWidth &&
+            top + bounds.height * vpZoom <= height
+          )
             return
-          void fitView({ nodes: [revealRequest], padding: 18, maxZoom: zoom })
+          void fitView({ nodes: [revealRequest], padding: 18, maxZoom: vpZoom })
         })
       })
       return () => {
         cancelAnimationFrame(frame)
       }
     }, [fitView, getNodesBounds, revealRequest, viewportStore])
+
+    const zoomPercent = Math.round((typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 1) * 100)
+
     return (
-      <div className="absolute bottom-2 left-2 z-10 flex gap-1 rounded-md border border-separator bg-surface p-1 shadow-surface">
-        <Button size="sm" variant="ghost" isIconOnly aria-label="放大" onPress={() => void zoomIn()}>
-          <ZoomIn size={15} aria-hidden />
-        </Button>
+      <div className="absolute bottom-2 left-2 z-10 flex items-center gap-0.5 rounded-md border border-separator bg-surface p-0.5 shadow-surface">
         <Button size="sm" variant="ghost" isIconOnly aria-label="缩小" onPress={() => void zoomOut()}>
-          <ZoomOut size={15} aria-hidden />
+          <ZoomOut size={14} aria-hidden />
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 min-w-11 px-1 text-xs text-muted tabular-nums"
+          aria-label="重置缩放为 100%"
+          onPress={() => {
+            if (typeof zoomTo === 'function') void zoomTo(1)
+            else void fitView({ padding: 18, maxZoom: 1 })
+          }}
+        >
+          {zoomPercent}%
+        </Button>
+        <Button size="sm" variant="ghost" isIconOnly aria-label="放大" onPress={() => void zoomIn()}>
+          <ZoomIn size={14} aria-hidden />
+        </Button>
+        <span className="mx-0.5 h-3.5 w-px bg-separator" aria-hidden />
         <Button
           size="sm"
           variant="ghost"
@@ -490,7 +647,7 @@ const Flow = lazy(async () => {
           aria-label="适应画布"
           onPress={() => void fitView({ padding: 18, maxZoom: 1 })}
         >
-          <Scan size={15} aria-hidden />
+          <Scan size={14} aria-hidden />
         </Button>
         <Button
           size="sm"
@@ -500,11 +657,22 @@ const Flow = lazy(async () => {
           aria-pressed={snapToGrid}
           onPress={onToggleSnap}
         >
-          <Grid2x2 size={15} aria-hidden />
+          <Grid2x2 size={14} aria-hidden />
+        </Button>
+        <Button
+          size="sm"
+          variant={showMiniMap ? 'secondary' : 'ghost'}
+          isIconOnly
+          aria-label={showMiniMap ? '隐藏缩略图' : '显示缩略图'}
+          aria-pressed={showMiniMap}
+          onPress={onToggleMiniMap}
+        >
+          <MapIcon size={14} aria-hidden />
         </Button>
       </div>
     )
   }
+
   function Graph({
     diff,
     specs,
@@ -517,10 +685,17 @@ const Flow = lazy(async () => {
     stale,
     progress,
     select,
+    onClearSelection,
     preview,
     edit,
     disabled,
     configure,
+    onDeleteNode,
+    onAutoLayout,
+    onUndo,
+    onRedo,
+    canUndo,
+    canRedo,
     datasets,
     schema,
     issues,
@@ -528,18 +703,66 @@ const Flow = lazy(async () => {
     onAnnounce,
   }: Props) {
     const { plan, selected } = draft
+    const containerRef = useRef<HTMLDivElement>(null)
     const [moving, move] = useState<{ id: string; point: Position } | null>(null)
     const [snapToGrid, setSnapToGrid] = useState(false)
+    const [miniMapOverride, setMiniMapOverride] = useState<boolean | null>(null)
     const [pendingSource, setPendingSource] = useState<{ nodeId: string; port: string }>()
+    const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
     const draggingRef = useRef<string | null>(null)
     const reconnecting = useRef<string | undefined>(undefined)
     const [focused, focus] = useState<string>()
-    const [flow, setFlow] = useState<{ screenToFlowPosition: (point: Position) => Position }>()
+    const [flow, setFlow] = useState<{
+      screenToFlowPosition: (point: Position) => Position
+      fitView: (opts?: { nodes?: { id: string }[]; padding?: number; maxZoom?: number }) => Promise<boolean>
+    }>()
     const valid = (link: Link, id?: string) => !disabled && canConnect(plan, link, { specs, datasets, schema }, id)
     const apply = (link: Link, id?: string) => {
       if (!valid(link, id)) return false
       edit({ ...draft, selected: link.target, port: undefined, plan: connect(plan, link, id) })
       return true
+    }
+
+    const deleteEdge = (edgeId: string) => {
+      if (disabled || !plan.edges.some((e) => e.id === edgeId)) return
+      edit({ ...draft, plan: disconnect(plan, edgeId) })
+      focus(undefined)
+      setContextMenu(null)
+      onAnnounce?.('已删除连线')
+    }
+
+    useEffect(() => {
+      if (!contextMenu) return
+      const close = () => {
+        setContextMenu(null)
+      }
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') setContextMenu(null)
+      }
+      window.addEventListener('pointerdown', close)
+      window.addEventListener('keydown', onKey)
+      return () => {
+        window.removeEventListener('pointerdown', close)
+        window.removeEventListener('keydown', onKey)
+      }
+    }, [contextMenu])
+
+    const openContextMenu = (
+      event: MouseEvent | React.MouseEvent,
+      menu: { kind: 'node'; nodeId: string } | { kind: 'edge'; edgeId: string } | { kind: 'pane' },
+    ) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = containerRef.current?.getBoundingClientRect()
+      const rawX = rect ? event.clientX - rect.left : event.clientX
+      const rawY = rect ? event.clientY - rect.top : event.clientY
+      const maxX = rect ? Math.max(8, rect.width - 196) : rawX
+      const maxY = rect ? Math.max(8, rect.height - 220) : rawY
+      setContextMenu({
+        ...menu,
+        x: Math.max(8, Math.min(rawX, maxX)),
+        y: Math.max(8, Math.min(rawY, maxY)),
+      })
     }
 
     const handleKeyConnect = (side: 'source' | 'target', nodeId: string, port: string) => {
@@ -682,6 +905,7 @@ const Flow = lazy(async () => {
           change: diff?.nodes.get(node.id),
           displayName,
           size,
+          readOnly: disabled,
           portSummary: Object.fromEntries(
             spec.outputs.map((p) => {
               const key = address(node.id, p.name)
@@ -706,6 +930,14 @@ const Flow = lazy(async () => {
                 preview(node.id, port)
               }
             : undefined,
+          configure: () => {
+            configure(node)
+          },
+          onDelete: onDeleteNode
+            ? () => {
+                onDeleteNode(node.id)
+              }
+            : undefined,
           node,
           spec,
           title,
@@ -716,11 +948,12 @@ const Flow = lazy(async () => {
           warning: !!(pending || result?.suppressed || problems.length),
           isStale,
           active: selected === node.id,
+          activePort: selected === node.id ? draft.port : undefined,
           insight,
           pendingSource,
           onHandleKeyConnect: handleKeyConnect,
-          select: (id = node.id) => {
-            select(id)
+          select: (id = node.id, nextPort?: string) => {
+            select(id, nextPort)
           },
         },
       }
@@ -742,8 +975,14 @@ const Flow = lazy(async () => {
             selected: focused === e.id,
             ariaLabel: `从 ${sourceLabel} 连接到 ${targetLabel}`,
             label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
-            labelStyle: { fill: 'var(--foreground)' },
-            labelBgStyle: { fill: 'var(--surface)' },
+            data: {
+              deletable: !disabled,
+              onDeleteEdge: (edgeId: string) => {
+                edit({ ...draft, plan: disconnect(plan, edgeId) })
+                focus(undefined)
+                onAnnounce?.('已删除连线')
+              },
+            },
             style: {
               strokeDasharray: change === '删除' ? '5 4' : undefined,
               stroke: change
@@ -761,7 +1000,7 @@ const Flow = lazy(async () => {
             },
           }
         }),
-      [plan, specs, issues, focused, diff],
+      [plan, specs, issues, focused, diff, disabled, draft, edit, onAnnounce],
     )
 
     const commitPosition = (id: string, point: Position) => {
@@ -781,21 +1020,51 @@ const Flow = lazy(async () => {
       })
     }
 
+    const showMiniMap = miniMapOverride ?? nodes.length > 4
+    const activeNode = !diff && selected ? plan.nodes.find((n) => n.id === selected) : undefined
+    const activeNodeSpec = activeNode ? specs[activeNode.type] : undefined
+    const activeNodeName = activeNode ? nodeDisplayName(plan, activeNode.id, specs) : ''
+    const menuNode = contextMenu?.kind === 'node' ? plan.nodes.find((n) => n.id === contextMenu.nodeId) : undefined
+    const menuNodeSpec = menuNode ? specs[menuNode.type] : undefined
+    const menuNodeHasDownstream = menuNode
+      ? affectedByRemoveBranch(plan, menuNode.id).some((n) => n.id !== menuNode.id)
+      : false
+
     return (
       <div
+        ref={containerRef}
         className="relative h-full w-full min-w-0"
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && pendingSource) {
-            setPendingSource(undefined)
-            onAnnounce?.('已取消端口连线')
+          if (event.nativeEvent.isComposing || isEditableShortcutTarget(event.target)) return
+          if (event.key === 'Escape') {
+            if (pendingSource) {
+              setPendingSource(undefined)
+              onAnnounce?.('已取消端口连线')
+              return
+            }
+            if (contextMenu) {
+              setContextMenu(null)
+              return
+            }
+            if (focused) {
+              focus(undefined)
+              return
+            }
+            if (selected && onClearSelection) {
+              onClearSelection()
+            }
             return
           }
-          if ((event.key === 'Delete' || event.key === 'Backspace') && focused && !disabled) {
-            if (plan.edges.some((e) => e.id === focused)) {
+          if (event.key === 'Delete' || event.key === 'Backspace') {
+            if (disabled) return
+            if (focused && plan.edges.some((e) => e.id === focused)) {
               event.preventDefault()
-              edit({ ...draft, plan: disconnect(plan, focused) })
-              focus(undefined)
-              onAnnounce?.('已删除连线')
+              deleteEdge(focused)
+              return
+            }
+            if (selected && onDeleteNode && plan.nodes.some((n) => n.id === selected)) {
+              event.preventDefault()
+              onDeleteNode(selected, event.shiftKey)
             }
           }
         }}
@@ -841,14 +1110,30 @@ const Flow = lazy(async () => {
             }
           }}
           onEdgeClick={(_, edge) => {
+            setContextMenu(null)
             focus(edge.id)
           }}
           onPaneClick={() => {
+            setContextMenu(null)
             focus(undefined)
             setPendingSource(undefined)
+            onClearSelection?.()
+          }}
+          onNodeContextMenu={(event, n) => {
+            focus(undefined)
+            if (n.id !== selected) select(n.id)
+            openContextMenu(event, { kind: 'node', nodeId: n.id })
+          }}
+          onEdgeContextMenu={(event, edge) => {
+            focus(edge.id)
+            openContextMenu(event, { kind: 'edge', edgeId: edge.id })
+          }}
+          onPaneContextMenu={(event) => {
+            openContextMenu(event, { kind: 'pane' })
           }}
           edgesReconnectable={!disabled}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           nodesDraggable={!disabled}
           nodesConnectable={!disabled}
           snapToGrid={snapToGrid}
@@ -857,7 +1142,8 @@ const Flow = lazy(async () => {
           edgesFocusable
           nodesFocusable
           ariaLabelConfig={{
-            'node.a11yDescription.default': '按回车选中节点，按方向键移动节点，按 Shift 加方向键大步移动，双击打开配置',
+            'node.a11yDescription.default':
+              '按回车选中节点，按方向键移动节点，按 Shift 加方向键大步移动，双击配置，按 Delete 或 Backspace 删除',
             'node.a11yDescription.keyboardDisabled': '按回车选中节点',
             'node.a11yDescription.ariaLiveMessage': ({ direction, x, y }) =>
               `已向${direction === 'left' ? '左' : direction === 'right' ? '右' : direction === 'up' ? '上' : '下'}移动至横坐标 ${String(Math.round(x))}，纵坐标 ${String(Math.round(y))}`,
@@ -871,6 +1157,7 @@ const Flow = lazy(async () => {
           maxZoom={2}
           fitView
           onNodeClick={(event, n) => {
+            setContextMenu(null)
             focus(undefined)
             if (event.target instanceof Element && event.target.closest('[data-insight], [data-preview]')) return
             select(n.id, n.id === selected ? draft.port : undefined)
@@ -884,6 +1171,7 @@ const Flow = lazy(async () => {
             configure(n.data.node)
           }}
           onNodeDragStart={(_, n) => {
+            setContextMenu(null)
             draggingRef.current = n.id
           }}
           onNodeDrag={(_, n) => {
@@ -913,6 +1201,10 @@ const Flow = lazy(async () => {
             fitRequest={fitRequest}
             revealRequest={revealRequest}
             snapToGrid={snapToGrid}
+            showMiniMap={showMiniMap}
+            onToggleMiniMap={() => {
+              setMiniMapOverride((prev) => !(prev ?? nodes.length > 4))
+            }}
             onToggleSnap={() => {
               setSnapToGrid((prev) => {
                 onAnnounce?.(!prev ? '已开启网格对齐' : '已关闭网格对齐')
@@ -920,27 +1212,12 @@ const Flow = lazy(async () => {
               })
             }}
           />
-          {focused && !disabled && plan.edges.some((e) => e.id === focused) && (
-            <div className="absolute top-2 left-2 z-10">
-              <Button
-                size="sm"
-                variant="danger-soft"
-                onPress={() => {
-                  edit({ ...draft, plan: disconnect(plan, focused) })
-                  focus(undefined)
-                  onAnnounce?.('已删除连线')
-                }}
-              >
-                删除连线
-              </Button>
-            </div>
-          )}
-          {nodes.length > 4 && (
+          {showMiniMap && (
             <MiniMap
               pannable
               zoomable
               className="rounded-md border border-separator shadow-surface"
-              style={{ width: 132, height: 84, background: 'var(--surface)' }}
+              style={{ width: 140, height: 88, background: 'var(--surface)' }}
               nodeColor={(n) => {
                 const nodeData = n.data as { issues?: Issue[]; progress?: NodeStatus; active?: boolean } | undefined
                 if (nodeData?.issues?.length || nodeData?.progress?.state === 'failed') return 'var(--danger)'
@@ -954,11 +1231,266 @@ const Flow = lazy(async () => {
             />
           )}
         </ReactFlow>
+
+        {activeNode && activeNodeSpec && (
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center px-3">
+            <div
+              ref={stopFlowEvents}
+              role="toolbar"
+              aria-label={`${activeNodeName} 快捷操作`}
+              onPointerDown={(e) => {
+                e.stopPropagation()
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation()
+              }}
+              className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-separator bg-overlay/95 px-1.5 py-0.5 shadow-overlay backdrop-blur-xs"
+            >
+              <span className="max-w-36 truncate px-1 text-xs font-medium text-foreground" title={activeNodeName}>
+                {activeNodeName}
+              </span>
+              {activeNodeSpec.outputs.length > 1 && (
+                <>
+                  <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
+                  {activeNodeSpec.outputs.map((p) => {
+                    const isCurrent = (draft.port ?? activeNodeSpec.primary) === p.name
+                    return (
+                      <Button
+                        key={p.name}
+                        size="sm"
+                        variant={isCurrent ? 'secondary' : 'ghost'}
+                        className="h-6 shrink-0 px-1.5 text-xs"
+                        aria-pressed={isCurrent}
+                        onPress={() => {
+                          select(activeNode.id, p.name)
+                        }}
+                      >
+                        {p.label}
+                      </Button>
+                    )
+                  })}
+                </>
+              )}
+              <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="size-6 min-w-6 shrink-0"
+                aria-label={`预览${activeNodeName}`}
+                isDisabled={!preview}
+                onPress={() => {
+                  preview?.(activeNode.id, draft.port ?? activeNodeSpec.primary)
+                }}
+              >
+                <Eye size={13} aria-hidden />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                aria-label={disabled ? '查看节点' : '配置节点'}
+                onPress={() => {
+                  configure(activeNode)
+                }}
+              >
+                <SlidersHorizontal size={12} aria-hidden />
+                <span>{disabled ? '查看' : '配置'}</span>
+              </Button>
+              {!disabled && onDeleteNode && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  className="size-6 min-w-6 shrink-0 text-danger"
+                  aria-label="删除节点"
+                  onPress={() => {
+                    onDeleteNode(activeNode.id)
+                  }}
+                >
+                  <Trash2 size={13} aria-hidden />
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {contextMenu && (
+          <div
+            ref={stopFlowEvents}
+            role="menu"
+            aria-label="画布右键菜单"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            className="absolute z-30 min-w-[184px] rounded-md border border-separator bg-overlay p-1 text-xs shadow-overlay"
+          >
+            {contextMenu.kind === 'node' && menuNode && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-accent"
+                  onClick={() => {
+                    setContextMenu(null)
+                    configure(menuNode)
+                  }}
+                >
+                  <SlidersHorizontal size={13} className="shrink-0 text-muted" aria-hidden />
+                  <span className="flex-1">{disabled ? '查看节点' : '配置节点'}</span>
+                  <span className="text-[11px] text-muted">双击</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!preview || !menuNodeSpec}
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={() => {
+                    setContextMenu(null)
+                    if (preview && menuNodeSpec) preview(menuNode.id, menuNodeSpec.primary)
+                  }}
+                >
+                  <Eye size={13} className="shrink-0 text-muted" aria-hidden />
+                  <span className="flex-1">预览此节点</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                  onClick={() => {
+                    setContextMenu(null)
+                    void flow?.fitView({ nodes: [{ id: menuNode.id }], padding: 18, maxZoom: 1 })
+                  }}
+                >
+                  <Crosshair size={13} className="shrink-0 text-muted" aria-hidden />
+                  <span className="flex-1">居中定位</span>
+                </button>
+                {!disabled && onDeleteNode && (
+                  <>
+                    <div role="separator" className="my-1 h-px bg-separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-danger hover:bg-danger-soft/40"
+                      onClick={() => {
+                        setContextMenu(null)
+                        onDeleteNode(menuNode.id, false)
+                      }}
+                    >
+                      <Trash2 size={13} className="shrink-0" aria-hidden />
+                      <span className="flex-1">删除节点</span>
+                      <span className="text-[11px] opacity-75">Del</span>
+                    </button>
+                    {menuNodeHasDownstream && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-danger hover:bg-danger-soft/40"
+                        onClick={() => {
+                          setContextMenu(null)
+                          onDeleteNode(menuNode.id, true)
+                        }}
+                      >
+                        <Trash2 size={13} className="shrink-0" aria-hidden />
+                        <span className="flex-1">删除整条分支…</span>
+                        <span className="text-[11px] opacity-75">{formatShortcut('⇧Del')}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {contextMenu.kind === 'edge' && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={disabled}
+                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-danger hover:bg-danger-soft/40 disabled:cursor-not-allowed disabled:opacity-45"
+                onClick={() => {
+                  deleteEdge(contextMenu.edgeId)
+                }}
+              >
+                <Trash2 size={13} className="shrink-0" aria-hidden />
+                <span className="flex-1">删除连线</span>
+                <span className="text-[11px] opacity-75">Del</span>
+              </button>
+            )}
+
+            {contextMenu.kind === 'pane' && (
+              <>
+                {!disabled && onAutoLayout && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                    onClick={() => {
+                      setContextMenu(null)
+                      onAutoLayout()
+                    }}
+                  >
+                    <LayoutDashboard size={13} className="shrink-0 text-muted" aria-hidden />
+                    <span className="flex-1">自动布局</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                  onClick={() => {
+                    setContextMenu(null)
+                    void flow?.fitView({ padding: 18, maxZoom: 1 })
+                  }}
+                >
+                  <Scan size={13} className="shrink-0 text-muted" aria-hidden />
+                  <span className="flex-1">适应画布</span>
+                  <span className="text-[11px] text-muted">{formatShortcut('⇧1')}</span>
+                </button>
+                {!disabled && (onUndo || onRedo) && (
+                  <>
+                    <div role="separator" className="my-1 h-px bg-separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canUndo}
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-45"
+                      onClick={() => {
+                        setContextMenu(null)
+                        onUndo?.()
+                      }}
+                    >
+                      <Undo2 size={13} className="shrink-0 text-muted" aria-hidden />
+                      <span className="flex-1">撤销</span>
+                      <span className="text-[11px] text-muted">{formatShortcut('⌘Z')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canRedo}
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-45"
+                      onClick={() => {
+                        setContextMenu(null)
+                        onRedo?.()
+                      }}
+                    >
+                      <Redo2 size={13} className="shrink-0 text-muted" aria-hidden />
+                      <span className="flex-1">重做</span>
+                      <span className="text-[11px] text-muted">{formatShortcut('⇧⌘Z')}</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
     )
   }
+
   return { default: Graph }
 })
+
 export function CanvasGraph(props: Props) {
   return (
     <Suspense fallback={<p className="p-4 text-sm text-muted">正在加载画布…</p>}>

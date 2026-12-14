@@ -142,7 +142,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const normalizedPathname = normalizePath(pathname)
   const analysis = isTenantSessionReady && isAuthorized && normalizedPathname === '/analysis/canvas'
   const compactAnalysis = useMediaQuery('(width < 80rem)')
-  const [desktopAnalysisOpen, setDesktopAnalysisOpen] = useState(true)
+  const [desktopAnalysisOpen, setDesktopAnalysisOpen] = useState(false)
   const [compactAnalysisOpen, setCompactAnalysisOpen] = useState(false)
   const analysisOpen = compactAnalysis ? compactAnalysisOpen : desktopAnalysisOpen
   const setAnalysisOpen = (next: boolean) => {
@@ -318,7 +318,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           id="main-content"
           tabIndex={-1}
           key={workspaceInstanceKey}
-          className="@container min-w-0 flex-1 bg-background p-3 outline-none sm:p-4"
+          className={`@container min-w-0 flex-1 bg-background outline-none ${analysis ? 'p-0' : 'p-3 sm:p-4'}`}
         >
           {logoutError !== null ? (
             <div className="mb-3">

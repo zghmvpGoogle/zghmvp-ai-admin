@@ -211,6 +211,7 @@ frontend/src/themes/brand/
    - 表格空状态相对于横向滚动容器的可视区域居中，横向滚动时提示保持可见；
    - 表格横向滚动容器通过 `useTableScrollPing` 实时维护 `data-ping-left` / `data-ping-right`；仅当右侧仍存在未滚到的横向溢出（`data-ping-right="true"`）时，在固定列左侧边缘呈现 `1px var(--separator)` 细分隔线与 Ant Design 5 风格柔和方向投影（`--brand-table-sticky-shadow`），滚动至最右或无横向溢出时自动隐去。
 5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、`32px` 每页条数选择器（`ProSelect`、`tabular-nums`）与 `32px` 页码块（`6px` 圆角、`1px border-separator`、`tabular-nums`，当前页 `border-accent text-link bg-surface`）；全部列表默认服务端分页。
+6. **嵌入式变体（`chrome="embedded"`）**：用于分析画布底部结果区等已有外层单行标题栏的场景，去掉独立的 `<Card>` 外框、外阴影与卡片标题栏（密度与列设置由外层单行头承接），直接呈现吸顶表头与紧凑数据行，避免多层嵌套标题挤压数据可视空间。
 
 ### 6.5 表单控件与内嵌单位规范（ProSelect / InputGroup）
 
@@ -220,7 +221,7 @@ frontend/src/themes/brand/
 
 ### 6.4 全站弹窗统一居中规范（禁止侧边抽屉弹窗）
 
-全站所有按钮触发的业务浮层（新建/编辑表单、详情面板、开通进度、审计明细、高危审批、权限溯源、字典维护、个人资料编辑、导出与二次确认弹窗）**一律采用水平与垂直双向居中的 `Modal` / `AlertDialog`**，**严禁使用左右侧边贴靠或 `100vh` 全高窄条抽屉（`Drawer`）**（注：左侧 `SidebarTreeMenu` 导航栏与右侧 `328px` `AiAssistantSidebar` 属于持久化布局框架列，非业务弹窗）：
+全站所有按钮触发的业务浮层（新建/编辑表单、详情面板、开通进度、审计明细、高危审批、权限溯源、字典维护、个人资料编辑、导出与二次确认弹窗）**一律采用水平与垂直双向居中的 `Modal` / `AlertDialog`**，**严禁使用左右侧边贴靠或 `100vh` 全高窄条抽屉（`Drawer`）**（注：左侧 `SidebarTreeMenu` 导航栏、右侧 `328px` `AiAssistantSidebar` 以及 ADR 0023 签定的分析画布编辑器右侧持久化上下文列〔属性/AI/问题〕属于持久化布局框架列，非业务弹窗）：
 
 1. **容器定位**：统一使用 `<Modal.Container placement="center">`（或 `<AlertDialog.Container placement="center">`），外层保留 `16px`（移动端 `p-4`）/ `24px`（桌面端 `sm:p-6`）呼吸边距。
 2. **四档标准宽度阶梯**（在窄屏下自适应 `w-full`，桌面端按复杂度锁定上限）：

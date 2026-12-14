@@ -402,7 +402,8 @@ it('刷新已保存画布只读取对应个人草稿，保留未完成修改和�
   expect(await screen.findByRole('heading', { name: canvas.name })).toBeVisible()
   expect(requested).toEqual([canvas.id])
   expect(await screen.findByText('从一个数据集开始分析')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '丢弃个人草稿' }))
+  await user.click(screen.getByRole('button', { name: /画布状态/ }))
+  await user.click(await screen.findByRole('button', { name: '丢弃个人草稿' }))
   await user.click(await screen.findByRole('button', { name: '丢弃草稿' }))
   await waitFor(() => {
     expect(discard).toHaveBeenCalledWith({ revision, canvas_id: canvas.id })
@@ -699,9 +700,10 @@ it('删除分支弹窗列出受影响下游节点，支持仅删当前节点并�
   const { user } = mount()
   const graph = within(await screen.findByRole('region', { name: '分析计划' }))
   await graph.findByText('输出 1')
-  // 选中中间节点 mid（输出 1）
-  fireEvent.click(graph.getByRole('button', { name: '输出 1' }))
-  await user.click(screen.getByRole('button', { name: '删除分支' }))
+  // 选中中间节点 mid（输出 1），直接按 Delete 触发删除分支确认弹窗
+  const midBtn = graph.getByRole('button', { name: '输出 1' })
+  fireEvent.click(midBtn)
+  fireEvent.keyDown(midBtn, { key: 'Delete' })
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByText(/将一并删除的下游节点/)).toBeVisible()
   expect(dialog.getByText('输出 2')).toBeVisible()
@@ -924,8 +926,100 @@ it('database_input 纳入来源侧栏、保存与运行阻断，只读 Python �
   // 无 analysis:python:author 权限时，Python 节点以只读打开：允许复制，禁用应用按钮
   const graph = within(screen.getByRole('region', { name: '分析计划' }))
   fireEvent.click(graph.getByRole('button', { name: 'Python 1' }))
-  await user.click(screen.getByRole('button', { name: '配置节点' }))
+  await user.click(await screen.findByRole('button', { name: '配置节点' }))
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('button', { name: '复制代码' })).toBeEnabled()
   expect(dialog.queryByRole('button', { name: '应用' })).toBeNull()
+})
+
+it('无独占下游节点按 Delete 直接删除且可 Ctrl+Z 撤销，输入框聚焦时屏蔽画布快捷键', async () => {
+  const dataset = sampleDataset
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        draft: {
+          dataset_versions: { [dataset.id]: dataset.version },
+          definition: {
+            schema_version: 2,
+            nodes: [
+              { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: dataset.id } },
+              { id: 'leaf', type: 'output', config_version: 1, config: {} },
+            ],
+            edges: [
+              { id: 'e1', source: 'root', source_port: 'output', target: 'leaf', target_port: 'main', ordinal: 0 },
+            ],
+          },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      }),
+    ),
+  )
+  mount()
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  const leafBtn = await graph.findByRole('button', { name: '输出 1' })
+  fireEvent.click(leafBtn)
+
+  // 聚焦在搜索输入框时按 Delete 不应删除节点
+  const searchInput = screen.getByRole('textbox', { name: '搜索节点' })
+  searchInput.focus()
+  fireEvent.keyDown(searchInput, { key: 'Delete' })
+  expect(graph.getByRole('button', { name: '输出 1' })).toBeVisible()
+
+  // 聚焦回节点后按 Delete 直接删除无下游叶子节点（不弹确认框）
+  fireEvent.keyDown(leafBtn, { key: 'Delete' })
+  await waitFor(() => {
+    expect(graph.queryByRole('button', { name: '输出 1' })).toBeNull()
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // 按 Ctrl+Z 立即撤销恢复节点
+  fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+  expect(await graph.findByRole('button', { name: '输出 1' })).toBeVisible()
+})
+
+it('节点右键菜单支持配置与删除，点击空白或按 Escape 取消选中时保持画布可见', async () => {
+  const dataset = sampleDataset
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        draft: {
+          dataset_versions: { [dataset.id]: dataset.version },
+          definition: {
+            schema_version: 2,
+            nodes: [
+              { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: dataset.id } },
+              { id: 'leaf', type: 'output', config_version: 1, config: {} },
+            ],
+            edges: [
+              { id: 'e1', source: 'root', source_port: 'output', target: 'leaf', target_port: 'main', ordinal: 0 },
+            ],
+          },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      }),
+    ),
+  )
+  const { user } = mount()
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  const leafBtn = await graph.findByRole('button', { name: '输出 1' })
+  fireEvent.click(leafBtn)
+
+  // 按 Escape 取消选中，画布节点仍在，不回退到空白引导页
+  fireEvent.keyDown(leafBtn, { key: 'Escape' })
+  expect(screen.queryByText('从一个数据集开始分析')).toBeNull()
+  expect(graph.getByRole('button', { name: '输出 1' })).toBeVisible()
+
+  // 右键点击节点呼出菜单并删除
+  fireEvent.contextMenu(leafBtn)
+  const menu = await screen.findByRole('menu', { name: '画布右键菜单' })
+  await user.click(within(menu).getByRole('menuitem', { name: /删除节点/ }))
+  await waitFor(() => {
+    expect(graph.queryByRole('button', { name: '输出 1' })).toBeNull()
+  })
 })

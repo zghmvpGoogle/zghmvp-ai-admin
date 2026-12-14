@@ -118,6 +118,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     )
     await go('分析画布')
     await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+    await button('分析对话').click()
     const history = page.getByRole('button', { name: /分析会话历史/ })
     await history.click()
     const option = page.getByRole('option', { name: /解读本次汇总结果/ })
@@ -227,6 +228,9 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(dialog).toHaveCount(0)
     await expect(page.locator('.react-flow__node')).toHaveCount(1, { timeout: 15000 })
     const chat = page.getByRole('complementary', { name: '分析对话' })
+    if (!(await chat.isVisible())) {
+      await button('分析对话').click()
+    }
     await expect(chat.getByRole('textbox')).toBeVisible()
     await chat.getByRole('button', { name: '支持哪些节点类型' }).click()
     await expect(chat.getByRole('textbox')).toHaveValue('支持哪些节点类型')
@@ -470,8 +474,9 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       if (theme === '暗') await button('切换至暗色模式').click()
       for (const width of [1440, 1280, 1024, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 })
+        await button('适应画布').click()
         if (width >= 1280) {
-          await expect(page.getByRole('complementary', { name: '分析对话' })).toBeVisible()
+          // 桌面端默认收起分析对话把画布让出来，点击顶栏「分析对话」可展开侧栏
           await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
         } else {
           // <1280px 默认收起不遮挡画布，点击「分析对话」以居中弹窗打开，不挤压画布
@@ -529,14 +534,14 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('运行').click()
     await expect(page.getByRole('region', { name: '节点结果' })).toContainText('metric_0')
     await chart.getByText('图表展示').click()
-    await button('删除分支').click()
-    await dialog.getByRole('button', { name: '删除节点', exact: true }).click()
+    await button('删除节点').click()
     await expect(page.getByText('个人草稿已保存')).toBeVisible()
     await page.reload()
     await expect(page).toHaveURL(recipeUrl)
     await expect(page.getByRole('heading', { name: '部门统计配方' })).toBeVisible()
     await expect(page.locator('.react-flow__node')).toHaveCount(4)
     await expect(chart).toHaveCount(0)
+    await page.getByRole('button', { name: /画布状态/ }).click()
     await button('丢弃个人草稿').click()
     await button('丢弃草稿').click()
     await expect(chart).toBeVisible()
@@ -790,7 +795,7 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await library.getByRole('button', { name: '输出', exact: true }).click()
     await expect(card('输出 2')).toBeVisible()
     await card('输出 1').click()
-    await button('删除分支').click()
+    await button('删除节点').click()
     await expect(dialog).toContainText('将一并删除的下游节点')
     await expect(dialog).toContainText('输出 2')
     await shot('删除分支影响范围')
@@ -800,7 +805,7 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await button('撤销').click()
     await expect(card('输出')).toHaveCount(2)
     await card('输出 1').click()
-    await button('删除分支').click()
+    await button('删除节点').click()
     await dialog.getByRole('button', { name: '删除整条分支' }).click()
     await expect(card('输出')).toHaveCount(0)
 
@@ -926,6 +931,7 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await library.getByRole('button', { name: '输出', exact: true }).click()
     await expect(page.getByText('个人草稿已保存')).toBeVisible({ timeout: 15000 })
     await expect(page.getByText(/冲突/)).toHaveCount(0)
+    await page.getByRole('button', { name: /画布状态/ }).click()
     await button('丢弃个人草稿').click()
     await dialog.getByRole('button', { name: '丢弃草稿' }).click()
     await expect(card('SQL')).toHaveCount(0)
