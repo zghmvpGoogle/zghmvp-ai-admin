@@ -428,7 +428,6 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
             <Modal.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={isSaving}
                 onPress={() => {
@@ -439,7 +438,6 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isPending={isSaving}
                 onPress={() => {
@@ -475,7 +473,6 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setDeleteTarget(null)
@@ -485,7 +482,6 @@ export function SodRulesPage({ search, sessionManager = defaultSessionManager, o
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={deleteMutation.isPending}
                 onPress={() => {

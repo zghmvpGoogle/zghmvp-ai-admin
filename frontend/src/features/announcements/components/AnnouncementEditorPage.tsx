@@ -1,4 +1,4 @@
-import { Alert, Button, Card, CloseButton, Input, Modal, Spinner, Switch, TextArea } from '@heroui/react'
+import { Alert, Button, Card, CloseButton, Input, InputGroup, Modal, Spinner, Switch, TextArea } from '@heroui/react'
 import { useRouter } from '@tanstack/react-router'
 import {
   AlertTriangle,
@@ -27,7 +27,6 @@ import {
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip } from '@/components/common/ProChip'
 import { INCOMPLETE_DATETIME_ERROR, ProDateTimePicker } from '@/components/common/ProDateTimePicker'
-import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
 import { RichTextEditor } from '@/components/common/rich-text/RichTextEditor'
 import { RichTextView } from '@/components/common/rich-text/RichTextView'
@@ -162,14 +161,21 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
   )
   const [level, setLevel] = useState<NotificationLevel>(initialDetail?.level ?? NotificationLevel.normal)
   const [enforced, setEnforced] = useState<boolean>(initialDetail?.enforced ?? false)
-  const [minReadSeconds, setMinReadSeconds] = useState<number>(
-    initialDetail?.min_read_seconds ?? DEFAULT_URGENT_MIN_READ_SECONDS,
+  const [minReadSecondsInput, setMinReadSecondsInput] = useState<string>(
+    String(initialDetail?.min_read_seconds ?? DEFAULT_URGENT_MIN_READ_SECONDS),
   )
   const [tenantTargets, setTenantTargets] = useState<AnnouncementTargets>(() =>
     initialDetail
       ? parseTenantTargets(initialDetail.targets)
       : { all: true, departments: [], roles: [], groups: [], employees: [] },
   )
+  const parsedMinReadSeconds = useMemo(() => {
+    const trimmed = minReadSecondsInput.trim()
+    if (!/^\d+$/.test(trimmed)) {
+      return Number.NaN
+    }
+    return Number(trimmed)
+  }, [minReadSecondsInput])
   const [platformTargets, setPlatformTargets] = useState<PlatformAnnouncementTargets>(() =>
     initialDetail ? parsePlatformTargets(initialDetail.targets) : { all_tenants: true, tenant_ids: [] },
   )
@@ -355,7 +361,11 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
       return '公告摘要不能超过 300 字'
     }
     if (level === NotificationLevel.urgent) {
-      if (!Number.isInteger(minReadSeconds) || minReadSeconds < 0 || minReadSeconds > maxMinReadSeconds) {
+      if (
+        !Number.isInteger(parsedMinReadSeconds) ||
+        parsedMinReadSeconds < 0 ||
+        parsedMinReadSeconds > maxMinReadSeconds
+      ) {
         return `最短阅读秒数须为 0 至 ${String(maxMinReadSeconds)} 之间的整数`
       }
     }
@@ -385,7 +395,10 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
   const buildDraftPayloadFields = () => {
     const normalizedContent = serializeEditorDocForBackend(content)
     const effectiveEnforced = level === NotificationLevel.urgent && hasForcedPerm ? enforced : false
-    const effectiveMinRead = level === NotificationLevel.urgent ? Math.min(minReadSeconds, maxMinReadSeconds) : 0
+    const effectiveMinRead =
+      level === NotificationLevel.urgent && Number.isInteger(parsedMinReadSeconds)
+        ? Math.max(0, Math.min(parsedMinReadSeconds, maxMinReadSeconds))
+        : 0
     return {
       title: title.trim() || '未命名公告草稿',
       summary: summary.trim() || null,
@@ -914,8 +927,8 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                     setLevel(nextLevel)
                     if (nextLevel !== NotificationLevel.urgent) {
                       setEnforced(false)
-                    } else if (minReadSeconds === 0) {
-                      setMinReadSeconds(Math.min(DEFAULT_URGENT_MIN_READ_SECONDS, maxMinReadSeconds))
+                    } else if (!Number.isInteger(parsedMinReadSeconds) || parsedMinReadSeconds === 0) {
+                      setMinReadSecondsInput(String(Math.min(DEFAULT_URGENT_MIN_READ_SECONDS, maxMinReadSeconds)))
                     }
                     setIsDirty(true)
                   }}
@@ -967,23 +980,34 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                   </Can>
 
                   <div className="flex flex-col gap-1.5 font-medium text-foreground">
-                    <label htmlFor="announcement-min-read-seconds">最短阅读时间（秒）</label>
-                    <ProNumberInput
-                      id="announcement-min-read-seconds"
-                      aria-label="最短阅读时间"
-                      min={0}
-                      max={maxMinReadSeconds}
-                      step={1}
-                      formatOptions={{ maximumFractionDigits: 0, useGrouping: false }}
-                      disabled={!canEditForm}
-                      value={minReadSeconds}
-                      onChange={(next) => {
-                        setMinReadSeconds(
-                          next === null ? 0 : Math.max(0, Math.min(Math.trunc(next), maxMinReadSeconds)),
-                        )
-                        setIsDirty(true)
-                      }}
-                    />
+                    <label htmlFor="announcement-min-read-seconds">最短阅读时间</label>
+                    <InputGroup
+                      fullWidth
+                      isDisabled={!canEditForm}
+                      isInvalid={
+                        !Number.isInteger(parsedMinReadSeconds) ||
+                        parsedMinReadSeconds < 0 ||
+                        parsedMinReadSeconds > maxMinReadSeconds
+                      }
+                    >
+                      <InputGroup.Input
+                        id="announcement-min-read-seconds"
+                        aria-label="最短阅读时间"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        disabled={!canEditForm}
+                        value={minReadSecondsInput}
+                        className="min-w-0 flex-1 tabular-nums"
+                        onChange={(event) => {
+                          setMinReadSecondsInput(event.target.value)
+                          setIsDirty(true)
+                        }}
+                      />
+                      <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs whitespace-nowrap text-muted select-none">
+                        秒
+                      </InputGroup.Suffix>
+                    </InputGroup>
                     <span className="font-normal text-muted tabular-nums">
                       默认 {DEFAULT_URGENT_MIN_READ_SECONDS} 秒，允许范围 0–{formatNumber(maxMinReadSeconds)}{' '}
                       秒（受当前配置上限约束）。
@@ -1145,7 +1169,9 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                   {level === NotificationLevel.urgent ? (
                     <>
                       <span>·</span>
-                      <span className="tabular-nums">最短阅读 {formatNumber(minReadSeconds)} 秒</span>
+                      <span className="tabular-nums">
+                        最短阅读 {formatNumber(Number.isInteger(parsedMinReadSeconds) ? parsedMinReadSeconds : 0)} 秒
+                      </span>
                     </>
                   ) : null}
                 </div>
@@ -1201,7 +1227,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
 
             <Modal.Footer className="border-t border-separator pt-3">
               <Button
-                size="sm"
                 variant="outline"
                 isDisabled={publishMutation.isPending}
                 onPress={() => {
@@ -1211,7 +1236,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
                 取消
               </Button>
               <Button
-                size="sm"
                 variant={enforced ? 'danger' : 'primary'}
                 isPending={publishMutation.isPending}
                 onPress={() => {

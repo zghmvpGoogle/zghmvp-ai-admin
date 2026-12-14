@@ -348,7 +348,6 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={deleteMutation.isPending}
                 onPress={() => {
@@ -359,7 +358,6 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={deleteMutation.isPending}
                 onPress={() => {

@@ -1021,7 +1021,6 @@ export function AiAssistantSidebarPanel({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={deleteConvMutation.isPending}
                 onPress={() => {
@@ -1032,7 +1031,6 @@ export function AiAssistantSidebarPanel({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger"
                 data-testid="ai-delete-conv-confirm-btn"
                 isPending={deleteConvMutation.isPending}

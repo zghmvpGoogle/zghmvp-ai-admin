@@ -19,6 +19,7 @@ import { Search } from 'lucide-react'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { ProRadioGroup } from '@/components/common/ProRadioGroup'
 import { ProSelect } from '@/components/common/ProSelect'
 import { QueryFilter } from '@/components/common/QueryFilter'
 import '@/styles/index.css'
@@ -34,6 +35,8 @@ function BrandThemeHarness() {
   const [filterStatus, setFilterStatus] = useState('active')
   const [pageSizeVal, setPageSizeVal] = useState('20')
   const [unitVal, setUnitVal] = useState('999999999999999999999999')
+  const [radioHorizontalVal, setRadioHorizontalVal] = useState('standard')
+  const [radioVerticalVal, setRadioVerticalVal] = useState('dept')
 
   return (
     <main className="min-h-screen bg-background p-6 text-foreground">
@@ -389,6 +392,32 @@ function BrandThemeHarness() {
                   </Pagination.Item>
                 </Pagination.Content>
               </Pagination>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 rounded-md border border-separator p-3 sm:grid-cols-2">
+              <div data-testid="audit-radio-horizontal">
+                <ProRadioGroup
+                  label="横向单选校验"
+                  orientation="horizontal"
+                  value={radioHorizontalVal}
+                  onChange={setRadioHorizontalVal}
+                  options={[
+                    { value: 'standard', label: '标准开通' },
+                    { value: 'custom', label: '定制开通' },
+                  ]}
+                />
+              </div>
+              <div data-testid="audit-radio-vertical">
+                <ProRadioGroup
+                  label="带描述卡片单选校验"
+                  value={radioVerticalVal}
+                  onChange={setRadioVerticalVal}
+                  options={[
+                    { value: 'dept', label: '本部门数据域', description: '仅可查看当前部门及其下级子节点记录' },
+                    { value: 'all', label: '全租户数据域', description: '允许跨部门检索并汇总全部授权数据' },
+                  ]}
+                />
+              </div>
             </div>
           </Card.Content>
         </Card>

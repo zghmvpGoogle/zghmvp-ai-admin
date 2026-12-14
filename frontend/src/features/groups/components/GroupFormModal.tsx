@@ -227,12 +227,11 @@ export function GroupFormModal({
           </Modal.Body>
 
           <Modal.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               isDisabled={isInitialLoading || (target.mode === 'edit' && !detail)}
               isPending={isPending}

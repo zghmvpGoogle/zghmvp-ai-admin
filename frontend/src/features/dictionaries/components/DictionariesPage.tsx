@@ -560,7 +560,6 @@ export function DictionariesPage({
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Can permission={DICTIONARY_PERMISSIONS.typeUpdate}>
                           <Button
-                            size="sm"
                             variant="outline"
                             onPress={() => {
                               setFeedback(null)
@@ -571,7 +570,6 @@ export function DictionariesPage({
                             编辑类型
                           </Button>
                           <Button
-                            size="sm"
                             variant="outline"
                             isPending={updateTypeStatusMutation.isPending}
                             onPress={() => {
@@ -585,7 +583,6 @@ export function DictionariesPage({
 
                         <Can permission={DICTIONARY_PERMISSIONS.typeDelete}>
                           <Button
-                            size="sm"
                             variant="danger"
                             onPress={() => {
                               setFeedback(null)
@@ -628,7 +625,6 @@ export function DictionariesPage({
                   {!typeDetail.builtin ? (
                     <Can permission={DICTIONARY_PERMISSIONS.itemUpdate}>
                       <Button
-                        size="sm"
                         variant="primary"
                         onPress={() => {
                           setFeedback(null)

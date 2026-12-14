@@ -374,7 +374,6 @@ export function TenantSupportAccessPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={revokeMutation.isPending}
                 onPress={() => {
@@ -385,7 +384,6 @@ export function TenantSupportAccessPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={revokeMutation.isPending}
                 onPress={() => {

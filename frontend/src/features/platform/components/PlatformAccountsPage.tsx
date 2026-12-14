@@ -398,7 +398,6 @@ export function PlatformAccountsPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={unbanMutation.isPending}
                 onPress={() => {
@@ -409,7 +408,6 @@ export function PlatformAccountsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isPending={unbanMutation.isPending}
                 onPress={() => {

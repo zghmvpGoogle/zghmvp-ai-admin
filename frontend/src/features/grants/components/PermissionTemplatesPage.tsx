@@ -589,7 +589,6 @@ export function PermissionTemplatesPage({
                       <span className="text-xs font-semibold text-foreground">模板条目（1–50 项）</span>
                       <Button
                         type="button"
-                        size="sm"
                         variant="outline"
                         isDisabled={isSaving || draftItems.length >= 50}
                         onPress={() => {
@@ -720,7 +719,6 @@ export function PermissionTemplatesPage({
             <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={isSaving}
                 onPress={() => {
@@ -731,7 +729,6 @@ export function PermissionTemplatesPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isPending={isSaving}
                 onPress={() => {
@@ -788,7 +785,6 @@ export function PermissionTemplatesPage({
             <Modal.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setApplyTarget(null)
@@ -798,7 +794,6 @@ export function PermissionTemplatesPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isPending={applyMutation.isPending}
                 onPress={() => {
@@ -874,7 +869,6 @@ export function PermissionTemplatesPage({
             <Modal.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setIsCopyOpen(false)
@@ -884,7 +878,6 @@ export function PermissionTemplatesPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isPending={copyMutation.isPending}
                 onPress={() => {
@@ -920,7 +913,6 @@ export function PermissionTemplatesPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setDeleteTarget(null)
@@ -930,7 +922,6 @@ export function PermissionTemplatesPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={deleteMutation.isPending}
                 onPress={() => {

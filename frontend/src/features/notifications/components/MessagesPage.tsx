@@ -423,7 +423,6 @@ export function MessagesPage({
 
           <div className="flex items-center gap-2">
             <Button
-              size="sm"
               variant="outline"
               isDisabled={unreadNotifCount === 0 || markReadMutation.isPending}
               isPending={markReadMutation.isPending && markingId === null}
@@ -435,7 +434,6 @@ export function MessagesPage({
               全部标为已读
             </Button>
             <Button
-              size="sm"
               variant="ghost"
               aria-label="刷新通知列表"
               onPress={() => {
@@ -540,7 +538,6 @@ export function MessagesPage({
           </div>
 
           <Button
-            size="sm"
             variant="ghost"
             aria-label="刷新我的公告"
             onPress={() => {

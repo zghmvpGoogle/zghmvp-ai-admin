@@ -160,7 +160,7 @@ function OneTimeServiceAccountKeyModalContent({ meta, readRawKey, onClose }: One
       </Modal.Body>
 
       <Modal.Footer className="shrink-0">
-        <Button type="button" size="sm" variant="primary" onPress={handleConfirmClose}>
+        <Button type="button" variant="primary" onPress={handleConfirmClose}>
           我已妥善保存密钥，关闭窗口
         </Button>
       </Modal.Footer>

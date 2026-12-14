@@ -74,17 +74,23 @@ export function ProRadioGroup({
             isDisabled={opt.disabled}
             className={
               useCardRowStyle
-                ? 'items-start gap-2 rounded-md px-2 py-1.5 transition-colors data-[selected=true]:bg-accent-soft motion-reduce:transition-none'
+                ? 'w-full rounded-md px-2.5 py-2 transition-colors data-[selected=true]:bg-accent-soft motion-reduce:transition-none'
                 : undefined
             }
           >
-            <Radio.Control>
-              <Radio.Indicator />
-            </Radio.Control>
-            <Radio.Content className="flex flex-col gap-0.5 text-xs text-foreground sm:text-sm">
-              <Label className="text-xs font-normal text-current sm:text-sm">{opt.label}</Label>
-              {hasDesc ? <Description className="text-xs text-muted">{opt.description}</Description> : null}
+            <Radio.Content
+              className={
+                useCardRowStyle
+                  ? 'w-full text-xs leading-5 font-normal text-foreground sm:text-sm sm:leading-5'
+                  : 'text-xs leading-5 font-normal text-foreground sm:text-sm sm:leading-5'
+              }
+            >
+              <Radio.Control>
+                <Radio.Indicator />
+              </Radio.Control>
+              <Label className="text-xs leading-5 font-normal text-current sm:text-sm sm:leading-5">{opt.label}</Label>
             </Radio.Content>
+            {hasDesc ? <Description className="text-xs text-muted">{opt.description}</Description> : null}
           </Radio>
         )
       })}

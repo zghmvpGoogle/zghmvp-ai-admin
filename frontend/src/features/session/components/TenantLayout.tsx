@@ -228,18 +228,22 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
               数据分析后台
             </span>
             <span className="hidden h-4 w-px shrink-0 bg-separator xl:inline" aria-hidden="true" />
-            <span
-              data-testid="tenant-header-name"
-              className="max-w-28 truncate text-sm font-medium text-foreground md:max-w-36 xl:max-w-44"
-              title={tenantName}
-            >
-              {tenantName}
-            </span>
+            {session === null ? (
+              <span
+                data-testid="tenant-header-name"
+                className="max-w-28 truncate text-sm font-medium text-foreground md:max-w-36 xl:max-w-44"
+                title={tenantName}
+              >
+                {tenantName}
+              </span>
+            ) : null}
           </div>
 
-          <div className="flex min-w-0 max-[370px]:[&_button]:max-w-16">
-            <WorkspaceSwitcher sessionManager={sessionManager} />
-          </div>
+          {session !== null ? (
+            <div data-testid="tenant-header-name" className="flex min-w-0 max-[370px]:[&_button]:max-w-16">
+              <WorkspaceSwitcher sessionManager={sessionManager} />
+            </div>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">

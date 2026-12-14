@@ -458,7 +458,6 @@ export function EmployeeGrantRulesTab({
               </div>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isDisabled={isMutating}
                 isPending={createDirectMutation.isPending}
@@ -618,7 +617,6 @@ export function EmployeeGrantRulesTab({
             <div className="flex justify-end">
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isDisabled={isMutating}
                 isPending={createDenyMutation.isPending}

@@ -159,7 +159,6 @@ function DataSourceTablesModalContent({
       <Modal.Footer className="flex shrink-0 items-center justify-between gap-2">
         <Button
           type="button"
-          size="sm"
           variant="outline"
           isPending={tablesQuery.isFetching}
           onPress={() => {
@@ -169,7 +168,7 @@ function DataSourceTablesModalContent({
           <RefreshCw className="size-3.5" aria-hidden="true" />
           重新探测
         </Button>
-        <Button type="button" size="sm" variant="primary" onPress={onClose}>
+        <Button type="button" variant="primary" onPress={onClose}>
           关闭
         </Button>
       </Modal.Footer>

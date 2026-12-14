@@ -750,7 +750,6 @@ export function MyDelegationsPage({
             <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={createMutation.isPending}
                 onPress={() => {
@@ -761,7 +760,6 @@ export function MyDelegationsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 isPending={createMutation.isPending}
                 onPress={() => {
@@ -809,7 +807,6 @@ export function MyDelegationsPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setRevokeTarget(null)
@@ -819,7 +816,6 @@ export function MyDelegationsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={revokeMutation.isPending}
                 onPress={() => {

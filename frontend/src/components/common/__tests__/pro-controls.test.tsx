@@ -253,4 +253,57 @@ describe('Antd 风格通用表单与筛选控件套件', () => {
 
     expect(screen.getByTestId('summary')).toHaveTextContent('true|hide|6')
   })
+
+  test('ProRadioGroup 普通模式与卡片描述模式均保持圆点与标签同行、描述位于同级外层', () => {
+    const { container } = render(
+      <div className="flex flex-col gap-4">
+        <ProRadioGroup
+          label="开通方式"
+          orientation="horizontal"
+          value="trial"
+          onChange={() => {}}
+          options={[
+            { value: 'trial', label: '标准开通' },
+            { value: 'enterprise', label: '定制开通' },
+          ]}
+        />
+        <ProRadioGroup
+          label="数据范围"
+          value="dept"
+          onChange={() => {}}
+          options={[
+            { value: 'dept', label: '本部门', description: '仅可访问所属部门及其下级数据' },
+            { value: 'all', label: '全租户', description: '可访问当前租户全部部门数据' },
+          ]}
+        />
+      </div>,
+    )
+
+    const radios = Array.from(container.querySelectorAll('[data-slot="radio"]'))
+    expect(radios).toHaveLength(4)
+
+    for (const radio of radios) {
+      const content = radio.querySelector(':scope > [data-slot="radio-content"]')
+      expect(content).not.toBeNull()
+      const control = content?.querySelector('[data-slot="radio-control"]')
+      const label = content?.querySelector('[data-slot="label"]')
+      expect(control).not.toBeNull()
+      expect(label).not.toBeNull()
+      // 圆点控件必须位于标签之前（横向同行），绝不与 Radio.Content 纵向并列
+      expect(radio.querySelector(':scope > [data-slot="radio-control"]')).toBeNull()
+      if (!control || !label) {
+        throw new Error('ProRadioGroup 缺少 radio-control 或 label')
+      }
+      expect(control.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+
+    // 卡片描述模式：描述为 Radio 直接子节点（与 Radio.Content 同级），避免拼入可访问名称且左对齐标签
+    const describedRadios = radios.slice(2)
+    for (const radio of describedRadios) {
+      const content = radio.querySelector(':scope > [data-slot="radio-content"]')
+      const desc = radio.querySelector(':scope > [data-slot="description"]')
+      expect(desc).not.toBeNull()
+      expect(content?.querySelector('[data-slot="description"]')).toBeNull()
+    }
+  })
 })

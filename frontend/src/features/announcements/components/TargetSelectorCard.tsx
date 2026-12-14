@@ -529,7 +529,6 @@ export function CollaboratorsCard({
       <Card.Header className="flex flex-row items-center justify-between border-b border-separator px-4 py-3">
         <Card.Title className="text-sm font-semibold text-foreground">协作者授权</Card.Title>
         <Button
-          size="sm"
           variant="outline"
           isPending={updateMutation.isPending}
           onPress={() => {
@@ -620,7 +619,6 @@ export function CollaboratorsCard({
                 <div className="flex items-center gap-1.5">
                   <ProSelect
                     aria-label={`设置 ${grant.grantee_name} 的协作权限`}
-                    size="sm"
                     fullWidth={false}
                     className="w-24"
                     value={grant.access_level}
@@ -641,7 +639,6 @@ export function CollaboratorsCard({
                   />
                   <Button
                     isIconOnly
-                    size="sm"
                     variant="ghost"
                     aria-label={`移除协作者 ${grant.grantee_name}`}
                     onPress={() => {

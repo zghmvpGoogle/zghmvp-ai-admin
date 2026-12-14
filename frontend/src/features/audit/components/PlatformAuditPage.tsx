@@ -9,7 +9,7 @@ import {
   type PlatformAuditLogItem,
 } from '@/api/generated/model'
 import { Can } from '@/components/common/Can'
-import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
+import { ProChip, ProRowActions } from '@/components/common/ProChip'
 import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
@@ -387,10 +387,9 @@ export function PlatformAuditPage({ search, onSearchChange, triggerDownload }: P
         cell: (row) => {
           const meta = AUDIT_OUTCOME_META[row.outcome]
           return (
-            <div className="inline-flex items-center gap-2">
-              <ProStatusDot tone={meta.dotTone} label="" />
-              <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
-            </div>
+            <ProChip tone={meta.chipTone} dot={meta.dotTone}>
+              {meta.label}
+            </ProChip>
           )
         },
       },

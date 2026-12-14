@@ -210,14 +210,15 @@ frontend/src/themes/brand/
    - 操作列宽度按该表最多可同时出现的按钮数单行完整显示来设定，不得截断、省略或挤压按钮文字；
    - 表格空状态相对于横向滚动容器的可视区域居中，横向滚动时提示保持可见；
    - 表格横向滚动容器通过 `useTableScrollPing` 实时维护 `data-ping-left` / `data-ping-right`；仅当右侧仍存在未滚到的横向溢出（`data-ping-right="true"`）时，在固定列左侧边缘呈现 `1px var(--separator)` 细分隔线与 Ant Design 5 风格柔和方向投影（`--brand-table-sticky-shadow`），滚动至最右或无横向溢出时自动隐去。
-5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、`32px` 每页条数选择器（`ProSelect`、`tabular-nums`）与 `32px` 页码块（`6px` 圆角、`1px border-separator`、`tabular-nums`，当前页 `border-accent text-link bg-surface`）；全部列表默认服务端分页。
+5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、`32px` 每页条数选择器（`ProSelect`、`tabular-nums`）与 `32px` 页码块（`6px` 圆角、静止态 `1px border-border bg-surface text-foreground` 与左侧条数选择器边框重量一致、禁用态弱化为 `border-separator`、`tabular-nums`，悬停与当前页 `border-accent text-link bg-surface`）；全部列表默认服务端分页。
 6. **嵌入式变体（`chrome="embedded"`）**：用于分析画布底部结果区等已有外层单行标题栏的场景，去掉独立的 `<Card>` 外框、外阴影与卡片标题栏（密度与列设置由外层单行头承接），直接呈现吸顶表头与紧凑数据行，避免多层嵌套标题挤压数据可视空间。
 
 ### 6.5 表单控件与内嵌单位规范（ProSelect / InputGroup）
 
-- **下拉选择防重叠**：`ProSelect` 触发器通过 `pe-8`（`md`）/ `pe-7`（`sm`）与 `field.css` 的 `.select__trigger:has(.select__indicator)` 固定为绝对定位箭头预留末端空间，`Select.Value` 使用 `min-w-0 flex-1 truncate` 仅回显纯文本 `label`（附 `title` 悬停提示），长选项与 `clearable` 清除按钮共存时互不重叠。
-- **数值项内嵌单位后缀**：凡带计量单位的文本数值输入框（如系统参数、套餐资源配额等），一律使用 HeroUI `<InputGroup>` + `<InputGroup.Input className="min-w-0 flex-1 tabular-nums" />` + `<InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs text-muted select-none">{unit}</InputGroup.Suffix>`，禁止将单位 `<span>` 拆在输入框外部；输入区域随单位宽度自动收缩，长输入绝不覆盖单位。
+- **下拉选择防重叠与高度统一**：`ProSelect` 触发器通过 `pe-8`（`md`）/ `pe-7`（`sm`）与 `field.css` 的 `.select__trigger:has(.select__indicator)` 固定为绝对定位箭头预留末端空间，`Select.Value` 使用 `min-w-0 flex-1 truncate` 仅回显纯文本 `label`（附 `title` 悬停提示），长选项与 `clearable` 清除按钮共存时互不重叠。业务表单与弹窗内的 `ProSelect` 默认统一 `32px`（`md`），不随意降为 `size="sm"`（`AnalysisChatPanel` 对话顶栏会话历史下拉 `28px` 为紧凑对话头合理特例）。
+- **数值项内嵌单位后缀**：凡带计量单位的数值输入字段（含系统参数、套餐资源配额、公告最短阅读时间、平台 AI 模型输入/输出单价等），标签文本不再用括号重复写单位，一律使用 HeroUI `<InputGroup>` + `<InputGroup.Input className="min-w-0 flex-1 tabular-nums" />` + `<InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs whitespace-nowrap text-muted select-none">{unit}</InputGroup.Suffix>`，禁止将单位 `<span>` 拆在输入框外部；输入区域随单位宽度自动收缩，长输入绝不覆盖单位。
 - **带前缀搜索图标**：带前置搜索图标的输入框统一使用 `<InputGroup>` + `<InputGroup.Prefix className="border-e-0 pe-0">` + `<InputGroup.Input>`，避免手写 `absolute` + `pl-8` 定位。
+- **单选组排布**：`ProRadioGroup` 遵循 HeroUI v3 组合结构（`<Radio.Control>` 位于 `<Radio.Content>` 内部与 `<Label>` 横向同行，`<Description>` 位于 `<Radio.Content>` 外部作同级子节点并左缩进与标签对齐），确保单选圆点始终位于标签左侧、首行视觉居中，绝不纵向浮在文字正上方。
 
 ### 6.4 全站弹窗统一居中规范（禁止侧边抽屉弹窗）
 
@@ -230,6 +231,7 @@ frontend/src/themes/brand/
    - **`lg`（`w-full max-w-[760px]`）**：多字段双列表单与富详情弹窗（如新建/编辑员工、员工详情、开通租户向导、6 步开通进度、审计明细、高危审批详情、用户组详情、权限委托、权限模板、排障限时授权、提示词查阅）；
    - **`xl`（`w-full max-w-[880px]`）**：复杂权限树、矩阵与多域溯源弹窗（如角色表单与权限矩阵、功能套餐表单、有效权限溯源）。
 3. **限高与内部滚动**：对话框高度严格限制为 `max-h-[min(85dvh,840px)] flex flex-col overflow-hidden rounded-lg`，严禁撑满 `100vh` / `h-full`；头部（`Modal.Header`，`shrink-0`）与底部操作栏（`Modal.Footer`，`shrink-0`）固定，正文区（`Modal.Body`，`min-h-0 flex-1 overflow-y-auto overscroll-contain`）独立纵向滚动。
+4. **底栏与表单操作按钮高度统一**：全站所有 `Modal.Footer`、`AlertDialog.Footer` 的操作按钮（取消、确认、保存、创建、关闭、测试连接等）以及卡片头部/表单内与 `32px` 控件并排的操作按钮，一律使用默认 `32px`（`md`）尺寸，禁止混用 `size="sm"`（`24px`）；`size="sm"` 仅保留给表格行内紧凑操作、顶栏按钮、浮层内部辅助按钮、富文本 28px 工具条等合理紧凑场景。
 
 ---
 

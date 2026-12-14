@@ -258,7 +258,6 @@ export function AiFilter({
             <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setIsOpen(false)
@@ -268,7 +267,6 @@ export function AiFilter({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 data-testid="ai-filter-apply-btn"
                 isDisabled={result === null}

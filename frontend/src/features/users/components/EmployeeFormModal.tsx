@@ -566,11 +566,11 @@ export function EmployeeFormModal({
           </Modal.Body>
 
           <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
             {!isInitialLoading ? (
-              <Button type="submit" form="employee-form" size="sm" variant="primary" isPending={isPending}>
+              <Button type="submit" form="employee-form" variant="primary" isPending={isPending}>
                 {target?.mode === 'create' ? '创建员工' : '保存修改'}
               </Button>
             ) : null}

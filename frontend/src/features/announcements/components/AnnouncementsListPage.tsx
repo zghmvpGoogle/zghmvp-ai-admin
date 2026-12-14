@@ -572,7 +572,6 @@ export function AnnouncementsListPage({
             <AlertDialog.Footer>
               <Button
                 variant="outline"
-                size="sm"
                 isDisabled={deleteMutation.isPending}
                 onPress={() => {
                   setDeleteTarget(null)
@@ -582,7 +581,6 @@ export function AnnouncementsListPage({
               </Button>
               <Button
                 variant="danger"
-                size="sm"
                 isPending={deleteMutation.isPending}
                 onPress={() => {
                   void handleConfirmDelete()

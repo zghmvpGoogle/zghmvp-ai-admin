@@ -538,12 +538,11 @@ export function ExportDialog({
           </Modal.Body>
 
           <Modal.Footer className="shrink-0">
-            <Button type="button" size="sm" variant="outline" onPress={handleClose}>
+            <Button type="button" variant="outline" onPress={handleClose}>
               {uiState.phase === 'completed' ? '完成' : '取消'}
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               isDisabled={isBusy}
               isPending={uiState.phase === 'submitting'}

@@ -283,7 +283,6 @@ export function AiWritingAssist({
             <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setIsOpen(false)
@@ -293,7 +292,6 @@ export function AiWritingAssist({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 data-testid="ai-writing-insert-btn"
                 isDisabled={previewDoc === null}
@@ -310,7 +308,6 @@ export function AiWritingAssist({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 data-testid="ai-writing-replace-btn"
                 isDisabled={previewDoc === null}

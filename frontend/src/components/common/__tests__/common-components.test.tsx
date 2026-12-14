@@ -531,4 +531,54 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
     })
     expect(closeGetCount).toBe(0)
   })
+
+  it('ProStatusDot 空标签不渲染多余空节点，ProChip dot 支持芯片内联状态圆点', () => {
+    const { container } = render(
+      <div>
+        <div data-testid="empty-dot">
+          <ProStatusDot tone="success" label="" />
+        </div>
+        <div data-testid="blank-dot">
+          <ProStatusDot tone="warning" label="   " />
+        </div>
+        <div data-testid="labeled-dot">
+          <ProStatusDot tone="danger" label="异常" />
+        </div>
+        <div data-testid="chip-auto-dot">
+          <ProChip tone="success" dot>
+            已就绪
+          </ProChip>
+        </div>
+        <div data-testid="chip-custom-dot">
+          <ProChip tone="default" dot="warning">
+            待复核
+          </ProChip>
+        </div>
+      </div>,
+    )
+
+    const emptyWrapper = screen.getByTestId('empty-dot').querySelector('span.inline-flex')
+    expect(emptyWrapper).not.toBeNull()
+    expect(emptyWrapper?.className).not.toContain('gap-2')
+    expect(emptyWrapper?.children).toHaveLength(1)
+
+    const blankWrapper = screen.getByTestId('blank-dot').querySelector('span.inline-flex')
+    expect(blankWrapper).not.toBeNull()
+    expect(blankWrapper?.className).not.toContain('gap-2')
+    expect(blankWrapper?.children).toHaveLength(1)
+
+    const labeledWrapper = screen.getByTestId('labeled-dot').querySelector('span.inline-flex')
+    expect(labeledWrapper?.className).toContain('gap-2')
+    expect(labeledWrapper?.children).toHaveLength(2)
+    expect(screen.getByText('异常')).toBeInTheDocument()
+
+    const autoDotChip = screen.getByTestId('chip-auto-dot')
+    expect(autoDotChip.querySelector('.rounded-full.bg-success')).not.toBeNull()
+    expect(within(autoDotChip).getByText('已就绪')).toBeInTheDocument()
+
+    const customDotChip = screen.getByTestId('chip-custom-dot')
+    expect(customDotChip.querySelector('.rounded-full.bg-warning')).not.toBeNull()
+    expect(within(customDotChip).getByText('待复核')).toBeInTheDocument()
+    expect(container.querySelectorAll('.rounded-full')).toHaveLength(5)
+  })
 })

@@ -146,7 +146,6 @@ export function DeleteConversationButton({
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button
-                size="sm"
                 variant="outline"
                 isDisabled={remove.isPending}
                 onPress={() => {
@@ -156,7 +155,6 @@ export function DeleteConversationButton({
                 取消
               </Button>
               <Button
-                size="sm"
                 variant="danger"
                 isPending={remove.isPending}
                 onPress={() => {

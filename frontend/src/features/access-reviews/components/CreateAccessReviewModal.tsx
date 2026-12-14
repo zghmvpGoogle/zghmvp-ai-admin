@@ -127,12 +127,11 @@ function CreateAccessReviewModalContent({ onClose, onCreated }: Omit<CreateAcces
       </Modal.Body>
 
       <Modal.Footer className="shrink-0">
-        <Button type="button" size="sm" variant="outline" isDisabled={isSubmitting} onPress={onClose}>
+        <Button type="button" variant="outline" isDisabled={isSubmitting} onPress={onClose}>
           取消
         </Button>
         <Button
           type="button"
-          size="sm"
           variant="primary"
           isPending={isSubmitting}
           onPress={() => {

@@ -671,7 +671,6 @@ function CreateTenantFormInner({ onClose, onSuccess, onSubmittingChange }: Creat
                     </span>
                     <Button
                       type="button"
-                      size="sm"
                       variant="outline"
                       isDisabled={isBusy || isClearingExpiry}
                       onPress={handleClearExpiry}

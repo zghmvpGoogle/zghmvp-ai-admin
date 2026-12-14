@@ -256,7 +256,6 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
                   <div className="flex flex-wrap items-center gap-2">
                     <Can permission={ORG_PERMISSIONS.create}>
                       <Button
-                        size="sm"
                         variant="primary"
                         onPress={() => {
                           setFeedback(null)
@@ -270,7 +269,6 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
 
                     <Can permission={ORG_PERMISSIONS.update}>
                       <Button
-                        size="sm"
                         variant="outline"
                         onPress={() => {
                           setFeedback(null)
@@ -289,7 +287,6 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
                     {!isRootSelected ? (
                       <Can permission={ORG_PERMISSIONS.update}>
                         <Button
-                          size="sm"
                           variant="outline"
                           onPress={() => {
                             setFeedback(null)
@@ -305,7 +302,6 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
                     {!isRootSelected ? (
                       <Can permission={ORG_PERMISSIONS.delete}>
                         <Button
-                          size="sm"
                           variant="danger"
                           onPress={() => {
                             setFeedback(null)

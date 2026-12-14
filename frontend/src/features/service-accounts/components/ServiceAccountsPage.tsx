@@ -598,7 +598,6 @@ export function ServiceAccountsPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={isTogglingStatus}
                 onPress={() => {
@@ -609,7 +608,6 @@ export function ServiceAccountsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant={statusTarget?.nextStatus === ServiceAccountStatus.disabled ? 'danger' : 'primary'}
                 isPending={isTogglingStatus}
                 onPress={() => {

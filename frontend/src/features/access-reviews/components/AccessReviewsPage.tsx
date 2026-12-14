@@ -10,7 +10,7 @@ import {
   type AccessReviewCampaignListItem,
 } from '@/api/generated/model'
 import { Can, hasPermission } from '@/components/common/Can'
-import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
@@ -282,10 +282,9 @@ export function AccessReviewsPage({
         cell: (row) => {
           const meta = ACCESS_REVIEW_CAMPAIGN_STATUS_META[row.status]
           return (
-            <div className="inline-flex items-center gap-1.5">
-              <ProStatusDot tone={meta.dotTone} label="" />
-              <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
-            </div>
+            <ProChip tone={meta.chipTone} dot={meta.dotTone}>
+              {meta.label}
+            </ProChip>
           )
         },
       },
@@ -476,7 +475,6 @@ export function AccessReviewsPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={cancelMutation.isPending}
                 onPress={() => {
@@ -487,7 +485,6 @@ export function AccessReviewsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger"
                 isPending={cancelMutation.isPending}
                 onPress={() => {

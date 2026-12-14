@@ -225,10 +225,10 @@ export function DepartmentFormModal({ target, onClose, onSuccess, onConflictRefr
           </Modal.Body>
 
           <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
-            <Button type="submit" form="department-form" size="sm" variant="primary" isPending={isPending}>
+            <Button type="submit" form="department-form" variant="primary" isPending={isPending}>
               {target?.mode === 'create' ? '确认新增' : '保存修改'}
             </Button>
           </Modal.Footer>
@@ -374,12 +374,11 @@ export function MoveDepartmentModal({ root, target, onClose, onSuccess, onConfli
           </Modal.Body>
 
           <Modal.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={moveMutation.isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={moveMutation.isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               isPending={moveMutation.isPending}
               isDisabled={!selectedParentId || disabledIds.has(selectedParentId)}
@@ -481,12 +480,11 @@ export function DeleteDepartmentDialog({ target, onClose, onDeleted, onConflictR
           </Modal.Body>
 
           <Modal.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={deleteMutation.isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={deleteMutation.isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="danger"
               isPending={deleteMutation.isPending}
               onPress={() => {

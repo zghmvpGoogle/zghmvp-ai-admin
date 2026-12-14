@@ -609,7 +609,6 @@ export function AnnouncementStatsPage({
             <AlertDialog.Footer>
               <Button
                 variant="outline"
-                size="sm"
                 isDisabled={exportMutation.isPending}
                 onPress={() => {
                   setExportConfirmOpen(false)
@@ -619,7 +618,6 @@ export function AnnouncementStatsPage({
               </Button>
               <Button
                 variant="primary"
-                size="sm"
                 isPending={exportMutation.isPending}
                 onPress={() => {
                   void handleConfirmExport()

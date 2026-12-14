@@ -623,7 +623,6 @@ export function DataSourcesPage({
                 <Modal.Footer className="shrink-0">
                   <Button
                     type="button"
-                    size="sm"
                     variant="primary"
                     onPress={() => {
                       setTestModalState(null)
@@ -670,7 +669,6 @@ export function DataSourcesPage({
                 <AlertDialog.Footer>
                   <Button
                     type="button"
-                    size="sm"
                     variant="outline"
                     isDisabled={isTogglingStatus}
                     onPress={() => {
@@ -681,7 +679,6 @@ export function DataSourcesPage({
                   </Button>
                   <Button
                     type="button"
-                    size="sm"
                     variant={statusTarget.nextStatus === DataSourceStatus.disabled ? 'danger' : 'primary'}
                     isPending={isTogglingStatus}
                     onPress={() => {
