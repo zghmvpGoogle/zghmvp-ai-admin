@@ -148,7 +148,7 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
         .getAllByRole('link')
         .slice(0, 3)
         .map((link) => link.textContent),
-    ).toEqual(['数据集', '分析画布', '数据源'])
+    ).toEqual(['分析画布', '数据集', '数据源'])
 
     // 展开“系统与 AI 配置”并点击子菜单
     await user.click(within(nav).getByRole('button', { name: '系统与 AI 配置' }))
@@ -257,5 +257,56 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
 
     await user.click(within(dialog).getByRole('link', { name: '系统参数' }))
     expect(navigated).toEqual(['/platform/settings'])
+  })
+
+  test('focusMode 进入时自动收起桌面侧栏为窄轨，离开后自动恢复先前的展开状态', () => {
+    const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal('matchMedia', () => media)
+    function Workspace({ focusMode }: { focusMode: boolean }) {
+      return useWorkspaceNavigation({
+        workspace: 'tenant',
+        menus: FULL_TENANT_MENUS,
+        pathname: focusMode ? '/analysis/canvas/new' : '/analysis/canvas',
+        ariaLabel: '租户工作区导航',
+        focusMode,
+        onNavigate: vi.fn(),
+      }).navigationToggle
+    }
+    try {
+      const { rerender } = render(<Workspace focusMode={false} />)
+      expect(screen.getByRole('button', { name: '侧边导航', expanded: true })).toBeVisible()
+
+      rerender(<Workspace focusMode={true} />)
+      expect(screen.getByRole('button', { name: '侧边导航', expanded: false })).toBeVisible()
+
+      rerender(<Workspace focusMode={false} />)
+      expect(screen.getByRole('button', { name: '侧边导航', expanded: true })).toBeVisible()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('直接以 focusMode=true 首次挂载时默认收起，离开 focusMode 后恢复为展开态', () => {
+    const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal('matchMedia', () => media)
+    function Workspace({ focusMode }: { focusMode: boolean }) {
+      return useWorkspaceNavigation({
+        workspace: 'tenant',
+        menus: FULL_TENANT_MENUS,
+        pathname: focusMode ? '/analysis/canvas/new' : '/analysis/datasets',
+        ariaLabel: '租户工作区导航',
+        focusMode,
+        onNavigate: vi.fn(),
+      }).navigationToggle
+    }
+    try {
+      const { rerender } = render(<Workspace focusMode={true} />)
+      expect(screen.getByRole('button', { name: '侧边导航', expanded: false })).toBeVisible()
+
+      rerender(<Workspace focusMode={false} />)
+      expect(screen.getByRole('button', { name: '侧边导航', expanded: true })).toBeVisible()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -11,6 +11,7 @@ import {
   FileClock,
   FileSpreadsheet,
   FolderOpen,
+  GitBranch,
   Headphones,
   KeyRound,
   LayoutGrid,
@@ -20,6 +21,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  TableProperties,
   UserCog,
   Users,
   UsersRound,
@@ -50,7 +52,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
     key: 'tenant.analysis',
     title: '数据分析',
     icon: BarChart3,
-    menuKeys: ['tenant.analysis.datasets', 'tenant.analysis.canvas', 'tenant.analysis.data_sources'],
+    menuKeys: ['tenant.analysis.canvas', 'tenant.analysis.datasets', 'tenant.analysis.data_sources'],
   },
   {
     key: 'tenant.org_people',
@@ -179,6 +181,12 @@ export function buildSidebarGroups(
 }
 
 function renderChildMenuIcon(menuKey: string) {
+  if (menuKey.includes('canvas')) {
+    return <GitBranch className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('dataset')) {
+    return <TableProperties className="size-4 shrink-0" aria-hidden="true" />
+  }
   if (menuKey.includes('data_source')) {
     return <Database className="size-4 shrink-0" aria-hidden="true" />
   }

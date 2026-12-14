@@ -80,6 +80,9 @@ type ModalState =
 
 interface CanvasPageProps {
   initialCanvasId?: string
+  initialDatasetId?: string
+  autoRun?: boolean
+  onBackToHub?: () => void
   onCanvasChange: (id?: string) => void
 }
 
@@ -91,7 +94,13 @@ function SourceEntryIcon({ entry }: { entry: Step }) {
   return <Database size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
 }
 
-export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps) {
+export function CanvasPage({
+  initialCanvasId,
+  initialDatasetId,
+  autoRun = false,
+  onBackToHub,
+  onCanvasChange,
+}: CanvasPageProps) {
   const session = useStore(sessionManager.store, (s) => s.session)
   const tenant = session?.tenant?.tenant_id ?? null
   const can = (code: string) => hasPermission(session?.permissions, code)
@@ -852,10 +861,78 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
 
   const commandsRef = useRef(commands)
   const modalRef = useRef(modal)
+  const addRef = useRef(add)
+  const previewRef = useRef(preview)
+  const seededDatasetRef = useRef<string | undefined>(undefined)
+  const autoRanRef = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     commandsRef.current = commands
     modalRef.current = modal
+    addRef.current = add
+    previewRef.current = preview
   })
+
+  // 从数据集页「在画布中分析」进入空白新建画布时，自动植入对应的源节点（不覆盖已有未保存草稿）。
+  useEffect(() => {
+    if (
+      !initialDatasetId ||
+      effectiveCanvasId ||
+      !editable ||
+      busy ||
+      !source?.can_add ||
+      plan.nodes.length > 0 ||
+      seededDatasetRef.current === initialDatasetId
+    ) {
+      return
+    }
+    const matched = datasets.find((d) => d.id === initialDatasetId)
+    if (!matched) return
+    seededDatasetRef.current = initialDatasetId
+    addRef.current(source, undefined, matched)
+  }, [initialDatasetId, effectiveCanvasId, editable, busy, source, plan.nodes.length, datasets])
+
+  // 从工作流主页点击「运行」进入指定画布（?run=true）时，正式版本就绪后自动触发一次运行（带参数配方弹出参数对话框）。
+  useEffect(() => {
+    if (
+      !autoRun ||
+      !effectiveCanvasId ||
+      saved?.id !== effectiveCanvasId ||
+      !draftReady ||
+      !execute ||
+      dirty ||
+      blocked ||
+      execution.running ||
+      execution.cancelling ||
+      autoRanRef.current === effectiveCanvasId
+    ) {
+      return
+    }
+    autoRanRef.current = effectiveCanvasId
+    previewRef.current()
+  }, [
+    autoRun,
+    effectiveCanvasId,
+    saved?.id,
+    draftReady,
+    execute,
+    dirty,
+    blocked,
+    execution.running,
+    execution.cancelling,
+  ])
+
+  const handleBackToHub = onBackToHub
+    ? () => {
+        if (draftReady && !draftError && !corruptedMessage && drafts.hasPendingWork()) {
+          action.mutate(async () => {
+            await drafts.flush()
+            onBackToHub()
+          })
+          return
+        }
+        onBackToHub()
+      }
+    : undefined
 
   // 画布全局快捷键：严格屏蔽输入框、代码编辑器、弹窗与中文输入法组合态。
   useEffect(() => {
@@ -1016,6 +1093,7 @@ export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps)
         cancelling={execution.cancelling}
         commands={commands}
         onToggleLibrary={commands.toggleLibrary.run}
+        onBackToHub={handleBackToHub}
         onNew={() => {
           requestOpen()
         }}

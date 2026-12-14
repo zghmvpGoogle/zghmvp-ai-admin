@@ -1023,3 +1023,51 @@ it('节点右键菜单支持配置与删除，点击空白或按 Escape 取消�
     expect(graph.queryByRole('button', { name: '输出 1' })).toBeNull()
   })
 })
+
+it('支持从数据集页带 initialDatasetId 预置空白新建画布，并支持返回画布列表前刷盘草稿', async () => {
+  const dataset = sampleDataset
+  const onBackToHub = vi.fn()
+  const savedDrafts: unknown[] = []
+  const tenantObj = { tenant_id: '00000000-0000-4000-8000-000000000101', name: '样本', code: 'alpha' }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(draftUrl, () => HttpResponse.json({ draft: null, revision: null, conflict: false, unavailable: false })),
+    http.put(draftUrl, async ({ request }) => {
+      savedDrafts.push(await request.json())
+      return HttpResponse.json({ ...responseExamples.saveAnalysisDraft['200'], revision })
+    }),
+  )
+  const state = sessionManager.store.getState()
+  state.setAccessToken('test-token', 600, Date.now(), {
+    sessionType: SessionType.tenant,
+    sessionVersion: 1,
+    tenantId: tenantObj.tenant_id,
+  })
+  state.setSession({
+    ...responseExamples.getCurrentSession['200'],
+    session_type: SessionType.tenant,
+    tenant: tenantObj,
+    password_change_required: false,
+    menus: [],
+    permissions: ['analysis:canvas:read', 'analysis:canvas:manage', 'analysis:dataset:read'],
+  })
+  state.setInitialized(true)
+  const client = createAppQueryClient()
+  const user = userEvent.setup()
+
+  render(
+    <QueryClientProvider client={client}>
+      <CanvasPage initialDatasetId={dataset.id} onBackToHub={onBackToHub} onCanvasChange={vi.fn()} />
+    </QueryClientProvider>,
+  )
+
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  expect(await graph.findByRole('button', { name: '读取数据集 1' })).toBeVisible()
+
+  // 点击返回画布列表：先立即刷盘待写草稿，再触发返回回调
+  await user.click(screen.getByRole('button', { name: '返回画布列表' }))
+  await waitFor(() => {
+    expect(savedDrafts.length).toBeGreaterThanOrEqual(1)
+    expect(onBackToHub).toHaveBeenCalledTimes(1)
+  })
+})

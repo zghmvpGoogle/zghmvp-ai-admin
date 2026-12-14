@@ -1,7 +1,7 @@
-import { Button, Input, Modal } from '@heroui/react'
+import { Button, Chip, Input, InputGroup, Modal, Tabs } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { GitBranch, Plus, Search, ShieldAlert, X } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { DatasetGrant, DatasetItem, DatasetSave, ExternalBinding } from '@/api/generated/model'
@@ -341,28 +341,149 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
   )
 }
 
-export function DatasetsPage() {
-  const tenant = useStore(sessionManager.store, (s) => s.session?.tenant?.tenant_id ?? null)
-  return tenant ? <TenantDatasets key={tenant} tenant={tenant} /> : null
+interface DatasetsPageProps {
+  onAnalyzeInCanvas?: (datasetId: string) => void
 }
 
-function TenantDatasets({ tenant }: { tenant: string }) {
+type PrivacyFilter = 'all' | 'personal' | 'non_personal'
+
+export function DatasetsPage({ onAnalyzeInCanvas }: DatasetsPageProps) {
+  const tenant = useStore(sessionManager.store, (s) => s.session?.tenant?.tenant_id ?? null)
+  return tenant ? <TenantDatasets key={tenant} tenant={tenant} onAnalyzeInCanvas={onAnalyzeInCanvas} /> : null
+}
+
+function TenantDatasets({
+  tenant,
+  onAnalyzeInCanvas,
+}: {
+  tenant: string
+  onAnalyzeInCanvas?: (datasetId: string) => void
+}) {
+  const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
+  const canManageCanvas = hasPermission(permissions, 'analysis:canvas:manage')
   const query = useListAnalysisDatasets({
     query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant) },
   })
   const [dialog, show] = useState<Dialog | null>(null)
+  const [searchInput, setSearchInput] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [privacyFilter, setPrivacyFilter] = useState<PrivacyFilter>('all')
+  const composingRef = useRef(false)
   const data = query.data?.status === 200 ? query.data.data : null
+
+  const filteredItems = useMemo(() => {
+    const items = data?.items ?? []
+    const needle = searchQuery.trim().toLowerCase()
+    return items.filter((item) => {
+      if (privacyFilter === 'personal' && !item.person_related) return false
+      if (privacyFilter === 'non_personal' && item.person_related) return false
+      if (!needle) return true
+      return item.name.toLowerCase().includes(needle) || labels[item.kind].toLowerCase().includes(needle)
+    })
+  }, [data?.items, privacyFilter, searchQuery])
+
+  const hasFilters = Boolean(searchQuery.trim()) || privacyFilter !== 'all'
+
   return (
-    <>
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface px-3 py-2">
+        <Tabs
+          aria-label="数据集隐私口径筛选"
+          selectedKey={privacyFilter}
+          onSelectionChange={(key) => {
+            setPrivacyFilter(String(key) as PrivacyFilter)
+          }}
+        >
+          <Tabs.ListContainer>
+            <Tabs.List aria-label="隐私口径" className="w-fit">
+              <Tabs.Tab id="all" className="text-xs whitespace-nowrap">
+                全部
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="personal" className="text-xs whitespace-nowrap">
+                涉人保护
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="non_personal" className="text-xs whitespace-nowrap">
+                非涉人
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
+        </Tabs>
+
+        <InputGroup className="h-8 w-full min-w-[200px] sm:w-64">
+          <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
+            <Search size={14} aria-hidden />
+          </InputGroup.Prefix>
+          <InputGroup.Input
+            aria-label="搜索数据集"
+            placeholder="搜索名称或来源…"
+            className="min-w-0 flex-1 text-xs"
+            value={searchInput}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={(e) => {
+              composingRef.current = false
+              setSearchInput(e.currentTarget.value)
+              setSearchQuery(e.currentTarget.value)
+            }}
+            onChange={(e) => {
+              setSearchInput(e.target.value)
+              if (!composingRef.current) {
+                setSearchQuery(e.target.value)
+              }
+            }}
+          />
+          {searchInput && (
+            <InputGroup.Suffix className="border-s-0 ps-0">
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                className="size-6 min-w-6"
+                aria-label="清空搜索"
+                onPress={() => {
+                  setSearchInput('')
+                  setSearchQuery('')
+                }}
+              >
+                <X size={12} aria-hidden />
+              </Button>
+            </InputGroup.Suffix>
+          )}
+        </InputGroup>
+      </div>
+
       <ProTable<DatasetItem>
         title="数据集"
         ariaLabel="数据集列表"
-        description="查看可用字段和协作者。实际数据范围以执行时的权限为准。"
-        data={data?.items ?? []}
+        description="查看可用字段、隐私口径与协作者。实际数据范围以执行时的权限为准。"
+        data={filteredItems}
         getRowId={(row) => row.id}
         isLoading={query.isLoading}
         isFetching={query.isFetching}
         errorMessage={query.isError ? '数据集加载失败' : null}
+        emptyState={
+          hasFilters ? (
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <p className="text-sm font-medium text-foreground">没有匹配的数据集</p>
+              <p className="text-xs text-muted">请调整隐私口径筛选或清空搜索关键词。</p>
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  setSearchInput('')
+                  setSearchQuery('')
+                  setPrivacyFilter('all')
+                }}
+              >
+                重置筛选
+              </Button>
+            </div>
+          ) : undefined
+        }
         onRefresh={() => void query.refetch()}
         primaryActions={
           data?.can_manage && (
@@ -379,13 +500,45 @@ function TenantDatasets({ tenant }: { tenant: string }) {
         columns={[
           { id: 'name', header: '数据集名称', isRowHeader: true, cell: (r) => r.name },
           { id: 'source', header: '来源', cell: (r) => labels[r.kind] },
+          {
+            id: 'privacy',
+            header: '隐私口径',
+            cell: (r) =>
+              r.person_related ? (
+                <Chip size="sm" variant="soft" color="warning">
+                  <ShieldAlert className="me-1 inline size-3" aria-hidden="true" />
+                  涉人保护
+                </Chip>
+              ) : (
+                <Chip size="sm" variant="soft" color="default">
+                  非涉人
+                </Chip>
+              ),
+          },
           { id: 'columns', header: '字段数', cell: (r) => formatNumber(Object.keys(r.columns).length) },
+          {
+            id: 'grants',
+            header: '协作者',
+            cell: (r) => (r.management ? formatNumber(r.management.grants?.length ?? 0) : '—'),
+          },
           {
             id: 'actions',
             fixed: 'right',
             header: '操作',
             cell: (item) => (
               <div className="flex flex-nowrap whitespace-nowrap">
+                {canManageCanvas && onAnalyzeInCanvas && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      onAnalyzeInCanvas(item.id)
+                    }}
+                  >
+                    <GitBranch size={14} aria-hidden />
+                    在画布中分析
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -435,6 +588,6 @@ function TenantDatasets({ tenant }: { tenant: string }) {
           }}
         />
       )}
-    </>
+    </div>
   )
 }

@@ -35,7 +35,6 @@ import { Route as PlatformPlatformSettingsRouteImport } from './routes/_platform
 import { Route as PlatformPlatformSupportAccessRouteImport } from './routes/_platform/platform/support-access'
 import { Route as PlatformPlatformTasksRouteImport } from './routes/_platform/platform/tasks'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
-import { Route as TenantAnalysisCanvasRouteImport } from './routes/_tenant/analysis/canvas'
 import { Route as TenantAnalysisDataSourcesRouteImport } from './routes/_tenant/analysis/data-sources'
 import { Route as TenantAnalysisDatasetsRouteImport } from './routes/_tenant/analysis/datasets'
 import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
@@ -58,6 +57,9 @@ import { Route as TenantSystemTemporaryGrantsRouteImport } from './routes/_tenan
 import { Route as TenantSystemUsersRouteImport } from './routes/_tenant/system/users'
 import { Route as PlatformPlatformAnnouncementsIndexRouteImport } from './routes/_platform/platform/announcements/index'
 import { Route as PlatformPlatformAnnouncementsNewRouteImport } from './routes/_platform/platform/announcements/new'
+import { Route as TenantAnalysisCanvasIndexRouteImport } from './routes/_tenant/analysis/canvas/index'
+import { Route as TenantAnalysisCanvasCanvasIdRouteImport } from './routes/_tenant/analysis/canvas/$canvasId'
+import { Route as TenantAnalysisCanvasNewRouteImport } from './routes/_tenant/analysis/canvas/new'
 import { Route as TenantAnnouncementsSourceVersionIdRouteImport } from './routes/_tenant/announcements/$source/$versionId'
 import { Route as TenantSystemAnnouncementsIndexRouteImport } from './routes/_tenant/system/announcements/index'
 import { Route as TenantSystemAnnouncementsNewRouteImport } from './routes/_tenant/system/announcements/new'
@@ -199,11 +201,6 @@ const PlatformPlatformTenantsRoute = PlatformPlatformTenantsRouteImport.update({
   path: '/platform/tenants',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
-const TenantAnalysisCanvasRoute = TenantAnalysisCanvasRouteImport.update({
-  id: '/analysis/canvas',
-  path: '/analysis/canvas',
-  getParentRoute: () => TenantRouteRoute,
-} as any)
 const TenantAnalysisDataSourcesRoute =
   TenantAnalysisDataSourcesRouteImport.update({
     id: '/analysis/data-sources',
@@ -324,6 +321,23 @@ const PlatformPlatformAnnouncementsNewRoute =
     path: '/platform/announcements/new',
     getParentRoute: () => PlatformRouteRoute,
   } as any)
+const TenantAnalysisCanvasIndexRoute =
+  TenantAnalysisCanvasIndexRouteImport.update({
+    id: '/analysis/canvas/',
+    path: '/analysis/canvas/',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantAnalysisCanvasCanvasIdRoute =
+  TenantAnalysisCanvasCanvasIdRouteImport.update({
+    id: '/analysis/canvas/$canvasId',
+    path: '/analysis/canvas/$canvasId',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
+const TenantAnalysisCanvasNewRoute = TenantAnalysisCanvasNewRouteImport.update({
+  id: '/analysis/canvas/new',
+  path: '/analysis/canvas/new',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
 const TenantAnnouncementsSourceVersionIdRoute =
   TenantAnnouncementsSourceVersionIdRouteImport.update({
     id: '/announcements/$source/$versionId',
@@ -390,7 +404,6 @@ export interface FileRoutesByFullPath {
   '/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
-  '/analysis/canvas': typeof TenantAnalysisCanvasRoute
   '/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
@@ -413,9 +426,12 @@ export interface FileRoutesByFullPath {
   '/system/users': typeof TenantSystemUsersRoute
   '/platform/': typeof PlatformPlatformIndexRoute
   '/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/analysis/canvas/$canvasId': typeof TenantAnalysisCanvasCanvasIdRoute
+  '/analysis/canvas/new': typeof TenantAnalysisCanvasNewRoute
   '/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
   '/system/announcements/new': typeof TenantSystemAnnouncementsNewRoute
   '/platform/announcements/': typeof PlatformPlatformAnnouncementsIndexRoute
+  '/analysis/canvas/': typeof TenantAnalysisCanvasIndexRoute
   '/system/announcements/': typeof TenantSystemAnnouncementsIndexRoute
   '/platform/announcements/$announcementId/stats': typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
   '/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
@@ -445,7 +461,6 @@ export interface FileRoutesByTo {
   '/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
-  '/analysis/canvas': typeof TenantAnalysisCanvasRoute
   '/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
@@ -468,9 +483,12 @@ export interface FileRoutesByTo {
   '/system/users': typeof TenantSystemUsersRoute
   '/platform': typeof PlatformPlatformIndexRoute
   '/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/analysis/canvas/$canvasId': typeof TenantAnalysisCanvasCanvasIdRoute
+  '/analysis/canvas/new': typeof TenantAnalysisCanvasNewRoute
   '/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
   '/system/announcements/new': typeof TenantSystemAnnouncementsNewRoute
   '/platform/announcements': typeof PlatformPlatformAnnouncementsIndexRoute
+  '/analysis/canvas': typeof TenantAnalysisCanvasIndexRoute
   '/system/announcements': typeof TenantSystemAnnouncementsIndexRoute
   '/platform/announcements/$announcementId/stats': typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
   '/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
@@ -504,7 +522,6 @@ export interface FileRoutesById {
   '/_platform/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/_platform/platform/tasks': typeof PlatformPlatformTasksRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
-  '/_tenant/analysis/canvas': typeof TenantAnalysisCanvasRoute
   '/_tenant/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/_tenant/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
@@ -527,9 +544,12 @@ export interface FileRoutesById {
   '/_tenant/system/users': typeof TenantSystemUsersRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
   '/_platform/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/_tenant/analysis/canvas/$canvasId': typeof TenantAnalysisCanvasCanvasIdRoute
+  '/_tenant/analysis/canvas/new': typeof TenantAnalysisCanvasNewRoute
   '/_tenant/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
   '/_tenant/system/announcements/new': typeof TenantSystemAnnouncementsNewRoute
   '/_platform/platform/announcements/': typeof PlatformPlatformAnnouncementsIndexRoute
+  '/_tenant/analysis/canvas/': typeof TenantAnalysisCanvasIndexRoute
   '/_tenant/system/announcements/': typeof TenantSystemAnnouncementsIndexRoute
   '/_platform/platform/announcements/$announcementId/stats': typeof PlatformPlatformAnnouncementsAnnouncementIdStatsRoute
   '/_tenant/system/announcements/$announcementId/stats': typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
@@ -561,7 +581,6 @@ export interface FileRouteTypes {
     | '/platform/support-access'
     | '/platform/tasks'
     | '/platform/tenants'
-    | '/analysis/canvas'
     | '/analysis/data-sources'
     | '/analysis/datasets'
     | '/me/delegations'
@@ -584,9 +603,12 @@ export interface FileRouteTypes {
     | '/system/users'
     | '/platform/'
     | '/platform/announcements/new'
+    | '/analysis/canvas/$canvasId'
+    | '/analysis/canvas/new'
     | '/announcements/$source/$versionId'
     | '/system/announcements/new'
     | '/platform/announcements/'
+    | '/analysis/canvas/'
     | '/system/announcements/'
     | '/platform/announcements/$announcementId/stats'
     | '/system/announcements/$announcementId/stats'
@@ -616,7 +638,6 @@ export interface FileRouteTypes {
     | '/platform/support-access'
     | '/platform/tasks'
     | '/platform/tenants'
-    | '/analysis/canvas'
     | '/analysis/data-sources'
     | '/analysis/datasets'
     | '/me/delegations'
@@ -639,9 +660,12 @@ export interface FileRouteTypes {
     | '/system/users'
     | '/platform'
     | '/platform/announcements/new'
+    | '/analysis/canvas/$canvasId'
+    | '/analysis/canvas/new'
     | '/announcements/$source/$versionId'
     | '/system/announcements/new'
     | '/platform/announcements'
+    | '/analysis/canvas'
     | '/system/announcements'
     | '/platform/announcements/$announcementId/stats'
     | '/system/announcements/$announcementId/stats'
@@ -674,7 +698,6 @@ export interface FileRouteTypes {
     | '/_platform/platform/support-access'
     | '/_platform/platform/tasks'
     | '/_platform/platform/tenants'
-    | '/_tenant/analysis/canvas'
     | '/_tenant/analysis/data-sources'
     | '/_tenant/analysis/datasets'
     | '/_tenant/me/delegations'
@@ -697,9 +720,12 @@ export interface FileRouteTypes {
     | '/_tenant/system/users'
     | '/_platform/platform/'
     | '/_platform/platform/announcements/new'
+    | '/_tenant/analysis/canvas/$canvasId'
+    | '/_tenant/analysis/canvas/new'
     | '/_tenant/announcements/$source/$versionId'
     | '/_tenant/system/announcements/new'
     | '/_platform/platform/announcements/'
+    | '/_tenant/analysis/canvas/'
     | '/_tenant/system/announcements/'
     | '/_platform/platform/announcements/$announcementId/stats'
     | '/_tenant/system/announcements/$announcementId/stats'
@@ -897,13 +923,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformTenantsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
-    '/_tenant/analysis/canvas': {
-      id: '/_tenant/analysis/canvas'
-      path: '/analysis/canvas'
-      fullPath: '/analysis/canvas'
-      preLoaderRoute: typeof TenantAnalysisCanvasRouteImport
-      parentRoute: typeof TenantRouteRoute
-    }
     '/_tenant/analysis/data-sources': {
       id: '/_tenant/analysis/data-sources'
       path: '/analysis/data-sources'
@@ -1058,6 +1077,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformAnnouncementsNewRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_tenant/analysis/canvas/': {
+      id: '/_tenant/analysis/canvas/'
+      path: '/analysis/canvas'
+      fullPath: '/analysis/canvas/'
+      preLoaderRoute: typeof TenantAnalysisCanvasIndexRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/analysis/canvas/$canvasId': {
+      id: '/_tenant/analysis/canvas/$canvasId'
+      path: '/analysis/canvas/$canvasId'
+      fullPath: '/analysis/canvas/$canvasId'
+      preLoaderRoute: typeof TenantAnalysisCanvasCanvasIdRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/analysis/canvas/new': {
+      id: '/_tenant/analysis/canvas/new'
+      path: '/analysis/canvas/new'
+      fullPath: '/analysis/canvas/new'
+      preLoaderRoute: typeof TenantAnalysisCanvasNewRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/announcements/$source/$versionId': {
       id: '/_tenant/announcements/$source/$versionId'
       path: '/announcements/$source/$versionId'
@@ -1184,7 +1224,6 @@ interface TenantRouteRouteChildren {
   TenantProfileRoute: typeof TenantProfileRoute
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
-  TenantAnalysisCanvasRoute: typeof TenantAnalysisCanvasRoute
   TenantAnalysisDataSourcesRoute: typeof TenantAnalysisDataSourcesRoute
   TenantAnalysisDatasetsRoute: typeof TenantAnalysisDatasetsRoute
   TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
@@ -1205,8 +1244,11 @@ interface TenantRouteRouteChildren {
   TenantSystemSupportAccessRoute: typeof TenantSystemSupportAccessRoute
   TenantSystemTemporaryGrantsRoute: typeof TenantSystemTemporaryGrantsRoute
   TenantSystemUsersRoute: typeof TenantSystemUsersRoute
+  TenantAnalysisCanvasCanvasIdRoute: typeof TenantAnalysisCanvasCanvasIdRoute
+  TenantAnalysisCanvasNewRoute: typeof TenantAnalysisCanvasNewRoute
   TenantAnnouncementsSourceVersionIdRoute: typeof TenantAnnouncementsSourceVersionIdRoute
   TenantSystemAnnouncementsNewRoute: typeof TenantSystemAnnouncementsNewRoute
+  TenantAnalysisCanvasIndexRoute: typeof TenantAnalysisCanvasIndexRoute
   TenantSystemAnnouncementsIndexRoute: typeof TenantSystemAnnouncementsIndexRoute
   TenantSystemAnnouncementsAnnouncementIdStatsRoute: typeof TenantSystemAnnouncementsAnnouncementIdStatsRoute
   TenantSystemAnnouncementsAnnouncementIdIndexRoute: typeof TenantSystemAnnouncementsAnnouncementIdIndexRoute
@@ -1217,7 +1259,6 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantProfileRoute: TenantProfileRoute,
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
-  TenantAnalysisCanvasRoute: TenantAnalysisCanvasRoute,
   TenantAnalysisDataSourcesRoute: TenantAnalysisDataSourcesRoute,
   TenantAnalysisDatasetsRoute: TenantAnalysisDatasetsRoute,
   TenantMeDelegationsRoute: TenantMeDelegationsRoute,
@@ -1238,9 +1279,12 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantSystemSupportAccessRoute: TenantSystemSupportAccessRoute,
   TenantSystemTemporaryGrantsRoute: TenantSystemTemporaryGrantsRoute,
   TenantSystemUsersRoute: TenantSystemUsersRoute,
+  TenantAnalysisCanvasCanvasIdRoute: TenantAnalysisCanvasCanvasIdRoute,
+  TenantAnalysisCanvasNewRoute: TenantAnalysisCanvasNewRoute,
   TenantAnnouncementsSourceVersionIdRoute:
     TenantAnnouncementsSourceVersionIdRoute,
   TenantSystemAnnouncementsNewRoute: TenantSystemAnnouncementsNewRoute,
+  TenantAnalysisCanvasIndexRoute: TenantAnalysisCanvasIndexRoute,
   TenantSystemAnnouncementsIndexRoute: TenantSystemAnnouncementsIndexRoute,
   TenantSystemAnnouncementsAnnouncementIdStatsRoute:
     TenantSystemAnnouncementsAnnouncementIdStatsRoute,

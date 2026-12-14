@@ -1,11 +1,14 @@
 import { Button, Modal } from '@heroui/react'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { SidebarTreeMenu, type SidebarTreeMenuProps } from '@/components/common/SidebarTreeMenu'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 
-type NavigationProps = Omit<SidebarTreeMenuProps, 'collapsed'>
+type NavigationProps = Omit<SidebarTreeMenuProps, 'collapsed'> & {
+  /** 专注模式（如画布编辑器）：进入时自动收起至图标轨，离开时恢复之前状态 */
+  focusMode?: boolean
+}
 
 function MobileNavigation(props: NavigationProps) {
   const [open, setOpen] = useState(false)
@@ -39,10 +42,30 @@ function MobileNavigation(props: NavigationProps) {
 }
 
 export function useWorkspaceNavigation(props: NavigationProps) {
-  const [collapsed, setCollapsed] = useState(false)
+  const { focusMode = false, ...menuProps } = props
+  const [collapsed, setCollapsed] = useState(focusMode)
+  // 若直接从专注模式路由加载或刷新进入，离开专注模式时默认恢复为展开态侧栏
+  const previousCollapsedRef = useRef<boolean | null>(focusMode ? false : null)
+  const prevFocusModeRef = useRef(focusMode)
   const mobile = useMediaQuery('(width < 40rem)')
+
+  useEffect(() => {
+    if (focusMode === prevFocusModeRef.current) return
+    prevFocusModeRef.current = focusMode
+    if (focusMode) {
+      setCollapsed((current) => {
+        previousCollapsedRef.current = current
+        return true
+      })
+    } else if (previousCollapsedRef.current !== null) {
+      const restore = previousCollapsedRef.current
+      previousCollapsedRef.current = null
+      setCollapsed(restore)
+    }
+  }, [focusMode])
+
   if (mobile) {
-    return { navigationToggle: <MobileNavigation {...props} />, navigationSidebar: null }
+    return { navigationToggle: <MobileNavigation {...menuProps} />, navigationSidebar: null }
   }
 
   return {
@@ -66,10 +89,10 @@ export function useWorkspaceNavigation(props: NavigationProps) {
     ),
     navigationSidebar: (
       <aside
-        aria-label={props.workspace === 'tenant' ? '租户工作区侧栏' : '平台管理侧栏'}
+        aria-label={menuProps.workspace === 'tenant' ? '租户工作区侧栏' : '平台管理侧栏'}
         className={`shrink-0 border-r border-separator bg-surface transition-[width] duration-200 motion-reduce:transition-none ${collapsed ? 'w-[56px]' : 'w-[204px]'}`}
       >
-        <SidebarTreeMenu {...props} collapsed={collapsed} />
+        <SidebarTreeMenu {...menuProps} collapsed={collapsed} />
       </aside>
     ),
   }
