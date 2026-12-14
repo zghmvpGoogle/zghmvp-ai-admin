@@ -3066,6 +3066,71 @@ async def delete_permission_template(
         raise
 
 
+async def _membership_keys(session: AsyncSession, employee_id: UUID) -> tuple[set[tuple[UUID, UUID]], set[UUID]]:
+    """模板和复制按目标已有的全部角色与组关系判重，包含有期限的分配。"""
+    roles = await session.execute(
+        select(EmployeeRoleAssignment.role_id, EmployeeRoleAssignment.department_id).where(
+            EmployeeRoleAssignment.employee_id == employee_id
+        )
+    )
+    groups = await session.scalars(select(UserGroupMember.group_id).where(UserGroupMember.employee_id == employee_id))
+    return {(role_id, dept_id) for role_id, dept_id in roles}, set(groups)
+
+
+async def _prepare_membership_checks(
+    ctx: TenantContext,
+    session: AsyncSession,
+    *,
+    role_pairs: Sequence[tuple[UUID, UUID]],
+    group_ids: Sequence[UUID],
+    now: datetime,
+    denied_message: str,
+) -> tuple[list[ProposedGrant], tuple[GroupRoleAssignment, ...]]:
+    """按直接角色、有效组角色的原顺序准备逐域校验。调用方保留各自的审计对象和拒绝事务。"""
+    group_roles: list[GroupRoleAssignment] = []
+    pairs = list(role_pairs)
+    if group_ids:
+        rows = await session.scalars(
+            select(UserGroupRoleAssignment).where(
+                UserGroupRoleAssignment.group_id.in_(group_ids),
+                or_(UserGroupRoleAssignment.expires_at.is_(None), UserGroupRoleAssignment.expires_at > now),
+            )
+        )
+        for row in rows:
+            if not authorize_record(ctx, GRANT_TEMPLATE_APPLY, domain_id=row.department_id, owner_employee_id=None):
+                raise AppError(ErrorCode.PERMISSION_DENIED, denied_message)
+            pairs.append((row.role_id, row.department_id))
+            group_roles.append(
+                GroupRoleAssignment(
+                    assignment_id=row.id,
+                    group_id=row.group_id,
+                    role_id=row.role_id,
+                    department_id=row.department_id,
+                    expires_at=row.expires_at,
+                )
+            )
+    if not pairs:
+        return [], ()
+
+    depts = await load_department_closure(session)
+    definitions = await load_reachable_role_definitions(session, assigned_role_ids={role_id for role_id, _ in pairs})
+    role_map = {r.role_id: r for r in definitions if isinstance(r.role_id, UUID)}
+    proposed: list[ProposedGrant] = []
+    for role_id, department_id in pairs:
+        role = role_map[role_id]
+        covered, covers_self = role_coverage_for_department(department_id, role, depts)
+        proposed.append(
+            ProposedGrant(
+                permission_codes=_resolve_role_full_perms(role_id, role_map),
+                field_levels=role.field_policies,
+                covered_department_ids=frozenset(d for d in covered if isinstance(d, UUID)),
+                covers_self=covers_self,
+                self_anchor_department_id=department_id,
+            )
+        )
+    return proposed, tuple(group_roles)
+
+
 def _add_employee_memberships(
     session: AsyncSession,
     *,
@@ -3146,25 +3211,7 @@ async def apply_permission_template(
             .all()
         )
 
-        existing_role_pairs = set(
-            (
-                await tenant_session.execute(
-                    select(EmployeeRoleAssignment.role_id, EmployeeRoleAssignment.department_id).where(
-                        EmployeeRoleAssignment.employee_id == emp.id
-                    )
-                )
-            ).all()
-        )
-        existing_group_ids = set(
-            (
-                await tenant_session.execute(
-                    select(UserGroupMember.group_id).where(UserGroupMember.employee_id == emp.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-
+        existing_role_pairs, existing_group_ids = await _membership_keys(tenant_session, emp.id)
         new_role_pairs: list[tuple[UUID, UUID]] = []
         new_group_ids: list[UUID] = []
         skipped_existing = 0
@@ -3193,81 +3240,28 @@ async def apply_permission_template(
                 else:
                     new_group_ids.append(item.group_id)
 
-        # 加载涉及的全部角色定义与组授权用于越权与 SoD 核验
-        group_role_rows: list[UserGroupRoleAssignment] = []
-        if new_group_ids:
-            group_role_rows = list(
-                (
-                    await tenant_session.execute(
-                        select(UserGroupRoleAssignment).where(
-                            UserGroupRoleAssignment.group_id.in_(new_group_ids),
-                            or_(
-                                UserGroupRoleAssignment.expires_at.is_(None),
-                                UserGroupRoleAssignment.expires_at > now,
-                            ),
-                        )
-                    )
+        proposals, pending_group_assigns = await _prepare_membership_checks(
+            fresh_ctx,
+            tenant_session,
+            role_pairs=new_role_pairs,
+            group_ids=new_group_ids,
+            now=now,
+            denied_message="无权在用户组授权覆盖的部门域套用模板",
+        )
+        for proposed in proposals:
+            try:
+                await ensure_within_operator(
+                    fresh_ctx,
+                    tenant_session,
+                    proposed,
+                    platform_session=platform_session,
+                    target_type="permission_template",
+                    target_id=tmpl.id,
+                    now=now,
                 )
-                .scalars()
-                .all()
-            )
-            for ga in group_role_rows:
-                if not authorize_record(
-                    fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=ga.department_id, owner_employee_id=None
-                ):
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权在用户组授权覆盖的部门域套用模板")
-
-        involved_role_ids = {rid for rid, _ in new_role_pairs} | {ga.role_id for ga in group_role_rows}
-        if involved_role_ids:
-            depts = await load_department_closure(tenant_session)
-            role_defs = await load_reachable_role_definitions(tenant_session, assigned_role_ids=involved_role_ids)
-            role_map = {r.role_id: r for r in role_defs if isinstance(r.role_id, UUID)}
-
-            for rid, dept_id in new_role_pairs:
-                rdef = role_map[rid]
-                covered, covers_self = role_coverage_for_department(dept_id, rdef, depts)
-                try:
-                    await ensure_within_operator(
-                        fresh_ctx,
-                        tenant_session,
-                        ProposedGrant(
-                            permission_codes=_resolve_role_full_perms(rid, role_map),
-                            field_levels=rdef.field_policies,
-                            covered_department_ids=frozenset(d for d in covered if isinstance(d, UUID)),
-                            covers_self=covers_self,
-                            self_anchor_department_id=dept_id,
-                        ),
-                        platform_session=platform_session,
-                        target_type="permission_template",
-                        target_id=tmpl.id,
-                        now=now,
-                    )
-                except AppError:
-                    committed_denial_audit = True
-                    raise
-
-            for ga in group_role_rows:
-                rdef = role_map[ga.role_id]
-                covered, covers_self = role_coverage_for_department(ga.department_id, rdef, depts)
-                try:
-                    await ensure_within_operator(
-                        fresh_ctx,
-                        tenant_session,
-                        ProposedGrant(
-                            permission_codes=_resolve_role_full_perms(ga.role_id, role_map),
-                            field_levels=rdef.field_policies,
-                            covered_department_ids=frozenset(d for d in covered if isinstance(d, UUID)),
-                            covers_self=covers_self,
-                            self_anchor_department_id=ga.department_id,
-                        ),
-                        platform_session=platform_session,
-                        target_type="permission_template",
-                        target_id=tmpl.id,
-                        now=now,
-                    )
-                except AppError:
-                    committed_denial_audit = True
-                    raise
+            except AppError:
+                committed_denial_audit = True
+                raise
 
         pending_role_assigns = tuple(
             RoleAssignment(
@@ -3277,16 +3271,6 @@ async def apply_permission_template(
                 department_id=dept_id,
             )
             for rid, dept_id in new_role_pairs
-        )
-        pending_group_assigns = tuple(
-            GroupRoleAssignment(
-                assignment_id=ga.id,
-                group_id=ga.group_id,
-                role_id=ga.role_id,
-                department_id=ga.department_id,
-                expires_at=ga.expires_at,
-            )
-            for ga in group_role_rows
         )
         if pending_role_assigns or pending_group_assigns:
             try:
@@ -3354,14 +3338,14 @@ async def apply_permission_template(
 
 
 @dataclass(frozen=True, slots=True)
-class _PermissionCopySource:
+class _EmployeeGrants:
     role_pairs: Sequence[tuple[UUID, UUID]]
     group_ids: Sequence[UUID]
     direct_grants: Sequence[EmployeeDirectGrant]
     deny_rules: Sequence[EmployeeDenyRule]
 
 
-async def _load_copy_source(session: AsyncSession, employee_id: UUID) -> _PermissionCopySource:
+async def _load_copy_source(session: AsyncSession, employee_id: UUID) -> _EmployeeGrants:
     """在调用方已加锁的事务内读取可复制项。逐域判定、去重和职责分离由复制流程执行。"""
     roles = await session.execute(
         select(EmployeeRoleAssignment.role_id, EmployeeRoleAssignment.department_id)
@@ -3380,12 +3364,143 @@ async def _load_copy_source(session: AsyncSession, employee_id: UUID) -> _Permis
         )
     )
     denies = await session.scalars(select(EmployeeDenyRule).where(EmployeeDenyRule.employee_id == employee_id))
-    return _PermissionCopySource(
+    return _EmployeeGrants(
         role_pairs=[(role_id, dept_id) for role_id, dept_id in roles],
         group_ids=groups.all(),
         direct_grants=grants.all(),
         deny_rules=denies.all(),
     )
+
+
+async def _lock_copy_employees(
+    fresh_ctx: TenantContext, tenant_session: AsyncSession, payload: CopyEmployeePermissionsRequest
+) -> tuple[Employee, Employee]:
+    if payload.source_employee_id == payload.target_employee_id:
+        _raise_field_validation_error(
+            loc=("body", "target_employee_id"),
+            code="same_source_and_target",
+            message="源员工与目标员工不能相同",
+        )
+
+    # 按 ID 升序加读锁避免并发死锁
+    ordered_ids = sorted((payload.source_employee_id, payload.target_employee_id), key=str)
+    locked_emps = {
+        e.id: e
+        for e in (
+            await tenant_session.execute(
+                select(Employee)
+                .where(Employee.id.in_(ordered_ids), Employee.employee_type == EmployeeType.MEMBER)
+                .order_by(Employee.id.asc())
+                .with_for_update(read=True)
+            )
+        )
+        .scalars()
+        .all()
+    }
+    source_emp = locked_emps.get(payload.source_employee_id)
+    target_emp = locked_emps.get(payload.target_employee_id)
+    if (
+        source_emp is None
+        or source_emp.primary_department_id is None
+        or not authorize_record(
+            fresh_ctx,
+            USER_EMPLOYEE_READ,
+            domain_id=source_emp.primary_department_id,
+            owner_employee_id=source_emp.id,
+        )
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "源员工不存在")
+    if (
+        target_emp is None
+        or target_emp.primary_department_id is None
+        or not authorize_record(
+            fresh_ctx,
+            USER_EMPLOYEE_READ,
+            domain_id=target_emp.primary_department_id,
+            owner_employee_id=target_emp.id,
+        )
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "目标员工不存在")
+    return source_emp, target_emp
+
+
+async def _load_copy_changes(
+    fresh_ctx: TenantContext, tenant_session: AsyncSession, source_id: UUID, target_id: UUID
+) -> tuple[_EmployeeGrants, int]:
+    """复制只加载目标判重键。已持有的项仍按原顺序执行部门域校验。"""
+    source = await _load_copy_source(tenant_session, source_id)
+
+    tgt_role_pairs, tgt_group_ids = await _membership_keys(tenant_session, target_id)
+    tgt_direct_keys = set(
+        await tenant_session.execute(
+            select(
+                EmployeeDirectGrant.department_id,
+                EmployeeDirectGrant.grant_type,
+                EmployeeDirectGrant.permission_code,
+                EmployeeDirectGrant.field_key,
+            ).where(EmployeeDirectGrant.employee_id == target_id)
+        )
+    )
+    tgt_deny_keys = set(
+        await tenant_session.execute(
+            select(
+                EmployeeDenyRule.department_id,
+                EmployeeDenyRule.rule_type,
+                EmployeeDenyRule.permission_code,
+                EmployeeDenyRule.field_key,
+                EmployeeDenyRule.denied_level,
+            ).where(EmployeeDenyRule.employee_id == target_id)
+        )
+    )
+
+    new_roles: list[tuple[UUID, UUID]] = []
+    new_groups: list[UUID] = []
+    new_directs: list[EmployeeDirectGrant] = []
+    new_denies: list[EmployeeDenyRule] = []
+    skipped_existing = 0
+
+    for role_id, department_id in source.role_pairs:
+        if not authorize_record(fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=department_id, owner_employee_id=None):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制角色分配")
+        pair = (role_id, department_id)
+        if pair in tgt_role_pairs:
+            skipped_existing += 1
+        else:
+            new_roles.append(pair)
+
+    for gid in source.group_ids:
+        if gid in tgt_group_ids:
+            skipped_existing += 1
+        else:
+            new_groups.append(gid)
+
+    for dg in source.direct_grants:
+        if not authorize_record(fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=dg.department_id, owner_employee_id=None):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制直接授权")
+        key = (dg.department_id, dg.grant_type, dg.permission_code, dg.field_key)
+        if key in tgt_direct_keys:
+            skipped_existing += 1
+        else:
+            new_directs.append(dg)
+
+    root_id: UUID | None = None
+    for dr in source.deny_rules:
+        if dr.department_id is not None:
+            if not authorize_record(
+                fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=dr.department_id, owner_employee_id=None
+            ):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制拒绝规则")
+        else:
+            if root_id is None:
+                root_id = await _load_root_department_id(tenant_session)
+            if not authorize_record(fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=root_id, owner_employee_id=None):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "复制全租户拒绝规则需要在根部门域持有权限")
+        key = (dr.department_id, dr.rule_type, dr.permission_code, dr.field_key, dr.denied_level)
+        if key in tgt_deny_keys:
+            skipped_existing += 1
+        else:
+            new_denies.append(dr)
+    return _EmployeeGrants(new_roles, new_groups, new_directs, new_denies), skipped_existing
 
 
 async def copy_employee_permissions(
@@ -3410,224 +3525,32 @@ async def copy_employee_permissions(
         fresh_ctx = guard_res.ctx
         now = read_clock(clock)
 
-        if payload.source_employee_id == payload.target_employee_id:
-            _raise_field_validation_error(
-                loc=("body", "target_employee_id"),
-                code="same_source_and_target",
-                message="源员工与目标员工不能相同",
-            )
-
-        # 按 ID 升序加读锁避免并发死锁
-        ordered_ids = sorted((payload.source_employee_id, payload.target_employee_id), key=str)
-        locked_emps = {
-            e.id: e
-            for e in (
-                await tenant_session.execute(
-                    select(Employee)
-                    .where(Employee.id.in_(ordered_ids), Employee.employee_type == EmployeeType.MEMBER)
-                    .order_by(Employee.id.asc())
-                    .with_for_update(read=True)
-                )
-            )
-            .scalars()
-            .all()
-        }
-        source_emp = locked_emps.get(payload.source_employee_id)
-        target_emp = locked_emps.get(payload.target_employee_id)
-        if (
-            source_emp is None
-            or source_emp.primary_department_id is None
-            or not authorize_record(
-                fresh_ctx,
-                USER_EMPLOYEE_READ,
-                domain_id=source_emp.primary_department_id,
-                owner_employee_id=source_emp.id,
-            )
-        ):
-            raise AppError(ErrorCode.NOT_FOUND, "源员工不存在")
-        if (
-            target_emp is None
-            or target_emp.primary_department_id is None
-            or not authorize_record(
-                fresh_ctx,
-                USER_EMPLOYEE_READ,
-                domain_id=target_emp.primary_department_id,
-                owner_employee_id=target_emp.id,
-            )
-        ):
-            raise AppError(ErrorCode.NOT_FOUND, "目标员工不存在")
-
-        source = await _load_copy_source(tenant_session, source_emp.id)
-
-        # 2. 读取目标员工已有项以跳过重复
-        tgt_role_pairs = set(
-            (
-                await tenant_session.execute(
-                    select(EmployeeRoleAssignment.role_id, EmployeeRoleAssignment.department_id).where(
-                        EmployeeRoleAssignment.employee_id == target_emp.id
-                    )
-                )
-            ).all()
+        source_emp, target_emp = await _lock_copy_employees(fresh_ctx, tenant_session, payload)
+        changes, skipped_existing = await _load_copy_changes(fresh_ctx, tenant_session, source_emp.id, target_emp.id)
+        proposals, pending_groups = await _prepare_membership_checks(
+            fresh_ctx,
+            tenant_session,
+            role_pairs=changes.role_pairs,
+            group_ids=changes.group_ids,
+            now=now,
+            denied_message="无权在用户组覆盖的部门域复制权限",
         )
-        tgt_group_ids = set(
-            (
-                await tenant_session.execute(
-                    select(UserGroupMember.group_id).where(UserGroupMember.employee_id == target_emp.id)
+        for proposed in proposals:
+            try:
+                await ensure_within_operator(
+                    fresh_ctx,
+                    tenant_session,
+                    proposed,
+                    platform_session=platform_session,
+                    target_type="employee",
+                    target_id=target_emp.id,
+                    now=now,
                 )
-            )
-            .scalars()
-            .all()
-        )
-        tgt_direct_rows = list(
-            (
-                await tenant_session.execute(
-                    select(EmployeeDirectGrant).where(EmployeeDirectGrant.employee_id == target_emp.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        tgt_direct_keys = {(d.department_id, d.grant_type, d.permission_code, d.field_key) for d in tgt_direct_rows}
-        tgt_deny_rows = list(
-            (
-                await tenant_session.execute(
-                    select(EmployeeDenyRule).where(EmployeeDenyRule.employee_id == target_emp.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        tgt_deny_keys = {
-            (r.department_id, r.rule_type, r.permission_code, r.field_key, r.denied_level) for r in tgt_deny_rows
-        }
+            except AppError:
+                committed_denial_audit = True
+                raise
 
-        new_roles: list[tuple[UUID, UUID]] = []
-        new_groups: list[UUID] = []
-        new_directs: list[EmployeeDirectGrant] = []
-        new_denies: list[EmployeeDenyRule] = []
-        skipped_existing = 0
-
-        for role_id, department_id in source.role_pairs:
-            if not authorize_record(fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=department_id, owner_employee_id=None):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制角色分配")
-            pair = (role_id, department_id)
-            if pair in tgt_role_pairs:
-                skipped_existing += 1
-            else:
-                new_roles.append(pair)
-
-        for gid in source.group_ids:
-            if gid in tgt_group_ids:
-                skipped_existing += 1
-            else:
-                new_groups.append(gid)
-
-        for dg in source.direct_grants:
-            if not authorize_record(
-                fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=dg.department_id, owner_employee_id=None
-            ):
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制直接授权")
-            key = (dg.department_id, dg.grant_type, dg.permission_code, dg.field_key)
-            if key in tgt_direct_keys:
-                skipped_existing += 1
-            else:
-                new_directs.append(dg)
-
-        root_id: UUID | None = None
-        for dr in source.deny_rules:
-            if dr.department_id is not None:
-                if not authorize_record(
-                    fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=dr.department_id, owner_employee_id=None
-                ):
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标部门域复制拒绝规则")
-            else:
-                if root_id is None:
-                    root_id = await _load_root_department_id(tenant_session)
-                if not authorize_record(fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=root_id, owner_employee_id=None):
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "复制全租户拒绝规则需要在根部门域持有权限")
-            key = (dr.department_id, dr.rule_type, dr.permission_code, dr.field_key, dr.denied_level)
-            if key in tgt_deny_keys:
-                skipped_existing += 1
-            else:
-                new_denies.append(dr)
-
-        # 3. 越权拦截
-        group_role_rows: list[UserGroupRoleAssignment] = []
-        if new_groups:
-            group_role_rows = list(
-                (
-                    await tenant_session.execute(
-                        select(UserGroupRoleAssignment).where(
-                            UserGroupRoleAssignment.group_id.in_(new_groups),
-                            or_(
-                                UserGroupRoleAssignment.expires_at.is_(None),
-                                UserGroupRoleAssignment.expires_at > now,
-                            ),
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            for ga in group_role_rows:
-                if not authorize_record(
-                    fresh_ctx, GRANT_TEMPLATE_APPLY, domain_id=ga.department_id, owner_employee_id=None
-                ):
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权在用户组覆盖的部门域复制权限")
-
-        involved_role_ids = {rid for rid, _ in new_roles} | {ga.role_id for ga in group_role_rows}
-        if involved_role_ids:
-            depts = await load_department_closure(tenant_session)
-            role_defs = await load_reachable_role_definitions(tenant_session, assigned_role_ids=involved_role_ids)
-            role_map = {r.role_id: r for r in role_defs if isinstance(r.role_id, UUID)}
-
-            for rid, dept_id in new_roles:
-                rdef = role_map[rid]
-                covered, covers_self = role_coverage_for_department(dept_id, rdef, depts)
-                try:
-                    await ensure_within_operator(
-                        fresh_ctx,
-                        tenant_session,
-                        ProposedGrant(
-                            permission_codes=_resolve_role_full_perms(rid, role_map),
-                            field_levels=rdef.field_policies,
-                            covered_department_ids=frozenset(d for d in covered if isinstance(d, UUID)),
-                            covers_self=covers_self,
-                            self_anchor_department_id=dept_id,
-                        ),
-                        platform_session=platform_session,
-                        target_type="employee",
-                        target_id=target_emp.id,
-                        now=now,
-                    )
-                except AppError:
-                    committed_denial_audit = True
-                    raise
-
-            for ga in group_role_rows:
-                rdef = role_map[ga.role_id]
-                covered, covers_self = role_coverage_for_department(ga.department_id, rdef, depts)
-                try:
-                    await ensure_within_operator(
-                        fresh_ctx,
-                        tenant_session,
-                        ProposedGrant(
-                            permission_codes=_resolve_role_full_perms(ga.role_id, role_map),
-                            field_levels=rdef.field_policies,
-                            covered_department_ids=frozenset(d for d in covered if isinstance(d, UUID)),
-                            covers_self=covers_self,
-                            self_anchor_department_id=ga.department_id,
-                        ),
-                        platform_session=platform_session,
-                        target_type="employee",
-                        target_id=target_emp.id,
-                        now=now,
-                    )
-                except AppError:
-                    committed_denial_audit = True
-                    raise
-
-        for dg in new_directs:
+        for dg in changes.direct_grants:
             try:
                 await ensure_within_operator(
                     fresh_ctx,
@@ -3651,21 +3574,11 @@ async def copy_employee_permissions(
         # 4. 职责分离
         pending_roles = tuple(
             RoleAssignment(assignment_id=uuid4(), employee_id=target_emp.id, role_id=rid, department_id=did)
-            for rid, did in new_roles
-        )
-        pending_groups = tuple(
-            GroupRoleAssignment(
-                assignment_id=ga.id,
-                group_id=ga.group_id,
-                role_id=ga.role_id,
-                department_id=ga.department_id,
-                expires_at=ga.expires_at,
-            )
-            for ga in group_role_rows
+            for rid, did in changes.role_pairs
         )
         pending_direct_inputs: list[DirectGrantInput] = []
         new_direct_objs: list[EmployeeDirectGrant] = []
-        for dg in new_directs:
+        for dg in changes.direct_grants:
             new_id = uuid4()
             new_direct_objs.append(
                 EmployeeDirectGrant(
@@ -3694,7 +3607,7 @@ async def copy_employee_permissions(
             )
         pending_deny_inputs: list[EngineEmployeeDenyRule] = []
         new_deny_objs: list[EmployeeDenyRule] = []
-        for dr in new_denies:
+        for dr in changes.deny_rules:
             new_id = uuid4()
             new_deny_objs.append(
                 EmployeeDenyRule(
@@ -3747,7 +3660,7 @@ async def copy_employee_permissions(
             tenant_session,
             employee_id=target_emp.id,
             role_assignments=pending_roles,
-            group_ids=new_groups,
+            group_ids=changes.group_ids,
             actor_id=fresh_ctx.employee_id,
             now=now,
         )
@@ -3757,7 +3670,7 @@ async def copy_employee_permissions(
             tenant_session.add(obj)
         await tenant_session.flush()
 
-        created_total = len(pending_roles) + len(new_groups) + len(new_direct_objs) + len(new_deny_objs)
+        created_total = len(pending_roles) + len(changes.group_ids) + len(new_direct_objs) + len(new_deny_objs)
         if created_total > 0:
             await bump_policy_version(tenant_session, tenant_id=fresh_ctx.tenant_id, publisher=publisher)
         await write_tenant_audit(
@@ -3779,7 +3692,7 @@ async def copy_employee_permissions(
         result = ApplyGrantsResult(
             created=GrantCopyCreatedCounts(
                 role_assignments=len(pending_roles),
-                group_memberships=len(new_groups),
+                group_memberships=len(changes.group_ids),
                 direct_grants=len(new_direct_objs),
                 deny_rules=len(new_deny_objs),
             ),
