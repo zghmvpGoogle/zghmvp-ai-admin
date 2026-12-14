@@ -24,7 +24,7 @@ def lineage(plan: Plan, parameters: list[Parameter], target: str) -> str:
             sorted(
                 (
                     n.id,
-                    n.model_dump_json(),
+                    n.model_dump_json(exclude={"label"}),
                     [(e.source, e.source_port, e.target_port, e.ordinal) for e in graph.inputs[n.id]],
                 )
                 for n in graph.order

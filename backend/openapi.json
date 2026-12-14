@@ -36777,6 +36777,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "aggregate",
@@ -40314,6 +40327,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "chart",
@@ -40727,6 +40753,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -43028,6 +43067,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "config": {
             "$ref": "#/components/schemas/DatasetConfig"
           },
@@ -43247,6 +43299,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -44262,6 +44327,19 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Config Version"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "config": {
             "additionalProperties": true,
@@ -45789,6 +45867,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "config": {
             "$ref": "#/components/schemas/DatasetConfig"
           },
@@ -46507,6 +46598,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "filter",
@@ -46563,6 +46667,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -47176,6 +47293,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "join",
@@ -47427,6 +47557,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "lookup",
@@ -47608,6 +47751,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -49458,6 +49614,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -52390,6 +52559,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "python",
@@ -52496,6 +52678,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -53530,6 +53725,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "select_rename",
@@ -54519,6 +54727,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "sort",
@@ -54549,6 +54770,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -54614,6 +54848,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",
@@ -57254,6 +57501,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "trim",
@@ -57347,6 +57607,19 @@
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "type": {
             "type": "string",
             "const": "union",
@@ -57399,6 +57672,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,62}$",
             "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "type": {
             "type": "string",

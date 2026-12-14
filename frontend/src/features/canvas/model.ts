@@ -53,6 +53,8 @@ const FALLBACK_NODE_LABELS: Record<string, string> = {
 export function nodeDisplayName(plan: Plan, nodeId: string, specs?: Catalogue): string {
   const node = plan.nodes.find((n) => n.id === nodeId)
   if (!node) return '未知节点'
+  const custom = typeof node.label === 'string' ? node.label.trim() : ''
+  if (custom) return custom
   const label = specs?.[node.type]?.label ?? FALLBACK_NODE_LABELS[node.type] ?? '未知节点'
   let order = 0
   for (const candidate of plan.nodes) {
@@ -231,12 +233,27 @@ export function canonical(_key: string, value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value) || _key === 'columns') return value
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
 }
+function stripNodeLabel(node: Step): Step {
+  const copy = { ...node }
+  delete copy.label
+  return copy
+}
+
+function normalizeNodeForCompare(node: Step): Step {
+  const trimmed = typeof node.label === 'string' ? node.label.trim() : ''
+  if (trimmed) return { ...node, label: trimmed }
+  return stripNodeLabel(node)
+}
+
 export function normalizeDraftForCompare(draft: Pick<Draft, 'plan' | 'parameters'>) {
-  const { positions, ...rest } = draft.plan
+  const { positions, nodes, ...rest } = draft.plan
   const entries = Object.entries(positions ?? {})
     .filter(([, p]) => p != null)
     .sort(([a], [b]) => a.localeCompare(b))
-  const normalizedPlan = entries.length ? { ...rest, positions: Object.fromEntries(entries) } : rest
+  const normalizedNodes = nodes.map(normalizeNodeForCompare)
+  const normalizedPlan = entries.length
+    ? { ...rest, nodes: normalizedNodes, positions: Object.fromEntries(entries) }
+    : { ...rest, nodes: normalizedNodes }
   const normalizedParameters = [...draft.parameters].sort(
     (a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind),
   )
@@ -257,11 +274,11 @@ export function isDraftDirty(current: Pick<Draft, 'plan' | 'parameters'>, saved?
 }
 export function fingerprint(plan: Plan, id: string) {
   return JSON.stringify(
-    safeAncestors(plan, id).map((n) => [n, incoming(plan, n.id)]),
+    safeAncestors(plan, id).map((n) => [stripNodeLabel(n), incoming(plan, n.id)]),
     canonical,
   )
 }
-// 与后端 execution.lineage 保持一致：纳入全部参数声明、祖先节点及端口连线，忽略坐标、旁支与边 ID。
+// 与后端 execution.lineage 保持一致：纳入全部参数声明、祖先节点及端口连线，忽略坐标、自定义别名、旁支与边 ID。
 export function codeLineage(plan: Plan, parameters: Parameter[], target: string) {
   const params = [...parameters]
     .map((p) => [p.name, p.kind] as const)
@@ -270,7 +287,7 @@ export function codeLineage(plan: Plan, parameters: Parameter[], target: string)
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((n) => [
       n.id,
-      n,
+      stripNodeLabel(n),
       incoming(plan, n.id).map((e) => [e.source, e.source_port, e.target_port, e.ordinal] as const),
     ])
   return JSON.stringify([params, nodes], canonical)
@@ -296,30 +313,62 @@ export interface Context {
   datasets: DatasetItem[]
   schema: Results
 }
-export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: string) {
+export function canConnectReason(plan: Plan, link: Link, ctx: Context, replacing?: string): string | null {
   const { source, target, sourceHandle, targetHandle } = link
+  if (source === target) return '不能将节点连接到自身'
   const from = plan.nodes.find((n) => n.id === source),
     to = plan.nodes.find((n) => n.id === target)
-  if (!from || !to || !sourceHandle || !targetHandle || source === target) return false
+  if (!from || !to || !sourceHandle || !targetHandle) return '请选择有效的输出与输入端口'
   const output = specFor(ctx.specs, from.type).outputs.find((p) => p.name === sourceHandle)
   const spec = specFor(ctx.specs, to.type),
     input = spec.inputs.find((p) => p.name === targetHandle)
-  if (!output || !input || output.kind !== input.kind) return false
+  if (!output || !input || output.kind !== input.kind) return '所选端口类型不兼容'
   const edges = plan.edges.filter((e) => e.id !== replacing)
+  if (edges.length >= 128) return '画布连线数已达上限（128 条）'
+  if (edges.some((e) => e.target === target && e.target_port === targetHandle && !input.multiple)) {
+    return '该输入端口已有连线，请先断开或直接改接'
+  }
   if (
-    edges.length >= 128 ||
     edges.some(
       (e) =>
         e.target === target &&
         e.target_port === targetHandle &&
-        (!input.multiple || (e.source === source && e.source_port === sourceHandle)),
+        input.multiple &&
+        e.source === source &&
+        e.source_port === sourceHandle,
     )
-  )
-    return false
+  ) {
+    return '该端口已连接同一来源，不能重复连接'
+  }
   const path = ancestors({ ...plan, edges }, source)
-  if (path.some((n) => n.id === target) || !path.some((n) => isSource(n) && n.config.dataset_id)) return false
+  if (path.some((n) => n.id === target)) return '画布不允许循环连线'
+  if (!path.some((n) => isSource(n) && n.config.dataset_id)) return '请先为上游数据来源选择数据集后再连线'
   const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
-  if (!allowed(spec, upstream, targetHandle)) return false
+  if (!allowed(spec, upstream, targetHandle)) {
+    if (upstream.lookupPending && spec.privacy !== 'protect') {
+      return '查维后的涉人数据必须先按主部门保护汇总'
+    }
+    if (spec.privacy === 'row_filter' && upstream.personRelated) {
+      return '涉人数据禁止筛选或条件分流，请先按主部门保护汇总'
+    }
+    if (spec.privacy === 'combine' && upstream.personRelated) {
+      return '涉人数据禁止关联或追加合并，汇总前仅允许左查非涉人维表'
+    }
+    if (spec.privacy === 'lookup' && targetHandle === 'right' && upstream.personRelated) {
+      return '查维右表必须是非涉人维表'
+    }
+    if (spec.privacy === 'post' && upstream.personal) {
+      return '涉人明细需先按主部门保护汇总后才能执行后续计算'
+    }
+    if (spec.requires_grouped && !upstream.grouped) {
+      return `「${spec.label}」仅支持接在分组汇总结果之后`
+    }
+    const minMeasures = spec.min_measures ?? 0
+    if (minMeasures > 0 && upstream.measures.length < minMeasures) {
+      return `「${spec.label}」需要至少 ${formatNumber(minMeasures)} 个数值度量列`
+    }
+    return `「${spec.label}」与当前上游数据结构或隐私口径不兼容`
+  }
   const candidate = connect(plan, link, replacing)
   // 改接可能令整段下游失去保护汇总。只复用上游未变化的结构。
   for (const n of candidate.nodes) {
@@ -335,10 +384,14 @@ export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: str
         (state.personRelated && state.grouped && next.privacy === 'protect') ||
         (next.requires_grouped && !state.grouped)
       )
-        return false
+        return '改接后下游节点将违反分组或隐私保护规则'
     }
   }
-  return true
+  return null
+}
+
+export function canConnect(plan: Plan, link: Link, ctx: Context, replacing?: string) {
+  return canConnectReason(plan, link, ctx, replacing) === null
 }
 function normalize(edges: Edge[]) {
   return edges.map((e) => ({
@@ -464,6 +517,244 @@ export function removeNodeOnly({ plan, selected, parameters }: Draft): Draft {
       positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => id !== selected)),
     },
   }
+}
+
+export function removeNodes({ plan, selected, parameters }: Draft, nodeIds: readonly string[]): Draft {
+  const removed = new Set(nodeIds)
+  if (removed.size === 0) return { plan, selected, parameters }
+  const nodes = plan.nodes.filter((n) => !removed.has(n.id))
+  const nextSelected = removed.has(selected) ? (nodes[0]?.id ?? '') : selected
+  return {
+    selected: nextSelected,
+    parameters: parameters.filter((p) => usesParameter(nodes, p.name)),
+    plan: {
+      ...plan,
+      nodes,
+      edges: normalize(plan.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target))),
+      positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => !removed.has(id))),
+    },
+  }
+}
+
+export function insertNodeOnEdge(
+  draft: Draft,
+  edgeId: string,
+  spec: Spec,
+  ctx: Context,
+): { draft: Draft; nodeId: string } | { error: string } {
+  const edge = draft.plan.edges.find((e) => e.id === edgeId)
+  if (!edge) return { error: '找不到目标连线' }
+  if (!spec.can_add || !spec.inputs.length || !spec.outputs.length) {
+    return { error: `「${spec.label}」不支持插入到连线中点` }
+  }
+  if (draft.plan.nodes.length >= 64) return { error: '画布节点数已达上限（64 个）' }
+  if (draft.plan.edges.length >= 128) return { error: '画布连线数已达上限（128 条）' }
+
+  const fromPos = locate(draft.plan, edge.source)
+  const toPos = locate(draft.plan, edge.target)
+  const midPoint: Position = {
+    x: Math.round((fromPos.x + toPos.x) / 2),
+    y: Math.round((fromPos.y + toPos.y) / 2),
+  }
+
+  let index = draft.plan.nodes.length + 1
+  while (draft.plan.nodes.some((n) => n.id === `step_${String(index)}`)) index += 1
+  const newId = `step_${String(index)}`
+  const newNode = { id: newId, type: spec.type, config_version: spec.config_version, config: {} } as Step
+  const firstInput = spec.inputs[0]
+  if (!firstInput) return { error: `「${spec.label}」缺少输入端口` }
+
+  // 先拆除原边并在中点放置新节点，再校验两段连线是否符合数据流与隐私规则
+  const planWithNode: Plan = {
+    ...draft.plan,
+    nodes: [...draft.plan.nodes, newNode],
+    edges: draft.plan.edges.filter((e) => e.id !== edgeId),
+    positions: { ...draft.plan.positions, [newId]: midPoint },
+  }
+  const firstReason = canConnectReason(
+    planWithNode,
+    { source: edge.source, sourceHandle: edge.source_port, target: newId, targetHandle: firstInput.name },
+    ctx,
+  )
+  if (firstReason) return { error: firstReason }
+  const planFirst = connect(planWithNode, {
+    source: edge.source,
+    sourceHandle: edge.source_port,
+    target: newId,
+    targetHandle: firstInput.name,
+  })
+  const secondReason = canConnectReason(
+    planFirst,
+    { source: newId, sourceHandle: spec.primary, target: edge.target, targetHandle: edge.target_port },
+    ctx,
+  )
+  if (secondReason) return { error: secondReason }
+  const planSecond = connect(planFirst, {
+    source: newId,
+    sourceHandle: spec.primary,
+    target: edge.target,
+    targetHandle: edge.target_port,
+  })
+  return {
+    nodeId: newId,
+    draft: {
+      ...draft,
+      selected: newId,
+      port: spec.primary,
+      plan: planSecond,
+    },
+  }
+}
+
+export function duplicateNodes(
+  draft: Draft,
+  nodeIds: readonly string[],
+  ctx: Context,
+): { draft: Draft; pastedIds: string[] } | { error: string } {
+  const idSet = new Set(nodeIds)
+  const sources = draft.plan.nodes.filter((n) => idSet.has(n.id))
+  if (!sources.length) return { error: '请先选择要复制的节点' }
+  if (draft.plan.nodes.length + sources.length > 64) {
+    return { error: '复制后将超出画布 64 个节点上限' }
+  }
+
+  for (const node of sources) {
+    const spec = ctx.specs[node.type]
+    if (!spec?.can_add) {
+      return { error: `选区包含当前权限不可新增的节点（${nodeDisplayName(draft.plan, node.id, ctx.specs)}）` }
+    }
+  }
+
+  const existingPersonCount = draft.plan.nodes.filter(
+    (n) => isSource(n) && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+  ).length
+  const copiedPersonCount = sources.filter(
+    (n) => isSource(n) && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+  ).length
+  if (existingPersonCount + copiedPersonCount > 1) {
+    return { error: '全图最多只能包含一个涉人数据入口，无法复制涉人来源节点' }
+  }
+
+  const idMap = new Map<string, string>()
+  const existingIds = new Set(draft.plan.nodes.map((n) => n.id))
+  const nextNodes: Step[] = [...draft.plan.nodes]
+  const nextPositions: Record<string, unknown> = { ...(draft.plan.positions ?? {}) }
+  const pastedIds: string[] = []
+
+  for (const orig of sources) {
+    const isSrc = isSource(orig)
+    let seq = isSrc ? 1 : nextNodes.length + 1
+    const makeId = () => (isSrc ? (seq === 1 ? 'root' : `root_${String(seq)}`) : `step_${String(seq)}`)
+    while (existingIds.has(makeId())) seq += 1
+    const clonedId = makeId()
+    existingIds.add(clonedId)
+    idMap.set(orig.id, clonedId)
+    pastedIds.push(clonedId)
+
+    const clonedConfig = structuredClone(orig.config)
+    const clonedNode = {
+      ...orig,
+      id: clonedId,
+      config: clonedConfig,
+    } as Step
+    nextNodes.push(clonedNode)
+
+    const basePos = locate(draft.plan, orig.id)
+    nextPositions[clonedId] = { x: Math.round(basePos.x + 48), y: Math.round(basePos.y + 48) }
+  }
+
+  let nextPlan: Plan = {
+    ...draft.plan,
+    nodes: nextNodes,
+    positions: nextPositions,
+  }
+
+  const internalEdges = draft.plan.edges.filter((e) => idSet.has(e.source) && idSet.has(e.target))
+  for (const edge of internalEdges) {
+    const mappedSource = idMap.get(edge.source)
+    const mappedTarget = idMap.get(edge.target)
+    if (!mappedSource || !mappedTarget) continue
+    if (
+      canConnect(
+        nextPlan,
+        {
+          source: mappedSource,
+          sourceHandle: edge.source_port,
+          target: mappedTarget,
+          targetHandle: edge.target_port,
+        },
+        ctx,
+      )
+    ) {
+      nextPlan = connect(nextPlan, {
+        source: mappedSource,
+        sourceHandle: edge.source_port,
+        target: mappedTarget,
+        targetHandle: edge.target_port,
+      })
+    }
+  }
+
+  return {
+    pastedIds,
+    draft: {
+      ...draft,
+      selected: pastedIds[pastedIds.length - 1] ?? draft.selected,
+      plan: nextPlan,
+    },
+  }
+}
+
+export type AlignMode = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
+
+export function alignNodes(draft: Draft, nodeIds: readonly string[], mode: AlignMode): Draft {
+  const targets = nodeIds.filter((id) => draft.plan.nodes.some((n) => n.id === id))
+  if (targets.length < 2) return draft
+  const coords = targets.map((id) => ({ id, pos: locate(draft.plan, id) }))
+  const xs = coords.map((c) => c.pos.x)
+  const ys = coords.map((c) => c.pos.y)
+  const targetX =
+    mode === 'left'
+      ? Math.min(...xs)
+      : mode === 'right'
+        ? Math.max(...xs)
+        : Math.round((Math.min(...xs) + Math.max(...xs)) / 2)
+  const targetY =
+    mode === 'top'
+      ? Math.min(...ys)
+      : mode === 'bottom'
+        ? Math.max(...ys)
+        : Math.round((Math.min(...ys) + Math.max(...ys)) / 2)
+
+  const positions: Record<string, unknown> = { ...(draft.plan.positions ?? {}) }
+  for (const { id, pos } of coords) {
+    if (mode === 'left' || mode === 'center' || mode === 'right') {
+      positions[id] = { x: targetX, y: pos.y }
+    } else {
+      positions[id] = { x: pos.x, y: targetY }
+    }
+  }
+  return { ...draft, plan: { ...draft.plan, positions } }
+}
+
+export function distributeNodes(draft: Draft, nodeIds: readonly string[], axis: 'horizontal' | 'vertical'): Draft {
+  const targets = nodeIds.filter((id) => draft.plan.nodes.some((n) => n.id === id))
+  if (targets.length < 3) return draft
+  const coords = targets
+    .map((id) => ({ id, pos: locate(draft.plan, id) }))
+    .sort((a, b) => (axis === 'horizontal' ? a.pos.x - b.pos.x : a.pos.y - b.pos.y))
+  const first = coords[0]
+  const last = coords[coords.length - 1]
+  if (!first || !last) return draft
+  const start = axis === 'horizontal' ? first.pos.x : first.pos.y
+  const end = axis === 'horizontal' ? last.pos.x : last.pos.y
+  const step = (end - start) / (coords.length - 1)
+  const positions: Record<string, unknown> = { ...(draft.plan.positions ?? {}) }
+  coords.forEach(({ id, pos }, index) => {
+    const value = Math.round(start + step * index)
+    positions[id] = axis === 'horizontal' ? { x: value, y: pos.y } : { x: pos.x, y: value }
+  })
+  return { ...draft, plan: { ...draft.plan, positions } }
 }
 export function missingPorts(plan: Plan, id: string, spec: Spec) {
   const edges = incoming(plan, id)
@@ -885,7 +1176,7 @@ interface Workspace {
   inspectInput: (edge: string) => void
   issues: Issue[]
   select: (id: string, port?: string) => void
-  edit: (draft: Draft, proposalId?: string) => void
+  edit: (draft: Draft, proposalId?: string, options?: { mergeHistory?: boolean }) => void
   undo: () => void
   redo: () => void
   open: (item?: CanvasItem, keepHistory?: boolean) => void
@@ -1011,8 +1302,13 @@ export function createWorkspace() {
     select: (id, port) => {
       set((s) => ({ inputEdge: undefined, current: { ...s.current, selected: id, port } }))
     },
-    edit: (current, proposalId) => {
-      set((s) => ({ ...invalidate(s, current), proposalId, past: [...s.past.slice(-49), s.current], future: [] }))
+    edit: (current, proposalId, options) => {
+      set((s) => ({
+        ...invalidate(s, current),
+        proposalId,
+        past: options?.mergeHistory && s.past.length > 0 ? s.past : [...s.past.slice(-49), s.current],
+        future: [],
+      }))
     },
     undo: () => {
       set((s) => {

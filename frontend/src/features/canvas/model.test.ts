@@ -7,16 +7,21 @@ import { applyReviewed, captureBase, difference, isCurrent } from './proposal'
 import {
   address,
   affectedByRemoveBranch,
+  alignNodes,
   ancestors,
   canConnect,
+  canConnectReason,
   codeLineage,
   connect,
   createWorkspace,
   disconnect,
+  distributeNodes,
   draftIssues,
   draftOf,
+  duplicateNodes,
   fingerprint,
   formatAnalysisActionError,
+  insertNodeOnEdge,
   inspectPlanIntegrity,
   isDatabaseInput,
   isDraftDirty,
@@ -31,6 +36,7 @@ import {
   protection,
   removeBranch,
   removeNodeOnly,
+  removeNodes,
   runPorts,
   savedPythonPending,
   structure,
@@ -614,5 +620,123 @@ describe('端口图画布', () => {
     expect(iconFor('totally_unknown_icon')).toBe(Box)
     expect(normalizeCategory('整理数据')).toBe('变换')
     expect(normalizeCategory('展示')).toBe('输出与展示')
+  })
+
+  it('自定义节点别名优先显示、不影响血缘，并支持非法连线原因、中点插节点、安全复制粘贴、对齐分布与合并撤销', () => {
+    const deptDs: DatasetItem = {
+      id: '00000000-0000-4000-8000-000000000901',
+      name: '部门表',
+      kind: 'departments',
+      version: 1,
+      columns: { name: 'dimension', score: 'measure' },
+      group_by: ['name'],
+      filterable: ['name', 'score'],
+      person_related: false,
+      can_edit: true,
+    }
+    const personDs: DatasetItem = {
+      id: '00000000-0000-4000-8000-000000000902',
+      name: '员工表',
+      kind: 'employees',
+      version: 1,
+      columns: { department_name: 'dimension' },
+      group_by: ['department_name'],
+      filterable: [],
+      person_related: true,
+      can_edit: true,
+    }
+    const ctx = { specs, datasets: [deptDs, personDs], schema: {} }
+
+    const baseDraft: Draft = {
+      selected: 'out',
+      parameters: [],
+      plan: {
+        schema_version: 2,
+        nodes: [
+          { id: 'root', type: 'dataset', config_version: 1, label: '华东入口', config: { dataset_id: deptDs.id } },
+          { id: 'out', type: 'output', config_version: 1, config: { display: 'table' } },
+        ],
+        edges: [{ id: 'e1', source: 'root', source_port: 'output', target: 'out', target_port: 'main', ordinal: 0 }],
+        positions: { root: { x: 0, y: 0 }, out: { x: 400, y: 100 } },
+      },
+    }
+    expect(nodeDisplayName(baseDraft.plan, 'root', specs)).toBe('华东入口')
+    expect(nodeDisplayName(baseDraft.plan, 'out', specs)).toBe('输出 1')
+
+    // 修改别名不影响 codeLineage
+    const renamedPlan = {
+      ...baseDraft.plan,
+      nodes: baseDraft.plan.nodes.map((n) => (n.id === 'root' ? { ...n, label: '华南入口' } : n)),
+    }
+    expect(codeLineage(baseDraft.plan, [], 'out')).toBe(codeLineage(renamedPlan, [], 'out'))
+
+    // 非法连线给出明确中文原因（涉人入口禁止筛选）
+    const personPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [
+        { id: 'p_root', type: 'dataset', config_version: 1, config: { dataset_id: personDs.id } },
+        { id: 'flt', type: 'filter', config_version: 1, config: { column: 'department_name', op: 'eq' } },
+      ],
+      edges: [],
+    }
+    expect(
+      canConnectReason(
+        personPlan,
+        { source: 'p_root', sourceHandle: 'output', target: 'flt', targetHandle: 'main' },
+        ctx,
+      ),
+    ).toContain('涉人数据禁止筛选')
+
+    // 连线中点插入节点
+    const inserted = insertNodeOnEdge(baseDraft, 'e1', specFor(specs, 'sort'), ctx)
+    expect('error' in inserted).toBe(false)
+    if (!('error' in inserted)) {
+      expect(inserted.draft.plan.nodes).toHaveLength(3)
+      expect(inserted.draft.plan.edges).toHaveLength(2)
+      expect(locate(inserted.draft.plan, inserted.nodeId)).toEqual({ x: 200, y: 50 })
+    }
+
+    // 复制涉人入口受全图最多 1 个涉人入口限制
+    const personDraft: Draft = { selected: 'p_root', parameters: [], plan: personPlan }
+    const badDup = duplicateNodes(personDraft, ['p_root'], ctx)
+    expect('error' in badDup).toBe(true)
+
+    // 复制非涉人子图保留内部连线并偏移坐标
+    const okDup = duplicateNodes(baseDraft, ['root', 'out'], ctx)
+    expect('error' in okDup).toBe(false)
+    if (!('error' in okDup)) {
+      expect(okDup.pastedIds).toHaveLength(2)
+      expect(okDup.draft.plan.nodes).toHaveLength(4)
+      expect(okDup.draft.plan.edges).toHaveLength(2)
+    }
+
+    // 对齐、分布与批量删除
+    const threeNodes: Draft = {
+      selected: 'n1',
+      parameters: [],
+      plan: {
+        schema_version: 2,
+        nodes: [
+          { id: 'n1', type: 'output', config_version: 1, config: {} },
+          { id: 'n2', type: 'output', config_version: 1, config: {} },
+          { id: 'n3', type: 'output', config_version: 1, config: {} },
+        ],
+        edges: [],
+        positions: { n1: { x: 0, y: 10 }, n2: { x: 50, y: 80 }, n3: { x: 300, y: 20 } },
+      },
+    }
+    const aligned = alignNodes(threeNodes, ['n1', 'n2', 'n3'], 'top')
+    expect(locate(aligned.plan, 'n2').y).toBe(10)
+    const distributed = distributeNodes(aligned, ['n1', 'n2', 'n3'], 'horizontal')
+    expect(locate(distributed.plan, 'n2').x).toBe(150)
+    const pruned = removeNodes(distributed, ['n2', 'n3'])
+    expect(pruned.plan.nodes).toHaveLength(1)
+
+    // 合并撤销栈（mergeHistory）
+    const ws = createWorkspace()
+    ws.getState().edit(baseDraft)
+    expect(ws.getState().past).toHaveLength(1)
+    ws.getState().edit({ ...baseDraft, plan: renamedPlan }, undefined, { mergeHistory: true })
+    expect(ws.getState().past).toHaveLength(1)
   })
 })

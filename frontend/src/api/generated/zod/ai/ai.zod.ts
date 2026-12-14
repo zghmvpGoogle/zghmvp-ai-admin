@@ -1052,6 +1052,9 @@ export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemIdRegExp =
 export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemTypeRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemConfigVersionMin = 1;
 
+export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemLabelOneMin = 1;
+export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemLabelOneMax = 40;
+
 export const streamAnalysisChatBodyProposalOneDraftDefinitionNodesMax = 64;
 
 export const streamAnalysisChatBodyProposalOneDraftParametersItemNameRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1094,6 +1097,7 @@ export const StreamAnalysisChatBody = zod.object({
   "id": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemIdRegExp),
   "type": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemTypeRegExp),
   "config_version": zod.int().min(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemConfigVersionMin),
+  "label": zod.union([zod.string().min(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemLabelOneMin).max(streamAnalysisChatBodyProposalOneDraftDefinitionNodesItemLabelOneMax),zod.null()]).optional(),
   "config": zod.record(zod.string(), zod.unknown())
 })).max(streamAnalysisChatBodyProposalOneDraftDefinitionNodesMax)
 }),

@@ -31,6 +31,7 @@ import { describeSelection } from './assistant'
 import { CanvasBanners } from './CanvasBanners'
 import { CanvasGraph, layout } from './CanvasGraph'
 import { CanvasHeader, ShortcutsDialog } from './CanvasHeader'
+import { CommandPalette } from './CommandPalette'
 import { formatShortcut, isEditableShortcutTarget, type CanvasCommandMap } from './commands'
 import { Dialog } from './Dialogs'
 import { contentOf, useDraftSession } from './drafts'
@@ -43,6 +44,7 @@ import {
   createWorkspace,
   describeIssue,
   draftIssues,
+  duplicateNodes,
   formatAnalysisActionError,
   inspectPlanIntegrity,
   isDatabaseInput,
@@ -63,6 +65,7 @@ import {
   type Step,
 } from './model'
 import { NodeEditor } from './NodeEditor'
+import { NodeInspector } from './NodeInspector'
 import { NodeLibrary } from './NodeLibrary'
 import { difference } from './proposal'
 import { codeDigest, PythonConfirmation } from './PythonConfirmation'
@@ -71,7 +74,7 @@ import { useCanvasRun } from './run'
 import { allowed, catalogue, type Spec } from './schema'
 
 type ModalState =
-  | { type: 'library' | 'save' | 'confirm' | 'discard' | 'shortcuts' }
+  | { type: 'library' | 'save' | 'confirm' | 'discard' | 'shortcuts' | 'palette' }
   | { type: 'remove'; nodeId: string }
   | { type: 'edit'; node: Step }
   | { type: 'run'; target?: string; port?: string }
@@ -155,12 +158,14 @@ export function CanvasPage({
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [dockAutoExpand, setDockAutoExpand] = useState(0)
   const [dockToggleSignal, setDockToggleSignal] = useState(0)
   const [revealRequest, requestReveal] = useState<{ id: string }>()
   const [liveMessage, setLiveMessage] = useState('')
   const [toastMessage, setToastMessage] = useState('')
   const narrow = useRef<boolean | undefined>(undefined)
+  const wideForInspector = useRef<boolean | undefined>(undefined)
 
   const announce = useCallback((text: string) => {
     setLiveMessage(text)
@@ -184,11 +189,17 @@ export function CanvasPage({
     if (!container) return
     const observer = new ResizeObserver(([entry]) => {
       if (!entry?.contentRect.width) return
-      const next = entry.contentRect.width < 640
+      const width = entry.contentRect.width
+      const next = width < 640
       if (next !== narrow.current) {
         narrow.current = next
         requestReveal(undefined)
         collapse(next)
+      }
+      const nextWide = width >= 1024
+      if (nextWide !== wideForInspector.current) {
+        wideForInspector.current = nextWide
+        setInspectorOpen(nextWide)
       }
     })
     observer.observe(container)
@@ -721,7 +732,7 @@ export function CanvasPage({
   const runAutoLayout = () => {
     if (!editable || !root || busy || !planSafe) return
     action.mutate(async () => {
-      edit({ ...current, plan: await layout(plan, specs, visibleResults) })
+      edit({ ...current, plan: await layout(plan, specs) })
       requestFit((n) => n + 1)
       announce('已完成自动布局')
     })
@@ -801,6 +812,24 @@ export function CanvasPage({
         if (node) configure(node)
       },
     },
+    duplicateNode: {
+      id: 'duplicateNode',
+      label: '复制选中节点',
+      shortcut: '⌘C/V',
+      enabled: editable && !busy && planSafe && Boolean(node),
+      run: () => {
+        if (!node) return
+        const res = duplicateNodes(current, [node.id], { specs, datasets, schema: known })
+        if ('error' in res) {
+          showToast(res.error)
+          announce(res.error)
+          return
+        }
+        edit(res.draft)
+        showToast(`已复制「${nodeDisplayName(plan, node.id, specs)}」`)
+        announce(`已复制「${nodeDisplayName(plan, node.id, specs)}」`)
+      },
+    },
     deleteNode: {
       id: 'deleteNode',
       label: '删除节点',
@@ -839,6 +868,15 @@ export function CanvasPage({
         collapse(!collapsed)
       },
     },
+    toggleInspector: {
+      id: 'toggleInspector',
+      label: inspectorOpen ? '收起属性面板' : '展开属性面板',
+      shortcut: '⌘I',
+      enabled: !catalogFailed && !corruptedMessage,
+      run: () => {
+        setInspectorOpen((prev) => !prev)
+      },
+    },
     toggleDock: {
       id: 'toggleDock',
       label: '切换结果区',
@@ -846,6 +884,15 @@ export function CanvasPage({
       enabled: !catalogFailed,
       run: () => {
         setDockToggleSignal((n) => n + 1)
+      },
+    },
+    openCommandPalette: {
+      id: 'openCommandPalette',
+      label: '打开命令面板',
+      shortcut: '⌘K',
+      enabled: !catalogFailed,
+      run: () => {
+        show({ type: 'palette' })
       },
     },
     openShortcuts: {
@@ -972,6 +1019,16 @@ export function CanvasPage({
         if (cmds.toggleLibrary.enabled) cmds.toggleLibrary.run()
         return
       }
+      if (mod && keyLower === 'i') {
+        event.preventDefault()
+        if (cmds.toggleInspector.enabled) cmds.toggleInspector.run()
+        return
+      }
+      if (mod && keyLower === 'k') {
+        event.preventDefault()
+        if (cmds.openCommandPalette.enabled) cmds.openCommandPalette.run()
+        return
+      }
       if (mod && keyLower === 'j') {
         event.preventDefault()
         if (cmds.toggleDock.enabled) cmds.toggleDock.run()
@@ -1074,6 +1131,7 @@ export function CanvasPage({
       <CanvasHeader
         saved={saved}
         collapsed={collapsed}
+        inspectorOpen={inspectorOpen}
         canToggleLibrary={showLibraryPanel}
         catalogFailed={catalogFailed}
         manage={manage}
@@ -1093,6 +1151,7 @@ export function CanvasPage({
         cancelling={execution.cancelling}
         commands={commands}
         onToggleLibrary={commands.toggleLibrary.run}
+        onToggleInspector={commands.toggleInspector.run}
         onBackToHub={handleBackToHub}
         onNew={() => {
           requestOpen()
@@ -1389,6 +1448,7 @@ export function CanvasPage({
                           canUndo={commands.undo.enabled}
                           canRedo={commands.redo.enabled}
                           onAnnounce={announce}
+                          onToast={showToast}
                         />
                       </div>
                       {toastMessage && !error && !corruptedMessage && (
@@ -1475,11 +1535,46 @@ export function CanvasPage({
                 </>
               )}
             </section>
+
+            {inspectorOpen && !corruptedMessage && !comparison && planSafe && (
+              <NodeInspector
+                saved={saved}
+                specs={specs}
+                draft={current}
+                datasets={datasets}
+                schema={known}
+                results={visibleResults}
+                issues={problems}
+                editable={editable && (node?.type !== 'python' || author)}
+                busy={busy}
+                onCommit={(next, options) => {
+                  edit(next, undefined, options)
+                }}
+                onOpenModal={configure}
+                onLocateNode={locateNode}
+                onCollapse={() => {
+                  setInspectorOpen(false)
+                }}
+                onToast={showToast}
+              />
+            )}
           </div>
         </Workbench>
       )}
 
       {modal?.type === 'shortcuts' && <ShortcutsDialog close={close} />}
+
+      {modal?.type === 'palette' && (
+        <CommandPalette
+          commands={commands}
+          specs={specs}
+          canAddNodes={editable && !busy && plan.nodes.length < 64}
+          onAddNode={(spec) => {
+            add(spec)
+          }}
+          onClose={close}
+        />
+      )}
 
       {modal?.type === 'edit' && planSafe && (
         <NodeEditor

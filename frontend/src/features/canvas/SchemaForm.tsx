@@ -1,5 +1,6 @@
-import { Button, TextArea } from '@heroui/react'
-import { useRef } from 'react'
+import { Button, InputGroup, TextArea } from '@heroui/react'
+import { Maximize2, Search, X } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { z } from 'zod'
 import type { DatasetItem, Parameter } from '@/api/generated/model'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
@@ -34,9 +35,268 @@ interface Props {
   readOnly: boolean
   pivotWarning?: string
   invalidFields?: string[]
+  onExpandCode?: () => void
 }
 const tableRows = z.array(z.record(z.string(), z.unknown()))
 const mapping = z.record(z.string(), z.string())
+
+function ColumnsPicker({
+  label,
+  choices,
+  selected,
+  personal,
+  readOnly,
+  onChange,
+}: {
+  label: string
+  choices: string[]
+  selected: string[]
+  personal: boolean
+  readOnly: boolean
+  onChange: (next: string[]) => void
+}) {
+  const [query, setQuery] = useState('')
+  const showTools = choices.length >= 6
+  const needle = query.trim().toLowerCase()
+  const visible = needle ? choices.filter((c) => c.toLowerCase().includes(needle)) : choices
+
+  const applySelection = (next: string[]) => {
+    onChange(personal ? ['department_name', ...next.filter((v) => choices.includes(v))] : next)
+  }
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium text-foreground">{label}</span>
+        {showTools && !readOnly && (
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5 text-xs"
+              onPress={() => {
+                applySelection([...new Set([...selected, ...visible])])
+              }}
+            >
+              全选
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5 text-xs"
+              onPress={() => {
+                const toggled = visible.filter((c) => !selected.includes(c))
+                const rest = selected.filter((c) => !visible.includes(c))
+                applySelection([...rest, ...toggled])
+              }}
+            >
+              反选
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5 text-xs"
+              onPress={() => {
+                applySelection(selected.filter((c) => !visible.includes(c)))
+              }}
+            >
+              清空
+            </Button>
+          </div>
+        )}
+      </div>
+      {showTools && (
+        <InputGroup className="h-7">
+          <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
+            <Search size={13} aria-hidden />
+          </InputGroup.Prefix>
+          <InputGroup.Input
+            aria-label={`搜索${label}`}
+            placeholder="搜索列名…"
+            className="min-w-0 flex-1 text-xs"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+            }}
+          />
+          {query && (
+            <InputGroup.Suffix className="border-s-0 ps-0">
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="size-6 min-w-6"
+                aria-label="清空列搜索"
+                onPress={() => {
+                  setQuery('')
+                }}
+              >
+                <X size={12} aria-hidden />
+              </Button>
+            </InputGroup.Suffix>
+          )}
+        </InputGroup>
+      )}
+      <div className="flex max-h-48 flex-wrap gap-x-3 gap-y-2 overflow-y-auto overscroll-contain">
+        {visible.map((c) => (
+          <ProCheckbox
+            key={c}
+            label={c}
+            disabled={readOnly}
+            checked={selected.includes(c)}
+            className="break-all"
+            onChange={(checked) => {
+              const next = checked ? [...selected, c] : selected.filter((v) => v !== c)
+              applySelection(next)
+            }}
+          />
+        ))}
+        {visible.length === 0 && <p className="text-xs text-muted">无匹配列</p>}
+      </div>
+    </div>
+  )
+}
+
+function MappingPicker({
+  allColumns,
+  columns,
+  readOnly,
+  onChange,
+}: {
+  allColumns: string[]
+  columns: Record<string, string>
+  readOnly: boolean
+  onChange: (next: Record<string, string>) => void
+}) {
+  const [query, setQuery] = useState('')
+  const showTools = allColumns.length >= 6
+  const needle = query.trim().toLowerCase()
+  const visible = needle ? allColumns.filter((c) => c.toLowerCase().includes(needle)) : allColumns
+
+  return (
+    <div className="grid min-w-0 gap-2">
+      {showTools && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <InputGroup className="h-7 min-w-36 flex-1">
+            <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
+              <Search size={13} aria-hidden />
+            </InputGroup.Prefix>
+            <InputGroup.Input
+              aria-label="搜索可选列"
+              placeholder="搜索列名…"
+              className="min-w-0 flex-1 text-xs"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+              }}
+            />
+          </InputGroup>
+          {!readOnly && (
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-1.5 text-xs"
+                onPress={() => {
+                  const next = { ...columns }
+                  for (const c of visible) if (!Object.hasOwn(next, c)) next[c] = c
+                  onChange(next)
+                }}
+              >
+                全选
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-1.5 text-xs"
+                onPress={() => {
+                  const visibleSet = new Set(visible)
+                  const kept = Object.entries(columns).filter(([name]) => !visibleSet.has(name))
+                  const added = visible.filter((c) => !Object.hasOwn(columns, c)).map((c) => [c, c] as const)
+                  onChange(Object.fromEntries([...kept, ...added]))
+                }}
+              >
+                反选
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="grid max-h-60 min-w-0 gap-2 overflow-y-auto overscroll-contain">
+        {visible.map((c) => (
+          <div key={c} className="grid min-w-0 items-center gap-2 sm:grid-cols-2">
+            <ProCheckbox
+              label={c}
+              disabled={readOnly}
+              className="break-all"
+              checked={Object.hasOwn(columns, c)}
+              onChange={(checked) => {
+                onChange(
+                  checked
+                    ? { ...columns, [c]: c }
+                    : Object.fromEntries(Object.entries(columns).filter(([name]) => name !== c)),
+                )
+              }}
+            />
+            {typeof columns[c] === 'string' && (
+              <Text
+                label="改为"
+                value={columns[c]}
+                disabled={readOnly}
+                change={(v) => {
+                  onChange({ ...columns, [c]: v })
+                }}
+              />
+            )}
+          </div>
+        ))}
+        {visible.length === 0 && <p className="text-xs text-muted">无匹配列</p>}
+      </div>
+    </div>
+  )
+}
+
+function FormulaFieldPills({ names, onInsert }: { names: string[]; onInsert: (name: string) => void }) {
+  const [query, setQuery] = useState('')
+  const showSearch = names.length >= 6
+  const needle = query.trim().toLowerCase()
+  const visible = needle ? names.filter((n) => n.toLowerCase().includes(needle)) : names
+  return (
+    <div className="grid gap-1.5">
+      {showSearch && (
+        <InputGroup className="h-7">
+          <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
+            <Search size={13} aria-hidden />
+          </InputGroup.Prefix>
+          <InputGroup.Input
+            aria-label="搜索可插入字段"
+            placeholder="搜索可插入字段…"
+            className="min-w-0 flex-1 text-xs"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+            }}
+          />
+        </InputGroup>
+      )}
+      <div className="flex flex-wrap gap-1" role="group" aria-label="插入字段">
+        {visible.map((name) => (
+          <Button
+            size="sm"
+            variant="secondary"
+            key={name}
+            onPress={() => {
+              onInsert(name)
+            }}
+          >
+            {name}
+          </Button>
+        ))}
+        {visible.length === 0 && <span className="text-xs text-muted">无匹配字段</span>}
+      </div>
+    </div>
+  )
+}
 
 export function SchemaForm(props: Props) {
   const { spec, fields, values, inputs, dataset, kind, setKind, change, readOnly, pivotWarning } = props
@@ -150,22 +410,14 @@ export function SchemaForm(props: Props) {
           if (s.personal && !choices.length && !staleColumns.length) return <p key={key}>仅按部门汇总</p>
           return (
             <div key={key} className="grid gap-2">
-              <span>{s.personal ? '按主部门汇总，可附加部门标签' : label}</span>
-              <div className="flex flex-wrap gap-3">
-                {choices.map((c) => (
-                  <ProCheckbox
-                    key={c}
-                    label={c}
-                    disabled={readOnly}
-                    checked={selected.includes(c)}
-                    className="break-all"
-                    onChange={(checked) => {
-                      const next = checked ? [...selected, c] : selected.filter((v) => v !== c)
-                      set(s.personal ? ['department_name', ...next.filter((v) => choices.includes(v))] : next)
-                    }}
-                  />
-                ))}
-              </div>
+              <ColumnsPicker
+                label={s.personal ? '按主部门汇总，可附加部门标签' : label}
+                choices={choices}
+                selected={selected}
+                personal={s.personal}
+                readOnly={readOnly}
+                onChange={set}
+              />
               {staleColumns.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/40 bg-danger-soft/30 px-2.5 py-1.5 text-xs text-danger">
                   <span role="alert">已选列「{staleColumns.join('、')}」在上游已移除或改名。</span>
@@ -232,33 +484,7 @@ export function SchemaForm(props: Props) {
                   </div>
                 </div>
               )}
-              {s.columns.map((c) => (
-                <div key={c} className="grid min-w-0 items-center gap-2 sm:grid-cols-2">
-                  <ProCheckbox
-                    label={c}
-                    disabled={readOnly}
-                    className="break-all"
-                    checked={Object.hasOwn(columns, c)}
-                    onChange={(checked) => {
-                      set(
-                        checked
-                          ? { ...columns, [c]: c }
-                          : Object.fromEntries(Object.entries(columns).filter(([name]) => name !== c)),
-                      )
-                    }}
-                  />
-                  {typeof columns[c] === 'string' && (
-                    <Text
-                      label="改为"
-                      value={columns[c]}
-                      disabled={readOnly}
-                      change={(v) => {
-                        set({ ...columns, [c]: v })
-                      }}
-                    />
-                  )}
-                </div>
-              ))}
+              <MappingPicker allColumns={s.columns} columns={columns} readOnly={readOnly} onChange={set} />
             </div>
           )
         }
@@ -371,10 +597,20 @@ export function SchemaForm(props: Props) {
         case 'formula':
           return (
             <div key={key} className="grid min-w-0 gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">{label}</span>
+                {props.onExpandCode && (
+                  <Button size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-xs" onPress={props.onExpandCode}>
+                    <Maximize2 size={12} aria-hidden />
+                    展开代码工作室
+                  </Button>
+                )}
+              </div>
               <label className="grid gap-1">
-                {label}
+                <span className="sr-only">{label}</span>
                 <TextArea
                   ref={expression}
+                  aria-label={label}
                   value={text}
                   maxLength={1024}
                   rows={3}
@@ -388,31 +624,23 @@ export function SchemaForm(props: Props) {
               </label>
               <p className="text-xs text-muted">{f.description}</p>
               {!readOnly && (
-                <div className="flex flex-wrap gap-1" role="group" aria-label="插入字段">
-                  {(s.personRelated ? s.measures : s.columns).map((name) => (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      key={name}
-                      onPress={() => {
-                        const field = expression.current
-                        if (!field) return
-                        const start = field.selectionStart
-                        const next = text.slice(0, start) + name + text.slice(field.selectionEnd)
-                        if (next.length > 1024) return
-                        set(next)
-                        requestAnimationFrame(() => {
-                          if (field.isConnected) {
-                            field.focus()
-                            field.setSelectionRange(start + name.length, start + name.length)
-                          }
-                        })
-                      }}
-                    >
-                      {name}
-                    </Button>
-                  ))}
-                </div>
+                <FormulaFieldPills
+                  names={s.personRelated ? s.measures : s.columns}
+                  onInsert={(name) => {
+                    const field = expression.current
+                    if (!field) return
+                    const start = field.selectionStart
+                    const next = text.slice(0, start) + name + text.slice(field.selectionEnd)
+                    if (next.length > 1024) return
+                    set(next)
+                    requestAnimationFrame(() => {
+                      if (field.isConnected) {
+                        field.focus()
+                        field.setSelectionRange(start + name.length, start + name.length)
+                      }
+                    })
+                  }}
+                />
               )}
             </div>
           )
@@ -420,8 +648,23 @@ export function SchemaForm(props: Props) {
           if (!f['x-language']) throw new Error('代码字段缺少语言')
           const Editor = f['x-language'] === 'python' ? PythonEditor : SqlEditor
           return (
-            <div key={key} className="grid min-w-0 gap-3">
-              <p>{s.personal ? (f['x-person-description'] ?? f.description) : f.description}</p>
+            <div key={key} className="grid min-w-0 gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-muted">
+                  {s.personal ? (f['x-person-description'] ?? f.description) : f.description}
+                </p>
+                {props.onExpandCode && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 gap-1 px-2 text-xs"
+                    onPress={props.onExpandCode}
+                  >
+                    <Maximize2 size={12} aria-hidden />
+                    展开代码工作室
+                  </Button>
+                )}
+              </div>
               <Editor value={text} readOnly={readOnly} onChange={set} />
             </div>
           )

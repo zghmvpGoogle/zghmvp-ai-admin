@@ -226,7 +226,10 @@ def draft_changes(
     else:
         config = {"expression": code, "alias": old.config.get("alias") if old else "calculated"}
     parsed = registry.parse(kind, target.id if old else _id(), 1, config)
-    node = DraftNode.model_validate(parsed.model_dump(mode="json"))
+    node_data = parsed.model_dump(mode="json")
+    if old and old.label:
+        node_data["label"] = old.label
+    node = DraftNode.model_validate(node_data)
     changes = [Change(kind="node", before=old, after=node)]
     if not old:
         if not base.anchor_port:

@@ -23,7 +23,7 @@ from app.engine.analytics.facts import RunFacts, Sentence
 from app.engine.analytics.graph import Issue, PortState
 from app.engine.analytics.nodes import DatasetConfig, Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
-from app.engine.analytics.registry import NodeSpec, Strict
+from app.engine.analytics.registry import NodeLabel, NodeSpec, Strict
 
 
 class NodeTypes(Strict):
@@ -218,11 +218,24 @@ class CanvasList(BaseModel):
     items: list[CanvasItem]
 
 
+def _is_none(value: object) -> bool:
+    return value is None
+
+
 class DraftNode(Strict):
     id: Identifier
     type: Identifier
     config_version: int = Field(ge=1, strict=True)
+    label: NodeLabel | None = Field(default=None, exclude_if=_is_none)
     config: dict[str, Any]
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def normalize_label(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
     @model_validator(mode="after")
     def excel_template_only(self) -> Self:

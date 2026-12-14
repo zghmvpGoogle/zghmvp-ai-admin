@@ -1,4 +1,5 @@
-import { Button } from '@heroui/react'
+import { Button, Chip } from '@heroui/react'
+import { Check, Clock } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { FileTrigger } from 'react-aria-components'
 import type { DatasetItem, ExcelPreview, InspectAnalysisExcelBody, Plan } from '@/api/generated/model'
@@ -146,10 +147,31 @@ function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline,
   const [mapping, setMapping] = useState<Record<string, number>>({})
   const [preview, setPreview] = useState<{ data: ExcelPreview; issuedAt: number }>()
   const [deadlineExpired, setDeadlineExpired] = useState(false)
+  const [nowTs, setNowTs] = useState(() => Date.now())
   const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
+
+  const activeDeadline = deadline ?? (preview ? preview.issuedAt + TICKET_TTL_MS : undefined)
+  useEffect(() => {
+    if (activeDeadline === undefined) return
+    const timer = window.setInterval(() => {
+      setNowTs(Date.now())
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [activeDeadline])
+
+  const remainingSeconds = activeDeadline === undefined ? null : Math.max(0, Math.ceil((activeDeadline - nowTs) / 1000))
+  const countdownText =
+    remainingSeconds === null
+      ? null
+      : `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`
+
+  const currentStep = preview ? 4 : columns.length ? (department !== undefined && mode ? 3 : 2) : file ? 2 : 1
+  const steps = ['选择文件', '表头与部门', '字段映射', '核对预览'] as const
   useEffect(() => {
     if (deadline === undefined) return
     const remaining = Math.max(0, deadline - Date.now())
@@ -268,6 +290,42 @@ function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline,
       submit={submit}
       error={error}
     >
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary/50 px-3 py-2">
+        <ol aria-label="Excel 预检进度" className="flex flex-wrap items-center gap-2 text-xs">
+          {steps.map((stepLabel, stepIdx) => {
+            const stepNo = stepIdx + 1
+            const done = stepNo < currentStep || (stepNo === 4 && Boolean(preview))
+            const active = stepNo === currentStep
+            return (
+              <li key={stepLabel} className="flex items-center gap-1.5">
+                <span
+                  className={`flex size-5 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${
+                    done
+                      ? 'bg-success-soft text-success-soft-foreground'
+                      : active
+                        ? 'bg-accent text-accent-foreground'
+                        : 'bg-surface text-muted'
+                  }`}
+                >
+                  {done ? <Check size={11} aria-hidden /> : stepNo}
+                </span>
+                <span className={active ? 'font-semibold text-foreground' : 'text-muted'}>{stepLabel}</span>
+              </li>
+            )
+          })}
+        </ol>
+        {countdownText !== null && (
+          <Chip
+            size="sm"
+            variant="soft"
+            color={remainingSeconds !== null && remainingSeconds < 60 ? 'warning' : 'default'}
+            className="shrink-0 tabular-nums"
+          >
+            <Clock size={12} className="me-1 inline" aria-hidden />
+            凭据剩余 {countdownText}
+          </Chip>
+        )}
+      </div>
       <div className="grid gap-1 text-muted">
         <p>
           节点 {nodeLabel} · 第 {formatNumber(index + 1)} 份，共 {formatNumber(total)} 份
