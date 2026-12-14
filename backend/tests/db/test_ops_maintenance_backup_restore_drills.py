@@ -56,6 +56,7 @@ from app.modules.ops.maintenance import (
     EXIT_OK,
     EXIT_PLATFORM_MIGRATE_FAILED,
     EXIT_TENANT_MIGRATE_FAILED,
+    MaintenanceUpgradeResult,
     run_daily_backup,
     run_maintenance_preflight,
     run_maintenance_upgrade,
@@ -421,6 +422,16 @@ def downgrade() -> None:
             )
             assert res_ten_fail.exit_code == EXIT_TENANT_MIGRATE_FAILED
             assert res_ten_fail.failed_tenant_codes == (tenant_b.code,)
+            partial = json.loads((res_ten_fail.run_dir / "run.json").read_text(encoding="utf-8"))
+            assert partial["steps"]["migrate_tenants"]["tenant_issues"] == [
+                {
+                    "tenant_code": tenant_b.code,
+                    "outcome": "failed",
+                    "status_persisted": True,
+                    "migration_status": "failed",
+                    "lifecycle_status": "maintenance",
+                },
+            ]
             assert read_database_alembic_revision(platform_url, database_name=tenant_a.database_name) == "999999999902"
             assert read_database_alembic_revision(platform_url, database_name=tenant_b.database_name) == orig_ten_rev
 
@@ -1278,4 +1289,83 @@ def test_b4_single_tenant_11_step_restore_reconciliation_resume_and_bystander_av
             finally:
                 check_eng.dispose()
         finally:
+            _drop_databases_force(platform_admin_url, created_dbs)
+
+
+def test_upgrade_records_tenant_contention_and_unknown_writeback(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """同次维护窗口中，另一迁移占锁与终态未确认都不能报告为已经隔离的租户失败。"""
+    import psycopg.errors as pg_errors
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import app.tenancy.migrator as migrator
+
+    created_dbs: list[str] = []
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_, platform_url):
+        eng = create_engine(platform_url, poolclass=NullPool)
+        try:
+            first, second = asyncio.run(
+                _seed_plan_and_two_tenants(
+                    platform_url,
+                    platform_admin_url,
+                    code_a="a_busy",
+                    code_b="b_late",
+                    created_dbs=created_dbs,
+                )
+            )
+            lock = migrator._lock_tenant_row
+            calls = 0
+
+            async def fail_second_writeback(session: AsyncSession, tenant_id: UUID) -> Tenant:
+                nonlocal calls
+                if tenant_id == second.id:
+                    calls += 1
+                    if calls == 2:
+                        raise pg_errors.LockNotAvailable("模拟平台终态回写超时")
+                return await lock(session, tenant_id)
+
+            async def upgrade() -> MaintenanceUpgradeResult:
+                try:
+                    return await run_maintenance_upgrade(
+                        platform_database_url=platform_url,
+                        migration_database_url=platform_url,
+                        backup_root=tmp_path,
+                        release_tag="v1.1.0",
+                    )
+                finally:
+                    await dispose_all_tenant_engines()
+
+            with eng.connect() as conn, monkeypatch.context() as patch:
+                conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": migrator.tenant_migration_lock_key(first.id)})
+                patch.setattr(migrator, "_lock_tenant_row", fail_second_writeback)
+                result = asyncio.run(upgrade())
+                states = conn.execute(
+                    text("SELECT code, lifecycle_status, migration_status FROM tenants ORDER BY code")
+                ).all()
+                assert states == [(first.code, "ready", "completed"), (second.code, "ready", "migrating")]
+                assert result.failed_tenant_codes == (second.code, first.code)
+                assert result.exit_code == EXIT_TENANT_MIGRATE_FAILED
+                run = json.loads((result.run_dir / "run.json").read_text(encoding="utf-8"))
+                step = run["steps"]["migrate_tenants"]
+                assert step["tenant_issues"] == [
+                    {
+                        "tenant_code": first.code,
+                        "outcome": "in_progress",
+                        "status_persisted": False,
+                        "migration_status": "completed",
+                        "lifecycle_status": "ready",
+                    },
+                    {
+                        "tenant_code": second.code,
+                        "outcome": "failed",
+                        "status_persisted": None,
+                        "migration_status": "migrating",
+                        "lifecycle_status": "ready",
+                    },
+                ]
+        finally:
+            eng.dispose()
             _drop_databases_force(platform_admin_url, created_dbs)

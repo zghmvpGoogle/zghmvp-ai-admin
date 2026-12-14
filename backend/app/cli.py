@@ -222,7 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     upgrade_parser = maint_subparsers.add_parser(
         "upgrade",
-        help="执行冷备 -> 平台单事务迁移 -> 逐库租户迁移 -> 校验（退出码 0/1/2/3）",
+        help="执行冷备 -> 平台单事务迁移 -> 逐库租户迁移 -> 校验（退出码 0/1/2/3/4）",
     )
     upgrade_parser.add_argument("--release", required=True, help="目标发布镜像标签")
 
@@ -358,11 +358,14 @@ async def _dispatch_pre_db_command(
                 f"维护窗口升级结果（run_id={upg.run_id}，release={upg.release_tag}）：\n"
                 f"  退出码：{upg.exit_code}\n"
                 f"  平台库版本：{upg.platform_revision}\n"
-                f"  租户迁移成功数：{upg.migrated_tenant_count}，失败数：{len(upg.failed_tenant_codes)}\n"
+                f"  租户迁移成功数：{upg.migrated_tenant_count}，需核查数：{len(upg.failed_tenant_codes)}\n"
                 f"  总耗时：{upg.duration_seconds:.2f} 秒\n"
             )
             if upg.failed_tenant_codes:
-                stderr.write(f"以下租户迁移失败并已置为维护中：{', '.join(upg.failed_tenant_codes)}\n")
+                stderr.write(
+                    f"以下租户需核查迁移结果：{', '.join(upg.failed_tenant_codes)}。"
+                    "请在 run.json 的 steps.migrate_tenants.tenant_issues 中核对执行及提交状态。\n"
+                )
             if upg.exceeded_window_budget:
                 stderr.write("警告：本次维护窗口升级总耗时已超过 30 分钟预算。\n")
             if upg.error_message:

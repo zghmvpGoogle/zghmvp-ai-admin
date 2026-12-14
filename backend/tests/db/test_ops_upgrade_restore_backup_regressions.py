@@ -190,6 +190,18 @@ exit "${FAKE_CURL_RC:-0}"
     assert "APP_RELEASE=v1.2.0\n" in env_file.read_text(encoding="utf-8")
     assert not maint_flag.exists()
 
+    # 部分租户需核查时按原约定启动已就绪的新版本，提示不得断言所有异常租户都在维护中。
+    partial = subprocess.run(
+        [str(fake_deploy / "scripts" / "upgrade.sh"), "--release", "v1.2.0", "--env-file", str(env_file)],
+        capture_output=True,
+        text=True,
+        env={**base_env, "FAKE_UPGRADE_RC": "3", "FAKE_CURL_RC": "0"},
+    )
+    assert partial.returncode == 3
+    assert "tenant_issues" in partial.stderr
+    assert "部分租户处于维护中" not in partial.stderr
+    assert not maint_flag.exists()
+
     # 3b) 冷备失败 (RC=1，未改库)：以实际运行容器标签 v1.2.1（优先于滞后的 .env 文件）安全拉起旧版并摘除维护开关
     docker_log.write_text("", encoding="utf-8")
     proc_rc1 = subprocess.run(

@@ -4,7 +4,7 @@
 - 0：全部成功；
 - 1：预检不通过、冷备失败或前置条件不满足（升级未触碰任何数据库 DDL）；
 - 2：平台库升级失败（单事务自动回滚，未触碰任何租户库）；
-- 3：平台库升级成功，但至少一个租户库迁移失败（失败租户已标记维护中，其余租户正常）；
+- 3：平台库升级成功，但有租户执行失败或正在迁移，实际提交情况见运行记录；
 - 4：平台库或租户库迁移已提交后在收尾写状态、版本核验或审计落盘阶段发生异常（严禁自动回退旧版镜像）。
 
 不注册为 AI 工具：运维升级、冷备与回滚仅由主机/ops 容器 CLI 与系统定时任务调用。
@@ -60,7 +60,7 @@ from app.tenancy.backup import (
     terminate_and_swap_databases,
     verify_pg_major_version_match,
 )
-from app.tenancy.migrator import migrate_all_tenants
+from app.tenancy.migrator import TenantMigrationOutcome, migrate_all_tenants
 from app.tenancy.naming import parse_platform_database_url
 from app.tenancy.schema_version import (
     DEFAULT_ALEMBIC_INI,
@@ -470,13 +470,17 @@ async def run_maintenance_upgrade(
             )
             tenant_platform_engine = create_platform_engine(platform_database_url)
             try:
-                has_active_store = True
                 try:
-                    get_active_config_store()
+                    store = get_active_config_store()
                 except ConfigStoreNotReady:
-                    has_active_store = False
-
-                if has_active_store:
+                    # 独立 CLI 在平台库升级后加载真实配置快照。
+                    store = ConfigStore(
+                        platform_engine=tenant_platform_engine,
+                        secret_box=secret_box if secret_box is not None else SecretBox(generate_encryption_key()),
+                        engine_pool=None,
+                    )
+                    await store.load_platform_snapshot()
+                with bind_config_store(store):
                     tenant_summary = await migrate_all_tenants(
                         platform_engine=tenant_platform_engine,
                         migration_database_url=migration_database_url,
@@ -486,24 +490,6 @@ async def run_maintenance_upgrade(
                         os_user=resolved_user,
                         hostname=resolved_host,
                     )
-                else:
-                    # 独立 CLI 进程（ops maintenance upgrade）在平台库升级后按真实快照绑定 ConfigStore
-                    temp_store = ConfigStore(
-                        platform_engine=tenant_platform_engine,
-                        secret_box=secret_box if secret_box is not None else SecretBox(generate_encryption_key()),
-                        engine_pool=None,
-                    )
-                    await temp_store.load_platform_snapshot()
-                    with bind_config_store(temp_store):
-                        tenant_summary = await migrate_all_tenants(
-                            platform_engine=tenant_platform_engine,
-                            migration_database_url=migration_database_url,
-                            alembic_config=tenant_cfg,
-                            actor_type=AuditActorType.CLI,
-                            actor_description=f"维护窗口升级 ({resolved_user})",
-                            os_user=resolved_user,
-                            hostname=resolved_host,
-                        )
             finally:
                 await tenant_platform_engine.dispose()
             failed_codes = tuple(item.tenant_code for item in (*tenant_summary.failed, *tenant_summary.in_progress))
@@ -515,6 +501,18 @@ async def run_maintenance_upgrade(
                 "duration_seconds": round(time.monotonic() - step3_start, 3),
                 "migrated_count": migrated_count,
                 "failed_tenant_codes": list(failed_codes),
+                # 保留原汇总字段及顺序。这里只记录执行时快照，未确认终态时不能据此推断当前可用性。
+                "tenant_issues": [
+                    {
+                        "tenant_code": item.tenant_code,
+                        "outcome": item.outcome.value,
+                        "status_persisted": item.status_persisted,
+                        "migration_status": item.migration_status.value,
+                        "lifecycle_status": item.lifecycle_status.value,
+                    }
+                    for item in tenant_summary.results
+                    if item.outcome is not TenantMigrationOutcome.SUCCEEDED
+                ],
             }
             _write_run_json(run_dir, run_state)
 
