@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DatasetItem, ExcelPreview, Plan } from '@/api/generated/model'
@@ -129,9 +129,101 @@ it('只核对目标祖先，修改映射后须再次预览，确认后重跑须�
   expect(result).toHaveBeenCalledWith({ run_id: calls[0]?.run_id, excel_inputs: { file: '密封凭据' } })
   expect(JSON.stringify(plan)).not.toContain('样本值')
   await user.click(screen.getByText('运行'))
-  expect(screen.queryByText('测试.xlsx')).toBeNull()
+  expect(screen.getByRole('button', { name: '沿用测试文件（测试.xlsx）' })).toBeVisible()
   await user.click(screen.getByText('取消'))
   expect(result).toHaveBeenLastCalledWith(null)
+})
+
+it('设计期挂载测试文件后预览自动静默重检不弹窗，失败回退弹窗，切换会话立即清空缓存', async () => {
+  let failSilent = false
+  vi.mocked(inspectAnalysisExcel).mockImplementation((body) => {
+    if (failSilent && body.mapping) {
+      return Promise.reject(new Error('网络错误'))
+    }
+    return Promise.resolve(
+      respond(
+        body.mapping
+          ? { ...base, ticket: `凭据-${body.run_id}`, types: { name: '文本' }, rows: [{ name: '样本值' }], count: 1 }
+          : body.sheet
+            ? { ...base, columns: ['A', 'B', 'C'], department: 1, suggested: { name: 2 } }
+            : base,
+      ),
+    )
+  })
+
+  const preparedResults: unknown[] = []
+  function DesignHarness() {
+    const excel = useExcelPreflight()
+    return (
+      <>
+        <button
+          onClick={() => {
+            void excel.configureNode(plan, 'file', dataset)
+          }}
+        >
+          挂载测试文件
+        </button>
+        <button
+          onClick={() => {
+            void excel.prepare(plan, 'target', [dataset], undefined, { reuseCached: true }).then((res) => {
+              preparedResults.push(res)
+            })
+          }}
+        >
+          设计期预览
+        </button>
+        <span data-testid="cached-name">{excel.cachedFiles.file?.file.name ?? 'none'}</span>
+        {excel.dialog}
+      </>
+    )
+  }
+
+  const user = userEvent.setup()
+  render(<DesignHarness />)
+  expect(screen.getByTestId('cached-name')).toHaveTextContent('none')
+
+  // 1. 通过属性面板入口挂载测试文件
+  await user.click(screen.getByText('挂载测试文件'))
+  await user.upload(picker(), new File(['内容'], '设计期样例.xlsx'))
+  await screen.findByText('工作表')
+  await user.click(screen.getByText('读取表头'))
+  await user.click(await screen.findByRole('button', { name: /部门匹配方式/ }))
+  await user.click(await screen.findByRole('option', { name: '唯一部门名称' }))
+  await user.click(screen.getByText('核对并预览'))
+  await user.click(await screen.findByText('确认并挂载'))
+  expect(screen.getByTestId('cached-name')).toHaveTextContent('设计期样例.xlsx')
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // 2. 设计期预览自动静默重检，不弹窗且签发新 run_id 凭据
+  const callsBefore = vi.mocked(inspectAnalysisExcel).mock.calls.length
+  await user.click(screen.getByText('设计期预览'))
+  await waitFor(() => {
+    expect(preparedResults).toHaveLength(1)
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(vi.mocked(inspectAnalysisExcel).mock.calls.length).toBe(callsBefore + 1)
+  const latestCall = vi.mocked(inspectAnalysisExcel).mock.calls.at(-1)?.[0]
+  expect(preparedResults[0]).toEqual({
+    run_id: latestCall?.run_id,
+    excel_inputs: { file: `凭据-${latestCall?.run_id ?? ''}` },
+  })
+
+  // 3. 静默重检失败时自动回退弹出预检窗并预填文件与报错提示
+  failSilent = true
+  await user.click(screen.getByText('设计期预览'))
+  const fallbackDialog = await screen.findByRole('dialog')
+  expect(fallbackDialog).toBeVisible()
+  expect(within(fallbackDialog).getByText('无法核对缓存的 Excel 文件，请重新确认或更换文件。')).toBeVisible()
+  expect(within(fallbackDialog).getByText('设计期样例.xlsx')).toBeVisible()
+  await user.click(within(fallbackDialog).getByText('取消'))
+  failSilent = false
+
+  // 4. 切换会话版本立即释放本页内存缓存
+  await act(async () => {
+    sessionStore.getState().bumpSessionVersion()
+    await Promise.resolve()
+  })
+  expect(screen.getByTestId('cached-name')).toHaveTextContent('none')
 })
 
 it('解析期间取消会中断请求，切换会话清除弹窗', async () => {

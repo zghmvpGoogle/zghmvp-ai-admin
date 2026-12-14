@@ -223,4 +223,89 @@ describe('NodeInspector 非模态右侧属性面板', () => {
     const aiRegion = screen.getByRole('region', { name: '分析对话' })
     expect(within(aiRegion).getByText('嵌入式 AI 对话区')).toBeVisible()
   })
+
+  it('Excel 输入节点在属性面板提供设计期选择、预览、更换与清除本地测试文件入口', async () => {
+    const user = userEvent.setup()
+    const onConfigure = vi.fn().mockResolvedValue(undefined)
+    const onClear = vi.fn()
+    const onPreview = vi.fn()
+    const draft: Draft = {
+      selected: 'excel_1',
+      parameters: [],
+      plan: {
+        schema_version: 2,
+        nodes: [{ id: 'excel_1', type: 'excel', config_version: 1, config: { dataset_id: wideDataset.id } }],
+        edges: [],
+      },
+    }
+
+    const { rerender } = render(
+      <NodeInspector
+        specs={specs}
+        draft={draft}
+        datasets={[wideDataset]}
+        schema={{}}
+        results={{}}
+        issues={[]}
+        editable
+        busy={false}
+        excelSession={{ cachedFiles: {}, onConfigure, onClear, onPreview }}
+        onCommit={vi.fn()}
+        onOpenModal={vi.fn()}
+        onLocateNode={vi.fn()}
+        onCollapse={vi.fn()}
+      />,
+    )
+
+    // 未挂载时显示引导与「选择测试文件 (.xlsx)」按钮
+    expect(screen.getByText(/仅暂存于浏览器内存/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /选择测试文件/ }))
+    expect(onConfigure).toHaveBeenCalledWith('excel_1', wideDataset)
+
+    // 挂载后展示文件名、工作表信息及预览/更换/清除操作
+    const sampleFile = new File(['xlsx'], '2026Q4销售.xlsx')
+    rerender(
+      <NodeInspector
+        specs={specs}
+        draft={draft}
+        datasets={[wideDataset]}
+        schema={{}}
+        results={{}}
+        issues={[]}
+        editable
+        busy={false}
+        excelSession={{
+          cachedFiles: {
+            excel_1: {
+              nodeId: 'excel_1',
+              datasetId: wideDataset.id,
+              datasetVersion: wideDataset.version,
+              file: sampleFile,
+              sheet: '明细',
+              header: 2,
+              columns: ['A', 'B'],
+              department: 1,
+              departmentMode: 'name',
+              mapping: { col_1: 2 },
+            },
+          },
+          onConfigure,
+          onClear,
+          onPreview,
+        }}
+        onCommit={vi.fn()}
+        onOpenModal={vi.fn()}
+        onLocateNode={vi.fn()}
+        onCollapse={vi.fn()}
+      />,
+    )
+
+    const testFileRegion = screen.getByRole('region', { name: '本地测试文件' })
+    expect(within(testFileRegion).getByText('2026Q4销售.xlsx')).toBeVisible()
+    expect(within(testFileRegion).getByText(/工作表「明细」/)).toBeVisible()
+    await user.click(within(testFileRegion).getByRole('button', { name: '预览此节点' }))
+    expect(onPreview).toHaveBeenCalledWith('excel_1')
+    await user.click(within(testFileRegion).getByRole('button', { name: '清除测试文件' }))
+    expect(onClear).toHaveBeenCalledWith('excel_1')
+  })
 })

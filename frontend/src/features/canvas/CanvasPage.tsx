@@ -518,7 +518,9 @@ export function CanvasPage({
     pendingRun.current = submission
     let prepared
     try {
-      prepared = await excel.prepare(snapshot.current.plan, target, datasets, catalog)
+      prepared = await excel.prepare(snapshot.current.plan, target, datasets, catalog, {
+        reuseCached: Boolean(target),
+      })
       if (!prepared) return
       const latest = store.getState()
       const activePending = pendingRun.current
@@ -609,9 +611,11 @@ export function CanvasPage({
     action.mutate(async () => {
       if (!abandon && draftReady && !draftError && !corruptedMessage) await drafts.flush()
       if (item) {
+        excel.clearAll()
         await load(item.id, false, start, { abandon })
         return
       }
+      excel.clearAll()
       if (abandon) await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
       else await drafts.open(undefined, false, true, undefined, { specs: catalog })
       setToastMessage('')
@@ -1616,6 +1620,38 @@ export function CanvasPage({
                   saved
                     ? () => {
                         void refetchRuns()
+                      }
+                    : undefined
+                }
+                excelSession={
+                  execute
+                    ? {
+                        cachedFiles: excel.cachedFiles,
+                        onConfigure: async (nodeId, targetDataset) => {
+                          try {
+                            const ok = await excel.configureNode(plan, nodeId, targetDataset, catalog)
+                            if (ok) {
+                              const label = nodeDisplayName(plan, nodeId, specs)
+                              const notice = `已挂载测试文件到「${label}」，修改下游后点预览可自动实时查看`
+                              showToast(notice)
+                              announce(notice)
+                            }
+                          } catch (err) {
+                            const message = err instanceof Error ? err.message : '无法打开 Excel 文件选择弹窗'
+                            showToast(message)
+                            announce(message)
+                          }
+                        },
+                        onClear: (nodeId) => {
+                          excel.clearNode(nodeId)
+                          showToast('已清除本页测试文件引用')
+                          announce('已清除本页测试文件引用')
+                        },
+                        onPreview: blocked
+                          ? undefined
+                          : (nodeId) => {
+                              preview(nodeId, 'output')
+                            },
                       }
                     : undefined
                 }

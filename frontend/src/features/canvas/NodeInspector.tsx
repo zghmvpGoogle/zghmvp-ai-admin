@@ -5,12 +5,15 @@ import {
   Clock,
   Copy,
   Database,
+  Eye,
+  FileSpreadsheet,
   Maximize2,
   PanelRightClose,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
 import { createElement, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasItem, CanvasRunRecord, DatasetItem, Parameter } from '@/api/generated/model'
@@ -18,6 +21,7 @@ import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProStatusDot } from '@/components/common/ProChip'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
+import type { CachedExcelBinding } from './ExcelPreflight'
 import {
   address,
   canConnect,
@@ -45,6 +49,13 @@ import { allowed, createNode, formatDataType, iconFor, specFor, type Catalogue }
 
 export type InspectorTab = 'props' | 'ai' | 'problems'
 
+export interface ExcelDesignSession {
+  cachedFiles: Record<string, CachedExcelBinding>
+  onConfigure: (nodeId: string, dataset: DatasetItem) => Promise<void>
+  onClear: (nodeId: string) => void
+  onPreview?: (nodeId: string) => void
+}
+
 export interface NodeInspectorProps {
   saved?: CanvasItem
   specs: Catalogue
@@ -63,6 +74,7 @@ export interface NodeInspectorProps {
   runs?: CanvasRunRecord[]
   runsLoading?: boolean
   onRefreshRuns?: () => void
+  excelSession?: ExcelDesignSession
   onCommit: (next: Draft, options?: { mergeHistory?: boolean }) => void
   onOpenModal: (node: Step) => void
   onLocateNode: (nodeId: string) => void
@@ -157,6 +169,7 @@ function SelectedNodeBody({
   results,
   issues,
   readOnly,
+  excelSession,
   onCommit,
   onOpenModal,
   onToast,
@@ -169,6 +182,7 @@ function SelectedNodeBody({
   results: Results
   issues: Issue[]
   readOnly: boolean
+  excelSession?: ExcelDesignSession
   onCommit: (next: Draft, options?: { mergeHistory?: boolean }) => void
   onOpenModal: (node: Step) => void
   onToast?: (message: string) => void
@@ -383,6 +397,15 @@ function SelectedNodeBody({
         />
       </label>
 
+      {/* Excel 输入说明与设计期引导 */}
+      {node.type === 'excel' && (
+        <p className="rounded-md border border-separator/80 bg-surface-secondary/50 p-2 text-xs leading-relaxed text-muted">
+          {datasets.some((d) => !d.person_related)
+            ? '先选择非涉人数据集作为字段模板，再选择本地 .xlsx 测试文件用于当前页实时预览。文件仅暂存于浏览器内存，不落盘、不写入草稿。'
+            : '暂无可用的非涉人数据集模板。请先在「数据集」页创建或获授非涉人数据集（如部门或非涉人外部表）。'}
+        </p>
+      )}
+
       {spec.deprecated && (
         <p
           role="status"
@@ -519,6 +542,13 @@ function SelectedNodeBody({
             }}
             change={(config) => {
               const nextNode = { ...effectiveNode, config } as Step
+              if (
+                effectiveNode.type === 'excel' &&
+                'dataset_id' in config &&
+                config.dataset_id !== effectiveNode.config.dataset_id
+              ) {
+                excelSession?.onClear(node.id)
+              }
               setLocalNode(nextNode)
               commitNode(nextNode, kind, 350)
             }}
@@ -537,6 +567,95 @@ function SelectedNodeBody({
 
       {readOnly && unconfigured(node) && <p className="text-xs text-muted">该节点尚未配置。</p>}
       {ready && pivotWarning && <p className="text-xs text-muted">{pivotWarning}</p>}
+
+      {/* Excel 输入设计期本地测试文件（仅当前页内存，支持改下游后自动重检实时预览） */}
+      {node.type === 'excel' && selectedDataset && excelSession && (
+        <section
+          aria-label="本地测试文件"
+          className="grid gap-2 rounded-md border border-separator bg-surface-secondary/40 p-2.5 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1 font-medium text-foreground">
+              <FileSpreadsheet size={13} className="shrink-0 text-link" aria-hidden />
+              本地测试文件（仅本页内存）
+            </span>
+          </div>
+          {(() => {
+            const cached = excelSession.cachedFiles[node.id]
+            const activeFile =
+              cached && cached.datasetId === selectedDataset.id && cached.datasetVersion === selectedDataset.version
+                ? cached
+                : undefined
+            if (!activeFile) {
+              return (
+                <>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    先挂载一份本地 .xlsx 文件，后续调整下游节点点击「预览当前节点」将自动重检并实时展示结果。
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onPress={() => {
+                      void excelSession.onConfigure(node.id, selectedDataset)
+                    }}
+                  >
+                    <FileSpreadsheet size={13} aria-hidden />
+                    选择测试文件 (.xlsx)
+                  </Button>
+                </>
+              )
+            }
+            return (
+              <>
+                <div className="grid gap-0.5 rounded-sm border border-separator/80 bg-surface p-2">
+                  <ProStatusDot tone="success" label="已挂载本页测试文件" />
+                  <span className="truncate font-medium text-foreground" title={activeFile.file.name}>
+                    {activeFile.file.name}
+                  </span>
+                  <span className="text-[11px] text-muted tabular-nums">
+                    工作表「{activeFile.sheet}」· 表头第 {formatNumber(activeFile.header)} 行 · 映射{' '}
+                    {formatNumber(Object.keys(activeFile.mapping).length)} 列
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {excelSession.onPreview && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={() => {
+                        excelSession.onPreview?.(node.id)
+                      }}
+                    >
+                      <Eye size={12} aria-hidden />
+                      预览此节点
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onPress={() => {
+                      void excelSession.onConfigure(node.id, selectedDataset)
+                    }}
+                  >
+                    更换文件
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="清除测试文件"
+                    onPress={() => {
+                      excelSession.onClear(node.id)
+                    }}
+                  >
+                    <Trash2 size={12} aria-hidden />
+                    清除
+                  </Button>
+                </div>
+              </>
+            )
+          })()}
+        </section>
+      )}
     </div>
   )
 }
@@ -559,6 +678,7 @@ export function NodeInspector({
   runs,
   runsLoading = false,
   onRefreshRuns,
+  excelSession,
   onCommit,
   onOpenModal,
   onLocateNode,
@@ -694,6 +814,7 @@ export function NodeInspector({
               results={results}
               issues={issues}
               readOnly={!editable || busy}
+              excelSession={excelSession}
               onCommit={onCommit}
               onOpenModal={onOpenModal}
               onToast={onToast}
