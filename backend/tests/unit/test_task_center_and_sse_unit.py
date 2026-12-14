@@ -474,6 +474,7 @@ def test_sse_refresh_tenant_capabilities_failure_clears_caps_keeps_conn_notifies
 
             # 1) 能力集合已清空，绝不保留旧的 task:item:read
             assert conn.capabilities == set()
+            assert conn.capabilities_stale is True
             # 2) 连接保持打开，不得裸关闭
             assert conn.closed is False
             # 3) permissions.changed 仍已入队通知前端刷新
@@ -508,6 +509,157 @@ def test_sse_refresh_tenant_capabilities_failure_clears_caps_keeps_conn_notifies
                 assert "SseSecret#2026!" not in record.getMessage()
                 assert record.exc_info is None
                 assert getattr(record, "error_type", None) == "RuntimeError"
+        finally:
+            await dummy_engine.dispose()
+
+    asyncio.run(_exercise())
+
+
+def test_d2_stale_capabilities_self_heal_on_periodic_calibration_and_stay_empty_on_retry_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """D2 周期校准自愈：能力重算失败标记 capabilities_stale=True；周期校准时仅对脏连接重算，
+    重算再失败维持清空且日志脱敏，数据库恢复后自动恢复最新能力且正常路径零额外查询。"""
+    import app.notifications.sse as sse_mod
+
+    async def _exercise() -> None:
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        dummy_engine = create_async_engine("postgresql+psycopg://localhost/unused")
+        try:
+            tenant_id = uuid4()
+            emp_id = uuid4()
+            acc_id = uuid4()
+            acc_other = uuid4()
+            now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+            hub = SseHub(platform_engine=dummy_engine, clock=lambda: now)
+            conn = hub.open_connection(
+                session_id=uuid4(),
+                session_version=1,
+                account_id=acc_id,
+                session_type=SessionType.TENANT,
+                tenant_id=tenant_id,
+                employee_id=emp_id,
+                capabilities={TASK_ITEM_READ},
+                access_token_expires_at=now + timedelta(minutes=10),
+                policy_version=1,
+                config_versions=SseConfigVersions(platform=1, tenant=1),
+            )
+            _drain_queued_events(conn)
+
+            open_calls = 0
+
+            class _FakePlatformResult:
+                def scalar_one_or_none(self) -> list[str]:
+                    return [TASK_ITEM_READ]
+
+            class _FakePlatformSession:
+                async def __aenter__(self) -> _FakePlatformSession:
+                    return self
+
+                async def __aexit__(self, *_args: object) -> None:
+                    return None
+
+                async def execute(self, _stmt: object) -> _FakePlatformResult:
+                    return _FakePlatformResult()
+
+                def in_transaction(self) -> bool:
+                    return False
+
+            class _FakeTenantSession:
+                async def __aenter__(self) -> _FakeTenantSession:
+                    return self
+
+                async def __aexit__(self, *_args: object) -> None:
+                    return None
+
+                def in_transaction(self) -> bool:
+                    return False
+
+                async def rollback(self) -> None:
+                    return None
+
+            @contextlib.asynccontextmanager
+            async def _fake_open_tenant_session(
+                _tid: UUID, *, platform_session: object, engine_pool: object
+            ) -> AsyncGenerator[_FakeTenantSession]:
+                nonlocal open_calls
+                open_calls += 1
+                yield _FakeTenantSession()
+
+            class _FakeGrants:
+                def __init__(self, perms: set[str]) -> None:
+                    self._perms = perms
+
+                def has_permission_anywhere(self, code: str) -> bool:
+                    return code in self._perms
+
+            mode = "fail"
+            leaked_secret = "postgresql://sse_user:CalibSecret#2026!@10.0.0.9:5432/tenant_x"
+
+            async def _fake_load_tenant_grants(*_args: object, **_kwargs: object) -> _FakeGrants:
+                if mode == "fail":
+                    raise RuntimeError(f"temporary db error: {leaked_secret}")
+                return _FakeGrants({TASK_ITEM_READ})
+
+            monkeypatch.setattr(hub, "_platform_session_factory", lambda: _FakePlatformSession())
+            monkeypatch.setattr(sse_mod, "open_tenant_session", _fake_open_tenant_session)
+            monkeypatch.setattr(sse_mod, "load_tenant_grants", _fake_load_tenant_grants)
+
+            # 0) 健康连接（capabilities_stale=False）走 _recompute_stale_tenant_capabilities 零额外查询
+            assert conn.capabilities_stale is False
+            await hub._recompute_stale_tenant_capabilities()
+            assert open_calls == 0
+
+            # 1) 策略变更触发重算失败 -> 清空能力并置 capabilities_stale=True
+            await hub._refresh_tenant_capabilities_and_notify(tenant_id, policy_version=2)
+            assert conn.capabilities == set()
+            assert conn.capabilities_stale is True
+            _drain_queued_events(conn)
+
+            # 2) 周期校准重试仍然失败 -> 维持清空与脏标记，日志仅记 error_type 不泄密
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger=sse_mod.logger.name):
+                await hub._recompute_stale_tenant_capabilities()
+            assert conn.capabilities == set()
+            assert conn.capabilities_stale is True
+            assert caplog.records
+            for rec in caplog.records:
+                assert leaked_secret not in rec.getMessage()
+                assert "CalibSecret#2026!" not in rec.getMessage()
+                assert rec.exc_info is None
+                assert getattr(rec, "error_type", None) == "RuntimeError"
+
+            # 3) 数据库恢复后周期校准重试成功 -> 恢复能力并清除脏标记，后续能力广播事件重新投递
+            mode = "ok"
+            await hub._recompute_stale_tenant_capabilities()
+            assert conn.capabilities == {TASK_ITEM_READ}
+            assert conn.capabilities_stale is False
+
+            # 4) 再次调用周期校准无脏连接 -> 不再产生额外查询
+            calls_after_heal = open_calls
+            await hub._recompute_stale_tenant_capabilities()
+            assert open_calls == calls_after_heal
+
+            payload = build_sse_notify_payload(
+                target_scope="tenant",
+                tenant_id=tenant_id,
+                event_type="task.updated",
+                data=SseTaskUpdatedData(
+                    task_id=uuid4(),
+                    kind="exports.generate",
+                    status=TaskStatus.SUCCEEDED,
+                    state_version=3,
+                    progress_percent=100,
+                    subject_type="export_job",
+                    subject_id="exp-healed",
+                ),
+                account_ids=[acc_other],
+                required_capability=TASK_ITEM_READ,
+            )
+            hub._handle_sse_event_notify(payload)
+            assert [e.type for e in _drain_queued_events(conn)] == ["task.updated"]
         finally:
             await dummy_engine.dispose()
 

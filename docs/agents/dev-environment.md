@@ -59,6 +59,7 @@
 | `polars` | GitHub `polars-inc/skills`（Polars PyPI 页面列出的官方技能） | 提交 `2a54e745c96793b10e4db3031af868a507b72d7c` | Polars 表达式写法 | `npx skills@1.10.1 add https://github.com/polars-inc/skills --skill polars -a claude-code codex -y` |
 | `duckdb/duckdb-skills`（5 个核心技能，见下） | GitHub `duckdb/duckdb-skills`（[MIT 许可正文](../licenses/duckdb-skills.LICENSE)） | 提交 `44dfbbb414e54187964a2212eae28495f6ae21d9`（插件版本 `0.2.5`） | DuckDB Friendly SQL 查询、官方文档全文检索、Parquet/CSV/JSON 等数据文件读取转换与库会话 | `npx skills@1.10.1 add https://github.com/duckdb/duckdb-skills/tree/44dfbbb414e54187964a2212eae28495f6ae21d9 --skill attach-db convert-file duckdb-docs query read-file -a claude-code codex -y` |
 | `jakubkrehel/skills`（14 个设计技能，见下） | GitHub `jakubkrehel/skills`（[MIT 许可正文](../licenses/jakubkrehel-skills.LICENSE)） | 提交 `672ae44ace6aaed65b86cbb1e2fd6fbea0e79578` | 日常 B 端界面打磨（布局、排版、色彩、动效、可访问性、文案、UI 细节）与变更评审（`interface-review`、`break` 等） | `npx skills@1.10.1 add https://github.com/jakubkrehel/skills/tree/672ae44ace6aaed65b86cbb1e2fd6fbea0e79578 --skill better-accessibility better-colors better-interface better-layout better-motion better-typography better-ui better-writing break build-design explain-interface interface-review state-machine variant -a claude-code codex -y`（`explain-interface` 含本地安全补丁，见下） |
+| `mattpocock/skills`（27 个工程与效率技能，见下） | GitHub `mattpocock/skills`（[MIT 许可正文](../licenses/mattpocock-skills.LICENSE)） | 提交 `dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf` | 官方工程开发全流程（需求盘问、领域建模、规格拆单、TDD 实现、代码与 PR 审查、故障诊断、路线图与复盘） | `npx skills@1.10.1 add https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf/skills/engineering --skill '*' -a claude-code codex -y` 与 `npx skills@1.10.1 add https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf/skills/productivity --skill '*' -a claude-code codex -y` |
 | TanStack 技能（Router、Table 等） | TanStack Intent，随 npm 包分发 | 跟随 `pnpm-lock.yaml` 中的包版本；CLI `@tanstack/intent` 0.5.6 | 按已安装版本加载 TanStack 技能 | 在 `frontend/` 执行 `pnpm install` 后执行 `pnpm exec intent install` |
 
 说明：
@@ -68,7 +69,7 @@
   - `skills-lock.json` 由 `skills` CLI 维护，记录每个上游技能的来源、锁定提交与**上游原始快照哈希**（HeroUI 的两个技能由 `scripts/install-heroui-skills.sh` 校验安装，不在该文件里，以上表压缩包 sha256 为准）。
   - 本仓库对以下上游技能应用了**本地受控补丁**（保留 `skills-lock.json` 记录上游原始提交与哈希，便于对比审计）：
     1. `.agents/skills/explain-interface/no-browser.md`：移除无校验 `curl -L`，限定协议（默认仅 `https://`，本地调试显式限 `http://localhost` / `http://127.0.0.1`，通过 `--proto` / `--proto-redir` 禁用 `file://` 等）、默认同源（跨域需用户明确授权）、逐跳校验重定向与内网/保留地址黑名单，并强制超时、单文件体积与抓取数量上限。
-  - **只读核对上游锁文件**：可运行 `npx skills@1.10.1 install --dry-run --frozen-lockfile -a claude-code codex` 检查本地目录与上游快照的差异；正常状态下 23 项未改动技能显示 `already installed`（`tracked`），仅带本地补丁的 `explain-interface` 会提示与上游快照不同。**切勿对已有工作区直接执行不带 `--dry-run` 的 `npx skills@1.10.1 install`**，否则 CLI 会按上游哈希把它还原为未打补丁的版本。
+  - **只读核对上游锁文件**：可运行 `npx skills@1.10.1 install --dry-run --frozen-lockfile -a claude-code codex` 检查本地目录与上游快照的差异；正常状态下 50 项未改动技能显示 `already installed`（`tracked`），仅带本地补丁的 `explain-interface` 会提示与上游快照不同。**切勿对已有工作区直接执行不带 `--dry-run` 的 `npx skills@1.10.1 install`**，否则 CLI 会按上游哈希把它还原为未打补丁的版本。
   - 随仓库再分发的第三方技能的完整上游版权与许可正文统一归档在 [docs/licenses/README.md](../licenses/README.md)。
 - **`jakubkrehel/skills` 的落地清单与安全裁剪**：
   - 已落地的 14 个设计/界面评审技能均为纯 Markdown 规范（无可执行脚本或二进制）：
@@ -83,17 +84,24 @@
   - 已落地的 5 个技能均为纯 Markdown 规范（无可执行脚本或二进制）：`duckdb-docs`（DuckDB/DuckLake 官方文档全文检索）、`query`（DuckDB SQL 查询与 Friendly SQL 语法速查）、`read-file`（本地/远程 Parquet、CSV、JSON、Excel 等文件读取与探查）、`attach-db`（挂载 `.duckdb` 库文件）、`convert-file`（数据文件格式转换）。
   - 审阅中排除了同仓库的 4 个技能：`read-memories`（静默读取本机 `~/.claude/projects/*/*.jsonl` 跨项目历史会话，与 `upskill` 同类隐私风险）、`install-duckdb`（含上游评测脚本 `eval.sh` 及 `curl | sh` 宿主机安装指引；本项目后端使用 `backend/uv.lock` 锁定的 Python `duckdb` 包）、`s3-explore`（云对象存储凭据链探查，不在本项目范围）、`spatial`（GIS 与 Overture Maps 空间数据，不在本项目范围）。
 
-## mattpocock 工程技能（用户级插件）
+## mattpocock 官方工程技能与推荐流程（已入库）
 
-大功能可选用 [mattpocock/skills](https://github.com/mattpocock/skills) 的 `/grill-with-docs` → `/to-spec` → `/to-tickets`，bug 用 `/diagnosing-bugs`（见根目录 `AGENTS.md`“开发流程”）。它装在各客户端的用户级配置里，不入本仓库，避免和项目级技能重复：
+本仓库已将 [mattpocock/skills](https://github.com/mattpocock/skills) 官方发布的全部 **27 个工程与效率技能**（锁定提交 `dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf`，排除上游标注“不随插件发布”的 `skills/misc/`）直接安装到项目级 `.agents/skills/`（及 `.claude/skills/` 软链），四客户端拉下代码即可直接发现，无需另装用户级插件（若本机用户级目录已安装旧版同名技能/插件，建议清理重复副本以避免命令重名）：
 
-| 客户端 | 安装位置 | 技能名写法 |
-| --- | --- | --- |
-| Claude Code | 用户级插件 `mattpocock-skills@claude-plugins-official` | 带前缀，如 `/mattpocock-skills:to-tickets` |
-| Codex | 用户级插件 `mattpocock-skills@mattpocock`（不要再装同名插件，否则技能重复） | `/to-tickets` |
-| Antigravity（`agy`） | 用户级插件 `~/.gemini/config/plugins/mattpocock-skills/`（从 Claude Code 导入） | `/to-tickets` |
+- **工程类（`skills/engineering/`，20 个）**：
+  - 手动触发（11 个，含 `disable-model-invocation: true`）：`ask-matt`、`grill-with-docs`、`triage`、`improve-codebase-architecture`、`setup-matt-pocock-skills`、`to-spec`、`to-tickets`、`implement`、`implement-spec`、`wayfinder`、`retro`。
+  - 模型/手动均可触发（9 个）：`prototype`、`diagnosing-bugs`、`research`、`tdd`、`domain-modeling`、`codebase-design`、`code-review`、`pr`、`wizard`。
+- **效率类（`skills/productivity/`，7 个）**：
+  - 手动触发（5 个）：`grill-me`、`handoff`、`teach`、`to-questionnaire`、`wait-what`。
+  - 模型/手动均可触发（2 个）：`grilling`、`writing-for-agents`。
 
-本仓库对这套技能的配置（工单放 GitHub Issues、五个默认分拣标签、单上下文领域文档）写在 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md` 和根目录 `AGENTS.md` 的 `## Agent skills` 一节。标有 `disable-model-invocation` 的技能（如 `to-spec`、`to-tickets`、`retro`）只能手动调用，或在任务说明里明确要求调用；`retro` 只在主人要求时做。
+官方推荐开发闭环（详见根目录 `AGENTS.md`“开发流程”）：
+1. **需求与领域对齐**：`/grill-with-docs`（联同 `/domain-modeling` 维护 `GLOSSARY.md` 与 `docs/adr/`）；多会话大目标先用 `/wayfinder` 建地图，设计分支不确定时用 `/prototype` 或 `/research`。
+2. **规格与拆单**：`/to-spec` → `/to-tickets`（写入 GitHub Issues 并用 `/triage` 维护分拣状态）。
+3. **切片实现与验证**：按依赖顺序在同一会话中用 `/implement` + `/tdd` 红-绿-重构推进（排查疑难缺陷用 `/diagnosing-bugs`；不并行开写代码子代理）。
+4. **审查、交付与复盘**：`/code-review`（高风险改动另按 `docs/agents/review-prompt.md` 独立审核）→ `/pr` 撰写 PR 正文；架构深化用 `/improve-codebase-architecture`，`/retro` 仅在主人要求时执行。
+
+本仓库对这套技能的配置（工单放 GitHub Issues、五个默认分拣标签、单上下文领域文档）写在 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md` 和根目录 `AGENTS.md` 的 `## Agent skills` 一节。
 
 ## 其他 AI 资源
 
@@ -116,4 +124,5 @@
 - **HeroUI 技能与 DESIGN.md**：运行 `scripts/install-heroui-skills.sh`。摘要不一致时脚本会停下：先人工审阅新的官方安装脚本、技能压缩包（或 DESIGN.md）的内容，确认无误后把新的 sha256 写进脚本和本文，再重新运行。`frontend/DESIGN.md` 已是项目自有版本，不要用 `--with-design-md` 覆盖；只有确实要对照官方新版时才下载到别处比较。
 - **TanStack 技能**：升级 `frontend` 中的 TanStack 包后执行 `pnpm exec intent install`（更新 `AGENTS.md` 中的块）；要调整允许清单用 `pnpm exec intent install --review`。
 - **依赖**：前端用 `pnpm add -E <包>@<版本>`，后端用 `uv add <包>==<版本>`；新增依赖先按方案的选型原则评估并在方案中登记，经批准后才能加入锁文件。
+  - `frontend/pnpm-lock.yaml` 中的 `packageManagerDependencies` 同时锁定 `pnpm@12.26.0` 与 `@pnpm/exe@12.26.0`（pnpm 12 校验包管理器完整性所需的官方条目，非业务依赖），确保任意本机环境下执行 `pnpm install --frozen-lockfile` 及前端脚本均不会改写锁文件。
 

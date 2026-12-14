@@ -26,6 +26,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.engine import URL, make_url
 
 from app.db.audit_partitioning import restore_and_verify_audit_ownership_and_acls
+from app.tenancy.database import format_safe_database_error
 from app.tenancy.migration_engine import create_migration_async_engine, create_migration_sync_engine
 from app.tenancy.migrator import _ALEMBIC_GLOBAL_EXECUTION_LOCK
 from app.tenancy.naming import build_tenant_database_url, parse_platform_database_url, tenant_identity_marker
@@ -641,7 +642,11 @@ def reconcile_restored_database_security(migration_database_url: str, *, databas
     except BackupToolError:
         raise
     except Exception as exc:
-        raise BackupToolError(f"恢复数据库 {database_name} 审计属主与最小权限校验失败：{exc}") from None
+        safe_msg = format_safe_database_error(
+            exc,
+            prefix=f"恢复数据库 {database_name} 审计属主与最小权限校验失败",
+        )
+        raise BackupToolError(safe_msg) from None
     finally:
         db_engine.dispose()
 

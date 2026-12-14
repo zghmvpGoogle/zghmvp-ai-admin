@@ -4,8 +4,10 @@
 - 0：全部成功；
 - 1：预检不通过、冷备失败或前置条件不满足（升级未触碰任何数据库 DDL）；
 - 2：平台库升级失败（单事务自动回滚，未触碰任何租户库）；
-- 3：平台库升级成功，但有租户执行失败或正在迁移，实际提交情况见运行记录；
-- 4：平台库或租户库迁移已提交后在收尾写状态、版本核验或审计落盘阶段发生异常（严禁自动回退旧版镜像）。
+- 3：平台库升级成功，有租户迁移失败但全部非成功租户均已确认落盘隔离（maintenance / disabled），
+  可放行其余健康租户；
+- 4：平台库或租户库迁移已提交后在收尾写状态、版本核验或审计落盘阶段发生异常，或存在占锁（in_progress）、
+  终态回写未确认或收尾清理失败的租户（按 fail-closed 保留全站维护开关，严禁自动回退旧版镜像）。
 
 不注册为 AI 工具：运维升级、冷备与回滚仅由主机/ops 容器 CLI 与系统定时任务调用。
 """
@@ -40,7 +42,7 @@ from app.core.config_store import (
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, record_platform_audit
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
-from app.db.platform.tenants import Tenant, TenantLifecycleStatus
+from app.db.platform.tenants import Tenant, TenantLifecycleStatus, TenantMigrationStatus
 from app.ops.health import VERIFIED_BACKUP_MARKER_FILENAME
 from app.tenancy.backup import (
     BackupToolError,
@@ -62,7 +64,7 @@ from app.tenancy.backup import (
     verify_pg_major_version_match,
 )
 from app.tenancy.database import extract_pg_sqlstate, format_safe_database_error
-from app.tenancy.migrator import TenantMigrationOutcome, migrate_all_tenants
+from app.tenancy.migrator import TenantMigrationOutcome, TenantMigrationResult, migrate_all_tenants
 from app.tenancy.naming import parse_platform_database_url
 from app.tenancy.schema_version import (
     DEFAULT_ALEMBIC_INI,
@@ -138,6 +140,22 @@ class MaintenanceUpgradeResult:
     duration_seconds: float
     exceeded_window_budget: bool
     error_message: str | None = None
+    unconfirmed_tenant_codes: tuple[str, ...] = ()
+
+
+def _is_confirmed_isolated_tenant_failure(item: TenantMigrationResult) -> bool:
+    """判定非成功租户是否已明确失败并在平台库确认落盘隔离（maintenance / disabled）。
+
+    仅当全部非成功租户均满足本条件时，维护窗口才返回退出码 3 放行健康租户；
+    任何并发占锁（in_progress）、状态未回写/未确认（status_persisted != True）或
+    提交后收尾清理失败（migration_status != failed 或仍为 ready）均归入退出码 4 保留全站维护。
+    """
+    return (
+        item.outcome is TenantMigrationOutcome.FAILED
+        and item.status_persisted is True
+        and item.migration_status is TenantMigrationStatus.FAILED
+        and item.lifecycle_status in (TenantLifecycleStatus.MAINTENANCE, TenantLifecycleStatus.DISABLED)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,14 +563,26 @@ async def run_maintenance_upgrade(
             finally:
                 await tenant_platform_engine.dispose()
             failed_codes = tuple(item.tenant_code for item in (*tenant_summary.failed, *tenant_summary.in_progress))
+            unconfirmed_codes = tuple(
+                item.tenant_code
+                for item in (*tenant_summary.failed, *tenant_summary.in_progress)
+                if not _is_confirmed_isolated_tenant_failure(item)
+            )
             migrated_count = len(tenant_summary.succeeded)
             steps_dict = run_state["steps"]
             assert isinstance(steps_dict, dict)
+            if unconfirmed_codes:
+                migrate_tenants_status = "unconfirmed"
+            elif failed_codes:
+                migrate_tenants_status = "partial_failed"
+            else:
+                migrate_tenants_status = "succeeded"
             steps_dict["migrate_tenants"] = {
-                "status": "partial_failed" if failed_codes else "succeeded",
+                "status": migrate_tenants_status,
                 "duration_seconds": round(time.monotonic() - step3_start, 3),
                 "migrated_count": migrated_count,
                 "failed_tenant_codes": list(failed_codes),
+                "unconfirmed_tenant_codes": list(unconfirmed_codes),
                 # 保留原汇总字段及顺序。这里只记录执行时快照，未确认终态时不能据此推断当前可用性。
                 "tenant_issues": [
                     {
@@ -590,7 +620,12 @@ async def run_maintenance_upgrade(
                     extra={"maintenance_run_id": resolved_run_id, "duration_seconds": total_duration},
                 )
 
-            exit_code = EXIT_TENANT_MIGRATE_FAILED if failed_codes else EXIT_OK
+            if unconfirmed_codes:
+                exit_code = EXIT_POST_MIGRATE_ERROR
+            elif failed_codes:
+                exit_code = EXIT_TENANT_MIGRATE_FAILED
+            else:
+                exit_code = EXIT_OK
             engine = create_platform_engine(platform_database_url)
             try:
                 factory = create_platform_session_factory(engine)
@@ -640,6 +675,7 @@ async def run_maintenance_upgrade(
                 failed_tenant_codes=failed_codes,
                 duration_seconds=total_duration,
                 exceeded_window_budget=exceeded_budget,
+                unconfirmed_tenant_codes=unconfirmed_codes,
             )
     except Exception as exc:
         duration = round(time.monotonic() - started_monotonic, 3)

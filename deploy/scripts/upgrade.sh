@@ -226,9 +226,9 @@ UPGRADE_RC=$?
 set -e
 
 # 5. 按严格退出码状态机处置：
-#    - 0 / 3：平台库迁移已完成，拉起新版本并校验就绪后原子持久化 APP_RELEASE，最后摘除维护开关；
+#    - 0 / 3：平台库迁移已完成（3 表示存在明确失败且已确认隔离的租户），拉起新版本并校验就绪后原子持久化 APP_RELEASE，最后摘除维护开关；
 #    - 1：仅预检/冷备阶段失败（未执行任何 DDL），允许安全恢复 PREVIOUS_TAG 并摘除维护开关；
-#    - 2 / 4 / 其他：已进入数据库 DDL 阶段或迁移后异常，必须保留维护开关并严禁自动拉起旧版镜像接管流量！
+#    - 2 / 4 / 其他：已进入数据库 DDL 阶段、存在终态不明/占锁租户或迁移后异常，必须保留维护开关并严禁自动拉起旧版镜像接管流量！
 if [[ $UPGRADE_RC -eq 0 || $UPGRADE_RC -eq 3 ]]; then
   echo "[步骤 5/5] 启动新版本服务（tag=${RELEASE_TAG}）..."
   dc "$RELEASE_TAG" up -d web worker nginx
@@ -242,7 +242,7 @@ if [[ $UPGRADE_RC -eq 0 || $UPGRADE_RC -eq 3 ]]; then
   rm -f "$MAINTENANCE_FLAG"
   ELAPSED=$(( $(date +%s) - START_TS ))
   if [[ $UPGRADE_RC -eq 3 ]]; then
-    echo "[维护窗口] 升级完成并已写入 APP_RELEASE=${RELEASE_TAG}（耗时 ${ELAPSED} 秒），部分租户需核查，请查看 run.json 中的 tenant_issues，确认迁移状态后再决定是否续跑。" >&2
+    echo "[维护窗口] 升级完成并已写入 APP_RELEASE=${RELEASE_TAG}（耗时 ${ELAPSED} 秒），其余健康租户已开放，部分失败租户已确认隔离，请查看 run.json 中的 tenant_issues 后再决定续跑。" >&2
   else
     echo "[维护窗口] 升级全部完成并已写入 APP_RELEASE=${RELEASE_TAG}（耗时 ${ELAPSED} 秒），服务已恢复对外开放。"
   fi
