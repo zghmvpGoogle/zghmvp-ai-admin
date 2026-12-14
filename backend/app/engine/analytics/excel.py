@@ -22,6 +22,7 @@ _PART = re.compile(
     r"xl/(?:workbook|styles|sharedStrings|theme/theme\d+|worksheets/sheet\d+)\.xml|"
     r"xl/(?:_rels/workbook|worksheets/_rels/sheet\d+)\.xml\.rels"
 )
+_DIR = re.compile(r"(?:_rels|docProps|xl|xl/_rels|xl/theme|xl/worksheets|xl/worksheets/_rels)/")
 
 
 class Selection(Strict):
@@ -45,6 +46,16 @@ def _validate(raw: bytes) -> None:
         if len(set(archive.namelist())) != len(parts):
             raise ValueError
         for part in parts:
+            if part.is_dir():
+                if (
+                    not _DIR.fullmatch(part.orig_filename)
+                    or part.file_size != 0
+                    or part.flag_bits & 1
+                    or part.compress_type not in (ZIP_DEFLATED, ZIP_STORED)
+                    or archive.read(part) != b""
+                ):
+                    raise ValueError("不支持的工作簿部件")
+                continue
             if (
                 not _PART.fullmatch(part.orig_filename)
                 or part.flag_bits & 1
@@ -102,7 +113,12 @@ def parse(raw: bytes, selection: Selection) -> tuple[Layout, pl.DataFrame]:
         sheet = book[selection.sheet]
         sheet.reset_dimensions()
         cells = islice(sheet.values, selection.header - 1, None)
-        headers = [str(value).strip() if value is not None else "" for value in next(cells)]
+        raw_header = next(cells, None)
+        if raw_header is None:
+            raise ValueError("表头无效")
+        headers = [str(value).strip() if value is not None else "" for value in raw_header]
+        while headers and not headers[-1]:
+            headers.pop()
         if not headers or not all(headers) or len(set(headers)) != len(headers) or any(len(h) > 128 for h in headers):
             raise ValueError("表头无效")
         # 只做 XLSX 单元格解码。列授权、类型判定和范围检查统一交给父进程的 Polars 表达式。
@@ -110,11 +126,14 @@ def parse(raw: bytes, selection: Selection) -> tuple[Layout, pl.DataFrame]:
         numbers = []
         size = 0
         for number, values in enumerate(cells, selection.header + 1):
-            if all(v is None for v in values):
+            trimmed = list(values)
+            while trimmed and trimmed[-1] is None:
+                trimmed.pop()
+            if not trimmed:
                 continue
-            if len(values) > len(headers):
-                raise ValueError
-            line = [str(v) if v is not None else None for v in values]
+            if len(trimmed) > len(headers):
+                raise ValueError("列数超出表头")
+            line = [str(v) if v is not None else None for v in trimmed]
             size += sum(len(v) for v in line if v)
             if len(rows) >= selection.rows or size > 2 * 1024**2 or (len(rows) + 1) * len(headers) > 150000:
                 raise LimitExceeded
