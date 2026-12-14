@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from types import FunctionType, MappingProxyType
 
 import pytest
@@ -15,7 +16,7 @@ from app.auth.routes import PERMISSION_KEY, ROUTE_CATEGORY_KEY, RouteCategory, p
 from app.core.errors import register_error_handlers
 from app.core.openapi import contract_examples
 from app.main import app
-from tests.architecture.route_rules import route_violations
+from tests.architecture.route_rules import TenantNonGetReadMode, route_violations
 
 # 安全网白名单：只随签定契约变更，不得为通过测试而放宽
 PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
@@ -61,6 +62,20 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
     }
 )
 
+# 安全网白名单：租户类非 GET 且使用 :read 权限码的路由必须显式注明 write_guard 或 read_only，
+# 防止排障会话仅凭 :read 权限码越过路由层执行写操作；只随签定契约变更，不得为通过测试而放宽。
+TENANT_NON_GET_READ_OPERATIONS: Mapping[str, TenantNonGetReadMode] = MappingProxyType(
+    {
+        "createTenantApproval": TenantNonGetReadMode.WRITE_GUARD,
+        "approveTenantApproval": TenantNonGetReadMode.WRITE_GUARD,
+        "rejectTenantApproval": TenantNonGetReadMode.WRITE_GUARD,
+        "cancelTenantApproval": TenantNonGetReadMode.WRITE_GUARD,
+        "renameAnalysisDataset": TenantNonGetReadMode.WRITE_GUARD,
+        "discardAnalysisDraft": TenantNonGetReadMode.WRITE_GUARD,
+        "deriveAnalysisSchema": TenantNonGetReadMode.READ_ONLY,
+    }
+)
+
 
 class _SampleOut(BaseModel):
     ok: bool
@@ -71,7 +86,14 @@ class _SampleIn(BaseModel):
 
 
 def test_app_routes_are_declared() -> None:
-    assert route_violations(app, PUBLIC_OR_LIMITED_OPERATIONS) == []
+    assert (
+        route_violations(
+            app,
+            PUBLIC_OR_LIMITED_OPERATIONS,
+            tenant_non_get_read_whitelist=TENANT_NON_GET_READ_OPERATIONS,
+        )
+        == []
+    )
 
 
 def test_audit_routes_are_read_or_export_only() -> None:
@@ -656,3 +678,118 @@ def test_route_guard_r1h_forbids_tenant_db_or_context_deps_on_non_tenant_routes(
         )
         violations = route_violations(probe_limited, frozenset({f"getLimited_{label}"}))
         assert any("[R1h]" in item for item in violations), f"expected [R1h] violation for {label}, got {violations}"
+
+
+def test_route_guard_r1i_whitelists_tenant_non_get_read_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R1i 安全网：租户类非 GET 且使用 :read 权限码的路由必须显式登记 write_guard 或 read_only。"""
+    tenant_read_code = "tenant:probe:read"
+    tenant_write_code = "tenant:probe:manage"
+    patched_catalog = MappingProxyType(
+        {
+            **auth_permissions.PERMISSION_CATALOG,
+            tenant_read_code: PermissionDescriptor(
+                code=tenant_read_code,
+                scope=PermissionScope.TENANT,
+                module="probe",
+                module_title="测试模块",
+                name="测试租户读权限",
+                description="仅用于验证 R1i 租户非 GET :read 白名单守卫",
+            ),
+            tenant_write_code: PermissionDescriptor(
+                code=tenant_write_code,
+                scope=PermissionScope.TENANT,
+                module="probe",
+                module_title="测试模块",
+                name="测试租户写权限",
+                description="仅用于验证 R1i 非 :read 路由不受白名单约束",
+            ),
+        }
+    )
+    monkeypatch.setattr(auth_permissions, "PERMISSION_CATALOG", patched_catalog)
+
+    def endpoint(_tenant_ctx: TenantContextDep) -> _SampleOut:
+        return _SampleOut(ok=True)
+
+    _bind_module(endpoint)
+
+    probe = FastAPI()
+    register_error_handlers(probe)
+    probe.add_api_route(
+        "/api/v1/sample/read-get",
+        endpoint,
+        methods=["GET"],
+        operation_id="getTenantReadSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, tenant_read_code),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    probe.add_api_route(
+        "/api/v1/sample/manage-post",
+        endpoint,
+        methods=["POST"],
+        operation_id="postTenantManageSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, tenant_write_code),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    probe.add_api_route(
+        "/api/v1/sample/read-patch",
+        endpoint,
+        methods=["PATCH"],
+        operation_id="patchTenantReadSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, tenant_read_code),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+    probe.add_api_route(
+        "/api/v1/sample/read-post",
+        endpoint,
+        methods=["POST"],
+        operation_id="deriveTenantReadSample",
+        tags=["sample"],
+        openapi_extra=route_policy(RouteCategory.TENANT, tenant_read_code),
+        responses=contract_examples(_SampleOut(ok=True)),
+    )
+
+    # 1) 未登记白名单 -> R1i 必须拦截两条非 GET :read 路由
+    missing = route_violations(probe, frozenset())
+    assert any("[R1i]" in item and "patchTenantReadSample" in item for item in missing)
+    assert any("[R1i]" in item and "deriveTenantReadSample" in item for item in missing)
+
+    # 2) 非法模式值与残留白名单项 -> R1i 必须拦截
+    invalid = route_violations(
+        probe,
+        frozenset(),
+        tenant_non_get_read_whitelist={
+            "patchTenantReadSample": "invalid_mode",
+            "deriveTenantReadSample": TenantNonGetReadMode.READ_ONLY,
+            "staleTenantNonGetOp": TenantNonGetReadMode.WRITE_GUARD,
+        },
+    )
+    assert any("[R1i]" in item and "patchTenantReadSample" in item and "非法" in item for item in invalid)
+    assert any("[R1i]" in item and "staleTenantNonGetOp" in item and "残留" in item for item in invalid)
+
+    # 3) 显式登记 write_guard 与 read_only -> 零违规（GET :read 与 POST :manage 无需登记）
+    valid = route_violations(
+        probe,
+        frozenset(),
+        tenant_non_get_read_whitelist={
+            "patchTenantReadSample": TenantNonGetReadMode.WRITE_GUARD,
+            "deriveTenantReadSample": TenantNonGetReadMode.READ_ONLY,
+        },
+    )
+    assert valid == []
+
+    # 4) 核对现网白名单中 deriveAnalysisSchema 为只读推导，其余 6 条写路由为 write_guard
+    assert TENANT_NON_GET_READ_OPERATIONS["deriveAnalysisSchema"] is TenantNonGetReadMode.READ_ONLY
+    for write_op in (
+        "createTenantApproval",
+        "approveTenantApproval",
+        "rejectTenantApproval",
+        "cancelTenantApproval",
+        "renameAnalysisDataset",
+        "discardAnalysisDraft",
+    ):
+        assert TENANT_NON_GET_READ_OPERATIONS[write_op] is TenantNonGetReadMode.WRITE_GUARD

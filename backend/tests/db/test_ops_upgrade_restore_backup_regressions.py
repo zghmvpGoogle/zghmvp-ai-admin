@@ -6,24 +6,35 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
+import json
+import logging
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import psycopg
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError as SAOperationalError
 from sqlalchemy.pool import NullPool
 
 from app.ai.protocol import AdminVercelAIEventStream, build_adapter_request_data
+from app.cli import main as cli_main
 from app.core.config_store import ConfigStore, bind_config_store
 from app.core.secret_box import SecretBox
 from app.core.security import hash_password
+from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.db.audit_partitioning import (
     APP_RUNTIME_ROLE,
     AUDIT_OWNER_ROLE,
@@ -837,3 +848,177 @@ def test_m38_upgrade_manual_relative_links_and_compose_file_flag_verified() -> N
 
     ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch" in ci_text
+
+
+def test_d3_cold_backup_error_sanitization_redacts_secrets_and_preserves_backup_tool_summary(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """D3：冷备失败严禁泄露含口令/连接串的异常原文，并保留 BackupToolError 中文摘要。"""
+    backup_root = tmp_path / "d3_backups"
+    storage_root = tmp_path / "d3_storage"
+    backup_root.mkdir()
+    storage_root.mkdir()
+
+    secret_dsn = "postgresql+psycopg://migrator:TopSecret#99!@10.0.0.5:5432/zghmvp_platform"
+    secret_kv = "password=InlineSecret#456 host=10.0.0.5"
+    leaked_markers = ("TopSecret#99!", "InlineSecret#456", "postgresql+psycopg://", "10.0.0.5")
+
+    with temporary_platform_database(platform_admin_url) as (_plat_db, platform_url):
+        # 1) 冷备阶段抛带 SQLSTATE 与口令/连接串的 OperationalError -> 经 CLI 执行，退出码 1，run.json/stderr/日志全脱敏
+        def _fail_op_with_sqlstate(*_a: object, **_kw: object) -> object:
+            orig = psycopg.OperationalError(f"FATAL: authentication failed for {secret_dsn} ({secret_kv})")
+            orig.sqlstate = "28P01"
+            raise SAOperationalError("SELECT * FROM tenants", None, orig) from orig
+
+        monkeypatch.setattr(maintenance_mod, "dump_database", _fail_op_with_sqlstate)
+        cli_settings = Settings(
+            app_env=AppEnv.TEST,
+            platform_database_url=SecretStr(platform_url),
+            migration_database_url=SecretStr(platform_url),
+            backup_root=backup_root,
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            file_storage_root=storage_root,
+            file_delivery_mode=FileDeliveryMode.DIRECT,
+            config_encryption_key=SecretStr(TEST_CONFIG_ENCRYPTION_KEY),
+        )
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=maintenance_mod.logger.name):
+            cli_rc = cli_main(
+                ["maintenance", "upgrade", "--release", "v1.1.0-d3"],
+                settings=cli_settings,
+                stdout=stdout_buf,
+                stderr=stderr_buf,
+            )
+
+        assert cli_rc == EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        cli_stderr = stderr_buf.getvalue()
+        assert "维护窗口冷备失败" in cli_stderr
+        assert "OperationalError" in cli_stderr
+        assert "SQLSTATE 28P01" in cli_stderr
+        assert "数据库口令认证失败" in cli_stderr
+        for marker in leaked_markers:
+            assert marker not in cli_stderr
+            assert marker not in stdout_buf.getvalue()
+
+        run_dirs = sorted((backup_root / "maintenance").iterdir())
+        assert len(run_dirs) == 1
+        run_json_raw = (run_dirs[0] / "run.json").read_text(encoding="utf-8")
+        for marker in leaked_markers:
+            assert marker not in run_json_raw
+        run_data = json.loads(run_json_raw)
+        assert run_data["exit_code"] == EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        assert run_data["error_type"] == "OperationalError"
+        assert run_data["sqlstate"] == "28P01"
+        assert "维护窗口冷备失败" in run_data["error"]
+        assert "OperationalError" in run_data["error"]
+        assert "SQLSTATE 28P01" in run_data["error"]
+        assert run_data["steps"]["cold_backup"]["status"] == "failed"
+        assert run_data["steps"]["cold_backup"]["error"] == run_data["error"]
+        assert run_data["steps"]["cold_backup"]["error_type"] == "OperationalError"
+        assert run_data["steps"]["cold_backup"]["sqlstate"] == "28P01"
+
+        assert caplog.records
+        for rec in caplog.records:
+            assert rec.exc_info is None
+            assert getattr(rec, "error_type", None) == "OperationalError"
+            assert getattr(rec, "sqlstate", None) == "28P01"
+            for marker in leaked_markers:
+                assert marker not in rec.getMessage()
+
+        # 2) 冷备阶段抛无 SQLSTATE 的 OperationalError -> 退出码 1，返回类型与受控中文摘要且不含原文
+        def _fail_op_no_sqlstate(*_a: object, **_kw: object) -> object:
+            raise psycopg.OperationalError(f"could not connect to {secret_dsn} {secret_kv}")
+
+        monkeypatch.setattr(maintenance_mod, "dump_database", _fail_op_no_sqlstate)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=maintenance_mod.logger.name):
+            res_op = asyncio.run(
+                run_maintenance_upgrade(
+                    platform_database_url=platform_url,
+                    migration_database_url=platform_url,
+                    backup_root=backup_root,
+                    release_tag="v1.1.0-d3-nosqlstate",
+                )
+            )
+        assert res_op.exit_code == EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        assert res_op.error_message == "维护窗口冷备失败（OperationalError）：数据库连接或通信异常"
+        op_run_raw = (res_op.run_dir / "run.json").read_text(encoding="utf-8")
+        for marker in leaked_markers:
+            assert marker not in op_run_raw
+            assert marker not in (res_op.error_message or "")
+        op_run_data = json.loads(op_run_raw)
+        assert op_run_data["error_type"] == "OperationalError"
+        assert op_run_data["sqlstate"] is None
+        assert op_run_data["steps"]["cold_backup"]["error_type"] == "OperationalError"
+        assert op_run_data["steps"]["cold_backup"]["sqlstate"] is None
+        assert caplog.records
+        assert all(rec.exc_info is None for rec in caplog.records)
+
+        # 3) 冷备阶段抛 BackupToolError -> 退出码 1，保留已脱敏中文摘要并记录 error_type
+        tool_summary = "执行冷备转储失败（退出码 1）：磁盘空间不足"
+
+        def _fail_backup_tool(*_a: object, **_kw: object) -> object:
+            raise BackupToolError(tool_summary)
+
+        monkeypatch.setattr(maintenance_mod, "dump_database", _fail_backup_tool)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=maintenance_mod.logger.name):
+            res_tool = asyncio.run(
+                run_maintenance_upgrade(
+                    platform_database_url=platform_url,
+                    migration_database_url=platform_url,
+                    backup_root=backup_root,
+                    release_tag="v1.1.0-d3-tool",
+                )
+            )
+        assert res_tool.exit_code == EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        assert res_tool.error_message == tool_summary
+        tool_run_data = json.loads((res_tool.run_dir / "run.json").read_text(encoding="utf-8"))
+        assert tool_run_data["exit_code"] == EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        assert tool_run_data["error"] == tool_summary
+        assert tool_run_data["error_type"] == "BackupToolError"
+        assert tool_run_data["sqlstate"] is None
+        assert tool_run_data["steps"]["cold_backup"]["error"] == tool_summary
+        assert tool_run_data["steps"]["cold_backup"]["error_type"] == "BackupToolError"
+        assert caplog.records
+        assert all(
+            rec.exc_info is None and getattr(rec, "error_type", None) == "BackupToolError" for rec in caplog.records
+        )
+
+        # 4) 冷备前取锁失败抛含口令的 OperationalError（外层兜底分支，退出码仍为 1）-> 同样严格脱敏
+        @contextlib.asynccontextmanager
+        async def _fail_lock(_url: str) -> AsyncGenerator[None]:
+            orig = psycopg.OperationalError(f"connection broken for {secret_dsn} {secret_kv}")
+            orig.sqlstate = "08006"
+            raise SAOperationalError("SELECT pg_try_advisory_lock", None, orig) from orig
+            yield  # pragma: no cover
+
+        monkeypatch.setattr(maintenance_mod, "acquire_platform_ops_lock", _fail_lock)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=maintenance_mod.logger.name):
+            res_lock = asyncio.run(
+                run_maintenance_upgrade(
+                    platform_database_url=platform_url,
+                    migration_database_url=platform_url,
+                    backup_root=backup_root,
+                    release_tag="v1.1.0-d3-lock",
+                )
+            )
+        assert res_lock.exit_code == EXIT_PREFLIGHT_OR_BACKUP_FAILED
+        assert res_lock.error_message is not None
+        assert "OperationalError" in res_lock.error_message
+        assert "SQLSTATE 08006" in res_lock.error_message
+        lock_run_raw = (res_lock.run_dir / "run.json").read_text(encoding="utf-8")
+        for marker in leaked_markers:
+            assert marker not in lock_run_raw
+            assert marker not in res_lock.error_message
+        lock_run_data = json.loads(lock_run_raw)
+        assert lock_run_data["error_type"] == "OperationalError"
+        assert lock_run_data["sqlstate"] == "08006"
+        assert caplog.records
+        assert all(rec.exc_info is None for rec in caplog.records)

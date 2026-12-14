@@ -49,6 +49,7 @@ from app.db.platform.support_access import SupportAccessGrant, SupportMaxFieldLe
 from app.db.platform.task_dispatches import TaskDispatch, TaskStatus, TaskVisibility
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.ai import AiConversation, AiMessage
+from app.db.tenant.analysis import AnalysisDataset, AnalysisDraft
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.employees import Employee
 from app.db.tenant.files import FileCategory, FileStatus, StoredFile
@@ -1174,3 +1175,177 @@ def test_m36_plans_service_writes_use_injected_clock(platform_admin_url: str) ->
                 await eng.dispose()
 
         asyncio.run(_verify())
+
+
+def test_c2_support_session_denied_on_analysis_dataset_rename_and_draft_discard(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """C2：排障会话持有分析 :read 权限时，数据集改名与丢弃草稿均被写守卫拒绝返回 403 且数据不变。"""
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+        sample = asyncio.run(build_golden_sample(db_url))
+        try:
+            plat_admin_username = "c2_support_admin"
+            plat_admin_id = asyncio.run(
+                _create_platform_admin(db_url, username=plat_admin_username, password=GOLDEN_ACCOUNT_PASSWORD)
+            )
+            tenant_a = sample.tenants["A"]
+            app = create_app(settings=_build_settings(db_url, tmp_path / "c2_support_storage"))
+
+            with (
+                TestClient(app, base_url="https://testserver") as admin_client,
+                TestClient(app, base_url="https://testserver") as sup_client,
+            ):
+                admin_tok = _login_tenant(
+                    admin_client,
+                    username=tenant_a.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_a.tenant_id,
+                )
+
+                # 1) 租户管理员创建数据集、个人草稿与正式画布
+                r_ds = admin_client.post(
+                    "/api/v1/tenant/analysis/datasets",
+                    headers=_auth(admin_tok),
+                    json={"name": "原始分析数据集", "definition": {"kind": "departments"}, "grants": []},
+                )
+                assert r_ds.status_code == 200, r_ds.text
+                dataset_id = str(r_ds.json()["id"])
+
+                definition = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {
+                            "id": "root",
+                            "type": "dataset",
+                            "config_version": 1,
+                            "config": {"dataset_id": dataset_id},
+                        }
+                    ],
+                    "edges": [],
+                }
+                r_draft = admin_client.put(
+                    "/api/v1/tenant/analysis/draft",
+                    headers=_auth(admin_tok),
+                    json={"definition": definition, "dataset_versions": {dataset_id: 1}},
+                )
+                assert r_draft.status_code == 200, r_draft.text
+                draft_revision = str(r_draft.json()["revision"])
+
+                r_canvas = admin_client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=_auth(admin_tok),
+                    json={"name": "排障只读画布", "definition": definition},
+                )
+                assert r_canvas.status_code == 200, r_canvas.text
+                canvas_id = str(r_canvas.json()["id"])
+
+                # 2) 为平台管理员签发含 analysis:dataset:read / analysis:canvas:read / org:department:read 的排障授权
+                r_grant = admin_client.post(
+                    "/api/v1/tenant/support-access",
+                    headers=_auth(admin_tok),
+                    json={
+                        "platform_admin_account_id": str(plat_admin_id),
+                        "permission_codes": [
+                            "analysis:dataset:read",
+                            "analysis:canvas:read",
+                            "org:department:read",
+                        ],
+                        "department_ids": [],
+                        "max_field_level": "mask",
+                        "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+                        "reason": "排查分析数据集与画布结构",
+                    },
+                )
+                assert r_grant.status_code == 201, r_grant.text
+                grant_id = str(r_grant.json()["grant_id"])
+
+                # 3) 平台管理员进入排障会话
+                sup_pending = _login_pending(
+                    sup_client,
+                    username=plat_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                )
+                r_enter = sup_client.post(
+                    "/api/v1/session/support",
+                    headers=_auth(sup_pending),
+                    json={"grant_id": grant_id},
+                )
+                assert r_enter.status_code == 200, r_enter.text
+                sup_tok = str(r_enter.json()["access_token"])
+
+                # 4) 核对排障会话存活且确已持有分析 :read 权限（普通只读接口正常放行），且只读推导对成员可用
+                r_sup_me = sup_client.get("/api/v1/session/me", headers=_auth(sup_tok))
+                assert r_sup_me.status_code == 200, r_sup_me.text
+                sup_perms = set(r_sup_me.json()["permissions"])
+                assert {"analysis:dataset:read", "analysis:canvas:read", "org:department:read"} <= sup_perms
+
+                r_sup_depts = sup_client.get("/api/v1/tenant/org/departments", headers=_auth(sup_tok))
+                assert r_sup_depts.status_code == 200, r_sup_depts.text
+
+                r_derive = admin_client.post(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/schema",
+                    headers=_auth(admin_tok),
+                    json={"version": 1},
+                )
+                assert r_derive.status_code == 200, r_derive.text
+                assert r_derive.json()["nodes"]
+
+                # 5) 排障会话调用 renameAnalysisDataset -> 必须被写守卫拦截返回 403 PERMISSION_DENIED
+                r_rename = sup_client.patch(
+                    f"/api/v1/tenant/analysis/datasets/{dataset_id}",
+                    headers=_auth(sup_tok),
+                    json={"name": "排障越权改名", "version": 1},
+                )
+                assert r_rename.status_code == 403, r_rename.text
+                assert r_rename.json()["code"] == ErrorCode.PERMISSION_DENIED
+                assert "排障会话仅允许只读操作" in r_rename.json()["message"]
+
+                # 6) 排障会话调用 discardAnalysisDraft -> 必须被写守卫拦截返回 403 PERMISSION_DENIED
+                r_discard = sup_client.delete(
+                    "/api/v1/tenant/analysis/draft",
+                    headers=_auth(sup_tok),
+                    params={"revision": draft_revision},
+                )
+                assert r_discard.status_code == 403, r_discard.text
+                assert r_discard.json()["code"] == ErrorCode.PERMISSION_DENIED
+                assert "排障会话仅允许只读操作" in r_discard.json()["message"]
+
+                # 7) 核对接口与数据库状态均未被修改
+                r_draft_after = admin_client.get("/api/v1/tenant/analysis/draft", headers=_auth(admin_tok))
+                assert r_draft_after.status_code == 200, r_draft_after.text
+                assert r_draft_after.json()["revision"] == draft_revision
+                assert r_draft_after.json()["draft"] is not None
+
+            async def _verify_db_unchanged() -> None:
+                eng = create_platform_engine(db_url)
+                sf = create_platform_session_factory(eng)
+                pool = TenantEnginePool()
+                try:
+                    async with (
+                        sf() as ps,
+                        open_tenant_session(tenant_a.tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                    ):
+                        ds_row = await ts.get(AnalysisDataset, UUID(dataset_id))
+                        assert ds_row is not None
+                        assert ds_row.name == "原始分析数据集"
+                        assert ds_row.version == 1
+
+                        draft_rows = (
+                            (
+                                await ts.execute(
+                                    select(AnalysisDraft).where(AnalysisDraft.revision == UUID(draft_revision))
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert len(draft_rows) == 1
+                finally:
+                    await pool.dispose_all()
+                    await eng.dispose()
+
+            asyncio.run(_verify_db_unchanged())
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
