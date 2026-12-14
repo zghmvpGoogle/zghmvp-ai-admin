@@ -5,6 +5,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select
@@ -966,6 +967,178 @@ def test_b1_exceeds_operator_b2_sod_all_8_paths_and_b3_holders(platform_admin_ur
                 holder_ids = {h["employee"]["employee_id"] for h in r_holders.json()["items"]}
                 assert zm_emp_id in holder_ids
                 assert lh_emp_id not in holder_ids
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("operation", ["copy", "template"])
+def test_grants_membership_audit_failure_rolls_back_all_items_and_policy_version(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    """真实写入与版本已刷新到事务后模拟审计不可用。独立连接验证回滚、单次提交和重复提交。"""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import func
+
+    from app.core.errors import AppError
+    from app.db.tenant.employees import Employee
+    from app.db.tenant.grants import EmployeeDirectGrant
+    from app.db.tenant.groups import UserGroupMember
+    from app.db.tenant.rbac import EmployeeDenyRule, EmployeeRoleAssignment
+    from app.modules.grants import service
+
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        source = sample.accounts["李华"].employee_ids_by_tenant["A"]
+        target = sample.accounts["赵磊"].employee_ids_by_tenant["A"]
+
+        action = (
+            TenantAuditAction.PERMISSIONS_COPIED
+            if operation == "copy"
+            else TenantAuditAction.PERMISSION_TEMPLATE_APPLIED
+        )
+        now = datetime.now(UTC)
+
+        async def snapshot() -> tuple[int, list[int], list[dict[str, object]]]:
+            engine = create_platform_engine(url)
+            factory = create_platform_session_factory(engine)
+            pool = TenantEnginePool()
+            try:
+                async with (
+                    factory() as platform,
+                    open_tenant_session(tenant.tenant_id, platform_session=platform, engine_pool=pool) as session,
+                ):
+                    version = (await session.scalars(select(PolicyVersion.version))).one()
+                    counts = [
+                        (
+                            await session.scalars(
+                                select(func.count()).select_from(model).where(model.employee_id == target)
+                            )
+                        ).one()
+                        for model in (EmployeeRoleAssignment, UserGroupMember, EmployeeDirectGrant, EmployeeDenyRule)
+                    ]
+                    details = await session.scalars(
+                        select(TenantAuditEvent.detail).where(
+                            TenantAuditEvent.action == action.value,
+                            TenantAuditEvent.target_id == audit_target,
+                        )
+                    )
+                    membership = await session.get(UserGroupMember, (group_id, target))
+                    if membership is not None:
+                        admin_id = (
+                            await session.scalars(
+                                select(Employee.id).where(Employee.account_id == tenant.initial_admin_account_id)
+                            )
+                        ).one()
+                        assert membership.added_by_employee_id == admin_id
+                        assert membership.added_at == now
+                    return version, counts, list(details)
+            finally:
+                await pool.dispose_all()
+                await engine.dispose()
+
+        try:
+            app = create_app(settings=_make_settings(url, secrets.token_hex(32), generate_encryption_key()))
+            app.dependency_overrides[get_clock] = lambda: lambda: now
+            with TestClient(app, base_url="https://testserver") as client:
+                headers = _auth(
+                    _login_tenant(client, username=tenant.initial_admin_username, tenant_id=tenant.tenant_id)
+                )
+                group = client.post(
+                    "/api/v1/tenant/groups", headers=headers, json={"code": "copy_team", "name": "复制测试组"}
+                )
+                assert group.status_code == 201, group.text
+                group_id = UUID(group.json()["group_id"])
+                group_url = f"/api/v1/tenant/groups/{group_id}"
+                role = client.post(
+                    f"{group_url}/role-assignments",
+                    headers=headers,
+                    json={
+                        "role_id": str(tenant.roles["dept_manager"]),
+                        "department_id": str(tenant.departments["sales_2"]),
+                    },
+                )
+                assert role.status_code == 201, role.text
+                if operation == "copy":
+                    member = client.post(f"{group_url}/members", headers=headers, json={"employee_ids": [str(source)]})
+                    assert member.status_code == 200, member.text
+                    direct = client.post(
+                        "/api/v1/tenant/grants/direct",
+                        headers=headers,
+                        json={
+                            "employee_id": str(source),
+                            "department_id": str(tenant.departments["sales_2"]),
+                            "grant_type": "permission",
+                            "permission_code": USER_EMPLOYEE_READ,
+                        },
+                    )
+                    assert direct.status_code == 201, direct.text
+                    payload = {"source_employee_id": str(source), "target_employee_id": str(target)}
+                    endpoint = "/api/v1/tenant/grants/copy"
+                    audit_target = str(target)
+                    additions = [1, 1, 1, 2]
+                else:
+                    template = client.post(
+                        "/api/v1/tenant/grants/templates",
+                        headers=headers,
+                        json={
+                            "code": "membership",
+                            "name": "入组测试模板",
+                            "items": [
+                                {"item_type": "group", "group_id": str(group_id)},
+                                {
+                                    "item_type": "role",
+                                    "role_id": str(tenant.roles["dept_manager"]),
+                                    "department_mode": "fixed",
+                                    "department_id": str(tenant.departments["sales_1"]),
+                                },
+                            ],
+                        },
+                    )
+                    assert template.status_code == 201, template.text
+                    audit_target = template.json()["template_id"]
+                    payload = {"employee_id": str(target)}
+                    endpoint = f"/api/v1/tenant/grants/templates/{audit_target}/apply"
+                    additions = [1, 1, 0, 0]
+                total = sum(additions)
+                before = asyncio.run(snapshot())
+                failure = AsyncMock(side_effect=AppError(ErrorCode.INTERNAL_ERROR, "模拟写入审计失败"))
+                with monkeypatch.context() as patch:
+                    patch.setattr(service, "write_tenant_audit", failure)
+                    rejected = client.post(endpoint, headers=headers, json=payload)
+                    assert rejected.status_code == 500, rejected.text
+                    assert rejected.json()["code"] == ErrorCode.INTERNAL_ERROR
+                    failure.assert_awaited_once()
+                    assert failure.await_args is not None
+                    assert failure.await_args.kwargs["action"] == action
+                assert asyncio.run(snapshot()) == before
+
+                accepted = client.post(endpoint, headers=headers, json=payload)
+                assert accepted.status_code == 200, accepted.text
+                created = accepted.json()["created"]
+                assert created == dict(
+                    zip(
+                        ("role_assignments", "group_memberships", "direct_grants", "deny_rules"), additions, strict=True
+                    )
+                )
+                version, counts, audits = asyncio.run(snapshot())
+                assert version == before[0] + 1
+                assert counts == [n + added for n, added in zip(before[1], additions, strict=True)]
+                assert len(audits) == 1
+                assert audits[0]["created_count"] == total
+                assert audits[0]["skipped_count"] == 0
+
+                repeated = client.post(endpoint, headers=headers, json=payload)
+                assert repeated.status_code == 200, repeated.text
+                assert repeated.json()["skipped_existing"] == total
+                next_version, next_counts, next_audits = asyncio.run(snapshot())
+                assert (next_version, next_counts) == (version, counts)
+                assert len(next_audits) == 2
+                assert sorted((a["created_count"], a["skipped_count"]) for a in next_audits) == [(0, total), (total, 0)]
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

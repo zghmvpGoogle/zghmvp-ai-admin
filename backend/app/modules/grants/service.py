@@ -3066,6 +3066,41 @@ async def delete_permission_template(
         raise
 
 
+def _add_employee_memberships(
+    session: AsyncSession,
+    *,
+    employee_id: UUID,
+    role_assignments: Sequence[RoleAssignment],
+    group_ids: Sequence[UUID],
+    actor_id: UUID,
+    now: datetime,
+) -> None:
+    """使用通过职责分离校验的角色分配编号。角色记录创建人，入组关系记录加入人。"""
+    for ra in role_assignments:
+        assert isinstance(ra.assignment_id, UUID)
+        assert isinstance(ra.role_id, UUID)
+        assert isinstance(ra.department_id, UUID)
+        session.add(
+            EmployeeRoleAssignment(
+                id=ra.assignment_id,
+                employee_id=employee_id,
+                role_id=ra.role_id,
+                department_id=ra.department_id,
+                created_by_employee_id=actor_id,
+                created_at=now,
+            )
+        )
+    for gid in group_ids:
+        session.add(
+            UserGroupMember(
+                group_id=gid,
+                employee_id=employee_id,
+                added_by_employee_id=actor_id,
+                added_at=now,
+            )
+        )
+
+
 async def apply_permission_template(
     ctx: TenantContext,
     tenant_session: AsyncSession,
@@ -3273,29 +3308,14 @@ async def apply_permission_template(
                 committed_denial_audit = True
                 raise
 
-        for ra in pending_role_assigns:
-            assert isinstance(ra.assignment_id, UUID)
-            assert isinstance(ra.role_id, UUID)
-            assert isinstance(ra.department_id, UUID)
-            tenant_session.add(
-                EmployeeRoleAssignment(
-                    id=ra.assignment_id,
-                    employee_id=emp.id,
-                    role_id=ra.role_id,
-                    department_id=ra.department_id,
-                    created_by_employee_id=fresh_ctx.employee_id,
-                    created_at=now,
-                )
-            )
-        for gid in new_group_ids:
-            tenant_session.add(
-                UserGroupMember(
-                    group_id=gid,
-                    employee_id=emp.id,
-                    created_by_employee_id=fresh_ctx.employee_id,
-                    created_at=now,
-                )
-            )
+        _add_employee_memberships(
+            tenant_session,
+            employee_id=emp.id,
+            role_assignments=pending_role_assigns,
+            group_ids=new_group_ids,
+            actor_id=fresh_ctx.employee_id,
+            now=now,
+        )
         await tenant_session.flush()
 
         created_total = len(pending_role_assigns) + len(new_group_ids)
@@ -3723,29 +3743,14 @@ async def copy_employee_permissions(
                 committed_denial_audit = True
                 raise
 
-        for ra in pending_roles:
-            assert isinstance(ra.assignment_id, UUID)
-            assert isinstance(ra.role_id, UUID)
-            assert isinstance(ra.department_id, UUID)
-            tenant_session.add(
-                EmployeeRoleAssignment(
-                    id=ra.assignment_id,
-                    employee_id=target_emp.id,
-                    role_id=ra.role_id,
-                    department_id=ra.department_id,
-                    created_by_employee_id=fresh_ctx.employee_id,
-                    created_at=now,
-                )
-            )
-        for gid in new_groups:
-            tenant_session.add(
-                UserGroupMember(
-                    group_id=gid,
-                    employee_id=target_emp.id,
-                    created_by_employee_id=fresh_ctx.employee_id,
-                    created_at=now,
-                )
-            )
+        _add_employee_memberships(
+            tenant_session,
+            employee_id=target_emp.id,
+            role_assignments=pending_roles,
+            group_ids=new_groups,
+            actor_id=fresh_ctx.employee_id,
+            now=now,
+        )
         for obj in new_direct_objs:
             tenant_session.add(obj)
         for obj in new_deny_objs:
