@@ -1,6 +1,6 @@
 import { Button, Chip } from '@heroui/react'
 import { Check, Clock } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileTrigger } from 'react-aria-components'
 import type { DatasetItem, ExcelPreview, InspectAnalysisExcelBody, Plan } from '@/api/generated/model'
 import { inspectAnalysisExcel } from '@/api/generated/react-query/analysis/analysis'
@@ -13,6 +13,19 @@ import { Dialog } from './Dialogs'
 import { nodeDisplayName, safeAncestors } from './model'
 import { formatDataType, type Catalogue } from './schema'
 
+export interface CachedExcelBinding {
+  readonly nodeId: string
+  readonly datasetId: string
+  readonly datasetVersion: number
+  readonly file: File
+  readonly sheet: string
+  readonly header: number
+  readonly columns: string[]
+  readonly department: number
+  readonly departmentMode: NonNullable<InspectAnalysisExcelBody['department_mode']>
+  readonly mapping: Record<string, number>
+}
+
 interface Prepared {
   run_id?: string
   excel_inputs?: Record<string, string>
@@ -20,6 +33,7 @@ interface Prepared {
 interface TicketResult {
   ticket: string
   issuedAt: number
+  binding: CachedExcelBinding
 }
 interface RevisionStore {
   getState: () => { revision: string; saved?: unknown }
@@ -28,6 +42,7 @@ interface RevisionStore {
   ) => () => void
 }
 interface Prompt {
+  mode: 'run' | 'configure'
   run: string
   node: string
   nodeLabel: string
@@ -35,6 +50,9 @@ interface Prompt {
   index: number
   total: number
   deadline?: number
+  initialBinding?: CachedExcelBinding
+  initialError?: string
+  reusableBinding?: CachedExcelBinding
   finish: (result: TicketResult | null) => void
 }
 
@@ -42,28 +60,145 @@ class PreflightError extends Error {}
 
 const TICKET_TTL_MS = 240_000
 
+function savedIdOf(saved: unknown): string | undefined {
+  if (saved && typeof saved === 'object' && 'id' in saved && typeof saved.id === 'string') {
+    return saved.id
+  }
+  return undefined
+}
+
 // 文件、预览和凭据都不进入工作副本、查询缓存或对话。多入口按本次祖先闭包逐个确认。
+// 设计期本页内存仅暂存同画布、同模板版本的 File 与映射配置，切换画布/会话/刷新立即清空。
 export function useExcelPreflight(store?: RevisionStore) {
   const [prompt, show] = useState<Prompt>()
+  const [cachedFiles, setCachedFiles] = useState<Record<string, CachedExcelBinding>>({})
   const pending = useRef<Prompt | null>(null)
+  const cacheRef = useRef<Record<string, CachedExcelBinding>>({})
+
+  const updateCache = useCallback(
+    (updater: (prev: Record<string, CachedExcelBinding>) => Record<string, CachedExcelBinding>) => {
+      const next = updater(cacheRef.current)
+      cacheRef.current = next
+      setCachedFiles(next)
+    },
+    [],
+  )
+
+  const setNodeCache = useCallback(
+    (nodeId: string, binding: CachedExcelBinding) => {
+      updateCache((prev) => ({ ...prev, [nodeId]: binding }))
+    },
+    [updateCache],
+  )
+
+  const clearNode = useCallback(
+    (nodeId: string) => {
+      updateCache((prev) => {
+        if (!(nodeId in prev)) return prev
+        return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== nodeId))
+      })
+    },
+    [updateCache],
+  )
+
+  const clearAll = useCallback(() => {
+    if (Object.keys(cacheRef.current).length === 0) return
+    cacheRef.current = {}
+    setCachedFiles({})
+  }, [])
+
   useEffect(() => {
     const unsubscribe = sessionStore.subscribe((state, before) => {
-      if (state.sessionVersion !== before.sessionVersion) pending.current?.finish(null)
+      if (state.sessionVersion !== before.sessionVersion) {
+        pending.current?.finish(null)
+        clearAll()
+      }
     })
     const unsubscribeStore = store?.subscribe((state, before) => {
+      if (savedIdOf(state.saved) !== savedIdOf(before.saved)) {
+        clearAll()
+      }
       if (state.revision !== before.revision || state.saved !== before.saved) pending.current?.finish(null)
     })
     return () => {
       unsubscribe()
       unsubscribeStore?.()
       pending.current?.finish(null)
+      cacheRef.current = {}
     }
-  }, [store])
+  }, [store, clearAll])
+
+  async function inspectCachedSilently(
+    run: string,
+    dataset: DatasetItem,
+    cached: CachedExcelBinding,
+  ): Promise<TicketResult> {
+    const controller = new AbortController()
+    const xlsx = await encode(cached.file, controller.signal)
+    const response = await inspectAnalysisExcel(
+      {
+        run_id: run,
+        node_id: cached.nodeId,
+        dataset_id: dataset.id,
+        version: dataset.version,
+        xlsx,
+        sheet: cached.sheet,
+        header: cached.header,
+        department: cached.department,
+        department_mode: cached.departmentMode,
+        mapping: cached.mapping,
+      },
+      { signal: controller.signal, cache: 'no-store' },
+    )
+    if (response.status !== 200 || !response.data.ticket) {
+      throw new PreflightError('缓存的 Excel 文件核对未通过，请重新确认。')
+    }
+    return {
+      ticket: response.data.ticket,
+      issuedAt: Date.now(),
+      binding: cached,
+    }
+  }
+
+  async function configureNode(plan: Plan, nodeId: string, dataset: DatasetItem, specs?: Catalogue): Promise<boolean> {
+    if (pending.current) throw new Error('请先完成或取消当前文件选择')
+    const existing = cacheRef.current[nodeId]
+    const reusableBinding =
+      existing && existing.datasetId === dataset.id && existing.datasetVersion === dataset.version
+        ? existing
+        : undefined
+    const run = crypto.randomUUID()
+    const result = await new Promise<TicketResult | null>((resolve) => {
+      const next: Prompt = {
+        mode: 'configure',
+        run,
+        node: nodeId,
+        nodeLabel: nodeDisplayName(plan, nodeId, specs),
+        dataset,
+        index: 0,
+        total: 1,
+        reusableBinding,
+        finish(value) {
+          if (pending.current !== next) return
+          pending.current = null
+          show(undefined)
+          resolve(value)
+        },
+      }
+      pending.current = next
+      show(next)
+    })
+    if (!result) return false
+    setNodeCache(nodeId, result.binding)
+    return true
+  }
+
   async function prepare(
     plan: Plan,
     target: string | undefined,
     datasets: DatasetItem[],
     specs?: Catalogue,
+    options?: { reuseCached?: boolean },
   ): Promise<Prepared | null> {
     const nodes = (target ? safeAncestors(plan, target) : plan.nodes).filter((n) => n.type === 'excel')
     if (!nodes.length) return {}
@@ -73,31 +208,58 @@ export function useExcelPreflight(store?: RevisionStore) {
     const run = crypto.randomUUID()
     const inputs: Record<string, string> = {}
     let deadline: number | undefined
+    const reuseCached = Boolean(options?.reuseCached)
     for (const [index, node] of nodes.entries()) {
       const dataset = datasets.find((d) => d.id === node.config.dataset_id && !d.person_related)
       if (!dataset) throw new Error('请重新选择已获授权的非涉人数据集模板')
       if (deadline !== undefined && Date.now() >= deadline) {
         throw new PreflightError('首个 Excel 凭据已过期，请重新发起运行。')
       }
-      const result = await new Promise<TicketResult | null>((resolve) => {
-        const next: Prompt = {
-          run,
-          node: node.id,
-          nodeLabel: nodeDisplayName(plan, node.id, specs),
-          dataset,
-          index,
-          total: nodes.length,
-          deadline,
-          finish(value) {
-            if (pending.current !== next) return
-            pending.current = null
-            show(undefined)
-            resolve(value)
-          },
+      const existing = cacheRef.current[node.id]
+      const validCached =
+        existing && existing.datasetId === dataset.id && existing.datasetVersion === dataset.version
+          ? existing
+          : undefined
+      if (existing && !validCached) clearNode(node.id)
+
+      let result: TicketResult | null = null
+      let fallbackError: string | undefined
+      if (reuseCached && validCached) {
+        try {
+          result = await inspectCachedSilently(run, dataset, validCached)
+        } catch (cause) {
+          fallbackError =
+            cause instanceof ApiError || cause instanceof PreflightError
+              ? cause.message
+              : '无法核对缓存的 Excel 文件，请重新确认或更换文件。'
         }
-        pending.current = next
-        show(next)
-      })
+      }
+
+      if (!result) {
+        result = await new Promise<TicketResult | null>((resolve) => {
+          const next: Prompt = {
+            mode: 'run',
+            run,
+            node: node.id,
+            nodeLabel: nodeDisplayName(plan, node.id, specs),
+            dataset,
+            index,
+            total: nodes.length,
+            deadline,
+            initialBinding: fallbackError ? validCached : undefined,
+            initialError: fallbackError,
+            reusableBinding: !fallbackError ? validCached : undefined,
+            finish(value) {
+              if (pending.current !== next) return
+              pending.current = null
+              show(undefined)
+              resolve(value)
+            },
+          }
+          pending.current = next
+          show(next)
+        })
+      }
       if (!result || sessionStore.getState().sessionVersion !== session) return null
       if (
         store &&
@@ -107,11 +269,19 @@ export function useExcelPreflight(store?: RevisionStore) {
         return null
       if (deadline === undefined) deadline = result.issuedAt + TICKET_TTL_MS
       else if (Date.now() >= deadline) throw new PreflightError('首个 Excel 凭据已过期，请重新发起运行。')
+      setNodeCache(node.id, result.binding)
       inputs[node.id] = result.ticket
     }
     return { run_id: run, excel_inputs: inputs }
   }
-  return { prepare, dialog: prompt && <WorkbookDialog key={`${prompt.run}:${prompt.node}`} {...prompt} /> }
+  return {
+    prepare,
+    configureNode,
+    clearNode,
+    clearAll,
+    cachedFiles,
+    dialog: prompt && <WorkbookDialog key={`${prompt.run}:${prompt.node}`} {...prompt} />,
+  }
 }
 
 function encode(file: File, signal: AbortSignal) {
@@ -136,19 +306,32 @@ function encode(file: File, signal: AbortSignal) {
   })
 }
 
-function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline, finish }: Prompt) {
-  const [file, setFile] = useState<File>()
-  const [sheets, setSheets] = useState<string[]>([])
-  const [sheet, setSheet] = useState('')
-  const [header, setHeader] = useState<number | null>(1)
-  const [columns, setColumns] = useState<string[]>([])
-  const [department, setDepartment] = useState<number>()
-  const [mode, setMode] = useState<InspectAnalysisExcelBody['department_mode']>()
-  const [mapping, setMapping] = useState<Record<string, number>>({})
+function WorkbookDialog({
+  mode: dialogMode,
+  run,
+  node,
+  nodeLabel,
+  dataset,
+  index,
+  total,
+  deadline,
+  initialBinding,
+  initialError,
+  reusableBinding,
+  finish,
+}: Prompt) {
+  const [file, setFile] = useState<File | undefined>(initialBinding?.file)
+  const [sheets, setSheets] = useState<string[]>(initialBinding ? [initialBinding.sheet] : [])
+  const [sheet, setSheet] = useState(initialBinding?.sheet ?? '')
+  const [header, setHeader] = useState<number | null>(initialBinding?.header ?? 1)
+  const [columns, setColumns] = useState<string[]>(initialBinding?.columns ?? [])
+  const [department, setDepartment] = useState<number | undefined>(initialBinding?.department)
+  const [mode, setMode] = useState<InspectAnalysisExcelBody['department_mode']>(initialBinding?.departmentMode)
+  const [mapping, setMapping] = useState<Record<string, number>>(initialBinding?.mapping ?? {})
   const [preview, setPreview] = useState<{ data: ExcelPreview; issuedAt: number }>()
   const [deadlineExpired, setDeadlineExpired] = useState(false)
   const [nowTs, setNowTs] = useState(() => Date.now())
-  const [error, fail] = useState('')
+  const [error, fail] = useState(initialError ?? '')
   const [busy, setBusy] = useState(false)
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
@@ -269,11 +452,48 @@ function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline,
     setFile(selected)
     void inspect(selected, {})
   }
+  const applyReusable = () => {
+    if (!reusableBinding || busy) return
+    fail('')
+    setPreview(undefined)
+    setFile(reusableBinding.file)
+    setSheets([reusableBinding.sheet])
+    setSheet(reusableBinding.sheet)
+    setHeader(reusableBinding.header)
+    setColumns(reusableBinding.columns)
+    setDepartment(reusableBinding.department)
+    setMode(reusableBinding.departmentMode)
+    setMapping(reusableBinding.mapping)
+    void inspect(reusableBinding.file, {
+      sheet: reusableBinding.sheet,
+      header: reusableBinding.header,
+      department: reusableBinding.department,
+      department_mode: reusableBinding.departmentMode,
+      mapping: reusableBinding.mapping,
+    })
+  }
   const submit = () => {
     if (busy || deadlineExpired || !file || !header || !sheet) return
-    if (preview?.data.ticket) finish({ ticket: preview.data.ticket, issuedAt: preview.issuedAt })
-    else
+    if (preview?.data.ticket && department !== undefined && mode) {
+      finish({
+        ticket: preview.data.ticket,
+        issuedAt: preview.issuedAt,
+        binding: {
+          nodeId: node,
+          datasetId: dataset.id,
+          datasetVersion: dataset.version,
+          file,
+          sheet,
+          header,
+          columns,
+          department,
+          departmentMode: mode,
+          mapping,
+        },
+      })
+    } else {
       void inspect(file, { sheet, header, ...(columns.length ? { mapping, department, department_mode: mode } : {}) })
+    }
   }
   return (
     <Dialog
@@ -284,7 +504,15 @@ function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline,
         finish(null)
       }}
       action={
-        preview ? (index + 1 === total ? '确认并运行' : '确认并选择下一份') : columns.length ? '核对并预览' : '读取表头'
+        preview
+          ? dialogMode === 'configure'
+            ? '确认并挂载'
+            : index + 1 === total
+              ? '确认并运行'
+              : '确认并选择下一份'
+          : columns.length
+            ? '核对并预览'
+            : '读取表头'
       }
       disabled={busy || deadlineExpired || !sheet || !header || (!!columns.length && (!ready || !!duplicate))}
       submit={submit}
@@ -333,12 +561,17 @@ function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline,
         <p>仅限非涉人数据，文件仅用于本次运行。请选择不超过 2 MiB 的 .xlsx 文件，不含宏、公式或外部链接。</p>
         <p>请为每行填写部门编号、唯一名称或完整路径，整列使用同一种格式。</p>
       </div>
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <FileTrigger acceptedFileTypes={['.xlsx']} onSelect={pick}>
           <Button variant="outline" isDisabled={busy}>
             {file ? '重新选择' : '选择 Excel 文件'}
           </Button>
         </FileTrigger>
+        {!file && reusableBinding && (
+          <Button size="sm" variant="secondary" isDisabled={busy} onPress={applyReusable}>
+            沿用测试文件（{reusableBinding.file.name}）
+          </Button>
+        )}
         <span className="truncate">{file?.name}</span>
       </div>
       {!!sheets.length && (

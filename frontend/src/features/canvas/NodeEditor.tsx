@@ -277,8 +277,9 @@ function NodeForm({
         />
       </label>
       {n.type === 'excel' && (
-        <p>
-          选择非涉人数据集作为字段模板。每次运行时选择不超过 2 MiB 的 .xlsx 文件，按部门编号、唯一名称或完整路径匹配。
+        <p className="text-xs text-muted">
+          选择非涉人数据集作为字段模板。应用后可在右侧属性面板选择本地 .xlsx
+          测试文件（仅暂存于当前页内存）实现实时预览，或运行正式画布时选择文件。
         </p>
       )}
       {missing.length > 0 && (

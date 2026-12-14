@@ -165,7 +165,14 @@ async function pendingExcelRun(candidate = false) {
     }
   })
   const prepare = vi.fn(() => pending)
-  vi.spyOn(excel, 'useExcelPreflight').mockReturnValue({ prepare, dialog: undefined })
+  vi.spyOn(excel, 'useExcelPreflight').mockReturnValue({
+    prepare,
+    configureNode: vi.fn().mockResolvedValue(false),
+    clearNode: vi.fn(),
+    clearAll: vi.fn(),
+    cachedFiles: {},
+    dialog: undefined,
+  })
   const { run_id } = prepared
   const ports = definition.nodes.map(({ id }) => ({ node_id: id, port: 'output', evidence: null }))
   const frames = [
