@@ -1,3 +1,25 @@
+import {
+  ArrowDownWideNarrow,
+  BookOpen,
+  Box,
+  Braces,
+  ChartColumn,
+  CodeXml,
+  Columns3,
+  Database,
+  Divide,
+  FileCode2,
+  FileSpreadsheet,
+  ListFilter,
+  Merge,
+  Rows3,
+  Search,
+  Sigma,
+  Split,
+  Table2,
+  TableProperties,
+  type LucideIcon,
+} from 'lucide-react'
 import { z } from 'zod'
 import type { DatasetItem, NodeSpec } from '@/api/generated/model'
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
@@ -45,6 +67,74 @@ export type Spec = Required<Pick<NodeSpec, 'inputs' | 'outputs' | 'config_versio
 export type Catalogue = Record<string, Spec>
 export type Inputs = Record<string, Structure> & { main: Structure }
 
+export const NODE_CATEGORY_ORDER = ['数据来源', '变换', '汇总与计算', '代码', '输出与展示'] as const
+
+const CATEGORY_MAP: Record<string, (typeof NODE_CATEGORY_ORDER)[number]> = {
+  数据来源: '数据来源',
+  整理数据: '变换',
+  组合数据: '变换',
+  变换: '变换',
+  统计计算: '汇总与计算',
+  计算: '汇总与计算',
+  汇总与计算: '汇总与计算',
+  代码: '代码',
+  展示: '输出与展示',
+  输出与展示: '输出与展示',
+}
+
+export function normalizeCategory(category: string, spec?: Pick<Spec, 'privacy' | 'type'>): string {
+  if (spec?.privacy === 'source' || spec?.type === databaseInput) return '数据来源'
+  return CATEGORY_MAP[category] ?? category
+}
+
+export const icons: Record<string, LucideIcon> = {
+  database: Database,
+  spreadsheet: FileSpreadsheet,
+  table: TableProperties,
+  split: Split,
+  join: Merge,
+  union: Rows3,
+  lookup: BookOpen,
+  search: Search,
+  funnel: ListFilter,
+  sigma: Sigma,
+  divide: Divide,
+  columns: Columns3,
+  order: ArrowDownWideNarrow,
+  chart: ChartColumn,
+  query: CodeXml,
+  braces: Braces,
+  python: FileCode2,
+  output: Table2,
+}
+
+export function iconFor(icon?: string | null, type?: string): LucideIcon {
+  if (type === 'excel') return FileSpreadsheet
+  if (type === databaseInput) return TableProperties
+  if (type === 'output') return Table2
+  if (type === 'python') return FileCode2
+  if (type === 'lookup') return BookOpen
+  if (icon && Object.hasOwn(icons, icon)) return icons[icon] ?? Box
+  return Box
+}
+
+export function formatDataType(raw?: string | null): string {
+  if (!raw) return ''
+  const value = raw.trim()
+  if (!value) return ''
+  const lower = value.toLowerCase()
+  if (lower === 'string' || lower === 'utf8' || lower === 'largeutf8' || lower === 'categorical' || lower === 'text')
+    return '文本'
+  if (/^(?:u?int(?:8|16|32|64|128)?|integer|bigint|smallint)$/.test(lower)) return '整数'
+  if (/^(?:float(?:32|64)?|double|real|numeric|decimal(?:\(.*\))?)$/.test(lower)) return '小数'
+  if (lower === 'date') return '日期'
+  if (lower.startsWith('datetime') || lower.startsWith('timestamp')) return '日期时间'
+  if (lower === 'time') return '时间'
+  if (lower === 'boolean' || lower === 'bool') return '布尔'
+  if (lower === 'null') return '空值'
+  return value
+}
+
 export function specFor(specs: Catalogue, kind: string): Spec {
   const spec = specs[kind]
   if (!spec) throw new Error(`未注册的节点类型：${kind}`)
@@ -78,8 +168,9 @@ export function catalogue(items: NodeSpec[]): Catalogue {
     specs[databaseInput] = {
       ...source,
       type: databaseInput,
-      label: '数据库输入',
-      description: '选择授权的只读外表，预览样例并选列或筛选',
+      label: '数据库外表',
+      category: '数据来源',
+      description: '选择授权的只读数据库外表，预览样例并选列或筛选',
     }
   }
   return specs

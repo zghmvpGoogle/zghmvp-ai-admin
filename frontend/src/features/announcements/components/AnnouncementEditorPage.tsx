@@ -612,7 +612,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
         <Card.Content className="flex flex-row flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
-              size="sm"
               variant="ghost"
               onPress={() => {
                 void router.navigate({ href: getAnnouncementsBasePath(workspace) })
@@ -633,7 +632,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
           <div className="flex flex-wrap items-center gap-2">
             {savedAnnouncementId && versions.length > 0 ? (
               <Button
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   void router.navigate({
@@ -648,7 +646,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
 
             {savedAnnouncementId && hasEditPerm ? (
               <Button
-                size="sm"
                 variant="outline"
                 isPending={copyMutation.isPending}
                 onPress={() => {
@@ -662,7 +659,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
 
             {savedAnnouncementId && hasRevokePerm && announcementStatus === AnnouncementStatus.published ? (
               <Button
-                size="sm"
                 variant="danger"
                 onPress={() => {
                   setRevokeModalOpen(true)
@@ -675,7 +671,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
 
             {canEditForm ? (
               <Button
-                size="sm"
                 variant="outline"
                 isPending={createDraftMutation.isPending || updateDraftMutation.isPending}
                 onPress={() => {
@@ -690,7 +685,6 @@ function AnnouncementEditorForm({ workspace, mode, initialDetail, sessionManager
             {hasPublishPerm && announcementStatus !== AnnouncementStatus.revoked ? (
               <Can permission={perms.publish} sessionManager={sessionManager}>
                 <Button
-                  size="sm"
                   variant="primary"
                   isDisabled={isBusy}
                   isPending={estimateMutation.isPending || publishMutation.isPending}

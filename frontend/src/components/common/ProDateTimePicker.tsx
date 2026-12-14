@@ -627,7 +627,7 @@ export function ProMonthPicker({
   const [viewYear, setViewYear] = useState(parsed.year)
 
   const currentShanghai = today(DEFAULT_TIME_ZONE)
-  const sizeClass = size === 'sm' ? 'h-7 px-2 text-xs' : 'h-8 px-2.5 text-xs sm:text-sm'
+  const sizeClass = size === 'sm' ? 'h-7 px-2 text-xs' : 'h-8 px-2.5 text-sm'
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {

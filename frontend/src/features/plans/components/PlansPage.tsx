@@ -247,7 +247,7 @@ export function PlansPage({
         }}
         primaryActions={
           <Can permission={PLAN_PERMISSIONS.create}>
-            <Button size="sm" variant="primary" onPress={handleOpenCreate}>
+            <Button variant="primary" onPress={handleOpenCreate}>
               <Plus className="size-3.5" aria-hidden="true" />
               新建套餐
             </Button>

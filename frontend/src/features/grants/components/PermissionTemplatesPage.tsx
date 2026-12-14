@@ -472,7 +472,6 @@ export function PermissionTemplatesPage({
           <Can permission={GRANT_PERMISSIONS.templateApply}>
             <Button
               type="button"
-              size="sm"
               variant="outline"
               onPress={() => {
                 setFeedback(null)
@@ -489,7 +488,7 @@ export function PermissionTemplatesPage({
         }
         primaryActions={
           <Can permission={GRANT_PERMISSIONS.templateUpdate}>
-            <Button type="button" size="sm" variant="primary" onPress={openCreate}>
+            <Button type="button" variant="primary" onPress={openCreate}>
               <Plus className="size-3.5" aria-hidden="true" />
               新建模板
             </Button>

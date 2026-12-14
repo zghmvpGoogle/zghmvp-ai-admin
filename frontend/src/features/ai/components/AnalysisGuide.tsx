@@ -5,12 +5,13 @@ import type { ProposalEditor } from '@/features/canvas/proposal'
 interface GuideProps {
   context: AssistantContext
   editor?: ProposalEditor
+  locateNode?: (nodeId: string) => void
   canAsk: boolean
   disabled: boolean
   choose: (question: string) => void
 }
 
-export function AnalysisGuide({ context, editor, canAsk, disabled, choose }: GuideProps) {
+export function AnalysisGuide({ context, editor, locateNode, canAsk, disabled, choose }: GuideProps) {
   const { explanation, title, diagnosis, next, proposal, failedNode } = context
   const questions = [
     ...(canAsk ? ['解读本次汇总结果', '诊断本次汇总异常', 'M1 占比'] : []),
@@ -31,13 +32,14 @@ export function AnalysisGuide({ context, editor, canAsk, disabled, choose }: Gui
       )}
       {canAsk && <p className="text-muted">可用完整组名提问，如「组名」的 M1 是多少。</p>}
       <div className="flex flex-wrap gap-1.5">
-        {failedNode && editor && (
+        {failedNode && (locateNode || editor) && (
           <Button
             size="sm"
             variant="outline"
-            isDisabled={disabled || editor.blocked}
+            isDisabled={disabled || Boolean(editor?.blocked)}
             onPress={() => {
-              editor.store.getState().select(failedNode)
+              if (locateNode) locateNode(failedNode)
+              else editor?.store.getState().select(failedNode)
             }}
           >
             定位失败节点

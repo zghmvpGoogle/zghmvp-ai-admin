@@ -66,7 +66,6 @@ function DataSourcesFilterBar({ search, isSubmitting, onApply, onReset }: DataSo
               setDraftKeyword(event.target.value)
             }}
             placeholder="编码 / 名称 / 主机 / 库名"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -79,7 +78,6 @@ function DataSourcesFilterBar({ search, isSubmitting, onApply, onReset }: DataSo
           <ProSelect
             id="filter-ds-status"
             aria-label="筛选数据源状态"
-            size="sm"
             value={draftStatus}
             options={DATA_SOURCE_STATUS_FILTER_OPTIONS}
             onChange={setDraftStatus}
@@ -458,7 +456,6 @@ export function DataSourcesPage({
           <Can permission={DATA_SOURCE_PERMISSIONS.manage}>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)

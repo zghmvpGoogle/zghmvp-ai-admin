@@ -329,7 +329,6 @@ export function PlatformOpsHealthPage({ sessionManager = defaultSessionManager }
           ) : null}
           <Button
             type="button"
-            size="sm"
             variant="outline"
             data-testid="platform-ops-refresh-btn"
             isPending={healthQuery.isFetching}

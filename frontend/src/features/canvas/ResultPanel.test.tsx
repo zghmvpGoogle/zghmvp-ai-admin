@@ -141,9 +141,59 @@ describe('画布结果展示边界', () => {
     const { container } = render(
       <ResultPanel node={node} result={result} personal grouped={false} disabled={false} run={vi.fn()} />,
     )
-    expect(screen.getByText('metric · Float64')).toBeVisible()
+    expect(screen.getByText('metric · 小数')).toBeVisible()
     expect(container.querySelector('table')).toBeNull()
     expect(container.textContent).not.toContain('12,345')
     expect(screen.queryByRole('button', { name: '图表' })).toBeNull()
+  })
+  it('结果行数变少时自动回退到合法页码，不渲染空白页', async () => {
+    const user = userEvent.setup()
+    const manyRows = Array.from({ length: 55 }, (_, i) => ({
+      department: `部门${String(i + 1)}`,
+      month: '五月',
+      metric: i + 1,
+    }))
+    const fewRows = Array.from({ length: 3 }, (_, i) => ({
+      department: `新部门${String(i + 1)}`,
+      month: '六月',
+      metric: i + 10,
+    }))
+    const { rerender } = render(
+      <ResultPanel
+        node={node}
+        result={{ ...groupedResult, rows: manyRows }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByText('下一页'))
+    expect(screen.getByText('部门51')).toBeVisible()
+    rerender(
+      <ResultPanel
+        node={node}
+        result={{ ...groupedResult, rows: fewRows }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('新部门1')).toBeVisible()
+    expect(screen.getByText('新部门3')).toBeVisible()
+    expect(screen.queryByText('下一页')).toBeNull()
+    // 后续结果再次变多时停留在已校正的合法第一页，不跳回旧页码。
+    rerender(
+      <ResultPanel
+        node={node}
+        result={{ ...groupedResult, rows: manyRows }}
+        personal={false}
+        grouped
+        disabled={false}
+        run={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('部门1')).toBeVisible()
   })
 })

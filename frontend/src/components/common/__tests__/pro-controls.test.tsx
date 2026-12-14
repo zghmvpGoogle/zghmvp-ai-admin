@@ -84,6 +84,57 @@ describe('Antd 风格通用表单与筛选控件套件', () => {
     expect(screen.getByTestId('selected-dept')).toHaveTextContent('dept-8')
   })
 
+  test('ProSelect 为右侧箭头与清除按钮预留末端空间，富文本选项在触发器内仅单行截断回显 label', () => {
+    render(
+      <div>
+        <ProSelect
+          aria-label="权限码选择"
+          data-testid="rich-select-md"
+          clearable
+          value="tenant:employee:read"
+          onChange={() => {}}
+          options={[
+            {
+              value: 'tenant:employee:read',
+              label: '查看全部员工档案与组织架构详情权限',
+              meta: 'tenant:employee:read',
+              description: '组织与成员模块',
+            },
+          ]}
+        />
+        <ProSelect
+          aria-label="紧凑选择"
+          data-testid="rich-select-sm"
+          size="sm"
+          clearable
+          value="opt-1"
+          onChange={() => {}}
+          options={[{ value: 'opt-1', label: '这是一个用于校验紧凑尺寸截断的超长选项名称', description: '附加说明' }]}
+        />
+      </div>,
+    )
+
+    const mdTrigger = screen.getByTestId('rich-select-md')
+    expect(mdTrigger.className).toContain('h-8')
+    expect(mdTrigger.className).toContain('pe-8')
+    expect(mdTrigger.className).toContain('min-w-0')
+    expect(mdTrigger).toHaveTextContent('查看全部员工档案与组织架构详情权限')
+    expect(mdTrigger).not.toHaveTextContent('组织与成员模块')
+    expect(mdTrigger).not.toHaveTextContent('tenant:employee:read')
+    expect(within(mdTrigger).getByText('查看全部员工档案与组织架构详情权限')).toHaveAttribute(
+      'title',
+      '查看全部员工档案与组织架构详情权限',
+    )
+    expect(mdTrigger.querySelector('[data-slot="select-clear-button"]')).not.toBeNull()
+    expect(mdTrigger.querySelector('[data-slot="select-default-indicator"]')).not.toBeNull()
+
+    const smTrigger = screen.getByTestId('rich-select-sm')
+    expect(smTrigger.className).toContain('h-7')
+    expect(smTrigger.className).toContain('pe-7')
+    expect(smTrigger).not.toHaveTextContent('附加说明')
+    expect(smTrigger.querySelector('[data-slot="select-clear-button"]')).not.toBeNull()
+  })
+
   test('ProDateTimePicker 支持日历与中文时分选择、此刻/清空/确定按钮，以及部分删除分段后的不完整拦截态', async () => {
     const user = userEvent.setup()
     const incompleteHistory: boolean[] = []

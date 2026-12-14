@@ -513,4 +513,176 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
+
+  test('ProSelect 防重叠、QueryFilter/分页器 32px 统一高度与 InputGroup 内嵌单位在宽窄视口与亮暗模式下几何无重叠', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text())
+      }
+    })
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message)
+    })
+
+    await page.goto(HARNESS_URL)
+    await expect(page.getByTestId('brand-controls-audit-card')).toBeVisible()
+
+    const viewports = [
+      { name: 'desktop', width: 1280, height: 900 },
+      { name: 'narrow', width: 420, height: 900 },
+    ] as const
+    const themes = ['brand-light', 'brand-dark'] as const
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height })
+      for (const theme of themes) {
+        await page.evaluate((nextTheme) => {
+          document.documentElement.setAttribute('data-theme', nextTheme)
+        }, theme)
+
+        const metrics = await page.evaluate(() => {
+          const must = (selector: string) => {
+            const el = document.querySelector<HTMLElement>(selector)
+            if (!el) throw new Error(`未找到节点: ${selector}`)
+            return el
+          }
+          const rectOf = (el: HTMLElement) => {
+            const r = el.getBoundingClientRect()
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+          }
+
+          const inspectSelect = (testId: string) => {
+            const trigger = must(`[data-testid="${testId}"]`)
+            const value = trigger.querySelector<HTMLElement>('[data-slot="select-value"]')
+            const clearBtn = trigger.querySelector<HTMLElement>('[data-slot="select-clear-button"]')
+            const indicator = trigger.querySelector<HTMLElement>('[data-slot="select-default-indicator"]')
+            if (!value || !clearBtn || !indicator) {
+              throw new Error(`ProSelect ${testId} 缺少内部插槽`)
+            }
+            const innerSpan = value.querySelector<HTMLElement>('span') ?? value
+            return {
+              trigger: rectOf(trigger),
+              value: rectOf(value),
+              clear: rectOf(clearBtn),
+              indicator: rectOf(indicator),
+              isTruncated: innerSpan.scrollWidth > innerSpan.clientWidth,
+              text: trigger.textContent,
+            }
+          }
+
+          const unitGroup = must('[data-testid="audit-unit-group"]')
+          const unitInput = must('[data-testid="audit-unit-input"]')
+          const unitSuffix = must('[data-testid="audit-unit-suffix"]')
+
+          const searchGroup = must('[data-testid="audit-search-group"]')
+          const searchPrefix = must('[data-testid="audit-search-prefix"]')
+          const searchInput = must('[data-testid="audit-search-input"]')
+
+          const filterCard = must('[data-testid="audit-query-filter"]')
+          const filterButtons = Array.from(filterCard.querySelectorAll<HTMLElement>('button')).filter(
+            (btn) => btn.getAttribute('data-testid') !== 'audit-filter-select',
+          )
+
+          return {
+            hasHorizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            selectMd: inspectSelect('audit-select-md'),
+            selectSm: inspectSelect('audit-select-sm'),
+            unit: {
+              group: rectOf(unitGroup),
+              input: rectOf(unitInput),
+              suffix: rectOf(unitSuffix),
+            },
+            search: {
+              group: rectOf(searchGroup),
+              prefix: rectOf(searchPrefix),
+              input: rectOf(searchInput),
+            },
+            heights: {
+              filterInput: rectOf(must('[data-testid="audit-filter-input"]')).height,
+              filterSelect: rectOf(must('[data-testid="audit-filter-select"]')).height,
+              filterButtons: filterButtons.map((btn) => rectOf(btn).height),
+              pageSizeSelect: rectOf(must('[data-testid="audit-page-size-select"]')).height,
+              pagePrev: rectOf(must('[data-testid="audit-page-prev"]')).height,
+              page1: rectOf(must('[data-testid="audit-page-1"]')).height,
+              page2: rectOf(must('[data-testid="audit-page-2"]')).height,
+              pageNext: rectOf(must('[data-testid="audit-page-next"]')).height,
+            },
+          }
+        })
+
+        const ctx = `${vp.name}/${theme}`
+        expect(metrics.hasHorizontalOverflow, `${ctx} 不得出现页面横向溢出`).toBe(false)
+
+        // 1. ProSelect md & sm：文字、清除按钮、右侧箭头严格不重叠且单行截断
+        expect(Math.round(metrics.selectMd.trigger.height), `${ctx} md select 高度`).toBe(32)
+        expect(metrics.selectMd.isTruncated, `${ctx} md select 应单行截断`).toBe(true)
+        expect(metrics.selectMd.text, `${ctx} md select 不得泄漏 meta`).not.toContain('tenant:audit:read')
+        expect(metrics.selectMd.value.right, `${ctx} md value 不得重叠 clear`).toBeLessThanOrEqual(
+          metrics.selectMd.clear.left + 0.5,
+        )
+        expect(metrics.selectMd.clear.right, `${ctx} md clear 不得重叠 indicator`).toBeLessThanOrEqual(
+          metrics.selectMd.indicator.left + 0.5,
+        )
+        expect(metrics.selectMd.indicator.right, `${ctx} md indicator 不得溢出触发器`).toBeLessThanOrEqual(
+          metrics.selectMd.trigger.right + 0.5,
+        )
+
+        expect(Math.round(metrics.selectSm.trigger.height), `${ctx} sm select 高度`).toBe(28)
+        expect(metrics.selectSm.isTruncated, `${ctx} sm select 应单行截断`).toBe(true)
+        expect(metrics.selectSm.text, `${ctx} sm select 不得泄漏 description`).not.toContain('附加描述')
+        expect(metrics.selectSm.value.right, `${ctx} sm value 不得重叠 clear`).toBeLessThanOrEqual(
+          metrics.selectSm.clear.left + 0.5,
+        )
+        expect(metrics.selectSm.clear.right, `${ctx} sm clear 不得重叠 indicator`).toBeLessThanOrEqual(
+          metrics.selectSm.indicator.left + 0.5,
+        )
+
+        // 2. InputGroup 内嵌单位后缀与前置图标：输入区自动收缩，绝不与单位/图标重叠
+        expect(Math.round(metrics.unit.group.height), `${ctx} unit InputGroup 高度`).toBe(32)
+        expect(metrics.unit.input.right, `${ctx} unit input 不得重叠 suffix`).toBeLessThanOrEqual(
+          metrics.unit.suffix.left + 0.5,
+        )
+        expect(metrics.unit.suffix.right, `${ctx} unit suffix 不得溢出容器`).toBeLessThanOrEqual(
+          metrics.unit.group.right + 0.5,
+        )
+        expect(Math.round(metrics.search.group.height), `${ctx} search InputGroup 高度`).toBe(32)
+        expect(metrics.search.prefix.right, `${ctx} search prefix 不得重叠 input`).toBeLessThanOrEqual(
+          metrics.search.input.left + 0.5,
+        )
+
+        // 3. QueryFilter 与分页器控件统一 32px
+        expect(Math.round(metrics.heights.filterInput), `${ctx} filter input`).toBe(32)
+        expect(Math.round(metrics.heights.filterSelect), `${ctx} filter select`).toBe(32)
+        expect(metrics.heights.filterButtons.length).toBeGreaterThanOrEqual(2)
+        for (const h of metrics.heights.filterButtons) {
+          expect(Math.round(h), `${ctx} filter button`).toBe(32)
+        }
+        expect(Math.round(metrics.heights.pageSizeSelect), `${ctx} page-size select`).toBe(32)
+        expect(Math.round(metrics.heights.pagePrev), `${ctx} pagination prev`).toBe(32)
+        expect(Math.round(metrics.heights.page1), `${ctx} pagination link 1`).toBe(32)
+        expect(Math.round(metrics.heights.page2), `${ctx} pagination link 2`).toBe(32)
+        expect(Math.round(metrics.heights.pageNext), `${ctx} pagination next`).toBe(32)
+      }
+    }
+
+    // 4. 校验 InputGroup 聚焦态外焦点环完好（不被 overflow: hidden 裁切）
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'brand-light')
+    })
+    const focusColor = await resolveComputedColor(page, 'var(--focus)')
+    await page.getByTestId('audit-unit-input').focus()
+    const unitFocusShadow = await page.getByTestId('audit-unit-group').evaluate((el) => getComputedStyle(el).boxShadow)
+    const unitFocusRing = findFocusRingLayer(unitFocusShadow, focusColor)
+    expect(unitFocusRing, `InputGroup 聚焦缺少 2px --focus 焦点环: ${unitFocusShadow}`).toBeDefined()
+    expect(unitFocusRing?.spread).toBe(2)
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
 })

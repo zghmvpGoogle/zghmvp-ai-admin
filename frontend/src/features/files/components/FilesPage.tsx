@@ -73,7 +73,6 @@ function FilesFilterBar({ search, isSubmitting, onValidationError, onApply, onRe
               setDraftKeyword(e.target.value)
             }}
             placeholder="按原始文件名搜索"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -472,7 +471,6 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
           <Can permission={FILE_PERMISSIONS.upload} sessionManager={sessionManager}>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setIsUploadModalOpen(true)

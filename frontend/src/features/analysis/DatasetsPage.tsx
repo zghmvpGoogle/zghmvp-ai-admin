@@ -250,12 +250,12 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
         if (!open && !mutation.isPending) close()
       }}
     >
-      <Modal.Container placement="center">
-        <Modal.Dialog className="w-full max-w-[600px]">
-          <Modal.Header>
+      <Modal.Container placement="center" className="p-4 sm:p-6">
+        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[600px] flex-col overflow-hidden rounded-lg">
+          <Modal.Header className="shrink-0">
             <Modal.Heading>{mode === '查看结构' ? (item?.name ?? '') + ' · 字段结构' : mode + '数据集'}</Modal.Heading>
           </Modal.Header>
-          <Modal.Body className="flex min-h-0 flex-col gap-4 overflow-y-auto text-sm">
+          <Modal.Body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain text-sm">
             {mode === '删除' ? (
               <p>删除「{item?.name}」及其协作者授权？此操作无法撤销。</p>
             ) : mode === '查看结构' ? (
@@ -319,7 +319,7 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
               </p>
             )}
           </Modal.Body>
-          <Modal.Footer>
+          <Modal.Footer className="shrink-0">
             <Button variant="ghost" isDisabled={mutation.isPending} onPress={close}>
               {mode === '查看结构' ? '关闭' : '取消'}
             </Button>
@@ -367,7 +367,6 @@ function TenantDatasets({ tenant }: { tenant: string }) {
         primaryActions={
           data?.can_manage && (
             <Button
-              size="sm"
               onPress={() => {
                 show({ mode: '新建' })
               }}

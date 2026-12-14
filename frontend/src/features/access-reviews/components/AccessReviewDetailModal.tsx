@@ -534,7 +534,6 @@ function AccessReviewDetailModalContent({
             <ProSelect
               id="review-items-decision-filter"
               aria-label="按复核状态筛选"
-              size="sm"
               value={decisionFilter}
               options={DECISION_FILTER_OPTIONS}
               onChange={(next) => {
@@ -547,7 +546,6 @@ function AccessReviewDetailModalContent({
             <ProSelect
               id="review-items-grant-kind-filter"
               aria-label="按授权来源筛选"
-              size="sm"
               value={grantKindFilter}
               options={GRANT_KIND_FILTER_OPTIONS}
               onChange={(next) => {

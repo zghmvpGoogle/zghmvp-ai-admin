@@ -54,7 +54,7 @@ export const PLAN_QUOTA_SPEC_MAP: Readonly<Record<PlanQuotaFieldKey, PlanQuotaFi
   },
   storage_quota_gb: {
     key: 'storage_quota_gb',
-    label: '存储空间配额（GB）',
+    label: '存储空间配额',
     unit: 'GB',
     defaultValue: createPlanBodyQuotasStorageQuotaGbDefault,
     min: createPlanBodyQuotasStorageQuotaGbMin,

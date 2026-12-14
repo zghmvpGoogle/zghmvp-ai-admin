@@ -76,7 +76,6 @@ export function QueryFilter({
             {hasOverflow ? (
               <Button
                 type="button"
-                size="sm"
                 variant="ghost"
                 className="text-link"
                 aria-expanded={expanded}
@@ -98,14 +97,13 @@ export function QueryFilter({
               </Button>
             ) : null}
 
-            <Button type="submit" size="sm" variant="primary" isDisabled={isSubmitting}>
+            <Button type="submit" variant="primary" isDisabled={isSubmitting}>
               <Search className="size-3.5" aria-hidden="true" />
               查询
             </Button>
 
             <Button
               type="button"
-              size="sm"
               variant="outline"
               isDisabled={isSubmitting}
               onPress={() => {

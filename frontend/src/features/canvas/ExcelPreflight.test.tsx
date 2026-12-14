@@ -92,7 +92,8 @@ it('只核对目标祖先，修改映射后须再次预览，确认后重跑须�
   )
   const { user, result } = mount('target')
   await user.click(screen.getByText('运行'))
-  expect(screen.getByText(/节点 file/)).toBeInTheDocument()
+  expect(screen.getByText(/节点 Excel 输入 1/)).toBeInTheDocument()
+  expect(screen.queryByText(/节点 file/)).toBeNull()
   expect(screen.getByText(/2 MiB.*\.xlsx.*宏、公式或外部链接/)).toBeVisible()
   await user.upload(picker(), new File(['内容'], '测试.xlsx'))
   await screen.findByText('工作表')
@@ -153,4 +154,64 @@ it('解析期间取消会中断请求，切换会话清除弹窗', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(result).toHaveBeenCalledTimes(2)
   expect(result).toHaveBeenLastCalledWith(null)
+})
+
+it('保留前端显式错误提示，空表头明确报错，画布 revision 变化时自动关闭弹窗', async () => {
+  vi.mocked(inspectAnalysisExcel)
+    .mockResolvedValueOnce(respond({ sheets: [], columns: [], suggested: {} }))
+    .mockResolvedValueOnce(respond(base))
+    .mockResolvedValueOnce(respond({ sheets: ['销售'], columns: [], suggested: {} }))
+  const listeners = new Set<
+    (state: { revision: string; saved?: unknown }, prev: { revision: string; saved?: unknown }) => void
+  >()
+  let state = { revision: 'rev-1', saved: undefined as unknown }
+  const mockStore = {
+    getState: () => state,
+    subscribe: (
+      listener: (next: { revision: string; saved?: unknown }, prev: { revision: string; saved?: unknown }) => void,
+    ) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    bump() {
+      const prev = state
+      state = { revision: 'rev-2', saved: undefined }
+      for (const listener of listeners) listener(state, prev)
+    },
+  }
+  const result = vi.fn()
+  function Harness() {
+    const excel = useExcelPreflight(mockStore)
+    return (
+      <>
+        <button
+          onClick={() => {
+            void excel.prepare(plan, 'target', [dataset]).then(result)
+          }}
+        >
+          运行
+        </button>
+        {excel.dialog}
+      </>
+    )
+  }
+  const user = userEvent.setup()
+  render(<Harness />)
+  await user.click(screen.getByText('运行'))
+  await user.upload(picker(), new File(['内容'], '空表.xlsx'))
+  expect(await screen.findByText('没有可见的工作表')).toBeVisible()
+
+  await user.upload(picker(), new File(['内容'], '空表头.xlsx'))
+  await screen.findByText('工作表')
+  await user.click(screen.getByText('读取表头'))
+  expect(await screen.findByText('当前表头行未读取到有效列，请调整表头行号后重试。')).toBeVisible()
+
+  await act(async () => {
+    mockStore.bump()
+    await Promise.resolve()
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(result).toHaveBeenCalledWith(null)
 })

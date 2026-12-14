@@ -148,9 +148,8 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
 
               <div className="flex items-center gap-1.5">
                 <Button
-                  size="sm"
                   variant="ghost"
-                  className="px-2 text-xs text-link"
+                  className="px-2 text-link"
                   onPress={() => {
                     setCollapsedIds(new Set())
                   }}
@@ -158,7 +157,6 @@ export function DepartmentsPage({ sessionManager = defaultSessionManager }: Depa
                   全部展开
                 </Button>
                 <Button
-                  size="sm"
                   variant="outline"
                   isDisabled={treeQuery.isFetching}
                   onPress={() => {

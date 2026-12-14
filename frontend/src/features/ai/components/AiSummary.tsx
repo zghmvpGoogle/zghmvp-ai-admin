@@ -20,6 +20,7 @@ export interface AiSummaryProps {
   target: AiSummaryTargetProp
   requiredPermission?: string
   label?: string
+  size?: 'sm' | 'md'
   sessionManager?: SessionManager
 }
 
@@ -53,6 +54,7 @@ export function AiSummary({
   target,
   requiredPermission = 'user:employee:read',
   label = 'AI 摘要',
+  size = 'sm',
   sessionManager = defaultSessionManager,
 }: AiSummaryProps) {
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
@@ -98,7 +100,7 @@ export function AiSummary({
     <>
       <Button
         type="button"
-        size="sm"
+        size={size}
         variant="outline"
         data-testid={`ai-summary-trigger-${pageKey}`}
         className="border-ai-user-border bg-ai-user text-accent-soft-foreground"

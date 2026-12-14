@@ -144,7 +144,6 @@ export function PlatformAccountsPage({
               setDraftKeyword(event.target.value)
             }}
             placeholder="用户名 / 姓名 / 邮箱"
-            className="h-8 text-xs"
           />
         ),
       },

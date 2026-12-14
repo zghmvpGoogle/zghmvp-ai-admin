@@ -206,7 +206,6 @@ export function RolesPage({
         primaryActions={
           <Can permission={ROLE_PERMISSIONS.create}>
             <Button
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)

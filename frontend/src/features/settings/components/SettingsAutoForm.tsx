@@ -1,4 +1,4 @@
-import { Alert, AlertDialog, Button, Card, CloseButton, Input, Switch } from '@heroui/react'
+import { Alert, AlertDialog, Button, Card, CloseButton, Input, InputGroup, Switch } from '@heroui/react'
 import { Lock, RefreshCw, RotateCcw, Save, ShieldAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -351,7 +351,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
               </Alert.Description>
             </Alert.Content>
             <Button
-              size="sm"
               variant="primary"
               onPress={() => {
                 setDrafts({})
@@ -574,20 +573,42 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                     <div className="flex shrink-0 flex-col items-start gap-1.5 @3xl:w-80 @3xl:items-end">
                       <div className="flex w-full flex-wrap items-center justify-start gap-2 @3xl:justify-end">
                         {item.value_type === ConfigValueType.int ? (
-                          <div className="flex items-center gap-1.5">
+                          unitLabel ? (
+                            <InputGroup
+                              isDisabled={!canUpdate || isSaving}
+                              isInvalid={fieldError !== null}
+                              className="w-40"
+                            >
+                              <InputGroup.Input
+                                aria-label={item.title}
+                                aria-invalid={fieldError !== null || undefined}
+                                type="text"
+                                inputMode="numeric"
+                                value={typeof controlValue === 'string' ? controlValue : ''}
+                                disabled={!canUpdate || isSaving}
+                                className="min-w-0 flex-1 tabular-nums"
+                                onChange={(event) => {
+                                  updateDraft(item.key, { kind: 'set', value: event.target.value })
+                                }}
+                              />
+                              <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs text-muted select-none">
+                                {unitLabel}
+                              </InputGroup.Suffix>
+                            </InputGroup>
+                          ) : (
                             <Input
                               aria-label={item.title}
+                              aria-invalid={fieldError !== null || undefined}
                               type="text"
                               inputMode="numeric"
                               value={typeof controlValue === 'string' ? controlValue : ''}
                               disabled={!canUpdate || isSaving}
-                              className="w-36 tabular-nums"
+                              className="w-40 tabular-nums"
                               onChange={(event) => {
                                 updateDraft(item.key, { kind: 'set', value: event.target.value })
                               }}
                             />
-                            {unitLabel ? <span className="text-xs text-muted">{unitLabel}</span> : null}
-                          </div>
+                          )
                         ) : null}
 
                         {item.value_type === ConfigValueType.bool ? (
@@ -641,7 +662,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                                   }}
                                 />
                                 <Button
-                                  size="sm"
                                   variant="outline"
                                   isDisabled={isSaving}
                                   onPress={() => {
@@ -655,7 +675,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                               <div className="flex items-center gap-2">
                                 <ProChip tone="danger">待清除（保存后生效）</ProChip>
                                 <Button
-                                  size="sm"
                                   variant="outline"
                                   isDisabled={isSaving}
                                   onPress={() => {
@@ -678,7 +697,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                                 {canUpdate ? (
                                   <>
                                     <Button
-                                      size="sm"
                                       variant="outline"
                                       isDisabled={isSaving}
                                       onPress={() => {
@@ -689,7 +707,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
                                     </Button>
                                     {platformItem.secret?.configured ? (
                                       <Button
-                                        size="sm"
                                         variant="danger"
                                         isDisabled={isSaving}
                                         onPress={() => {
@@ -708,7 +725,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
 
                         {canResetPlatform ? (
                           <Button
-                            size="sm"
                             variant="ghost"
                             isDisabled={isSaving}
                             onPress={() => {
@@ -722,7 +738,6 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
 
                         {canResetTenant ? (
                           <Button
-                            size="sm"
                             variant="ghost"
                             isDisabled={isSaving}
                             onPress={() => {
@@ -768,11 +783,10 @@ export function SettingsAutoForm(props: SettingsAutoFormProps) {
             已修改 {formatNumber(pendingChangeCount)} 项参数
           </span>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" isDisabled={isSaving} onPress={handleCancelAll}>
+            <Button variant="outline" isDisabled={isSaving} onPress={handleCancelAll}>
               取消
             </Button>
             <Button
-              size="sm"
               variant="primary"
               isPending={isSaving}
               onPress={() => {

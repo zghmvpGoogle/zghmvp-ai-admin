@@ -1,6 +1,6 @@
 import type { NodeResult, NodeStatus } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
-import { ancestors, incoming, issueMessage, type Draft, type Issue, type Step } from './model'
+import { incoming, issueMessage, nodeDisplayName, safeAncestors, type Draft, type Issue, type Step } from './model'
 import type { Catalogue } from './schema'
 
 // 侧栏只消费目录、连线和终态标记。行、洞察原文、参数、错误正文和业务名称均不参与诊断。
@@ -70,17 +70,18 @@ export function describeSelection(selection: Selection): AssistantContext | unde
   const node = plan.nodes.find((n) => n.id === selected)
   const spec = node && specs[node.type]
   if (!node || !spec) return
-  const label = (id: string) => `N${formatNumber(plan.nodes.findIndex((n) => n.id === id) + 1)}`
+  const codeOf = (id: string) => `N${formatNumber(plan.nodes.findIndex((n) => n.id === id) + 1)}`
+  const display = (id: string) => nodeDisplayName(plan, id, specs)
   const output = spec.outputs.find((p) => p.name === port)
   const inputs = incoming(plan, selected).map((edge) => {
     const source = plan.nodes.find((n) => n.id === edge.source)
     const outputs = source && specs[source.type]?.outputs
     const channel = outputs && outputs.length > 1 ? outputs.find((p) => p.name === edge.source_port)?.label : undefined
-    return `${label(edge.source)}${channel ? `（${channel}）` : ''}`
+    return `${display(edge.source)}${channel ? `（${channel}）` : ''}`
   })
   const explanation = `${inputs.length ? `接收 ${inputs.join('、')} 的输出。` : ''}${explain(node, spec.description)}。`
-  const title = `${label(selected)} · ${spec.label}${output ? ` · ${output.label}` : ''}`
-  const context = { nodeCode: label(selected), title, explanation, approved: false, started }
+  const title = `${display(selected)}${output ? ` · ${output.label}` : ''}`
+  const context = { nodeCode: codeOf(selected), title, explanation, approved: false, started }
   if (problem) return { ...context, diagnosis: '配置未通过校验。', next: issueMessage(problem) }
   if (running) return { ...context, diagnosis: '运行中，暂不分析中间结果。', next: '请等待运行完成。' }
   const failed = progress.find((n) => n.state === 'failed' && plan.nodes.some((step) => step.id === n.node_id))
@@ -88,7 +89,7 @@ export function describeSelection(selection: Selection): AssistantContext | unde
     return {
       ...context,
       failedNode: failed.node_id !== selected ? failed.node_id : undefined,
-      diagnosis: `${label(failed.node_id)} 运行失败。未使用本次结果。`,
+      diagnosis: `${display(failed.node_id)} 运行失败。未使用本次结果。`,
       next: failure(failed),
     }
   const complete =
@@ -107,7 +108,7 @@ export function describeSelection(selection: Selection): AssistantContext | unde
       proposal: node.type === 'dataset' ? '按部门统计人数并画柱状图' : undefined,
     }
   const sampled = complete && result.truncated
-  const excel = ancestors(plan, selected).some((n) => specs[n.type]?.type === 'excel')
+  const excel = safeAncestors(plan, selected).some((n) => specs[n.type]?.type === 'excel')
   const approved = !!complete && !candidate && !sampled && !excel && node.type === 'aggregate'
   const diagnosis = sampled
     ? '当前仅展示明细样本，不能据此判断总体异常。'

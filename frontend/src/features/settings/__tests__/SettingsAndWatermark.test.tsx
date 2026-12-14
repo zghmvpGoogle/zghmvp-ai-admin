@@ -355,6 +355,26 @@ describe('SettingsAutoForm 与 PageWatermark（G1 / G2）', () => {
       expect(screen.getByText('新建租户连接池时生效')).toBeInTheDocument()
       expect(screen.getByTestId('secret-status-monitoring.server_dsn')).toHaveTextContent('已配置 ••••id/1')
 
+      // 带单位整数参数使用 HeroUI InputGroup.Suffix 内嵌在输入框右侧，并支持校验无效态透传
+      const idleRow = screen.getByTestId('setting-item-session.idle_timeout_seconds')
+      const idleInput = within(idleRow).getByLabelText('会话空闲超时')
+      const idleGroup = idleInput.closest('[data-slot="input-group"]')
+      expect(idleGroup).not.toBeNull()
+      expect(idleInput.className).toContain('min-w-0')
+      expect(idleInput.className).toContain('tabular-nums')
+      const idleSuffix = idleGroup?.querySelector('[data-slot="input-group-suffix"]')
+      expect(idleSuffix).toHaveTextContent('秒')
+
+      // 越界输入提交校验时 InputGroup 同步标记 data-invalid="true"，恢复后清除
+      await user.clear(idleInput)
+      await user.type(idleInput, '10')
+      await user.click(within(screen.getByTestId('settings-save-bar')).getByRole('button', { name: '保存' }))
+      expect(idleGroup).toHaveAttribute('data-invalid', 'true')
+      expect(capturedPayloads).toHaveLength(0)
+      await user.clear(idleInput)
+      await user.type(idleInput, '28800')
+      expect(idleGroup).not.toHaveAttribute('data-invalid', 'true')
+
       // 水印初始已挂载
       expect(screen.getByTestId('page-watermark')).toBeInTheDocument()
 

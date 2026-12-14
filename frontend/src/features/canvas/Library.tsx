@@ -1,6 +1,6 @@
 import { Button } from '@heroui/react'
 import { useState } from 'react'
-import type { CanvasItem, DatasetGrant, Parameter, RunParameters, SqlNode } from '@/api/generated/model'
+import type { CanvasItem, DatasetGrant, Parameter, Plan, RunParameters, SqlNode } from '@/api/generated/model'
 import { getListAnalysisCanvasesQueryKey, useListAnalysisCanvases } from '@/api/generated/react-query/analysis/analysis'
 import { ProTable } from '@/components/common/ProTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
@@ -9,7 +9,8 @@ import { Grants } from '@/features/analysis/DatasetsPage'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { Dialog, Text } from './Dialogs'
-import { parameterLabels, needsConfirmation } from './model'
+import { nodeDisplayName, parameterLabels, needsConfirmation } from './model'
+import type { Catalogue } from './schema'
 
 type Common = { close: () => void; busy: boolean; error?: string }
 export function Library({
@@ -126,12 +127,16 @@ export function Library({
 }
 export function SaveDialog({
   item,
+  plan,
+  specs,
   parameters,
   sql,
   submit,
   ...common
 }: Common & {
   item?: CanvasItem
+  plan?: Plan
+  specs?: Catalogue
   parameters: Parameter[]
   sql: SqlNode[]
   submit: (name: string, recipe: boolean, confirmed: SqlNode[]) => void
@@ -155,12 +160,12 @@ export function SaveDialog({
         <div className="grid gap-2">
           <p className="text-warning-soft-foreground">AI 起草·待确认</p>
           {sql.map((n) => (
-            <pre
-              key={n.id}
-              className="max-h-48 overflow-auto rounded-md bg-surface-secondary p-3 text-xs wrap-anywhere whitespace-pre-wrap"
-            >
-              {n.config.sql}
-            </pre>
+            <div key={n.id} className="grid gap-1">
+              {plan && <span className="text-xs font-medium text-muted">{nodeDisplayName(plan, n.id, specs)}</span>}
+              <pre className="max-h-48 overflow-auto rounded-md bg-surface-secondary p-3 text-xs wrap-anywhere whitespace-pre-wrap">
+                {n.config.sql}
+              </pre>
+            </div>
           ))}
           <ProCheckbox label="已核对并确认以上 SQL" checked={confirmed} onChange={confirm} />
         </div>

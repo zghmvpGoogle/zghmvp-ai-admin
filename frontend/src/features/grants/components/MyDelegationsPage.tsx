@@ -477,7 +477,6 @@ export function MyDelegationsPage({
         primaryActions={
           <Button
             type="button"
-            size="sm"
             variant="primary"
             onPress={() => {
               setFeedback(null)

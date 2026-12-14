@@ -1,4 +1,15 @@
-import { Alert, Button, Description, FieldError, Input, Label, Modal, Spinner, TextField } from '@heroui/react'
+import {
+  Alert,
+  Button,
+  Description,
+  FieldError,
+  Input,
+  InputGroup,
+  Label,
+  Modal,
+  Spinner,
+  TextField,
+} from '@heroui/react'
 import { Check, Search, UserCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
@@ -209,13 +220,13 @@ function ExistingAdminSearchSection({
         }}
       >
         <Label className="text-sm font-medium text-foreground">搜索已有平台账号</Label>
-        <div className="relative flex items-center">
-          <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted" aria-hidden="true" />
-          <Input
-            fullWidth
+        <InputGroup fullWidth>
+          <InputGroup.Prefix className="border-e-0 pe-0">
+            <Search className="size-3.5 text-muted" aria-hidden="true" />
+          </InputGroup.Prefix>
+          <InputGroup.Input
             type="text"
             placeholder="输入用户名、姓名或邮箱关键字（至少 2 个字符）"
-            className="pl-8"
             autoComplete="off"
             onCompositionStart={() => {
               isComposingRef.current = true
@@ -225,7 +236,7 @@ function ExistingAdminSearchSection({
               scheduleDebouncedKeyword(event.currentTarget.value)
             }}
           />
-        </div>
+        </InputGroup>
         {isTooLong ? (
           <FieldError>搜索关键字不能超过 {formatNumber(ADMIN_CANDIDATE_KEYWORD_MAX_LENGTH)} 个字符</FieldError>
         ) : (

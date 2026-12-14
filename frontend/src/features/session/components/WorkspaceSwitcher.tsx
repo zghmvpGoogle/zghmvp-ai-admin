@@ -17,6 +17,7 @@ import { useMySupportAccessGrantsQuery } from '@/features/support/hooks'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatRemainingDuration } from '@/lib/format'
 import type { SessionManager } from '@/lib/session-manager'
+import { runWorkspaceSwitchGuards } from '@/lib/workspace-switch-guard'
 
 export interface WorkspaceSwitcherProps {
   sessionManager: SessionManager
@@ -27,6 +28,10 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [switchingKey, setSwitchingKey] = useState<string | null>(null)
   const [switchError, setSwitchError] = useState<string | null>(null)
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    message: string
+    proceed: () => Promise<void>
+  } | null>(null)
 
   const tenantsQuery = useListMyTenantsQuery(sessionManager, { page: 1, page_size: 100 }, { enabled: isOpen })
   const supportGrantsQuery = useMySupportAccessGrantsQuery(sessionManager, {
@@ -46,6 +51,27 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
     session.session_type === SessionType.tenant && !isSupportActive ? (session.tenant?.tenant_id ?? null) : null
   const currentLabel = isPlatformActive ? '平台管理' : (session.tenant?.name ?? '选择工作区')
 
+  const executeWithGuard = async (key: string, action: () => Promise<void>, skipGuard = false) => {
+    setSwitchError(null)
+    setPendingConfirm(null)
+    setSwitchingKey(key)
+    try {
+      if (!skipGuard) {
+        const guard = await runWorkspaceSwitchGuards()
+        if (!guard.ok) {
+          setPendingConfirm({
+            message: guard.message,
+            proceed: () => executeWithGuard(key, action, true),
+          })
+          return
+        }
+      }
+      await action()
+    } finally {
+      setSwitchingKey(null)
+    }
+  }
+
   const handleSelectPlatform = async () => {
     if (!session.can_enter_platform || switchingKey !== null) {
       return
@@ -55,31 +81,29 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       return
     }
 
-    setSwitchError(null)
-    setSwitchingKey('platform')
-    try {
-      await sessionManager.enterPlatformWorkspace()
-      setIsOpen(false)
-    } catch (error) {
-      if (isGloballyHandledClientError(error)) {
-        return
-      }
-      if (error instanceof ApiError) {
-        if (
-          error.code === ErrorCode.AUTH_REQUIRED ||
-          error.code === ErrorCode.AUTH_SESSION_REVOKED ||
-          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED
-        ) {
-          setIsOpen(false)
+    await executeWithGuard('platform', async () => {
+      try {
+        await sessionManager.enterPlatformWorkspace()
+        setIsOpen(false)
+      } catch (error) {
+        if (isGloballyHandledClientError(error)) {
           return
         }
-        setSwitchError(error.response.message || '切换平台管理工作区失败')
-        return
+        if (error instanceof ApiError) {
+          if (
+            error.code === ErrorCode.AUTH_REQUIRED ||
+            error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+            error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED
+          ) {
+            setIsOpen(false)
+            return
+          }
+          setSwitchError(error.response.message || '切换平台管理工作区失败')
+          return
+        }
+        setSwitchError('网络异常，切换工作区失败')
       }
-      setSwitchError('网络异常，切换工作区失败')
-    } finally {
-      setSwitchingKey(null)
-    }
+    })
   }
 
   const handleSelectTenant = async (item: MyTenantItem) => {
@@ -91,34 +115,32 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       return
     }
 
-    setSwitchError(null)
-    setSwitchingKey(`tenant:${item.tenant_id}`)
-    try {
-      await sessionManager.enterTenantWorkspace(item.tenant_id)
-      setIsOpen(false)
-    } catch (error) {
-      if (isGloballyHandledClientError(error)) {
-        return
-      }
-      if (error instanceof ApiError) {
-        if (
-          error.code === ErrorCode.AUTH_REQUIRED ||
-          error.code === ErrorCode.AUTH_SESSION_REVOKED ||
-          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
-          error.code === ErrorCode.TENANT_MAINTENANCE ||
-          error.code === ErrorCode.TENANT_UNAVAILABLE ||
-          error.code === ErrorCode.TENANT_SELECTION_REQUIRED
-        ) {
-          setIsOpen(false)
+    await executeWithGuard(`tenant:${item.tenant_id}`, async () => {
+      try {
+        await sessionManager.enterTenantWorkspace(item.tenant_id)
+        setIsOpen(false)
+      } catch (error) {
+        if (isGloballyHandledClientError(error)) {
           return
         }
-        setSwitchError(error.response.message || '切换租户工作区失败')
-        return
+        if (error instanceof ApiError) {
+          if (
+            error.code === ErrorCode.AUTH_REQUIRED ||
+            error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+            error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+            error.code === ErrorCode.TENANT_MAINTENANCE ||
+            error.code === ErrorCode.TENANT_UNAVAILABLE ||
+            error.code === ErrorCode.TENANT_SELECTION_REQUIRED
+          ) {
+            setIsOpen(false)
+            return
+          }
+          setSwitchError(error.response.message || '切换租户工作区失败')
+          return
+        }
+        setSwitchError('网络异常，切换工作区失败')
       }
-      setSwitchError('网络异常，切换工作区失败')
-    } finally {
-      setSwitchingKey(null)
-    }
+    })
   }
 
   const handleSelectSupport = async (grant: MySupportAccessGrantItem) => {
@@ -129,33 +151,31 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
       setIsOpen(false)
       return
     }
-    setSwitchError(null)
-    setSwitchingKey(`support:${grant.grant_id}`)
-    try {
-      await sessionManager.enterSupportWorkspace(grant.grant_id)
-      setIsOpen(false)
-    } catch (error) {
-      if (isGloballyHandledClientError(error)) {
-        return
-      }
-      if (error instanceof ApiError) {
-        if (
-          error.code === ErrorCode.AUTH_REQUIRED ||
-          error.code === ErrorCode.AUTH_SESSION_REVOKED ||
-          error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
-          error.code === ErrorCode.TENANT_MAINTENANCE ||
-          error.code === ErrorCode.TENANT_UNAVAILABLE
-        ) {
-          setIsOpen(false)
+    await executeWithGuard(`support:${grant.grant_id}`, async () => {
+      try {
+        await sessionManager.enterSupportWorkspace(grant.grant_id)
+        setIsOpen(false)
+      } catch (error) {
+        if (isGloballyHandledClientError(error)) {
           return
         }
-        setSwitchError(error.response.message || '进入排障会话失败')
-        return
+        if (error instanceof ApiError) {
+          if (
+            error.code === ErrorCode.AUTH_REQUIRED ||
+            error.code === ErrorCode.AUTH_SESSION_REVOKED ||
+            error.code === ErrorCode.PASSWORD_CHANGE_REQUIRED ||
+            error.code === ErrorCode.TENANT_MAINTENANCE ||
+            error.code === ErrorCode.TENANT_UNAVAILABLE
+          ) {
+            setIsOpen(false)
+            return
+          }
+          setSwitchError(error.response.message || '进入排障会话失败')
+          return
+        }
+        setSwitchError('网络异常，进入排障会话失败')
       }
-      setSwitchError('网络异常，进入排障会话失败')
-    } finally {
-      setSwitchingKey(null)
-    }
+    })
   }
 
   return (
@@ -165,6 +185,7 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
         setIsOpen(nextOpen)
         if (!nextOpen) {
           setSwitchError(null)
+          setPendingConfirm(null)
         }
       }}
     >
@@ -200,6 +221,35 @@ export function WorkspaceSwitcher({ sessionManager }: WorkspaceSwitcherProps) {
                 <Alert.Description>{switchError}</Alert.Description>
               </Alert.Content>
             </Alert>
+          ) : null}
+
+          {pendingConfirm !== null ? (
+            <div
+              role="alert"
+              className="grid gap-2 rounded-md border border-warning/40 bg-warning-soft/40 p-2.5 text-xs text-warning-soft-foreground"
+            >
+              <p>{pendingConfirm.message}。仍要放弃未同步草稿并切换工作区吗？</p>
+              <div className="flex justify-end gap-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
+                    setPendingConfirm(null)
+                  }}
+                >
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onPress={() => {
+                    void pendingConfirm.proceed()
+                  }}
+                >
+                  放弃并切换
+                </Button>
+              </div>
+            </div>
           ) : null}
 
           {session.can_enter_platform ? (

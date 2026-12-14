@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import type {
   AnalysisResult,
@@ -22,7 +22,8 @@ import {
 } from '@/api/generated/zod/analysis/analysis.zod'
 import { ApiError } from '@/lib/api-client'
 import { sessionManager } from '@/lib/session-manager'
-import { address, ancestors } from './model'
+import { address, safeAncestors } from './model'
+import type { Catalogue } from './schema'
 
 export const stateLabels = {
   queued: '等待中',
@@ -40,6 +41,7 @@ interface Flight {
   plan: Plan
   finished: boolean
   timer?: number
+  stream?: Promise<unknown>
 }
 
 interface RunTransport {
@@ -71,13 +73,24 @@ const frameSchema = z.discriminatedUnion('type', [
   }),
 ])
 
-async function* lines(body: ReadableStream<Uint8Array>) {
+async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let pending = ''
+  const aborted = new Promise<never>((_, reject) => {
+    const onAbort = () => {
+      const reason: unknown = signal.reason
+      reject(reason instanceof Error ? reason : new DOMException('已取消运行', 'AbortError'))
+    }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  })
+  // 防止无人捕获的 abort rejection 触发未处理异常
+  aborted.catch(() => undefined)
   try {
     for (;;) {
-      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      const { done, value } = await Promise.race([reader.read(), aborted])
       if (done) break
       const chunk = decoder.decode(value, { stream: true })
       let start = 0
@@ -101,6 +114,7 @@ async function receive(
   candidate: boolean,
   target: string | undefined,
   onNode: OnNode,
+  specs?: Catalogue,
 ): Promise<AnalysisResult> {
   if ((body.run_id !== undefined && body.run_id !== flight.id) || (body.node_id ?? undefined) !== target)
     throw new Error('运行请求与当前目标不一致')
@@ -113,7 +127,7 @@ async function receive(
   if (response.headers.get('Content-Type')?.split(';')[0] !== mediaType || !response.body)
     throw new Error('运行结果响应类型无效')
   const plan = flight.plan
-  const scope = target ? ancestors(plan, target) : plan.nodes
+  const scope = target ? safeAncestors(plan, target) : plan.nodes
   const expected = new Set<string>()
   for (const node of scope) {
     if (target && node.id !== target) {
@@ -121,13 +135,15 @@ async function receive(
         if (edge.source === node.id && scope.some((n) => n.id === edge.target))
           expected.add(address(node.id, edge.source_port))
     } else {
-      const ports = body.port ? [body.port] : node.type === 'split' ? ['matched', 'unmatched'] : ['output']
+      const catalogOutputs = specs?.[node.type]?.outputs.map((p) => p.name)
+      const fallbackOutputs = node.type === 'split' ? ['matched', 'unmatched'] : ['output']
+      const ports = body.port ? [body.port] : catalogOutputs?.length ? catalogOutputs : fallbackOutputs
       for (const port of ports) expected.add(address(node.id, port))
     }
   }
   const ports = new Map<string, NodeResult>()
   let result: AnalysisResult | undefined
-  for await (const line of lines(response.body)) {
+  for await (const line of lines(response.body, flight.controller.signal)) {
     flight.controller.signal.throwIfAborted()
     const parsed = frameSchema.safeParse(JSON.parse(line))
     if (!parsed.success || result || parsed.data.run_id !== flight.id) throw new Error('运行帧与本次请求不一致')
@@ -163,12 +179,17 @@ async function receive(
 }
 
 // 浏览器只提交一次运算。轮询只读状态，逐端口数据和成功凭据均来自同一执行请求。
-export function useCanvasRun(plan: Plan) {
+export function useCanvasRun(plan: Plan, specs?: Catalogue) {
   const active = useRef<Flight | null>(null)
   const cancelling = useRef(new Set<Flight>())
+  const specsRef = useRef(specs)
+  useLayoutEffect(() => {
+    specsRef.current = specs
+  }, [specs])
   const last = useRef<string | null>(null)
   const [progress, setProgress] = useState<{ plan: Plan; nodes: NodeStatus[] }>()
   const [running, setRunning] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
   const [warning, setWarning] = useState('')
   useEffect(() => {
     const flight = active.current
@@ -200,6 +221,9 @@ export function useCanvasRun(plan: Plan) {
     onNode?: OnNode,
     preparedRunId?: string,
   ) {
+    if (cancelling.current.size > 0) {
+      throw new Error('正在取消上一次运行，请稍候再试')
+    }
     const flight: Flight = {
       id: preparedRunId ?? crypto.randomUUID(),
       session: sessionManager.store.getState().sessionVersion,
@@ -207,7 +231,7 @@ export function useCanvasRun(plan: Plan) {
       plan: snapshot,
       finished: false,
     }
-    const scope = target ? ancestors(snapshot, target) : snapshot.nodes
+    const scope = target ? safeAncestors(snapshot, target) : snapshot.nodes
     window.clearTimeout(active.current?.timer)
     active.current?.controller.abort()
     active.current = flight
@@ -240,8 +264,16 @@ export function useCanvasRun(plan: Plan) {
     flight.timer = window.setTimeout(() => void poll(), 120)
     try {
       const result = await request(flight.id, {
-        execute: (id, body) => receive(flight, getExecuteAnalysisCanvasUrl(id), body, false, target, publish),
-        preview: (body) => receive(flight, getPreviewAnalysisDraftUrl(), body, true, target, publish),
+        execute: (id, body) => {
+          const p = receive(flight, getExecuteAnalysisCanvasUrl(id), body, false, target, publish, specsRef.current)
+          flight.stream = p
+          return p
+        },
+        preview: (body) => {
+          const p = receive(flight, getPreviewAnalysisDraftUrl(), body, true, target, publish, specsRef.current)
+          flight.stream = p
+          return p
+        },
       })
       if (!current()) return
       if (result.status?.run_id !== flight.id || result.status.state !== 'succeeded') throw new Error('运行终态不一致')
@@ -275,6 +307,7 @@ export function useCanvasRun(plan: Plan) {
     setProgress(undefined)
     setWarning('')
     cancelling.current.add(flight)
+    setIsCancelling(true)
     const sameSession = () => flight.session === sessionManager.store.getState().sessionVersion
     try {
       // 取消请求可能先于运行登记到达。短暂重试，避免未送达的执行请求导致无限轮询。
@@ -291,9 +324,20 @@ export function useCanvasRun(plan: Plan) {
       if (!flight.finished && last.current === flight.id && sameSession())
         setWarning('取消请求未送达，分析可能仍在运行。')
     } finally {
-      cancelling.current.delete(flight)
       flight.controller.abort()
+      if (flight.stream) {
+        await flight.stream.catch(() => undefined)
+      }
+      cancelling.current.delete(flight)
+      if (cancelling.current.size === 0) setIsCancelling(false)
     }
   }
-  return { start, running, cancel, warning, nodes: progress?.plan === plan ? progress.nodes : [] }
+  return {
+    start,
+    running,
+    cancelling: isCancelling,
+    cancel,
+    warning,
+    nodes: progress?.plan === plan ? progress.nodes : [],
+  }
 }

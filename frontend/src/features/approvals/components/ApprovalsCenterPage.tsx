@@ -362,7 +362,6 @@ export function ApprovalsCenterPage({
           canRequestTenantFullExport ? (
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)

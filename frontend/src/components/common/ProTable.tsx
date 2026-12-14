@@ -351,7 +351,6 @@ export function ProTable<TRow extends RowData>({
 
           {onRefresh ? (
             <Button
-              size="sm"
               variant="outline"
               isDisabled={isFetching || isRefreshDisabled}
               onPress={() => {
@@ -364,7 +363,7 @@ export function ProTable<TRow extends RowData>({
           ) : null}
 
           <Dropdown>
-            <Button isIconOnly size="sm" variant="outline" aria-label="表格密度">
+            <Button isIconOnly variant="outline" aria-label="表格密度">
               <Rows3 className="size-3.5" aria-hidden="true" />
             </Button>
             <Dropdown.Popover className="min-w-[132px]">
@@ -394,7 +393,7 @@ export function ProTable<TRow extends RowData>({
 
           {hideableColumns.length > 0 ? (
             <Popover>
-              <Button isIconOnly size="sm" variant="outline" aria-label="列设置">
+              <Button isIconOnly variant="outline" aria-label="列设置">
                 <Columns3 className="size-3.5" aria-hidden="true" />
               </Button>
               <Popover.Content placement="bottom end" className="w-56">
@@ -769,7 +768,8 @@ export function ProTable<TRow extends RowData>({
 
                 <ProSelect
                   aria-label="每页条数"
-                  className="w-[116px]"
+                  className="w-[120px] shrink-0"
+                  triggerClassName="tabular-nums"
                   fullWidth={false}
                   searchable={false}
                   value={String(pagination.pageSize)}
@@ -786,7 +786,7 @@ export function ProTable<TRow extends RowData>({
                 />
               </div>
 
-              <Pagination size="sm" className="w-auto max-w-full">
+              <Pagination className="w-auto max-w-full">
                 <Pagination.Content className="flex-wrap">
                   <Pagination.Item>
                     <Pagination.Previous

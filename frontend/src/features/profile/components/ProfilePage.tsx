@@ -422,7 +422,6 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
             }}
             primaryActions={
               <Button
-                size="sm"
                 variant="danger"
                 isDisabled={!hasOtherSessions || revokeOthersMutation.isPending}
                 onPress={() => {

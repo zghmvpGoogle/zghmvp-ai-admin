@@ -7,7 +7,8 @@ import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/a
 import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
 import { analysisBinding, useAnalysisBinding } from '@/features/ai/analysis-context'
 import { AnalysisGuide } from '@/features/ai/components/AnalysisGuide'
-import { ProposalCard } from '@/features/ai/components/ProposalCard'
+import { ProposalCard, type PendingNodeProposal } from '@/features/ai/components/ProposalCard'
+import { isProposalQuestion } from '@/features/ai/components/AnalysisChatPanel'
 import { describeSelection } from './assistant'
 import { createWorkspace, type Draft } from './model'
 import { applyReviewed, captureBase, difference } from './proposal'
@@ -76,8 +77,8 @@ it('节点说明仅引用目录与配置，建议填入问法，不能发送原�
   if (!context) throw new Error('缺少节点说明')
   const choose = vi.fn()
   render(<AnalysisGuide context={context} choose={choose} canAsk disabled={false} />)
-  expect(screen.getByText(/接收 N1 的输出。按所选维度分组，M1 计数/)).toBeInTheDocument()
-  expect(document.body.textContent).not.toMatch(/敏感原文|private_alias|789|本地来源/)
+  expect(screen.getByText(/接收 读取数据集 1 的输出。按所选维度分组，M1 计数/)).toBeInTheDocument()
+  expect(document.body.textContent).not.toMatch(/敏感原文|private_alias|789|本地来源|source|agg/)
   fireEvent.click(screen.getByRole('button', { name: '诊断本次汇总异常' }))
   expect(choose).toHaveBeenCalledWith('诊断本次汇总异常')
 })
@@ -224,7 +225,7 @@ it('JSON 属性换序不产生数据集修改，差异预览不写图，确认�
   expect(store.getState().results).toEqual({})
 })
 
-it('节点填入后首次回执失败，补交沿用同一决定且不会再次写入编辑器', async () => {
+it('节点助手仅在写入草稿确认后发送 applied_local，补交沿用同一决定，取消时发送 cancel', async () => {
   const store = createWorkspace()
   store.setState({ current, draftReady: true })
   const editor = { store, specs, dataset, datasets: [dataset], blocked: false, flush: () => Promise.resolve(null) }
@@ -238,14 +239,17 @@ it('节点填入后首次回执失败，补交沿用同一决定且不会再次�
   } as const
   const candidate = { ...current.plan, nodes: [current.plan.nodes[0], node] }
   const result = (state: string) => ({ status: 200, data: { state, candidate, proposal_id: 'p', operation_count: 1 } })
-  const apply = vi.fn()
+  let staged: PendingNodeProposal | undefined
+  const apply = vi.fn((_node: Plan['nodes'][number], _proposal: string, pending?: PendingNodeProposal) => {
+    staged = pending
+  })
   const acknowledged = vi.fn()
   review
     .mockResolvedValueOnce(result('ready'))
     .mockResolvedValueOnce(result('accepted'))
     .mockRejectedValueOnce(new Error('发送回执失败'))
     .mockResolvedValueOnce(result('applied_local'))
-  render(
+  const firstRender = render(
     <ProposalCard
       editor={editor}
       ticket={{ base, conversation: 'conv', decision: 'decision' }}
@@ -253,13 +257,22 @@ it('节点填入后首次回执失败，补交沿用同一决定且不会再次�
     />,
   )
   fireEvent.click(await screen.findByRole('button', { name: '填入编辑器' }))
-  const retry = await screen.findByRole('button', { name: '补交回执' })
-  expect(apply).toHaveBeenCalledExactlyOnceWith(node, 'p')
-  expect(acknowledged).not.toHaveBeenCalled()
-  fireEvent.click(retry)
   await waitFor(() => {
-    expect(acknowledged).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledTimes(1)
   })
+  expect(apply.mock.calls[0]?.[0]).toEqual(node)
+  expect(apply.mock.calls[0]?.[1]).toBe('p')
+  expect(staged).toBeDefined()
+  // 填入编辑器时尚未写入草稿，不得提前发送 applied_local。
+  expect(review).toHaveBeenCalledTimes(2)
+  expect(acknowledged).not.toHaveBeenCalled()
+  // 用户点击应用写入草稿后才调用 confirm 发送 applied_local；首次失败后补交沿用同一 decision_id 且不重复 apply。
+  await expect(staged?.confirm()).rejects.toThrow('发送回执失败')
+  expect(acknowledged).not.toHaveBeenCalled()
+  await act(async () => {
+    await staged?.confirm()
+  })
+  expect(acknowledged).toHaveBeenCalledTimes(1)
   expect(apply).toHaveBeenCalledTimes(1)
   expect(review).toHaveBeenCalledTimes(4)
   expect(review.mock.calls[2]?.[1]).toEqual({
@@ -269,4 +282,43 @@ it('节点填入后首次回执失败，补交沿用同一决定且不会再次�
     decision_id: 'decision',
   })
   expect(review.mock.calls[3]?.[1]).toEqual(review.mock.calls[2]?.[1])
+
+  // 取消路径：填入编辑器后用户未应用而关闭弹窗，必须发送 cancel 维持审计状态。
+  firstRender.unmount()
+  review.mockReset()
+  staged = undefined
+  review
+    .mockResolvedValueOnce(result('ready'))
+    .mockResolvedValueOnce(result('accepted'))
+    .mockResolvedValueOnce(result('cancelled'))
+  render(
+    <ProposalCard
+      editor={editor}
+      ticket={{ base, conversation: 'conv', decision: 'decision-2' }}
+      nodeTarget={{ apply, acknowledged }}
+    />,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: '填入编辑器' }))
+  await waitFor(() => {
+    expect(staged).toBeDefined()
+  })
+  await act(async () => {
+    await staged?.cancel()
+  })
+  expect(review.mock.calls[2]?.[1]).toEqual({
+    base,
+    action: 'cancel',
+    proposal_id: 'p',
+    decision_id: 'decision-2',
+  })
+})
+
+it('区分只读问答与改图提案问题，避免 draftError 误阻断只读问答', () => {
+  expect(isProposalQuestion('有哪些可用字段')).toBe(false)
+  expect(isProposalQuestion('支持哪些节点类型')).toBe(false)
+  expect(isProposalQuestion('解释当前画布结构')).toBe(false)
+  expect(isProposalQuestion('解读本次汇总结果')).toBe(false)
+  expect(isProposalQuestion('按部门统计人数并画柱状图')).toBe(true)
+  expect(isProposalQuestion('起草 SQL 按维度统计数量')).toBe(true)
+  expect(isProposalQuestion('删除选中节点')).toBe(true)
 })

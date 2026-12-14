@@ -904,7 +904,6 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
         </div>
         <Button
           type="button"
-          size="sm"
           variant="outline"
           onPress={() => {
             void invalidateProvidersAndRoutes()
@@ -986,7 +985,6 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   canEdit ? (
                     <Button
                       type="button"
-                      size="sm"
                       variant="primary"
                       data-testid="platform-add-model-btn"
                       isDisabled={providers.length === 0}

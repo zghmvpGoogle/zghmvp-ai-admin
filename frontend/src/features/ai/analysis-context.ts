@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { createStore } from 'zustand/vanilla'
 
 import type { ProposalEditor } from '@/features/canvas/proposal'
@@ -7,6 +7,7 @@ import type { AssistantContext } from '@/features/canvas/assistant'
 interface AnalysisBinding {
   context?: AssistantContext
   editor?: ProposalEditor
+  locateNode?: (nodeId: string) => void
   tenant: string | null
   canvasId?: string
   evidence?: string | null
@@ -21,19 +22,36 @@ export function useAnalysisBinding(
   evidence?: string | null,
   editor?: ProposalEditor,
   context?: AssistantContext,
+  locateNode?: (nodeId: string) => void,
 ) {
+  const started = context?.started
+  const approved = context?.approved
+
   useLayoutEffect(() => {
-    const ttl = context?.started ? context.started + 300_000 - Date.now() : 0
-    const token = canvasId && context?.approved && ttl > 0 ? evidence : null
-    analysisBinding.setState({ tenant, canvasId, evidence: token, editor, context }, true)
-    const timer = token
-      ? window.setTimeout(() => {
-          analysisBinding.setState({ evidence: null })
-        }, ttl)
-      : undefined
+    const ttl = started ? started + 300_000 - Date.now() : 0
+    const token = canvasId && approved && ttl > 0 ? evidence : null
+    analysisBinding.setState({ tenant, canvasId, evidence: token, editor, context, locateNode }, true)
+  }, [tenant, canvasId, evidence, editor, context, locateNode, started, approved])
+
+  useEffect(() => {
+    if (!canvasId || !approved || !evidence || !started) return
+    const ttl = started + 300_000 - Date.now()
+    if (ttl <= 0) {
+      analysisBinding.setState({ evidence: null })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      analysisBinding.setState({ evidence: null })
+    }, ttl)
     return () => {
       window.clearTimeout(timer)
-      analysisBinding.setState({ tenant: null }, true)
     }
-  }, [tenant, canvasId, evidence, editor, context])
+  }, [canvasId, approved, started, evidence])
+
+  useLayoutEffect(
+    () => () => {
+      analysisBinding.setState({ tenant: null }, true)
+    },
+    [],
+  )
 }

@@ -7,6 +7,7 @@ import {
   Description,
   FieldError,
   Input,
+  InputGroup,
   Label,
   Modal,
   Spinner,
@@ -429,15 +430,19 @@ function PlanFormInner({
                     validationBehavior="aria"
                   >
                     <Label className="text-sm font-medium text-foreground">{spec.label}</Label>
-                    <Input
-                      ref={field.ref}
-                      fullWidth
-                      type="text"
-                      inputMode="numeric"
-                      placeholder={spec.placeholder}
-                      className="tabular-nums"
-                      autoComplete="off"
-                    />
+                    <InputGroup fullWidth>
+                      <InputGroup.Input
+                        ref={field.ref}
+                        type="text"
+                        inputMode="numeric"
+                        placeholder={spec.placeholder}
+                        className="min-w-0 flex-1 tabular-nums"
+                        autoComplete="off"
+                      />
+                      <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs text-muted select-none">
+                        {spec.unit}
+                      </InputGroup.Suffix>
+                    </InputGroup>
                     <Description className="tabular-nums">
                       范围：{formatNumber(spec.min)}–{formatNumber(spec.max)}（默认 {formatNumber(spec.defaultValue)}）
                     </Description>

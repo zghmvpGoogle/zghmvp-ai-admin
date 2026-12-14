@@ -665,10 +665,10 @@ test.describe
       await expect(panel.getByRole('log')).toContainText('分组汇总')
       await expect(panel.getByRole('log')).toContainText('图表展示')
       const historyTrigger = panel.getByRole('button', { name: /分析会话历史/ })
-      await expect(historyTrigger).toContainText(/\d{2}:\d{2}/)
+      await expect(historyTrigger).toContainText('支持哪些节点类型')
       const indicator = await historyTrigger.locator('.select__indicator').boundingBox()
       const value = await historyTrigger.locator('.select__value').boundingBox()
-      if (!value || !indicator) throw new Error('分析会话时间或下拉箭头不可见')
+      if (!value || !indicator) throw new Error('分析会话标题或下拉箭头不可见')
       expect(value.x + value.width).toBeLessThanOrEqual(indicator.x)
       const attempts = readCaptureLines(capture).slice(before)
       expect(attempts).toHaveLength(3)
@@ -679,7 +679,9 @@ test.describe
       await panel.getByRole('button', { name: '新对话', exact: true }).click()
       await expect(panel.getByRole('log')).not.toContainText('分组汇总')
       await panel.getByRole('button', { name: /分析会话历史/ }).click()
-      await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
+      const historyOption = page.getByRole('option', { name: /支持哪些节点类型/ })
+      await expect(historyOption).toContainText(/\d{2}:\d{2}/)
+      await historyOption.click()
       await expect(panel.getByRole('log')).toContainText('分组汇总')
 
       const created = await page.request.post(`${fullstack.backendURL}/api/v1/tenant/analysis/datasets`, {

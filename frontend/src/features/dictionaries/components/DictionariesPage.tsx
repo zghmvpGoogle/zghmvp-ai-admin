@@ -472,7 +472,6 @@ export function DictionariesPage({
             primaryActions={
               <Can permission={DICTIONARY_PERMISSIONS.typeCreate}>
                 <Button
-                  size="sm"
                   variant="primary"
                   onPress={() => {
                     setFeedback(null)

@@ -241,4 +241,135 @@ describe('按节点目录生成表单', () => {
     expect(screen.getByRole('button', { name: '分组汇总' })).toBeEnabled()
     expect(screen.queryByText('筛选')).toBeNull()
   })
+
+  it('上游删列或改名后，mapping、groups、column 显示失效列并支持清理', async () => {
+    const user = userEvent.setup()
+    // 1. select_rename mapping 含失效列
+    function MappingForm() {
+      const spec = specFor(specs, 'select_rename')
+      const [values, change] = useState<Values>({
+        columns: { removed_col: 'old_alias', sales: 'sales' },
+      })
+      return (
+        <SchemaForm
+          spec={spec}
+          fields={spec.form.properties}
+          inputs={{ main }}
+          dataset={dataset}
+          kind="dimension"
+          setKind={vi.fn()}
+          values={values}
+          change={change}
+          readOnly={false}
+        />
+      )
+    }
+    const { unmount } = render(<MappingForm />)
+    expect(screen.getByText(/removed_col → old_alias（上游已移除）/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '清理全部失效列' }))
+    expect(screen.queryByText(/removed_col/)).toBeNull()
+    unmount()
+
+    // 2. aggregate groups 含失效列 + 切换汇总操作保留仍合法的度量列 + 新增 alias 不重名
+    function AggregateForm() {
+      const spec = specFor(specs, 'aggregate')
+      const [values, change] = useState<Values>({
+        groups: ['department_name', 'deleted_group'],
+        measures: [{ op: 'sum', column: 'cost', alias: 'total' }],
+        display: 'table',
+      })
+      return (
+        <SchemaForm
+          spec={spec}
+          fields={spec.form.properties}
+          inputs={{ main }}
+          dataset={dataset}
+          kind="dimension"
+          setKind={vi.fn()}
+          values={values}
+          change={change}
+          readOnly={false}
+        />
+      )
+    }
+    const aggView = render(<AggregateForm />)
+    expect(screen.getByText(/deleted_group/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '清理失效列' }))
+    expect(screen.queryByText(/deleted_group/)).toBeNull()
+    // 切换汇总方式 sum -> avg 时必须保留仍合法的度量列 cost（不重置为 sales）
+    await user.click(screen.getByRole('button', { name: /汇总方式/ }))
+    await user.click(await screen.findByRole('option', { name: '平均值' }))
+    expect(screen.getByRole('button', { name: /度量列/ })).toHaveTextContent('cost')
+    // 新增度量自动跳过已占用的 total
+    await user.click(screen.getByRole('button', { name: '添加度量' }))
+    expect(screen.getByDisplayValue('total_2')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '添加度量' }))
+    expect(screen.getByDisplayValue('total_3')).toBeVisible()
+    aggView.unmount()
+
+    // 3. column 控件含失效列
+    function FilterForm() {
+      const spec = specFor(specs, 'filter')
+      const [values, change] = useState<Values>({
+        column: 'renamed_col',
+        op: 'eq',
+        parameter: 'p1',
+        value: null,
+      })
+      return (
+        <SchemaForm
+          spec={spec}
+          fields={spec.form.properties}
+          inputs={{ main }}
+          dataset={dataset}
+          kind="dimension"
+          setKind={vi.fn()}
+          values={values}
+          change={change}
+          readOnly={false}
+        />
+      )
+    }
+    render(<FilterForm />)
+    expect(screen.getByText(/renamed_col.*在上游已删除或改名/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '清理失效列' }))
+    expect(screen.queryByText(/renamed_col/)).toBeNull()
+  })
+
+  it('打开已配置节点无改动点击应用直接关闭，不写入位置也不产生假脏', async () => {
+    const user = userEvent.setup()
+    const root = placeNode(draftOf(), specFor(specs, 'dataset'), undefined, dataset)
+    const draft = {
+      ...root,
+      plan: {
+        ...root.plan,
+        positions: undefined,
+      },
+    }
+    const initial = draft.plan.nodes[0]
+    if (!initial) throw new Error('缺少数据源节点')
+    const apply = vi.fn()
+    const close = vi.fn()
+    render(
+      <NodeEditor
+        draft={draft}
+        initial={initial}
+        specs={specs}
+        dataset={dataset}
+        datasets={[dataset]}
+        schema={{}}
+        results={{}}
+        close={close}
+        apply={apply}
+        readOnly={false}
+        pending={false}
+        issues={[]}
+      />,
+    )
+    // 不展示水平位置、垂直位置字段
+    expect(screen.queryByLabelText(/水平位置|垂直位置/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: '应用' }))
+    expect(apply).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledTimes(1)
+  })
 })
