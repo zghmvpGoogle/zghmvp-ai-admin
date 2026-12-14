@@ -3570,3 +3570,68 @@ def test_migration_finalization_releases_pool_and_resumes_once(
             _run_async(scenario())
         finally:
             _force_drop_database_if_exists(platform_admin_url, tenant_database_name(code))
+
+
+@pytest.mark.parametrize("failure", ["connection", "engine", "both"])
+def test_migration_reports_cleanup_errors_during_unwind(
+    platform_admin_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    """主异常与清理异常同时出现时，区分两种清理错误，延迟取消优先，日志不含驱动原文。"""
+    import psycopg.errors as pg_errors
+
+    import app.tenancy.migrator as migrator
+
+    tenant_id = uuid4()
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_, platform_url):
+
+        async def scenario() -> None:
+            engine = create_platform_engine(platform_url)
+            caller = asyncio.current_task()
+            release = migrator._release_lock_connection
+            dispose = AsyncEngine.dispose
+
+            async def close_connection(conn: AsyncConnection, *, lock_key: int | None, tenant_id: UUID) -> None:
+                await release(conn, lock_key=lock_key, tenant_id=tenant_id)
+                if failure == "both":
+                    assert caller is not None
+                    caller.cancel("外层取消")
+                    await asyncio.sleep(0)
+                if failure != "engine":
+                    raise pg_errors.LockNotAvailable("测试驱动原文-连接")
+
+            async def dispose_engine(target: AsyncEngine, close: bool = True) -> None:
+                await dispose(target, close=close)
+                if target is not engine and failure != "connection":
+                    raise pg_errors.QueryCanceled("测试驱动原文-引擎")
+
+            try:
+                with monkeypatch.context() as patch:
+                    patch.setattr(migrator, "_release_lock_connection", close_connection)
+                    patch.setattr(AsyncEngine, "dispose", dispose_engine)
+                    if failure == "both":
+                        with pytest.raises(asyncio.CancelledError, match="外层取消"):
+                            await migrate_tenant(tenant_id, platform_engine=engine)
+                    else:
+                        with pytest.raises(migrator.TenantNotFoundError):
+                            await migrate_tenant(tenant_id, platform_engine=engine)
+            finally:
+                await engine.dispose()
+
+        with caplog.at_level(logging.ERROR, logger=migrator.__name__):
+            _run_async(scenario())
+        assert _count_advisory_lock_sync(platform_url, tenant_migration_lock_key(tenant_id)) == 0
+        records = [r for r in caplog.records if getattr(r, "tenant_id", None) == str(tenant_id)]
+        cleanup = [r for r in records if hasattr(r, "cleanup_step")]
+        expected = []
+        if failure != "engine":
+            expected.append(("lock_connection", "LockNotAvailable", "55P03"))
+        if failure != "connection":
+            expected.append(("lock_engine", "QueryCanceled", "57014"))
+        assert [
+            (r.__dict__["cleanup_step"], r.__dict__["error_type"], r.__dict__["sqlstate"]) for r in cleanup
+        ] == expected
+        assert all(r.__dict__["commit_stage"] == "none" for r in cleanup)
+        if failure == "both":
+            assert any(getattr(r, "error_type", None) == "TenantNotFoundError" for r in records)
+        assert "已完成解锁" not in caplog.text
+        assert "测试驱动原文" not in str([r.__dict__ for r in records])

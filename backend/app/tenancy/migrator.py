@@ -856,7 +856,7 @@ async def _migrate_tenant_impl(
     lock_conn: AsyncConnection | None = None
     lock_acquired = False
     final_result: TenantMigrationResult | None = None
-    release_error: Exception | None = None
+    release_errors: list[tuple[str, Exception]] = []
     unwinding_exc: BaseException | None = None
     try:
         lock_conn = await lock_engine.connect()
@@ -912,19 +912,33 @@ async def _migrate_tenant_impl(
                     cancel_sink=run.cancellations,
                 )
             except Exception as exc:
-                release_error = exc
+                release_errors.append(("lock_connection", exc))
         try:
             await await_completion(lock_engine.dispose(), cancel_sink=run.cancellations)
         except Exception as exc:
-            if release_error is None:
-                release_error = exc
+            release_errors.append(("lock_engine", exc))
+
+        # 主异常和延迟取消会跳过下方的结果转换，第二个清理错误也不会进入返回值。
+        for index, (step, error) in enumerate(release_errors):
+            if index == 0 and unwinding_exc is None and not run.cancellations:
+                continue
+            logger.error(
+                "租户迁移收尾时释放锁资源失败",
+                extra={
+                    "tenant_id": str(tenant_id),
+                    "commit_stage": stage_tracker.commit_stage.value,
+                    "cleanup_step": step,
+                    "error_type": type(error).__name__,
+                    "sqlstate": extract_pg_sqlstate(error),
+                },
+            )
 
         # 外部取消具有最高优先级：若写回或释放阶段已收到调用者取消，即便随后叠加 lock_timeout 等普通异常，
-        # 也须先记录脱敏诊断并在完成解锁后优先重新抛出 CancelledError，防止批量入口继续启动下一租户
+        # 也须先记录脱敏诊断并在尝试释放资源后优先重新抛出 CancelledError，防止批量入口继续启动下一租户
         if run.cancellations and not isinstance(unwinding_exc, asyncio.CancelledError):
             if unwinding_exc is not None:
                 logger.error(
-                    "租户迁移在取消收尾期间发生异常，已完成解锁并优先传播取消信号",
+                    "租户迁移在取消收尾期间发生异常，优先传播取消信号",
                     extra={
                         "tenant_id": str(tenant_id),
                         "error_type": type(unwinding_exc).__name__,
@@ -933,7 +947,8 @@ async def _migrate_tenant_impl(
                 )
             raise run.cancellations[0]
 
-    if release_error is not None:
+    if release_errors:
+        _, release_error = release_errors[0]
         if is_platform_unavailable_error(release_error):
             raise release_error
         assert final_result is not None
