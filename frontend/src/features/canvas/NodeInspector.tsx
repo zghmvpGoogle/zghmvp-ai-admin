@@ -590,7 +590,8 @@ function SelectedNodeBody({
               return (
                 <>
                   <p className="text-[11px] leading-relaxed text-muted">
-                    先挂载一份本地 .xlsx 文件，后续调整下游节点点击「预览当前节点」将自动重检并实时展示结果。
+                    先挂载一份本地 .xlsx / .csv
+                    测试文件（支持多行表头与合并单元格），后续调整下游节点点击「预览当前节点」将自动重检并实时展示结果。
                   </p>
                   <Button
                     size="sm"
@@ -600,7 +601,7 @@ function SelectedNodeBody({
                     }}
                   >
                     <FileSpreadsheet size={13} aria-hidden />
-                    选择测试文件 (.xlsx)
+                    选择测试文件 (.xlsx / .csv)
                   </Button>
                 </>
               )

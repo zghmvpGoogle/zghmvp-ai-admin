@@ -31493,7 +31493,7 @@
                     "maxLength": 2796204,
                     "minLength": 1,
                     "title": "Xlsx",
-                    "description": "仅本次预检使用的 Base64 工作簿"
+                    "description": "仅本次预检使用的 Base64 表格文件"
                   },
                   "sheet": {
                     "anyOf": [
@@ -31514,6 +31514,79 @@
                     "minimum": 1.0,
                     "title": "Header",
                     "default": 1
+                  },
+                  "header_end": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "maximum": 100.0,
+                        "minimum": 1.0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Header End",
+                    "description": "多行表头结束行，留空表示单行表头"
+                  },
+                  "header_separator": {
+                    "type": "string",
+                    "maxLength": 8,
+                    "minLength": 1,
+                    "title": "Header Separator",
+                    "description": "多行表头层级拼接分隔符",
+                    "default": " / "
+                  },
+                  "data_start": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "maximum": 200.0,
+                        "minimum": 2.0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Data Start",
+                    "description": "数据起始行，留空默认紧跟表头末行下一行"
+                  },
+                  "skip_tail_rows": {
+                    "type": "integer",
+                    "maximum": 50.0,
+                    "minimum": 0.0,
+                    "title": "Skip Tail Rows",
+                    "description": "跳过数据区末尾行数（如合计/签字行）",
+                    "default": 0
+                  },
+                  "fill_merged_cells": {
+                    "type": "boolean",
+                    "title": "Fill Merged Cells",
+                    "description": "是否对数据区合并单元格向下/向右填充主单元格值",
+                    "default": true
+                  },
+                  "ignore_hidden": {
+                    "type": "boolean",
+                    "title": "Ignore Hidden",
+                    "description": "是否忽略工作表中隐藏的行与列",
+                    "default": false
+                  },
+                  "formula_errors_as_null": {
+                    "type": "boolean",
+                    "title": "Formula Errors As Null",
+                    "description": "是否将公式错误值（如 #DIV/0!）视为空值",
+                    "default": true
+                  },
+                  "file_format": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "xlsx",
+                      "csv"
+                    ],
+                    "title": "File Format",
+                    "description": "文件格式，默认自动识别 .xlsx / .csv",
+                    "default": "auto"
                   },
                   "department": {
                     "anyOf": [
@@ -31586,6 +31659,12 @@
                     "部门"
                   ],
                   "columns": [],
+                  "headers": [],
+                  "total_rows": 0,
+                  "detected_format": "xlsx",
+                  "header_warning": null,
+                  "grid": [],
+                  "merged_spans": [],
                   "suggested": {},
                   "department": null,
                   "types": {},
@@ -45991,6 +46070,57 @@
         "title": "EstimateRecipientsResponse",
         "description": "预计收件人数响应。"
       },
+      "ExcelGridRow": {
+        "properties": {
+          "row_number": {
+            "type": "integer",
+            "title": "Row Number"
+          },
+          "cells": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cells"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "row_number",
+          "cells"
+        ],
+        "title": "ExcelGridRow"
+      },
+      "ExcelMergedSpan": {
+        "properties": {
+          "start_row": {
+            "type": "integer",
+            "title": "Start Row"
+          },
+          "end_row": {
+            "type": "integer",
+            "title": "End Row"
+          },
+          "start_col": {
+            "type": "integer",
+            "title": "Start Col"
+          },
+          "end_col": {
+            "type": "integer",
+            "title": "End Col"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_row",
+          "end_row",
+          "start_col",
+          "end_col"
+        ],
+        "title": "ExcelMergedSpan"
+      },
       "ExcelNode": {
         "properties": {
           "config_version": {
@@ -46050,6 +46180,52 @@
             },
             "type": "array",
             "title": "Columns"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows",
+            "default": 0
+          },
+          "detected_format": {
+            "type": "string",
+            "enum": [
+              "xlsx",
+              "csv"
+            ],
+            "title": "Detected Format",
+            "default": "xlsx"
+          },
+          "header_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Warning"
+          },
+          "grid": {
+            "items": {
+              "$ref": "#/components/schemas/ExcelGridRow"
+            },
+            "type": "array",
+            "title": "Grid"
+          },
+          "merged_spans": {
+            "items": {
+              "$ref": "#/components/schemas/ExcelMergedSpan"
+            },
+            "type": "array",
+            "title": "Merged Spans"
           },
           "suggested": {
             "additionalProperties": {
