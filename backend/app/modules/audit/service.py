@@ -896,6 +896,31 @@ async def count_recent_tenant_audit_actions(
     return int(row[0] or 0), row[1]
 
 
+async def list_actor_target_tenant_audit_events(
+    tenant_session: AsyncSession,
+    *,
+    category: TenantAuditCategory,
+    actor_account_id: UUID,
+    target_type: str,
+    target_id: str,
+    actions: Sequence[TenantAuditAction],
+    detail_equals: dict[str, str] | None = None,
+    limit: int = 20,
+) -> list[tuple[str, datetime, dict[str, object]]]:
+    """查询指定操作人在本租户下针对单目标的近期审计动作、时间与明细（仅供本人运行历史等元数据读取）。"""
+    stmt = select(TenantAuditEvent.action, TenantAuditEvent.occurred_at, TenantAuditEvent.detail).where(
+        TenantAuditEvent.category == category,
+        TenantAuditEvent.actor_account_id == actor_account_id,
+        TenantAuditEvent.target_type == target_type,
+        TenantAuditEvent.target_id == target_id,
+        TenantAuditEvent.action.in_([action.value for action in actions]),
+    )
+    for key, expected in (detail_equals or {}).items():
+        stmt = stmt.where(TenantAuditEvent.detail[key].astext == expected)
+    rows = (await tenant_session.execute(stmt.order_by(TenantAuditEvent.occurred_at.desc()).limit(limit))).all()
+    return [(action, occurred_at, dict(detail or {})) for action, occurred_at, detail in rows]
+
+
 __all__ = [
     "AUDIT_PLATFORM_RETENTION_TASK_NAME",
     "MAX_AUDIT_QUERY_SPAN_DAYS",
@@ -914,6 +939,7 @@ __all__ = [
     "fanout_tenant_retention",
     "find_platform_independence_violation",
     "find_tenant_independence_violation",
+    "list_actor_target_tenant_audit_events",
     "list_platform_audit_actions",
     "list_platform_audit_logs",
     "list_tenant_audit_actions",

@@ -39,7 +39,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, CanvasDataset
-from app.db.tenant.audit import TenantAuditCategory, TenantAuditEvent
+from app.db.tenant.audit import TenantAuditCategory
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
@@ -100,6 +100,7 @@ from app.modules.analysis.validation import (
     stored_plan,
     validate_candidate,
 )
+from app.modules.audit import service as audit_service
 
 __all__ = [
     "NODE_TYPES_EXAMPLE",
@@ -535,24 +536,18 @@ async def list_canvas_runs(
     access = await canvas_access(ctx, db, row)
     if not access.can_read or not await authorized_dependencies(ctx, db, row.dataset_ids):
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
-    events = await db.scalars(
-        sa.select(TenantAuditEvent)
-        .where(
-            TenantAuditEvent.category == TenantAuditCategory.DATA_ACCESS,
-            TenantAuditEvent.actor_account_id == account_id,
-            TenantAuditEvent.target_type == "analysis_canvas",
-            TenantAuditEvent.target_id == str(canvas_id),
-            TenantAuditEvent.action.in_(
-                [TenantAuditAction.ANALYSIS_CANVAS_EXECUTE, TenantAuditAction.ANALYSIS_RECIPE_EXECUTE]
-            ),
-            TenantAuditEvent.detail["node_type"].astext == "canvas",
-        )
-        .order_by(TenantAuditEvent.occurred_at.desc())
-        .limit(limit)
+    events = await audit_service.list_actor_target_tenant_audit_events(
+        db,
+        category=TenantAuditCategory.DATA_ACCESS,
+        actor_account_id=account_id,
+        target_type="analysis_canvas",
+        target_id=str(canvas_id),
+        actions=[TenantAuditAction.ANALYSIS_CANVAS_EXECUTE, TenantAuditAction.ANALYSIS_RECIPE_EXECUTE],
+        detail_equals={"node_type": "canvas"},
+        limit=limit,
     )
     items: list[dto.CanvasRunRecord] = []
-    for event in events:
-        detail = event.detail
+    for action, occurred_at, detail in events:
         run_id_raw = detail.get("run_id")
         state_raw = detail.get("status")
         if not isinstance(run_id_raw, str):
@@ -584,8 +579,8 @@ async def list_canvas_runs(
                 state=state,
                 error_code=error_code,
                 duration_ms=duration_ms,
-                occurred_at=event.occurred_at,
-                is_recipe=event.action == TenantAuditAction.ANALYSIS_RECIPE_EXECUTE,
+                occurred_at=occurred_at,
+                is_recipe=action == TenantAuditAction.ANALYSIS_RECIPE_EXECUTE,
             )
         )
     return dto.CanvasRunHistory(items=items)

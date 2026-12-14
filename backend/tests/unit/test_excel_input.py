@@ -38,13 +38,69 @@ def save(book: Workbook) -> bytes:
     return output.getvalue()
 
 
-@pytest.mark.parametrize("part", ["xl/vbaProject.bin", "xl/externalLinks/externalLink1.xml", "xl/embeddings/data.bin"])
+@pytest.mark.parametrize(
+    "part",
+    [
+        "xl/vbaProject.bin",
+        "xl/externalLinks/externalLink1.xml",
+        "xl/embeddings/data.bin",
+        "xl/externalLinks/",
+        "xl/embeddings/",
+        "customXml/",
+    ],
+)
 def test_forbidden_parts(part: str) -> None:
     output = BytesIO(save(make_book()))
     with ZipFile(output, "a") as archive:
-        archive.writestr(part, b"blocked")
+        archive.writestr(part, b"" if part.endswith("/") else b"blocked")
     with pytest.raises(ValueError, match="不支持的工作簿部件"):
         parse(output.getvalue(), SELECT)
+
+
+def test_standard_zip_directory_entries_and_trailing_empty_columns() -> None:
+    book = make_book()
+    sheet = book.worksheets[0]
+    # 模拟 Excel/WPS 右侧带格式空列：表头和数据行末尾的空白单元格应自动忽略
+    sheet["C1"] = None
+    sheet["C2"] = None
+    raw = save(book)
+    repacked = BytesIO()
+    with ZipFile(BytesIO(raw), "r") as src, ZipFile(repacked, "w") as dst:
+        for directory in (
+            "_rels/",
+            "docProps/",
+            "xl/",
+            "xl/_rels/",
+            "xl/theme/",
+            "xl/worksheets/",
+            "xl/worksheets/_rels/",
+        ):
+            dst.writestr(directory, b"")
+        for info in src.infolist():
+            dst.writestr(info, src.read(info))
+    layout, frame = parse(repacked.getvalue(), SELECT)
+    assert layout.sheets == ["Sheet"]
+    assert layout.headers == ["部门编号", "金额"]
+    assert frame.to_dicts() == [{"1": "a", "2": "12", SHEET_ROW: 2}]
+
+    # 伪装成目录项但携带非空字节载荷时必须拒绝
+    spoofed = BytesIO(raw)
+    with ZipFile(spoofed, "a") as archive:
+        archive.writestr("xl/", b"non-empty-payload")
+    with pytest.raises(ValueError, match="不支持的工作簿部件"):
+        parse(spoofed.getvalue(), SELECT)
+
+    # 数据列超出非空表头列数、或中间存在空表头时仍严格拒绝
+    bad_extra = make_book()
+    bad_extra.worksheets[0]["C2"] = "越界值"
+    with pytest.raises(ValueError, match="列数超出表头"):
+        parse(save(bad_extra), SELECT)
+
+    bad_gap = Workbook()
+    bad_gap.worksheets[0].append(["部门编号", None, "金额"])
+    bad_gap.worksheets[0].append(["a", None, 12])
+    with pytest.raises(ValueError, match="表头无效"):
+        parse(save(bad_gap), SELECT)
 
 
 def test_entire_book_checked_including_hidden_formulas_and_links() -> None:
