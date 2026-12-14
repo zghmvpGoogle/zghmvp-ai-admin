@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -234,69 +234,59 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         configure_logging()
         resolved = settings if settings is not None else load_settings(env_file=env_file)
-        engine = create_platform_engine(resolved.platform_database_url.get_secret_value())
-        tenant_engine_pool = get_default_tenant_engine_pool()
-        secret_box = SecretBox(resolved.config_encryption_key.get_secret_value())
-        config_store = ConfigStore(
-            platform_engine=engine,
-            secret_box=secret_box,
-            engine_pool=tenant_engine_pool,
-        )
-        platform_session_factory = create_platform_session_factory(engine)
-        try:
+        # 启动任一步骤失败或取消时，已接管的资源也按依赖逆序释放。
+        async with AsyncExitStack() as cleanup:
+            engine = create_platform_engine(resolved.platform_database_url.get_secret_value())
+            cleanup.push_async_callback(engine.dispose)
+            tenant_engine_pool = get_default_tenant_engine_pool()
+            cleanup.push_async_callback(dispose_all_tenant_engines, engine_pool=tenant_engine_pool)
+            secret_box = SecretBox(resolved.config_encryption_key.get_secret_value())
+            config_store = ConfigStore(
+                platform_engine=engine,
+                secret_box=secret_box,
+                engine_pool=tenant_engine_pool,
+            )
+            platform_session_factory = create_platform_session_factory(engine)
             await verify_platform_schema_head(engine)
             async with platform_session_factory() as p_sess:
                 await verify_ai_startup_safety(p_sess, app_env=resolved.app_env)
             await config_store.load_platform_snapshot()
-        except Exception:
-            await engine.dispose()
-            raise
 
-        unsubscribe_monitoring = bind_error_monitoring_to_config_store(
-            config_store,
-            environment=resolved.app_env.value,
-            release=resolved.app_release,
-        )
-        with bind_config_store(config_store):
-            policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=tenant_engine_pool)
-            config_store.register_on_listener(policy_runtime.listener)
-            sse_hub = SseHub(
-                platform_engine=engine,
-                engine_pool=tenant_engine_pool,
-                grants_cache=policy_runtime.cache,
+            unsubscribe_monitoring = bind_error_monitoring_to_config_store(
+                config_store,
+                environment=resolved.app_env.value,
+                release=resolved.app_release,
             )
-            sse_hub.register_on_listener(policy_runtime.listener)
-            await policy_runtime.start()
-            await sse_hub.start()
+            cleanup.callback(unsubscribe_monitoring)
+            with bind_config_store(config_store):
+                policy_runtime = PolicyRuntime(platform_engine=engine, engine_pool=tenant_engine_pool)
+                cleanup.push_async_callback(policy_runtime.aclose)
+                config_store.register_on_listener(policy_runtime.listener)
+                sse_hub = SseHub(
+                    platform_engine=engine,
+                    engine_pool=tenant_engine_pool,
+                    grants_cache=policy_runtime.cache,
+                )
+                cleanup.push_async_callback(sse_hub.aclose)
+                sse_hub.register_on_listener(policy_runtime.listener)
+                await policy_runtime.start()
+                await sse_hub.start()
 
-        application.state.settings = resolved
-        application.state.migration_database_url = (
-            resolved.migration_database_url.get_secret_value() if resolved.migration_database_url is not None else None
-        )
-        application.state.secret_box = secret_box
-        application.state.platform_engine = engine
-        application.state.tenant_engine_pool = tenant_engine_pool
-        application.state.platform_session_factory = platform_session_factory
-        application.state.platform_listener = policy_runtime.listener
-        application.state.config_store = config_store
-        application.state.policy_runtime = policy_runtime
-        application.state.sse_hub = sse_hub
-        try:
+            application.state.settings = resolved
+            application.state.migration_database_url = (
+                resolved.migration_database_url.get_secret_value()
+                if resolved.migration_database_url is not None
+                else None
+            )
+            application.state.secret_box = secret_box
+            application.state.platform_engine = engine
+            application.state.tenant_engine_pool = tenant_engine_pool
+            application.state.platform_session_factory = platform_session_factory
+            application.state.platform_listener = policy_runtime.listener
+            application.state.config_store = config_store
+            application.state.policy_runtime = policy_runtime
+            application.state.sse_hub = sse_hub
             yield
-        finally:
-            try:
-                unsubscribe_monitoring()
-            finally:
-                try:
-                    await sse_hub.aclose()
-                finally:
-                    try:
-                        await policy_runtime.aclose()
-                    finally:
-                        try:
-                            await dispose_all_tenant_engines(engine_pool=tenant_engine_pool)
-                        finally:
-                            await engine.dispose()
 
     application = FastAPI(
         title="数据分析后台",

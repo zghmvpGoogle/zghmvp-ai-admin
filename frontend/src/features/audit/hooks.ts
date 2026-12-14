@@ -20,7 +20,7 @@ import {
   useListTenantAuditActions,
   useListTenantAuditEvents,
 } from '@/api/generated/react-query/audit/audit'
-import { parseAuditExportFileName, triggerAuditFileDownload } from '@/features/audit/utils/audit-helpers'
+import { parseContentDispositionFileName, triggerBrowserBlobDownload } from '@/lib/download'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 
@@ -44,7 +44,7 @@ export function usePlatformAuditActionsQuery(options?: { enabled?: boolean }) {
 }
 
 export function useExportPlatformAuditMutation(
-  triggerDownload: (blob: Blob, fileName: string) => void = triggerAuditFileDownload,
+  triggerDownload: (blob: Blob, fileName: string) => void = triggerBrowserBlobDownload,
 ) {
   return useMutation({
     mutationKey: ['exportPlatformAuditLogsDownload'] as const,
@@ -53,7 +53,8 @@ export function useExportPlatformAuditMutation(
       if (response.status !== 200) {
         throw new Error('导出平台审计日志失败')
       }
-      const fileName = parseAuditExportFileName(response.headers.get('content-disposition'), '平台审计日志.xlsx')
+      const fileName =
+        parseContentDispositionFileName(response.headers.get('content-disposition')) || '平台审计日志.xlsx'
       triggerDownload(response.data, fileName)
       return fileName
     },
@@ -93,7 +94,7 @@ export function useTenantAuditActionsQuery(
 }
 
 export function useExportTenantAuditMutation(
-  triggerDownload: (blob: Blob, fileName: string) => void = triggerAuditFileDownload,
+  triggerDownload: (blob: Blob, fileName: string) => void = triggerBrowserBlobDownload,
 ) {
   return useMutation({
     mutationKey: ['exportTenantAuditEventsDownload'] as const,
@@ -102,7 +103,8 @@ export function useExportTenantAuditMutation(
       if (response.status !== 200) {
         throw new Error('导出租户审计日志失败')
       }
-      const fileName = parseAuditExportFileName(response.headers.get('content-disposition'), '租户审计日志.xlsx')
+      const fileName =
+        parseContentDispositionFileName(response.headers.get('content-disposition')) || '租户审计日志.xlsx'
       triggerDownload(response.data, fileName)
       return fileName
     },

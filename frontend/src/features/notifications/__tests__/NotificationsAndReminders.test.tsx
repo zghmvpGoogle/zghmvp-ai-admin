@@ -715,3 +715,54 @@ describe('ReminderHost、五级提醒与消息中心（F1 + F3）', () => {
     sseStream.close()
   })
 })
+
+it('确认紧急通知只触发一次摘要刷新和一次列表刷新', async () => {
+  const user = userEvent.setup()
+  let pending = true
+  const item: NotificationItem = {
+    id: NOTIF_1_ID,
+    level: NotificationLevel.urgent,
+    template_code: 'approval.decided',
+    title: '需要确认',
+    body: '请确认通知',
+    link: null,
+    created_at: '2026-12-06T02:00:00Z',
+    read_at: null,
+    acknowledged_at: null,
+    dismissed_at: null,
+    expires_at: null,
+  }
+  server.use(
+    http.get('*/api/v1/me/announcements/pending', () =>
+      HttpResponse.json({
+        urgent_pending: [],
+        important_unread: [],
+        active_banners: [],
+        server_now: new Date().toISOString(),
+      }),
+    ),
+    http.get('*/api/v1/me/notifications/summary', () =>
+      HttpResponse.json({
+        unread_count: pending ? 1 : 0,
+        urgent_pending: pending ? [item] : [],
+        important_unread: [],
+        active_banners: [],
+      }),
+    ),
+    http.post(`*/api/v1/me/notifications/${NOTIF_1_ID}/ack`, () => {
+      pending = false
+      return HttpResponse.json({ notification_id: NOTIF_1_ID, acknowledged_at: new Date().toISOString() })
+    }),
+  )
+  const { queryClient } = mountApp()
+  const btn = await screen.findByTestId('urgent-overlay-confirm-btn')
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  await user.click(btn)
+  await waitFor(() => {
+    expect(screen.queryByTestId('urgent-overlay-dialog')).not.toBeInTheDocument()
+  })
+  expect(pending).toBe(false)
+  for (const path of ['/api/v1/me/notifications/summary', '/api/v1/me/notifications']) {
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === path)).toHaveLength(1)
+  }
+})

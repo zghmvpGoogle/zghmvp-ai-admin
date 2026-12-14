@@ -126,7 +126,11 @@ export function evaluateBundleBudget(
   }
 
   for (const asset of initialFiles) {
-    const sources = asset.sources ?? []
+    const sources = asset.sources
+    if (!sources?.length || sources.some((source) => !source.trim())) {
+      violations.push(`首屏初始分片 ${asset.fileName} 的源码映射缺失或来源无效`)
+      continue
+    }
     for (const pattern of budget.forbiddenInitialSourcePatterns) {
       const matchedSource = sources.find((src) => src.includes(pattern))
       if (matchedSource) {

@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { createServer } from 'node:http'
+
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { operationContracts } from '@/api/generated/response-schemas'
 import {
@@ -346,4 +348,65 @@ describe('截止后返回的核对结果先于到期计时回调执行（#238 �
     expect(commits).toBe(0)
     expect(gate.getStatus()).toBe('failed')
   })
+})
+
+it('流读完不在会话信号上遗留手工监听，读取时仍能由会话中止', async () => {
+  const session: FakeSession = { version: 1, token: 'test', controller: new AbortController() }
+  const added = vi.spyOn(session.controller.signal, 'addEventListener')
+  const removed = vi.spyOn(session.controller.signal, 'removeEventListener')
+  const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response('ok')))
+  const send = createApiStreamFetch({ getRuntime: () => createRuntime(session, undefined), fetchImpl })
+  const request = () => send('/api/v1/tenant/ai/conversations/c1/messages', { signal: new AbortController().signal })
+  for (let i = 0; i < 3; i++) expect(await (await request()).text()).toBe('ok')
+  expect(added.mock.calls.length).toBe(removed.mock.calls.length)
+  await request()
+  const signal = fetchImpl.mock.lastCall?.[1]?.signal
+  expect(signal?.aborted).toBe(false)
+  session.controller.abort('会话切换')
+  expect(signal?.aborted).toBe(true)
+  expect(signal?.reason).toBe('会话切换')
+})
+
+it.each(['会话切换', '调用方取消'])('收到流式响应头和第一段正文后，%s 会终止挂起的读取', async (source) => {
+  const disconnected = deferred<undefined>()
+  const server = createServer((_req, res) => {
+    res.on('close', () => {
+      disconnected.resolve(undefined)
+    })
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write('data: first\n\n')
+  })
+  // 即使断连事件一直未到导致用例超时，测试运行器也会回收监听器和挂起连接。
+  onTestFinished(async () => {
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve()
+      })
+      server.closeAllConnections()
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('缺少临时 HTTP 端口')
+  const session: FakeSession = { version: 1, token: 'test', controller: new AbortController() }
+  const caller = new AbortController()
+  const origin = `http://127.0.0.1:${String(address.port)}`
+  const send = createApiStreamFetch({ getRuntime: () => createRuntime(session, undefined), allowedOrigin: origin })
+  const response = await send('/api/v1/tenant/ai/conversations/c1/messages', { signal: caller.signal })
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('响应正文缺失')
+  try {
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n')
+    const pending = reader.read()
+    const [trigger, other] = source === '会话切换' ? [session.controller, caller] : [caller, session.controller]
+    trigger.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(other.signal.aborted).toBe(false)
+    await disconnected.promise
+  } finally {
+    reader.releaseLock()
+  }
 })

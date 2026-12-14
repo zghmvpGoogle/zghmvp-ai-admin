@@ -402,17 +402,13 @@ export function ReminderHost({ workspace, sessionManager = defaultSessionManager
     [addRemovedUrgentAnnKey, syncTenantAnnouncementsAndGate],
   )
 
-  const handleNotificationAcknowledged = useCallback(
-    (notificationId: string) => {
-      setRemovedUrgentNotifIds((prev) => {
-        const next = new Set(prev)
-        next.add(notificationId)
-        return next
-      })
-      invalidateNotifications()
-    },
-    [invalidateNotifications],
-  )
+  const handleNotificationAcknowledged = useCallback((notificationId: string) => {
+    setRemovedUrgentNotifIds((prev) => {
+      const next = new Set(prev)
+      next.add(notificationId)
+      return next
+    })
+  }, [])
 
   const handleCloseImportantAnnouncement = useCallback(
     (source: AnnouncementSource, versionId: string) => {

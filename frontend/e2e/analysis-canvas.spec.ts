@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { test, expect } from '@playwright/test'
+import { test, expect, type APIResponse } from '@playwright/test'
 import { startFullstackEnv } from './support/fullstack-harness'
 import { clickSidebarMenuLink, selectProOptionByText } from './support/ui-helpers'
 
@@ -31,7 +31,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
   }
   const drop = async (name: string) => {
     const target = name === '添加空白数据源' ? graph : graph.locator('.react-flow')
-    await library.getByRole('button', { name, exact: true }).dragTo(target, { targetPosition: { x: 380, y: 125 } })
+    // 首张卡片会自动居中。拖到右侧空白处，避免后一张卡片遮住前一张的输出端口。
+    const width = await target.evaluate((element) => element.clientWidth)
+    const x = Math.round(width * (name === '添加空白数据源' ? 0.5 : 0.8))
+    await library.getByRole('button', { name, exact: true }).dragTo(target, { targetPosition: { x, y: 125 } })
     await expect(card(name === '添加空白数据源' ? '读取数据集' : name)).toBeVisible()
     await expect(dialog).toHaveCount(0)
   }
@@ -169,7 +172,16 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await shot('窄屏待连线筛选')
     await page.setViewportSize({ width: 1440, height: 900 })
     await dialog.getByText('取消', { exact: true }).click()
-    await card('读取数据集').locator('[data-handleid="output"]').dragTo(card('筛选').locator('[data-handleid="main"]'))
+    const sourceOutput = card('读取数据集').locator('[data-handleid="output"]')
+    const filterInput = card('筛选').locator('[data-handleid="main"]')
+    await expect
+      .poll(async () => {
+        const out = await sourceOutput.boundingBox()
+        const input = await filterInput.boundingBox()
+        return Boolean(out && input && out.x + out.width < input.x)
+      })
+      .toBe(true)
+    await sourceOutput.dragTo(filterInput)
     await expect(card('筛选')).toContainText('待配置')
     await expect(button('预览节点')).toBeDisabled()
     await expect(button('运行画布')).toBeDisabled()
@@ -313,12 +325,19 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       .toBeLessThan(3)
     await shot('代码配置')
     await button('应用').click()
-    await expect(page.locator('.react-flow__node')).toHaveCount(5)
-    await button('自动布局').click()
+    const nodes = page.locator('.react-flow__node')
+    await expect(nodes).toHaveCount(5)
+    const positions = () => nodes.evaluateAll((items) => items.map((item) => getComputedStyle(item).transform))
     const viewport = page.locator('.react-flow__viewport')
     const transform = () => viewport.evaluate((el) => getComputedStyle(el).transform)
+    const scale = () => viewport.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a)
+    const beforeLayout = await positions()
+    const beforeFit = await transform()
+    await button('自动布局').click()
+    // 初始五个节点也可能全部可见。要等异步布局落位和下一帧适配视口分别完成。
+    await expect.poll(positions).not.toEqual(beforeLayout)
+    await expect.poll(transform).not.toBe(beforeFit)
     await expect(button('配置节点')).toBeEnabled()
-    // 自动布局会在下一帧适配视口。先确认五个节点完整可见，再测量手动缩放。
     await expect
       .poll(() =>
         page.locator('.react-flow').evaluate((graph) => {
@@ -336,8 +355,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       )
       .toBe(5)
     const fitted = await transform()
+    const fittedScale = await scale()
     await button('放大').click()
     await expect.poll(transform).not.toBe(fitted)
+    await expect.poll(scale).toBeGreaterThan(fittedScale)
     const zoomed = await transform()
     await button('配置节点').click()
     await button('应用').click()
@@ -355,16 +376,42 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const recipeUrl = page.url()
     await button('运行画布').click()
     await dialog.getByRole('textbox').fill('测试部门')
-    const cancelled = page.waitForResponse((r) => r.url().endsWith('/execute'))
+    // 浏览器在取消送达后会中止原 fetch。转发这次真实执行并保留上游响应，
+    // 即使浏览器不再触发 response 事件，仍核对服务端取消状态与错误码。
+    let execution: Promise<APIResponse> | undefined
+    let runPath: string | undefined
+    await page.route(
+      '**/execute',
+      async (route) => {
+        const body = route.request().postDataJSON() as { run_id: string }
+        runPath = `/api/v1/tenant/analysis/runs/${body.run_id}`
+        execution = route.fetch()
+        await route.fulfill({ response: await execution })
+      },
+      { times: 1 },
+    )
+    // 本地“等待中”早于服务端登记。等首个同编号的进度响应，再验证真实运行的取消。
+    const registered = page.waitForResponse(
+      (r) => runPath !== undefined && new URL(r.url()).pathname === runPath && r.request().method() === 'GET',
+    )
+    const cancellation = page.waitForResponse(
+      (r) =>
+        runPath !== undefined && new URL(r.url()).pathname === `${runPath}/cancel` && r.request().method() === 'POST',
+    )
     await button('运行').click()
     await expect(split.getByText('等待中')).toBeVisible()
+    expect((await registered).status()).toBe(200)
     cancelling = true
-    // 短作业可能在按钮布局稳定前完成，出现等待状态时立即用键盘取消。
+    // 短作业可能在按钮布局稳定前完成，登记后立即用键盘取消。
     await button('取消运行').press('Enter')
     await expect(button('配置节点')).toBeEnabled()
     await button('配置节点').click()
     await expect(dialog).toBeVisible()
-    expect(((await (await cancelled).json()) as { code: string }).code).toBe('ANALYSIS_CANCELLED')
+    expect((await cancellation).status()).toBe(200)
+    if (!execution) throw new Error('取消前未发送画布执行请求')
+    const cancelled = await execution
+    expect(cancelled.status()).toBe(409)
+    expect(((await cancelled.json()) as { code: string }).code).toBe('ANALYSIS_CANCELLED')
     cancelling = false
     await button('应用').click()
     await expect(dialog).toHaveCount(0)

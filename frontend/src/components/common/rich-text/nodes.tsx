@@ -4,6 +4,7 @@ import { AlertCircle, Download, Paperclip, Trash2 } from 'lucide-react'
 import { createContext, useContext, useEffect, useState } from 'react'
 
 import type { RichTextAssetFetcher } from '@/components/common/rich-text/types'
+import { triggerBrowserBlobDownload } from '@/lib/download'
 
 export interface RichTextAssetContextValue {
   readonly fetchAsset?: RichTextAssetFetcher
@@ -13,21 +14,6 @@ export interface RichTextAssetContextValue {
 export const RichTextAssetContext = createContext<RichTextAssetContextValue>({
   readOnly: true,
 })
-
-function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const blobUrl = URL.createObjectURL(blob)
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = blobUrl
-    anchor.download = fileName
-    anchor.rel = 'noopener noreferrer'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-  } finally {
-    URL.revokeObjectURL(blobUrl)
-  }
-}
 
 interface ImageLoadState {
   readonly requestKey: string
@@ -170,7 +156,7 @@ function FileAttachmentNodeView({ node, deleteNode }: ReactNodeViewProps) {
     setIsDownloading(true)
     try {
       const blob = await fetchAsset(fileId)
-      triggerBlobDownload(blob, name)
+      triggerBrowserBlobDownload(blob, name)
     } catch {
       setDownloadError('附件下载失败，请稍后重试')
     } finally {

@@ -1079,6 +1079,7 @@ class SseHub:
         conn_ids = list(self._by_tenant.get(tenant_id, ()))
         if not conn_ids:
             return
+        processed_cids: set[str] = set()
         try:
             async with (
                 asyncio.timeout(_CALIBRATION_TIMEOUT_SECONDS),
@@ -1114,6 +1115,11 @@ class SseHub:
                             new_caps.add(TASK_ITEM_READ)
                         conn.capabilities = new_caps
                     except Exception as exc:
+                        # 重算失败时立即清空能力集合，防止保留旧能力继续投递受限事件；连接与变更通知照常保留
+                        conn.capabilities = set()
+                        if getattr(t_sess, "in_transaction", None) and t_sess.in_transaction():
+                            with contextlib.suppress(Exception):
+                                await t_sess.rollback()
                         logger.warning(
                             "重算 SSE 连接租户能力集合失败",
                             extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
@@ -1125,11 +1131,27 @@ class SseHub:
                         data=SsePermissionsChangedData(policy_version=policy_version),
                     )
                     self.enqueue_event(conn, event)
+                    processed_cids.add(cid)
         except Exception as exc:
             logger.warning(
                 "处理租户授权策略变更 SSE 推送失败",
                 extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
             )
+            now = self._clock()
+            for cid in conn_ids:
+                if cid in processed_cids:
+                    continue
+                conn = self._connections.get(cid)
+                if conn is None or conn.closed or conn.employee_id is None:
+                    continue
+                conn.capabilities = set()
+                event = SsePermissionsChangedEvent(
+                    tenant_id=tenant_id,
+                    session_version=conn.session_version,
+                    emitted_at=now,
+                    data=SsePermissionsChangedData(policy_version=policy_version),
+                )
+                self.enqueue_event(conn, event)
 
     def _handle_config_changed_notify(self, raw_payload: str) -> None:
         try:

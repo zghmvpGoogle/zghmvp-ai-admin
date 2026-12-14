@@ -1,5 +1,7 @@
 # 分析画布参考 dataflow 重建
 
+> [ADR 0022](0022-runtime-excel-input.md) 局部取代「保持有效的边界」中的上传禁令，仅允许画布按非涉人模板在运行时选择 `.xlsx` 文件。其他限制继续生效。
+
 2026-12-12 主人签定。适用于 v3 分析画布、配方、分析对话和节点助手。参考 dataflow 的节点目录、端口图、隔离执行和提案交互设计，代码在本仓实现。保留 React、HeroUI、React Flow、Polars、DuckDB、Pydantic AI 和现有网关。十部分汇入 `v3-canvas-rebuild`，作为一个版本交付，全部完成后主人统一预览。进度见[画布设计与修订记录](../architecture/分析画布与AI.md)。
 
 ## 取代和补充的条款

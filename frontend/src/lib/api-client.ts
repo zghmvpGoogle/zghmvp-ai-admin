@@ -209,52 +209,13 @@ export function matchOperationContract(
   return [...matched].sort((a, b) => compareOpenApiPaths(a.pathTemplate, b.pathTemplate))[0]
 }
 
-interface CombinedAbortSignal {
-  signal: AbortSignal | undefined
-  cleanup: () => void
-}
-
+// 交给浏览器关联信号，响应头返回后读流仍可中止，不在长寿命会话上保留逐请求监听器。
 function combineAbortSignals(
-  callerSignal: AbortSignal | null | undefined,
-  sessionSignal: AbortSignal | undefined,
-): CombinedAbortSignal {
-  if (!callerSignal && !sessionSignal) {
-    return { signal: undefined, cleanup: () => {} }
-  }
-  if (!callerSignal) {
-    return { signal: sessionSignal, cleanup: () => {} }
-  }
-  if (!sessionSignal) {
-    return { signal: callerSignal, cleanup: () => {} }
-  }
-
-  const controller = new AbortController()
-  const abortFromCaller = () => {
-    controller.abort(callerSignal.reason)
-  }
-  const abortFromSession = () => {
-    controller.abort(sessionSignal.reason)
-  }
-
-  if (callerSignal.aborted) {
-    abortFromCaller()
-    return { signal: controller.signal, cleanup: () => {} }
-  }
-  if (sessionSignal.aborted) {
-    abortFromSession()
-    return { signal: controller.signal, cleanup: () => {} }
-  }
-
-  callerSignal.addEventListener('abort', abortFromCaller, { once: true })
-  sessionSignal.addEventListener('abort', abortFromSession, { once: true })
-
-  return {
-    signal: controller.signal,
-    cleanup() {
-      callerSignal.removeEventListener('abort', abortFromCaller)
-      sessionSignal.removeEventListener('abort', abortFromSession)
-    },
-  }
+  caller: AbortSignal | null | undefined,
+  session: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (!caller) return session
+  return session ? AbortSignal.any([caller, session]) : caller
 }
 
 export interface CreateApiFetchOptions {
@@ -425,7 +386,7 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
         }
       }
 
-      const { signal, cleanup } = combineAbortSignals(baseInit.signal, sessionAbortSignal)
+      const signal = combineAbortSignals(baseInit.signal, sessionAbortSignal)
 
       let response: Response
       let rawText = ''
@@ -515,8 +476,6 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
           throw createStaleError()
         }
         throw error
-      } finally {
-        cleanup()
       }
 
       // 响应返回时核对本页代次与服务端 (tenant_id, session_version, session_type)：期间若已切换会话或租户，直接丢弃迟到响应
@@ -815,7 +774,7 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
         }
       }
 
-      const { signal, cleanup } = combineAbortSignals(init?.signal, sessionAbortSignal)
+      const signal = combineAbortSignals(init?.signal, sessionAbortSignal)
 
       let response: Response
       try {
@@ -827,7 +786,6 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
           signal,
         })
       } catch (error) {
-        cleanup()
         if (isRequestStale()) {
           throw createStaleError()
         }
@@ -835,25 +793,15 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
       }
 
       if (isRequestStale()) {
-        cleanup()
         void response.body?.cancel().catch(() => undefined)
         throw createStaleError()
       }
 
       if (response.ok) {
-        // 保持会话中止信号在流式读取期间仍有效；当流被中止或读毕时释放监听
-        if (signal) {
-          signal.addEventListener('abort', cleanup, { once: true })
-        }
         return response
       }
 
-      let rawText: string
-      try {
-        rawText = await response.text()
-      } finally {
-        cleanup()
-      }
+      const rawText = await response.text()
 
       if (isRequestStale()) {
         throw createStaleError()

@@ -111,3 +111,12 @@ describe('首屏包体积与代码分割门禁 (E-08)', () => {
     expect(report.violations.some((msg) => msg.includes('未在 dist/index.html 中发现任何首屏 JS 入口脚本'))).toBe(true)
   })
 })
+
+it.each([undefined, [], [''], ['src/main.tsx', ' ']].map((sources) => ({ sources })))(
+  '首屏映射缺失或来源无效时拒绝构建 $sources',
+  ({ sources }) => {
+    const report = evaluateBundleBudget(makeChunkList(100, { sources }))
+    expect(report.ok).toBe(false)
+    expect(report.violations.join(' ')).toContain('index-abc123.js')
+  },
+)

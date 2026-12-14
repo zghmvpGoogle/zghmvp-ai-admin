@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { UIMessage } from 'ai'
 import type { DatasetItem, Plan, ProposalRequest } from '@/api/generated/model'
@@ -222,4 +222,51 @@ it('JSON 属性换序不产生数据集修改，差异预览不写图，确认�
   expect(store.getState().current).toBe(current)
   expect(store.getState().proposalId).toBeUndefined()
   expect(store.getState().results).toEqual({})
+})
+
+it('节点填入后首次回执失败，补交沿用同一决定且不会再次写入编辑器', async () => {
+  const store = createWorkspace()
+  store.setState({ current, draftReady: true })
+  const editor = { store, specs, dataset, datasets: [dataset], blocked: false, flush: () => Promise.resolve(null) }
+  analysisBinding.setState({ tenant: 'tenant', editor }, true)
+  const base = await captureBase(editor, dataset)
+  const node = {
+    id: 'agg',
+    type: 'formula',
+    config_version: 1,
+    config: { alias: 'label', expression: 'length(name)' },
+  } as const
+  const candidate = { ...current.plan, nodes: [current.plan.nodes[0], node] }
+  const result = (state: string) => ({ status: 200, data: { state, candidate, proposal_id: 'p', operation_count: 1 } })
+  const apply = vi.fn()
+  const acknowledged = vi.fn()
+  review
+    .mockResolvedValueOnce(result('ready'))
+    .mockResolvedValueOnce(result('accepted'))
+    .mockRejectedValueOnce(new Error('发送回执失败'))
+    .mockResolvedValueOnce(result('applied_local'))
+  render(
+    <ProposalCard
+      editor={editor}
+      ticket={{ base, conversation: 'conv', decision: 'decision' }}
+      nodeTarget={{ apply, acknowledged }}
+    />,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: '填入编辑器' }))
+  const retry = await screen.findByRole('button', { name: '补交回执' })
+  expect(apply).toHaveBeenCalledExactlyOnceWith(node, 'p')
+  expect(acknowledged).not.toHaveBeenCalled()
+  fireEvent.click(retry)
+  await waitFor(() => {
+    expect(acknowledged).toHaveBeenCalledTimes(1)
+  })
+  expect(apply).toHaveBeenCalledTimes(1)
+  expect(review).toHaveBeenCalledTimes(4)
+  expect(review.mock.calls[2]?.[1]).toEqual({
+    base,
+    action: 'applied_local',
+    proposal_id: 'p',
+    decision_id: 'decision',
+  })
+  expect(review.mock.calls[3]?.[1]).toEqual(review.mock.calls[2]?.[1])
 })

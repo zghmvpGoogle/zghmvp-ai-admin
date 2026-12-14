@@ -58,6 +58,7 @@ from app.auth.workspace_access import (
     evaluate_tenant_row,
     load_support_grant,
     verify_support_grant_live,
+    verify_tenant_workspace_access,
 )
 from app.core.config_registry import (
     LOGIN_FAILURE_WINDOW_SECONDS_KEY,
@@ -101,7 +102,6 @@ from app.db.platform.audit import (
     record_platform_audit,
 )
 from app.db.platform.auth_sessions import LoginFailureCounter, ServerSession, SessionStatus, SessionType
-from app.db.platform.plans import Plan
 from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.departments import Department
@@ -1038,53 +1038,12 @@ async def get_current_session_info(
                 for item in filter_menus_for_session(SessionType.TENANT, permissions)
             ]
         else:
-            tenant_row = (
-                await session.execute(
-                    select(Tenant, Plan, TenantMembership)
-                    .outerjoin(Plan, Plan.id == Tenant.plan_id)
-                    .outerjoin(
-                        TenantMembership,
-                        (TenantMembership.tenant_id == Tenant.id)
-                        & (TenantMembership.account_id == auth_session.account_id),
-                    )
-                    .where(Tenant.id == auth_session.tenant_id)
-                )
-            ).one_or_none()
-            if tenant_row is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "租户不存在或不可用",
-                    detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
-                )
-
-            tenant, plan, membership = tenant_row
-            if membership is None:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "您不是该租户的成员",
-                    detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
-                )
-            if membership.status is not TenantMembershipStatus.ACTIVE:
-                raise AppError(
-                    ErrorCode.TENANT_UNAVAILABLE,
-                    "您在该租户的成员资格已停用",
-                    detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
-                )
-
-            decision = evaluate_tenant_access(
-                exists=True,
-                lifecycle_status=tenant.lifecycle_status,
-                schema_revision=tenant.schema_revision,
-                expected_schema_head=get_tenant_schema_head(),
-                expires_at=tenant.expires_at,
+            tenant, _plan, _membership, plan_permissions = await verify_tenant_workspace_access(
+                session,
+                account_id=auth_session.account_id,
+                tenant_id=auth_session.tenant_id,
                 now=now,
             )
-            if not decision.allowed:
-                raise decision_to_app_error(decision)
-
-            if plan is None:
-                raise RuntimeError(f"租户 {tenant.id} 绑定的功能套餐不存在")
-            plan_permissions = frozenset(plan.permission_codes)
 
             async with (
                 open_tenant_session(tenant.id, platform_session=session, now=now) as tenant_session,

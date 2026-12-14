@@ -7,16 +7,21 @@ import inspect
 import json
 import secrets
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import pytest
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, ValidationError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -25,14 +30,18 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from sqlalchemy import select, update
+from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, StartChunk, TextStartChunk
+from sqlalchemy import Executable, Update, event, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+from starlette.types import Message, Receive, Scope, Send
 
-from app.ai.agent import AiRunDeps
-from app.ai.protocol import AiConfirmationCardField
+from app.ai.agent import AiRunDeps, ConsumedConfirmationInfo
+from app.ai.protocol import AdminVercelAIAdapter, AiConfirmationCardField
 from app.ai.tools.registry import RegisteredAiTool, TargetPrecheckResult, ToolCardDescription, ToolRisk
 from app.auth.permissions import ANNOUNCEMENT_DRAFT_EDIT
 from app.auth.tenant_audit import TenantAuditAction
-from app.core.errors import ErrorCode
+from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
@@ -50,7 +59,7 @@ from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdm
 from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
-from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.audit import TenantAuditEvent, TenantAuditOutcome
 from app.db.tenant.rbac import EmployeeDenyRule, TenantDenyRuleType
 from app.main import create_app
 from app.modules.announcements import service as announcements_service
@@ -1259,3 +1268,959 @@ def test_b5_conversation_isolation_busy_delete_and_retention_sweep(tmp_path: Pat
                 asyncio.run(_verify_delete_and_retention())
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.fixture
+def chat_db_url(platform_admin_url: str) -> Iterator[str]:
+    # 每个故障场景独立播种平台模型，避免同一模块多次插入同名模型。
+    with temporary_platform_database(platform_admin_url) as (_, db_url):
+        yield db_url
+
+
+def _interrupt_response_send(
+    client: TestClient,
+    path: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    *,
+    cancel: bool,
+    after_first: bool = False,
+) -> None:
+    """用真实适配器向模拟传输层发送，在响应头或第二段正文中断。"""
+    original = StreamingResponse.__call__
+    starts: list[int] = []
+
+    delivered: list[bytes] = []
+
+    async def fail_send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            starts.append(message["status"])
+            if after_first:
+                return
+        else:
+            assert after_first
+            assert message["type"] == "http.response.body"
+            assert message["more_body"]
+            if not delivered:
+                delivered.append(message["body"])
+                return
+        if cancel:
+            raise asyncio.CancelledError
+        raise RuntimeError("响应头发送中断")
+
+    async def interrupt(response: StreamingResponse, scope: Scope, receive: Receive, send: Send) -> None:
+        await original(response, {**scope, "asgi": {"version": "3.0", "spec_version": "2.4"}}, receive, fail_send)
+
+    with patch.object(StreamingResponse, "__call__", new=interrupt):
+        if cancel:
+            with pytest.raises(FutureCancelledError):
+                client.post(path, headers=headers, json=payload)
+        else:
+            assert client.post(path, headers=headers, json=payload).status_code == 500
+    assert starts == [200]
+    if after_first:
+        (first,) = delivered
+        assert b"first-frame" in first
+
+
+@pytest.mark.parametrize("interruption", ["start_error", "start_cancel", "body_cancel"])
+def test_chat_response_send_failure_releases_lease(chat_db_url: str, tmp_path: Path, interruption: str) -> None:
+    cancel = interruption != "start_error"
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant_id = sample.tenants["A"].tenant_id
+        app = create_app(settings=settings)
+        calls = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            calls.append(messages)
+            return ModelResponse(parts=[TextPart(content="正常回复")])
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=sample.accounts["李华"].username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_id,
+                )
+            )
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            payload = {"messages": [_ui_user_msg("响应发送中断")]}
+            if interruption == "body_cancel":
+                drained = asyncio.Event()
+
+                async def upstream(**kwargs: object) -> AsyncIterator[BaseChunk]:
+                    try:
+                        yield StartChunk(message_id="first-frame")
+                        yield TextStartChunk(id="second-frame")
+                        await asyncio.Event().wait()
+                    finally:
+                        drained.set()
+
+                listener = app.state.platform_listener
+                with (
+                    patch.object(AdminVercelAIAdapter, "run_stream", side_effect=upstream),
+                    patch.object(listener, "add_channel_observer", wraps=listener.add_channel_observer) as added,
+                    patch.object(
+                        listener, "remove_channel_observer", wraps=listener.remove_channel_observer
+                    ) as removed,
+                ):
+                    _interrupt_response_send(client, path, headers, payload, cancel=True, after_first=True)
+                assert drained.is_set()
+                added.assert_called_once()
+                removed.assert_called_once_with(*added.call_args.args)
+            else:
+                _interrupt_response_send(client, path, headers, payload, cancel=cancel)
+
+            async def check() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
+                    assert run.status is (AiRunStatus.STOPPED if cancel else AiRunStatus.FAILED)
+                    assert run.finished_at is not None
+                    assert not any(str(run.id) in task.get_name() for task in asyncio.all_tasks())
+                    assert await ts.scalar(select(AiMessage).where(AiMessage.conversation_id == cid)) is None
+                    assert await ts.scalar(select(AiModelCall).where(AiModelCall.conversation_id == cid)) is None
+
+            assert client.portal is not None
+            client.portal.call(check)
+            assert not calls
+            retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("重试")]})
+            assert retry.status_code == 200
+            assert len(calls) == 1
+            assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_chat_setup_error_releases_lease_and_finishes_run(chat_db_url: str, tmp_path: Path) -> None:
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant_id = sample.tenants["A"].tenant_id
+        app = create_app(settings=settings)
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            return ModelResponse(parts=[TextPart(content="正常回复")])
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        with TestClient(app) as client:
+            token = _login_tenant(
+                client, username=sample.accounts["李华"].username, password=GOLDEN_ACCOUNT_PASSWORD, tenant_id=tenant_id
+            )
+            headers = _auth(token)
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            # 模拟会话在提交租约后退出失败。下一轮必须仍能取得租约并进入装配。
+            interrupted = False
+
+            @asynccontextmanager
+            async def fail_after_claim(
+                target: UUID, *, platform_session: AsyncSession, engine_pool: TenantEnginePool | None, now: datetime
+            ) -> AsyncGenerator[AsyncSession]:
+                nonlocal interrupted
+                async with open_tenant_session(
+                    target, platform_session=platform_session, engine_pool=engine_pool, now=now
+                ) as session:
+                    yield session
+                    if not interrupted and await session.scalar(
+                        select(AiConversation.active_run_id).where(AiConversation.id == cid)
+                    ):
+                        interrupted = True
+                        raise RuntimeError("提交后会话退出中断")
+
+            with patch("app.modules.ai.service.open_tenant_session", new=fail_after_claim):
+                aborted = client.post(path, headers=headers, json={"messages": [_ui_user_msg("提交后中断")]})
+            assert interrupted
+            assert aborted.status_code == 500
+            with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("工具装配中断")):
+                error = client.post(path, headers=headers, json={"messages": [_ui_user_msg("第一轮")]})
+            assert error.status_code == 500
+
+            async def check_run() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    run = (await ts.execute(select(AiRun).where(AiRun.conversation_id == cid))).scalar_one()
+                    assert run.status is AiRunStatus.FAILED
+                    assert run.finished_at is not None
+
+            assert client.portal is not None
+            client.portal.call(check_run)
+            retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("再次提问")]})
+            assert retry.status_code == 200, retry.text
+            assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("fault", ["rollback", "cancel", "after_commit", "response_start"])
+def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_path: Path, fault: str) -> None:
+    """子运行落库与凭证消费同一事务。未提交可再次续跑，已提交绝不重新执行。"""
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+        executed: list[dict[str, Any]] = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            if (
+                messages
+                and isinstance(messages[-1], ModelRequest)
+                and any(part.part_kind == "tool-return" for part in messages[-1].parts)
+            ):
+                return ModelResponse(parts=[TextPart(content="已执行")])
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="test_confirm_write_op", args={"op_key": "one", "note": "一次"}, tool_call_id="one"
+                    )
+                ]
+            )
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        app.state.ai_extra_tools = (_make_test_confirm_write_tool(executed),)
+        with TestClient(app) as client:
+            token = _login_tenant(
+                client,
+                username=tenant.initial_admin_username,
+                password=GOLDEN_ACCOUNT_PASSWORD,
+                tenant_id=tenant.tenant_id,
+            )
+            headers = _auth(token)
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            chat = client.post(path, headers=headers, json={"messages": [_ui_user_msg("单项写入")]})
+            assert chat.status_code == 200, chat.text
+            (card,) = [e["data"] for e in _parse_sse_events(chat.text) if e.get("type") == "data-ai-confirmation"]
+            confirm_id = UUID(card["confirmation_id"])
+            approved = client.post(
+                f"/api/v1/tenant/ai/confirmations/{confirm_id}/decision", headers=headers, json={"decision": "approve"}
+            )
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["batch_complete"]
+            resume = {"messages": [], "trigger": "resume-approval"}
+            triggered = False
+
+            def before_commit(session: Session) -> None:
+                nonlocal triggered
+                if any(isinstance(row, AiRun) and row.parent_run_id is not None for row in session.new):
+                    triggered = True
+                    if fault == "cancel":
+                        raise asyncio.CancelledError
+                    raise RuntimeError("子运行写入中断")
+
+            if fault == "response_start":
+                _interrupt_response_send(client, path, headers, resume, cancel=False)
+            elif fault == "after_commit":
+                with patch("app.modules.ai.service.build_toolset_for_run", side_effect=RuntimeError("装配中断")):
+                    assert client.post(path, headers=headers, json=resume).status_code == 500
+            else:
+                event.listen(Session, "before_commit", before_commit)
+                try:
+                    if fault == "cancel":
+                        with pytest.raises(FutureCancelledError):
+                            client.post(path, headers=headers, json=resume)
+                    else:
+                        assert client.post(path, headers=headers, json=resume).status_code == 500
+                finally:
+                    event.remove(Session, "before_commit", before_commit)
+                assert triggered
+
+            async def check_persistence() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    conf = await ts.get(AiConfirmation, confirm_id)
+                    assert conf is not None
+                    runs = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).all()
+                    if fault in ("after_commit", "response_start"):
+                        assert len(runs) == 2
+                        assert all(row.status is AiRunStatus.FAILED for row in runs)
+                        assert conf.state is AiConfirmationState.CONSUMED
+                        assert conf.outcome is AiConfirmationOutcome.FAILED
+                        assert conf.card_payload is not None
+                        assert conf.card_payload["outcome"] == "failed"
+                        assert conf.void_reason == "resume_interrupted"
+                        assert all(row.finished_at is not None for row in runs)
+                        child = next(row for row in runs if row.parent_run_id is not None)
+                        assert await ts.scalar(select(AiModelCall).where(AiModelCall.run_id == child.id)) is None
+                    else:
+                        (parent,) = runs
+                        assert parent.status is AiRunStatus.RESUMING
+                        assert conf.state is AiConfirmationState.OPEN
+                        assert conf.outcome is None
+
+            assert client.portal is not None
+            client.portal.call(check_persistence)
+            assert not executed
+            again = client.post(path, headers=headers, json=resume)
+            if fault in ("after_commit", "response_start"):
+                assert again.status_code == 409
+                assert not executed
+            else:
+                assert again.status_code == 200, again.text
+                assert [op["op_key"] for op in executed] == ["one"]
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("interrupt", ["self", "swallow", "drain", "release", "replaced"])
+def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
+    chat_db_url: str, tmp_path: Path, interrupt: str
+) -> None:
+    """保留真实路由、授权、运行与租约。截取编码前的流，独立控制生产者和消费者的取消时序。"""
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            return ModelResponse(parts=[TextPart(content="正常回复")])
+
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        delivered = asyncio.Event()
+        cleaning = asyncio.Event()
+        proceed = asyncio.Event()
+        captured: list[AsyncIterator[BaseChunk]] = []
+
+        async def upstream(**kwargs: object) -> AsyncIterator[BaseChunk]:
+            yield StartChunk(message_id="第一帧")
+            yield StartChunk(message_id="第二帧")
+            if interrupt in ("self", "swallow"):
+                task = asyncio.current_task()
+                assert task is not None
+                task.cancel()
+                try:
+                    await asyncio.sleep(0)
+                except asyncio.CancelledError:
+                    if interrupt == "swallow":
+                        return
+                    raise
+            try:
+                await asyncio.Event().wait()
+            finally:
+                if interrupt == "drain":
+                    cleaning.set()
+                    await proceed.wait()
+
+        def capture(
+            _response: StreamingResponse, stream: AsyncIterator[BaseChunk], _finish: object
+        ) -> StreamingResponse:
+            captured.append(stream)
+            return StreamingResponse(iter(()))
+
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=tenant.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+            )
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            with (
+                patch.object(AdminVercelAIAdapter, "run_stream", side_effect=upstream),
+                patch("app.modules.ai.service.ChatStreamingResponse", side_effect=capture),
+            ):
+                assert (
+                    client.post(path, headers=headers, json={"messages": [_ui_user_msg("取消测试")]}).status_code == 200
+                )
+            (stream,) = captured
+
+            async def drive() -> None:
+                seen: list[str | None] = []
+                execute = AsyncSession.execute
+                successor = uuid4()
+                successor_until = datetime.now(UTC) + timedelta(minutes=2)
+
+                async def delayed_release(session: AsyncSession, statement: Executable) -> object:
+                    if (
+                        interrupt == "release"
+                        and isinstance(statement, Update)
+                        and getattr(statement.table, "name", None) == AiConversation.__tablename__
+                    ):
+                        cleaning.set()
+                        await proceed.wait()
+                    return await execute(session, statement)
+
+                async def consume() -> None:
+                    async for chunk in stream:
+                        assert isinstance(chunk, StartChunk)
+                        seen.append(chunk.message_id)
+                        if len(seen) == 2:
+                            delivered.set()
+
+                with patch.object(AsyncSession, "execute", new=delayed_release):
+                    consumer = asyncio.create_task(consume())
+                    try:
+                        async with asyncio.timeout(3):
+                            await delivered.wait()
+                            if interrupt == "replaced":
+                                # 模拟旧运行清理前，过期租约已由另一运行接管。
+                                async with (
+                                    app.state.platform_session_factory() as ps,
+                                    open_tenant_session(
+                                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                                    ) as ts,
+                                    ts.begin(),
+                                ):
+                                    conv = await ts.get(AiConversation, cid, with_for_update=True)
+                                    assert conv is not None
+                                    assert conv.active_run_id is not None
+                                    conv.active_run_id = successor
+                                    conv.active_run_lease_until = successor_until
+                                consumer.cancel("被接管后关闭")
+                            if interrupt in ("drain", "release"):
+                                consumer.cancel("首次关闭")
+                                await cleaning.wait()
+                                consumer.cancel("再次关闭")
+                                await asyncio.sleep(0)
+                                proceed.set()
+                            done, _ = await asyncio.wait({consumer}, timeout=1)
+                            assert consumer in done
+                            with pytest.raises(asyncio.CancelledError) as cancelled:
+                                await consumer
+                            if interrupt in ("drain", "release"):
+                                assert cancelled.value.args == ("首次关闭",)
+                    finally:
+                        proceed.set()
+                        if not consumer.done():
+                            consumer.cancel()
+                        await asyncio.gather(consumer, return_exceptions=True)
+                assert seen == ["第一帧", "第二帧"]
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    if interrupt == "replaced":
+                        assert conv.active_run_id == successor
+                        assert conv.active_run_lease_until == successor_until
+                    else:
+                        assert conv.active_run_id is None
+                        assert conv.active_run_lease_until is None
+                    run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
+                    assert run.status is AiRunStatus.STOPPED
+                    assert run.finished_at is not None
+                    assert not any(str(run.id) in task.get_name() for task in asyncio.all_tasks())
+
+            assert client.portal is not None
+            client.portal.call(drive)
+            retry = client.post(path, headers=headers, json={"messages": [_ui_user_msg("新一轮")]})
+            if interrupt == "replaced":
+                assert retry.status_code == 409
+                assert retry.json()["code"] == ErrorCode.AI_CONVERSATION_BUSY
+                return
+            assert retry.status_code == 200, retry.text
+            assert any(e.get("type") == "finish" for e in _parse_sse_events(retry.text))
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "before_commit",
+        "after_commit",
+        "after_result",
+        "after_audit",
+        "late_error",
+        "late_timeout",
+        "success",
+        "audit_error",
+        "ack_error",
+        "conflict_cancel",
+        "timeout_cancel",
+        "cancel_audit_error",
+        "cancel_ack_error",
+    ],
+)
+def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path: Path, fault: str) -> None:
+    """真实写工具在提交前后或结果交接时中断。凭证、卡片、草稿与业务审计必须一致。"""
+    from app.auth.tenant_audit import get_current_tenant_audit_ai_context
+
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=tenant.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+            )
+            api = "/api/v1/tenant/announcements"
+            draft = client.post(
+                api,
+                headers=headers,
+                json={
+                    "title": "旧草稿",
+                    "summary": "旧摘要",
+                    "level": "normal",
+                    "enforced": False,
+                    "min_read_seconds": 0,
+                    "content": {
+                        "type": "doc",
+                        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "旧正文"}]}],
+                    },
+                    "targets": {"all": True},
+                },
+            )
+            assert draft.status_code == 200, draft.text
+            draft_id = draft.json()["id"]
+            version = draft.json()["version"]
+
+            def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+                if (
+                    messages
+                    and isinstance(messages[-1], ModelRequest)
+                    and any(part.part_kind == "tool-return" for part in messages[-1].parts)
+                ):
+                    return ModelResponse(parts=[TextPart(content="已处理")])
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name="announcement_update_draft",
+                            tool_call_id="write_draft",
+                            args={
+                                "announcement_id": draft_id,
+                                "expected_version": version,
+                                "title": "新草稿",
+                                "content_markdown": "新正文",
+                            },
+                        )
+                    ]
+                )
+
+            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            path = f"{base}/{cid}/chat"
+            chat = client.post(path, headers=headers, json={"messages": [_ui_user_msg("修改公告草稿")]})
+            assert chat.status_code == 200, chat.text
+            (card,) = [e["data"] for e in _parse_sse_events(chat.text) if e.get("type") == "data-ai-confirmation"]
+            confirm_id = UUID(card["confirmation_id"])
+            approval = client.post(
+                f"/api/v1/tenant/ai/confirmations/{confirm_id}/decision", headers=headers, json={"decision": "approve"}
+            )
+            assert approval.status_code == 200
+            assert approval.json()["batch_complete"]
+            resume = {"messages": [], "trigger": "resume-approval"}
+            commit = AsyncSession.commit
+            triggered = False
+            invoked_by: asyncio.Task[object] | None = None
+
+            async def interrupt_commit(session: AsyncSession) -> None:
+                nonlocal triggered, invoked_by
+                context = get_current_tenant_audit_ai_context()
+                if context is None or context.confirmation_id != confirm_id:
+                    await commit(session)
+                    return
+                assert not triggered
+                triggered = True
+                if fault in {"conflict_cancel", "timeout_cancel"}:
+                    invoked_by = asyncio.current_task()
+                    if fault == "conflict_cancel":
+                        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "版本已更新")
+                    raise TimeoutError("草稿未提交，执行超时")
+                if fault != "before_commit":
+                    await commit(session)
+                if fault == "late_timeout":
+                    raise TimeoutError("草稿已提交，返回详情超时")
+                if fault == "late_error":
+                    raise RuntimeError("草稿已提交，返回结果前发生异常")
+                raise asyncio.CancelledError
+
+            from app.ai.tools import registry
+
+            if fault in {"conflict_cancel", "timeout_cancel"}:
+                check_committed = registry._write_committed
+                cancelled = False
+
+                async def cancel_during_check(session: AsyncSession, approval: ConsumedConfirmationInfo) -> bool:
+                    nonlocal cancelled
+                    if not cancelled:
+                        assert invoked_by is not None
+                        cancelled = True
+                        invoked_by.cancel("结果核对途中取消")
+                        await asyncio.sleep(0)
+                        invoked_by.cancel("重复取消")
+                    return await check_committed(session, approval)
+
+                with (
+                    patch.object(AsyncSession, "commit", interrupt_commit),
+                    patch.object(registry, "_write_committed", cancel_during_check),
+                ):
+                    reply = client.post(path, headers=headers, json=resume)
+                assert triggered
+                assert cancelled
+            elif fault in {"cancel_audit_error", "cancel_ack_error"}:
+                open_audit = registry._tool_audit_session
+                interrupted = False
+
+                @asynccontextmanager
+                async def interrupt_audit_commit(deps: AiRunDeps) -> AsyncGenerator[AsyncSession]:
+                    nonlocal interrupted
+                    async with open_audit(deps) as ts:
+                        yield ts
+                        if interrupted or not await ts.scalar(
+                            select(TenantAuditEvent.id).where(
+                                TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                TenantAuditEvent.detail["confirmation_id"].astext == str(confirm_id),
+                            )
+                        ):
+                            return
+                        interrupted = True
+                        if fault == "cancel_audit_error":
+                            raise ConnectionError("审计已写入，尚未提交")
+                    raise ConnectionError("审计已提交，回执中断")
+
+                with (
+                    patch.object(AsyncSession, "commit", interrupt_commit),
+                    patch.object(registry, "_tool_audit_session", interrupt_audit_commit),
+                ):
+                    reply = client.post(path, headers=headers, json=resume)
+                assert triggered
+                assert interrupted
+            elif fault in {"after_result", "after_audit", "audit_error", "ack_error"}:
+                record = registry._record_tool_audit
+
+                async def interrupt_audit(deps: AiRunDeps, **kwargs: str) -> None:
+                    if fault in {"after_audit", "ack_error"}:
+                        await record(deps, **kwargs)
+                    if fault in {"audit_error", "ack_error"}:
+                        raise ConnectionError("审计写入中断")
+                    raise asyncio.CancelledError
+
+                with patch("app.ai.tools.registry._record_tool_audit", side_effect=interrupt_audit) as audit:
+                    reply = client.post(path, headers=headers, json=resume)
+                    audit.assert_awaited_once()
+                    assert audit.await_args is not None
+                    assert audit.await_args.kwargs["result_status"] == "ok"
+            elif fault == "success":
+                reply = client.post(path, headers=headers, json=resume)
+            else:
+                with patch.object(AsyncSession, "commit", interrupt_commit):
+                    reply = client.post(path, headers=headers, json=resume)
+                assert triggered
+
+            assert reply.status_code == 200
+            events = _parse_sse_events(reply.text)
+            assert any(e.get("type") == "tool-input-available" for e in events)
+            if fault in {"late_error", "late_timeout"}:
+                (output,) = [e["output"] for e in events if e.get("type") == "tool-output-available"]
+                assert output == {"ok": True, "message": "写入已提交，详情返回中断，请刷新页面核对。"}
+                (final_card,) = [e["data"] for e in events if e.get("type") == "data-ai-confirmation"]
+                assert final_card["outcome"] == "executed"
+            elif fault in {"success", "audit_error", "ack_error"}:
+                assert any(e.get("type") == "finish" for e in events)
+            else:
+                assert not any(e.get("type") == "finish" for e in events)
+            written = fault not in {"before_commit", "conflict_cancel", "timeout_cancel"}
+            assert client.post(path, headers=headers, json=resume).status_code == 409
+            current = client.get(f"{api}/{draft_id}", headers=headers).json()
+            assert current["version"] == version + int(written)
+            assert current["title"] == ("新草稿" if written else "旧草稿")
+
+            async def verify() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    conv = await ts.get(AiConversation, cid)
+                    assert conv is not None
+                    assert conv.active_run_id is None
+                    assert conv.active_run_lease_until is None
+                    runs = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).all()
+                    assert len(runs) == 2
+                    assert all(run.finished_at is not None for run in runs)
+                    saved = (
+                        await ts.scalars(
+                            select(TenantAuditEvent).where(
+                                TenantAuditEvent.action == TenantAuditAction.ANNOUNCEMENT_DRAFT_SAVED.value,
+                                TenantAuditEvent.target_id == draft_id,
+                            )
+                        )
+                    ).all()
+                    assert [row.detail["confirmation_id"] for row in saved] == ([str(confirm_id)] if written else [])
+                    conf = await ts.get(AiConfirmation, confirm_id)
+                    assert conf is not None
+                    assert conf.state is AiConfirmationState.CONSUMED
+                    (child,) = [run for run in runs if run.parent_run_id == conf.paused_run_id]
+                    (audit_row,) = (
+                        await ts.scalars(
+                            select(TenantAuditEvent).where(
+                                TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                TenantAuditEvent.detail["confirmation_id"].astext == str(confirm_id),
+                            )
+                        )
+                    ).all()
+                    expected_status = {
+                        "before_commit": "cancelled",
+                        "after_commit": "committed_response_failed",
+                        "after_result": "ok",
+                        "after_audit": "ok",
+                        "late_error": "committed_response_failed",
+                        "late_timeout": "committed_response_failed",
+                        "success": "ok",
+                        "audit_error": "ok",
+                        "ack_error": "ok",
+                        "conflict_cancel": "version_conflict",
+                        "timeout_cancel": "timeout",
+                        "cancel_audit_error": "committed_response_failed",
+                        "cancel_ack_error": "committed_response_failed",
+                    }[fault]
+                    assert audit_row.target_id == str(child.id)
+                    assert audit_row.outcome == (TenantAuditOutcome.ALLOWED if written else TenantAuditOutcome.DENIED)
+                    assert audit_row.denied_reason == (None if written else expected_status)
+                    assert audit_row.detail == {
+                        "tool_name": "announcement_update_draft",
+                        "args_hash": conf.args_hash,
+                        "status": expected_status,
+                        "run_id": str(child.id),
+                        "via_ai": True,
+                        "confirmation_id": str(confirm_id),
+                    }
+                    expected = AiConfirmationOutcome.EXECUTED if written else AiConfirmationOutcome.FAILED
+                    if fault == "conflict_cancel":
+                        expected = AiConfirmationOutcome.VERSION_CONFLICT
+                    status = (
+                        AiRunStatus.COMPLETED
+                        if fault in {"late_error", "late_timeout", "success", "audit_error", "ack_error"}
+                        else AiRunStatus.STOPPED
+                    )
+                    assert all(run.status is status for run in runs)
+                    assert conf.outcome is expected
+                    assert conf.card_payload is not None
+                    assert conf.card_payload["outcome"] == expected.value
+                    reason = {
+                        "before_commit": "resume_interrupted",
+                        "conflict_cancel": "version_conflict",
+                        "timeout_cancel": "execution_failed",
+                    }
+                    assert conf.void_reason == reason.get(fault)
+
+            assert client.portal is not None
+            client.portal.call(verify)
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize(
+    "fault", ["projection", "projection_cancel", "before_audit", "after_audit", "timeout_audit", "repeat"]
+)
+def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path, fault: str) -> None:
+    """同一次运行允许相同参数调用两次，取消时也须按实际执行次数与状态留存摘要。"""
+    from pydantic_ai.tools import Tool
+
+    from app.ai.tools import registry
+
+    class Params(BaseModel):
+        step: int
+
+    class Output(BaseModel):
+        step: int
+
+    calls = 0
+    interrupted = False
+    retry_calls: list[str] = []
+    caller: asyncio.Task[object] | None = None
+
+    async def read(_deps: AiRunDeps, params: Params) -> dict[str, int]:
+        nonlocal calls, caller
+        calls += 1
+        caller = asyncio.current_task()
+        if fault == "timeout_audit":
+            raise TimeoutError
+        return {} if fault in {"projection", "projection_cancel"} else {"step": params.step}
+
+    tool = RegisteredAiTool(
+        name="test_read_audit",
+        title="只读测试",
+        description="核对调用审计",
+        params_model=Params,
+        output_model=Output,
+        permission="user:employee:read",
+        risk=ToolRisk.READ_ONLY,
+        scenes=frozenset({AiScene.ASSISTANT_CHAT}),
+        handler=read,
+    )
+
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        if _messages and isinstance(_messages[-1], ModelRequest):
+            retry_calls.extend(
+                part.tool_call_id
+                for part in _messages[-1].parts
+                if part.part_kind == "tool-return" and part.outcome == "retried"
+            )
+        if calls >= (2 if fault == "repeat" else 1):
+            return ModelResponse(parts=[TextPart(content="已处理")])
+        return ModelResponse(parts=[ToolCallPart(tool_name=tool.name, args={"step": 1}, tool_call_id=f"read_{calls}")])
+
+    # 直接记录工具包装器交还给模型适配器的异常。适配器可把校验异常转换成重试反馈。
+    tool_errors: list[BaseException] = []
+    from_schema = Tool.from_schema
+
+    def observe(
+        function: Callable[..., Awaitable[object]],
+        *,
+        name: str,
+        description: str,
+        json_schema: dict[str, Any],
+        takes_ctx: bool,
+    ) -> Tool[AiRunDeps]:
+        async def capture(*args: object, **kwargs: object) -> object:
+            try:
+                return await function(*args, **kwargs)
+            except BaseException as exc:
+                tool_errors.append(exc)
+                raise
+
+        return from_schema(
+            capture if name == tool.name else function, name, description, json_schema, takes_ctx=takes_ctx
+        )
+
+    record = registry._record_tool_audit
+
+    async def interrupt(deps: AiRunDeps, **kwargs: str) -> None:
+        nonlocal interrupted
+        if fault == "after_audit":
+            await record(deps, **kwargs)
+        if fault in {"before_audit", "after_audit", "timeout_audit", "projection_cancel"}:
+            assert caller is not None
+            interrupted = True
+            caller.cancel("外层取消")
+            await asyncio.sleep(0)
+            caller.cancel("重复取消")
+            await asyncio.sleep(0)
+        if fault != "after_audit":
+            await record(deps, **kwargs)
+
+    sample = asyncio.run(build_golden_sample(chat_db_url))
+    try:
+        settings = _build_settings(chat_db_url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
+        tenant = sample.tenants["A"]
+        app = create_app(settings=settings)
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        app.state.ai_extra_tools = (tool,)
+        with TestClient(app) as client:
+            headers = _auth(
+                _login_tenant(
+                    client,
+                    username=tenant.initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant.tenant_id,
+                )
+            )
+            base = "/api/v1/tenant/ai/conversations"
+            cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
+            with (
+                patch.object(registry, "_record_tool_audit", interrupt),
+                patch.object(Tool, "from_schema", observe),
+            ):
+                reply = client.post(
+                    f"{base}/{cid}/chat", headers=headers, json={"messages": [_ui_user_msg("只读查询")]}
+                )
+            assert reply.status_code == 200
+            assert calls == (2 if fault == "repeat" else 1)
+            assert interrupted == (fault in {"before_audit", "after_audit", "timeout_audit", "projection_cancel"})
+            events = _parse_sse_events(reply.text)
+            assert any(e.get("type") == "tool-input-available" for e in events)
+            if interrupted and fault != "projection_cancel":
+                assert not any(e.get("type") == "finish" for e in events)
+            if fault in {"projection", "projection_cancel"}:
+                assert not any(e.get("type") == "tool-output-available" for e in events)
+                (cause,) = tool_errors
+                assert isinstance(cause, ValidationError)
+                assert cause.errors()[0]["loc"] == ("step",)
+
+            async def verify() -> None:
+                async with (
+                    app.state.platform_session_factory() as ps,
+                    open_tenant_session(
+                        tenant.tenant_id, platform_session=ps, engine_pool=app.state.tenant_engine_pool
+                    ) as ts,
+                ):
+                    run = (await ts.scalars(select(AiRun).where(AiRun.conversation_id == cid))).one()
+                    audits = (
+                        await ts.scalars(
+                            select(TenantAuditEvent).where(
+                                TenantAuditEvent.action == TenantAuditAction.AI_TOOL_CALLED.value,
+                                TenantAuditEvent.target_id == str(run.id),
+                            )
+                        )
+                    ).all()
+                    assert len(audits) == calls
+                    assert len({a.id for a in audits}) == calls
+                    assert len({a.detail["args_hash"] for a in audits}) == 1
+                    status = {
+                        "projection": "invalid_output",
+                        "projection_cancel": "invalid_output",
+                        "timeout_audit": "timeout",
+                    }.get(fault, "ok")
+                    for row in audits:
+                        assert row.detail["status"] == status
+                        assert row.detail["tool_name"] == tool.name
+                        assert row.detail["run_id"] == str(run.id)
+                        assert row.outcome == (
+                            TenantAuditOutcome.ALLOWED if status == "ok" else TenantAuditOutcome.DENIED
+                        )
+                    if fault in {"projection", "projection_cancel"}:
+                        # 适配器收到校验异常后回传重试反馈，测试模型随后返回最终文本。
+                        assert retry_calls == ["read_0"]
+                        assert run.status is AiRunStatus.COMPLETED
+                    elif interrupted:
+                        assert run.status is AiRunStatus.STOPPED
+                    if fault == "repeat":
+                        assert run.status is AiRunStatus.COMPLETED
+
+            assert client.portal is not None
+            client.portal.call(verify)
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))

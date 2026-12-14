@@ -95,39 +95,3 @@ export function resolveAuditExportError(error: unknown): string | null {
   }
   return '网络异常，审计日志导出失败，请重试'
 }
-
-export function parseAuditExportFileName(headerValue: string | null, fallback: string): string {
-  if (!headerValue) {
-    return fallback
-  }
-  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(headerValue)
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim())
-    } catch {
-      return utf8Match[1].trim()
-    }
-  }
-  const plainMatch = /filename="?([^";]+)"?/i.exec(headerValue)
-  return plainMatch?.[1]?.trim() || fallback
-}
-
-export function triggerAuditFileDownload(blob: Blob, fileName: string): void {
-  if (typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
-    return
-  }
-  const objectUrl = URL.createObjectURL(blob)
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = objectUrl
-    anchor.download = fileName
-    anchor.style.display = 'none'
-    document.body.appendChild(anchor)
-    anchor.click()
-    document.body.removeChild(anchor)
-  } finally {
-    setTimeout(() => {
-      URL.revokeObjectURL(objectUrl)
-    }, 0)
-  }
-}

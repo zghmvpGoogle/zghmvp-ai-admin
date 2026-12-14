@@ -3,16 +3,19 @@
 import asyncio
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
+from app.db.ai_enums import AiRunStatus
+from app.db.tenant.ai import AiConversation, AiMessage, AiRun, AnalysisProposal
 from app.main import create_app
 from app.modules.analysis import validation
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
@@ -20,6 +23,7 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _build_settings,
     _login_tenant,
     _make_streaming_model,
+    _parse_sse_events,
     _seed_ai_chat_route,
 )
 from tests.api.test_analysis_chat import ANALYSIS, CHAT
@@ -544,4 +548,126 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                 assert "data-analysis-proposal" not in client.post(chat, headers=headers, json=query).text
                 assert client.post(path, headers=headers, json=inspect).status_code == 404
         finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_proposal_commit_failure_rolls_back_answer_and_allows_retry(platform_admin_url: str, tmp_path: Path) -> None:
+    """提案已写入但整轮尚未提交时中断，同一轮重试应只发布一份可回放的结果。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+        try:
+            settings = _build_settings(url, tmp_path)
+            asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+            app = create_app(settings=settings)
+
+            def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+                if not info.function_tools:
+                    return ModelResponse(parts=[TextPart("summary")])
+                operations = [
+                    {"op": "add_node", "node": "N1", "config": {"type": "dataset", "dataset": "D1"}},
+                    {
+                        "op": "add_node",
+                        "node": "N2",
+                        "config": {"type": "aggregate", "groups": ["F1"], "operation": "distinct_person"},
+                    },
+                    {"op": "add_edge", "source": "N1", "target": "N2"},
+                ]
+                return ModelResponse(parts=[ToolCallPart("analysis_propose", {"operations": operations})])
+
+            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+            with TestClient(app) as client:
+                headers = _auth(
+                    _login_tenant(
+                        client,
+                        username=tenant.initial_admin_username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tenant.tenant_id,
+                    )
+                )
+                data = client.post(
+                    ANALYSIS + "/datasets",
+                    headers=headers,
+                    json={"name": "事务样例", "definition": {"kind": "employees"}},
+                )
+                assert data.status_code == 200, data.text
+                cid = UUID(client.post(CHAT, headers=headers, json={}).json()["conversation_id"])
+                turn_id = uuid4()
+                query = {
+                    "question": "按部门统计人数",
+                    "proposal": {
+                        "dataset_id": data.json()["id"],
+                        "workspace_id": str(uuid4()),
+                        "revision": str(uuid4()),
+                        "turn_id": str(turn_id),
+                        "initial_version": 1,
+                        "draft": {
+                            "dataset_versions": {},
+                            "definition": {"schema_version": 2, "nodes": [], "edges": []},
+                        },
+                    },
+                }
+                path = f"{CHAT}/{cid}/chat"
+                proposal = select(AnalysisProposal.id).where(
+                    AnalysisProposal.conversation_id == cid, AnalysisProposal.turn_id == turn_id
+                )
+                history = select(AiMessage.seq, AiMessage.run_id).where(AiMessage.conversation_id == cid)
+                runs = select(AiRun.id, AiRun.status).where(AiRun.conversation_id == cid)
+                attempted: list[UUID] = []
+
+                def fail_commit(session: Session) -> None:
+                    for row in session.dirty:
+                        if (
+                            isinstance(row, AiRun)
+                            and row.conversation_id == cid
+                            and row.status is AiRunStatus.COMPLETED
+                        ):
+                            with session.no_autoflush:
+                                assert session.scalar(proposal) is not None
+                                assert session.execute(history).one() == (1, row.id)
+                            attempted.append(row.id)
+                            raise RuntimeError("模拟整轮提交失败")
+
+                event.listen(Session, "before_commit", fail_commit)
+                try:
+                    failed = client.post(path, headers=headers, json=query)
+                finally:
+                    event.remove(Session, "before_commit", fail_commit)
+                assert len(attempted) == 1
+                assert failed.status_code == 200
+                assert "data-ai-error" in failed.text
+                assert "data-analysis-proposal" not in failed.text
+                assert "data-analysis-answer" not in failed.text
+                assert "模拟整轮提交失败" not in failed.text
+                with local.connect() as db:
+                    assert db.scalar(proposal) is None
+                    assert db.execute(history).first() is None
+                    assert db.execute(runs).one() == (attempted[0], AiRunStatus.FAILED)
+                    assert db.execute(
+                        select(AiConversation.active_run_id, AiConversation.active_run_lease_until).where(
+                            AiConversation.id == cid
+                        )
+                    ).one() == (None, None)
+
+                retried = client.post(path, headers=headers, json=query)
+                assert retried.status_code == 200, retried.text
+                events = [
+                    item
+                    for item in _parse_sse_events(retried.text)
+                    if item.get("type") in {"data-analysis-proposal", "data-analysis-answer", "data-ai-error"}
+                ]
+                assert [item["type"] for item in events] == ["data-analysis-proposal", "data-analysis-answer"]
+                new_id = UUID(events[1]["data"]["run_id"])
+                assert new_id != attempted[0]
+                assert UUID(events[0]["data"]["turn_id"]) == turn_id
+                with local.connect() as db:
+                    assert db.execute(proposal).scalar_one() == UUID(events[0]["data"]["proposal_id"])
+                    assert db.execute(history).one() == (1, new_id)
+                    assert dict(db.execute(runs).all()) == {
+                        attempted[0]: AiRunStatus.FAILED,
+                        new_id: AiRunStatus.COMPLETED,
+                    }
+        finally:
+            local.dispose()
             asyncio.run(cleanup_golden_sample(sample))

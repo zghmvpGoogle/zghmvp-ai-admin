@@ -158,3 +158,29 @@ def test_public_sample_must_match_declared_count() -> None:
             lambda *_: None,
             on_port=lambda *_: pytest.fail("无效样本已发布"),
         )
+
+
+def test_schema_audits_only_requested_node_and_marks_failed_capture() -> None:
+    plan = Plan(
+        schema_version=2, nodes=[ROOT, SPLIT, OUT], edges=[link("root", "split"), link("split", "out", "matched")]
+    )
+    request = Run(version=1, node_id="out")
+    logs: list[validation.NodeLog] = []
+
+    def derive() -> AnalysisResult:
+        return asyncio.run(
+            validation.evaluate(
+                PlanGraph(plan, "out"), [], request, {ROOT.config.dataset_id: PUBLIC}, LIMITS, True, logs
+            )
+        )
+
+    assert [n.node_id for n in derive().nodes] == ["out"]
+    assert [(node.id, ok) for node, *_, ok in logs] == [("out", True)]
+    logs.clear()
+    with (
+        patch.object(validation.PortResults, "capture", side_effect=LimitExceeded("超限")),
+        pytest.raises(AppError) as exc,
+    ):
+        derive()
+    assert exc.value.code == ErrorCode.ANALYSIS_LIMIT
+    assert [(node.id, ok) for node, *_, ok in logs] == [("out", False)]

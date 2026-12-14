@@ -10,6 +10,7 @@ import {
   type BrowserContext,
   type Page,
 } from '@playwright/test'
+import { z } from 'zod'
 
 import {
   isProcessGroupAlive,
@@ -213,8 +214,33 @@ async function acceptCodeRecipe(
     const result = page.waitForResponse((r) => r.url().endsWith('/execute'))
     await button('运行画布').click()
     const response = await result
-    expect(response.ok(), await response.text()).toBe(true)
-    return (await response.json()) as { nodes: { rows: unknown[] }[] }
+    expect(response.status()).toBe(200)
+    expect((await response.headerValue('content-type'))?.split(';')[0]).toBe('application/x-ndjson')
+    const body = await response.text()
+    expect(body.endsWith('\n')).toBe(true)
+    const frames = body
+      .slice(0, -1)
+      .split('\n')
+      .map((line): unknown => JSON.parse(line))
+    const runId = z.uuid().parse((response.request().postDataJSON() as { run_id: unknown }).run_id)
+    const address = z.object({ node_id: z.string(), port: z.string() })
+    const done = z
+      .object({
+        type: z.literal('done'),
+        run_id: z.literal(runId),
+        candidate: z.literal(false),
+        status: z.object({ run_id: z.literal(runId), state: z.literal('succeeded') }),
+        ports: z.array(address).nonempty(),
+      })
+      .parse(frames.pop())
+    const portFrame = z.object({
+      type: z.literal('port'),
+      run_id: z.literal(runId),
+      node: address.extend({ rows: z.array(z.unknown()) }),
+    })
+    const nodes = frames.map((frame) => portFrame.parse(frame).node)
+    expect(nodes.map(({ node_id, port }) => ({ node_id, port }))).toEqual(done.ports)
+    return { nodes }
   }
   await run()
   await library.getByRole('button', { name: '公式', exact: true }).click()

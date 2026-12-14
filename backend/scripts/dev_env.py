@@ -2875,7 +2875,6 @@ async def seed_auditor_sample_data(
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
-    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
 
     created_roles = 0
     created_employees = 0
@@ -2892,6 +2891,7 @@ async def seed_auditor_sample_data(
             )
 
         async with (
+            PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
             session_factory() as p_sess,
             open_tenant_session(
                 alpha_item.tenant_id,
@@ -3075,7 +3075,6 @@ async def seed_governance_sample_data(
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
-    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
 
     created_employees = 0
     created_admin_assignments = 0
@@ -3096,6 +3095,7 @@ async def seed_governance_sample_data(
             )
 
         async with (
+            PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
             session_factory() as p_sess,
             open_tenant_session(
                 alpha_item.tenant_id,
@@ -3380,7 +3380,6 @@ async def seed_announcement_sample_data(
     engine = create_platform_engine(platform_db_url)
     session_factory = create_platform_session_factory(engine)
     local_pool = TenantEnginePool()
-    publisher = PolicyChangePublisher(platform_engine=engine, cache=None)
 
     created_roles = 0
     created_drafts = 0
@@ -3395,6 +3394,7 @@ async def seed_announcement_sample_data(
             )
 
         async with (
+            PolicyChangePublisher(platform_engine=engine, cache=None) as publisher,
             session_factory() as p_sess,
             open_tenant_session(
                 alpha_item.tenant_id,

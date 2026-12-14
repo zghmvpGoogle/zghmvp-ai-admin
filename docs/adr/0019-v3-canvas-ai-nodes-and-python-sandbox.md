@@ -1,5 +1,7 @@
 # v3 统一画布与 AI 分析平台
 
+> [ADR 0022](0022-runtime-excel-input.md) 局部取代第 1、8 条中的上传禁令，仅允许画布按非涉人模板在运行时选择 `.xlsx` 文件。其他限制继续生效。
+
 > [ADR 0021](0021-analysis-canvas-dataflow.md) 更新第 3、4、8 至 14 条、Python 起草权限与实施分期。
 
 > [ADR 0020](0020-remove-v2-assessments.md) 修订第 1、6、8、12 条。移除考核后，员工和涉人外表仅可按部门汇总，不支持月份或期间筛选。

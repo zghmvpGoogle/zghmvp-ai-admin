@@ -128,14 +128,19 @@ async function decide(ticket: Ticket, action: ProposalRequestAction, proposalId?
   return result.data
 }
 
+export interface NodeTarget {
+  apply: (node: Plan['nodes'][number], proposal: string) => void
+  acknowledged: () => void
+}
+
 export function ProposalCard({
   ticket,
   editor,
-  onNode,
+  nodeTarget,
 }: {
   ticket: Ticket
   editor: ProposalEditor
-  onNode?: (node: Plan['nodes'][number], proposal: string) => void
+  nodeTarget?: NodeTarget
 }) {
   const { base } = ticket
   const [review, setReview] = useState<ProposalReview>()
@@ -187,7 +192,7 @@ export function ProposalCard({
     return (
       <div className="flex flex-wrap items-center gap-2">
         <p role="status">{proposalId === id ? '已应用到草稿。保存画布需另行确认。' : '已撤销或继续编辑。'}</p>
-        {!onNode && proposalId === id && (
+        {!nodeTarget && proposalId === id && (
           <Button
             size="sm"
             variant="outline"
@@ -211,31 +216,34 @@ export function ProposalCard({
     const signal = controller.current.signal
     try {
       const decision =
-        action === 'accept' && dataset && !onNode
+        action === 'accept' && dataset && !nodeTarget
           ? { ...ticket, base: await captureBase(editor, dataset, base.turn_id) }
           : ticket
       signal.throwIfAborted()
-      const result = await decide(decision, action, id, signal)
+      let result = await decide(decision, action, id, signal)
       signal.throwIfAborted()
       if (result.state === 'accepted' && action === 'accept') {
         const latest = analysisBinding.getState().editor
-        if (onNode) {
+        if (nodeTarget) {
           const node = result.candidate?.nodes.find((n) => n.id === base.anchor)
           if (!node || !latest || latest.store !== editor.store || !isCurrent(editor, base) || editor.blocked) {
             setReview(await decide(ticket, 'cancel', id, signal))
             return
           }
-          onNode(node, id)
+          nodeTarget.apply(node, id)
         } else if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
           setReview(await decide(ticket, 'cancel', id, signal))
           return
         }
         setApplied(true)
-        setReview(await decide(ticket, 'applied_local', id))
-      } else {
-        if (editor.store.getState().comparison?.proposalId === id) editor.store.setState({ comparison: undefined })
-        setReview(result)
+        // 用户可能已手动关闭编辑器，仍需发送已填入的回执，迟到结果不得关闭新助手。
+        result = await decide(ticket, 'applied_local', id)
+        signal.throwIfAborted()
+      } else if (editor.store.getState().comparison?.proposalId === id) {
+        editor.store.setState({ comparison: undefined })
       }
+      setReview(result)
+      if (result.state === 'applied_local') nodeTarget?.acknowledged()
     } catch {
       if (!signal.aborted) setFailed(true)
     } finally {
@@ -245,7 +253,7 @@ export function ProposalCard({
   if (applied)
     return (
       <div role="status">
-        已应用到本地草稿。
+        {nodeTarget ? '已填入编辑器。' : '已应用到本地草稿。'}
         {failed && (
           <Button size="sm" onPress={() => void act('applied_local')}>
             补交回执
@@ -279,7 +287,7 @@ export function ProposalCard({
       </p>
       <Changes editor={editor} base={base} plan={candidate} />
       <div className="flex flex-wrap gap-1">
-        {!onNode && (
+        {!nodeTarget && (
           <>
             <Button
               size="sm"
@@ -303,7 +311,7 @@ export function ProposalCard({
           </>
         )}
         <Button size="sm" isDisabled={busy || editor.blocked} onPress={() => void act('accept')}>
-          {onNode ? '填入编辑器' : '应用到草稿'}
+          {nodeTarget ? '填入编辑器' : '应用到草稿'}
         </Button>
         <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => void act('reject')}>
           放弃

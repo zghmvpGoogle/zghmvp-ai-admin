@@ -17,6 +17,7 @@ from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from app.auth.field_policy import (
     FIELD_CATALOG,
+    FIELD_LEVEL_RANK,
     FieldDescriptor,
     FieldPolicyLevel,
     apply_field_policy_to_record,
@@ -41,14 +42,6 @@ NON_DELEGATABLE_PERMISSION_PREFIXES: Final[tuple[str, ...]] = (
     "support:",
 )
 
-_FIELD_LEVEL_ORDER: Final[Mapping[FieldPolicyLevel, int]] = MappingProxyType(
-    {
-        FieldPolicyLevel.HIDE: 0,
-        FieldPolicyLevel.MASK: 1,
-        FieldPolicyLevel.PLAIN: 2,
-    }
-)
-
 
 def is_delegatable_permission(permission_code: str) -> bool:
     """判定权限码是否允许委托（排除授权管理类模块 role/group/grant/approval/support）。"""
@@ -64,7 +57,7 @@ def is_support_readable_permission(permission_code: str) -> bool:
 
 def field_level_rank(level: FieldPolicyLevel) -> int:
     """返回敏感字段可见级别序值（hide=0 < mask=1 < plain=2）。"""
-    return _FIELD_LEVEL_ORDER[level]
+    return FIELD_LEVEL_RANK[level]
 
 
 def _require_aware_datetime(value: datetime, *, field_name: str) -> datetime:

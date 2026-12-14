@@ -6,32 +6,23 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, JsonValue, ValidationError
-from pydantic_ai.exceptions import RunCancelled, RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.exceptions import RunTimedOut, UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai.run import AgentRunResult
-from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.ui.vercel_ai.response_types import (
-    AbortChunk,
     BaseChunk,
     DataChunk,
-    DoneChunk,
-    ErrorChunk,
-    FinishChunk,
-    StartChunk,
-    TextDeltaChunk,
-    TextEndChunk,
-    TextStartChunk,
 )
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy import delete, exists, func, literal, or_, select, update
@@ -46,7 +37,6 @@ from app.ai.agent import (
     deserialize_run_usage,
     load_agent_runtime_params,
 )
-from app.ai.analysis import PROPOSAL_INTENTS, QUESTIONS, AnalysisTurn, parse_question
 from app.ai.egress import project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
 from app.ai.prompts import get_prompt_version
@@ -55,8 +45,6 @@ from app.ai.protocol import (
     AdminVercelAIAdapter,
     AiConfirmationCardPayload,
     AiContextSummaryPayload,
-    AiErrorPayload,
-    AnalysisAnswer,
     AnalysisProposal,
     build_adapter_request_data,
     build_chat_stream_example,
@@ -74,7 +62,6 @@ from app.ai.tools.registry import (
     get_record_summary_spec,
     get_registered_tool,
     get_writing_assist_spec,
-    verify_live_ai_session_state,
 )
 from app.auth.authorization import (
     TenantContext,
@@ -83,9 +70,9 @@ from app.auth.authorization import (
     refresh_tenant_grants,
 )
 from app.auth.guard import enter_tenant_write_guard
-from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_EXECUTE
-from app.auth.sessions import SESSION_CHANGED_CHANNEL
+from app.auth.permissions import AI_ASSISTANT_USE
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
+from app.core.cancellation import await_completion
 from app.core.config_registry import DEFAULT_RETENTION_AI_MESSAGE_DAYS, RETENTION_AI_MESSAGE_DAYS_KEY
 from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
@@ -102,7 +89,6 @@ from app.db.ai_enums import (
     AiScene,
 )
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
-from app.db.tenant.ai import AnalysisProposal as ProposalRow
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.admin_service import (
     SeedDevAiResult,
@@ -124,14 +110,12 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_key,
     update_tenant_ai_scene_route,
 )
+from app.modules.ai.analysis_chat import AnalysisChat, prepare_analysis_chat
+from app.modules.ai.chat_settlement import ChatRunSettlement
+from app.modules.ai.chat_stream import ChatStreamingResponse, analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
-    PreparedResumeBatch,
     build_card_payload_from_row,
-    claim_paused_run_for_resume,
-    consume_and_verify_resume_batch,
     converge_stale_paused_runs_in_tx,
-    create_confirmations_on_pause,
-    finalize_confirmation_outcomes,
     save_confirmation_decision,
 )
 from app.modules.ai.schemas import (
@@ -331,21 +315,16 @@ async def get_ai_conversation(
         ctx = await align_read_grants_to_snapshot(ctx, tenant_session, now=effective_now)
         await analysis_service.analysis_snapshot(ctx, tenant_session, conv.canvas_id)
 
-    msg_rows = list(
-        (
-            await tenant_session.execute(
-                select(AiMessage).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq.asc())
-            )
-        )
-        .scalars()
-        .all()
+    # 详情只回放界面消息，避免同时加载供模型续跑使用的另一份历史。
+    msg_rows = await tenant_session.scalars(
+        select(AiMessage.ui_message).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq)
     )
     ui_messages: list[dict[str, Any]] = []
-    for m in msg_rows:
-        if isinstance(m.ui_message, list):
-            ui_messages.extend(item for item in m.ui_message if isinstance(item, dict))
-        elif isinstance(m.ui_message, dict):
-            ui_messages.append(m.ui_message)
+    for message in msg_rows:
+        if isinstance(message, list):
+            ui_messages.extend(item for item in message if isinstance(item, dict))
+        elif isinstance(message, dict):
+            ui_messages.append(message)
 
     if scene is AiScene.ANALYSIS_CHAT:
         return AiConversationDetailResponse(
@@ -876,23 +855,15 @@ def _build_context_instruction_suffix(
 async def _load_stored_model_history(
     tenant_session: AsyncSession,
     conversation_id: UUID,
-) -> tuple[list[ModelMessage], int]:
-    rows = list(
-        (
-            await tenant_session.execute(
-                select(AiMessage).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq.asc())
-            )
-        )
-        .scalars()
-        .all()
+) -> list[ModelMessage]:
+    rows = await tenant_session.scalars(
+        select(AiMessage.model_messages).where(AiMessage.conversation_id == conversation_id).order_by(AiMessage.seq)
     )
     raw_all: list[Mapping[str, Any]] = []
-    max_seq = 0
-    for row in rows:
-        max_seq = max(max_seq, int(row.seq))
-        if isinstance(row.model_messages, list):
-            raw_all.extend(item for item in row.model_messages if isinstance(item, Mapping))
-    return deserialize_model_messages(raw_all), max_seq
+    for messages in rows:
+        if isinstance(messages, list):
+            raw_all.extend(item for item in messages if isinstance(item, Mapping))
+    return deserialize_model_messages(raw_all)
 
 
 async def _append_messages_in_tx(
@@ -944,6 +915,95 @@ async def _append_messages_in_tx(
     await tenant_session.flush()
 
 
+async def _complete_chat_turn(
+    result: AgentRunResult[Any],
+    *,
+    settlement: ChatRunSettlement,
+    deps: AiRunDeps,
+    analysis: AnalysisChat | None,
+    history_size: int,
+    user_title_candidate: str | None,
+    ttl_seconds: int,
+    secret_box: SecretBox,
+    settings: Settings,
+) -> AsyncIterator[BaseChunk]:
+    """先复核提案，随后在同一事务写入消息、提案和运行结果。所有成功帧均在提交后发送。"""
+    initial = settlement.initial
+    ctx = initial.tenant_context
+    run_id = initial.run_id
+    conversation_id = settlement.conversation_id
+    turn = analysis.turn if analysis else None
+    base = analysis.base if analysis else None
+    end_now = initial.now()
+    total_elapsed = settlement.elapsed_ms()
+    answer = None
+    proposal_event = None
+    if analysis is not None:
+        answer, turn_new_messages = await analysis.reply(run_id, result.output)
+    else:
+        all_msgs = result.all_messages()
+        turn_new_messages = all_msgs[history_size:] if len(all_msgs) >= history_size else result.new_messages()
+    async with (
+        initial.platform_session_factory() as p_s,
+        open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=initial.engine_pool, now=end_now) as t_s,
+    ):
+        await p_s.rollback()
+        checked = None
+        if base and turn and turn.batch and result.output == turn.intent:
+            try:
+                checked = await analysis_service.prepare_proposal(ctx, t_s, base, turn, secret_box, settings)
+            except KeyError, ValueError:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
+            await turn.check()
+            end_now = initial.now()
+        guard = await enter_tenant_write_guard(
+            ctx,
+            p_s,
+            t_s,
+            required_permission=AI_ASSISTANT_USE,
+            clock=lambda: end_now,
+        )
+        if base and turn and checked:
+            try:
+                proposal_id = await analysis_service.publish_proposal(
+                    guard.ctx, t_s, conversation_id, run_id, base, turn, checked, end_now
+                )
+            except KeyError, ValueError:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
+            proposal_event = AnalysisProposal(
+                proposal_id=proposal_id, turn_id=base.turn_id, base_version=base.draft.version
+            )
+        await _append_messages_in_tx(
+            t_s,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            new_messages=turn_new_messages,
+            user_title_candidate=user_title_candidate,
+            now=end_now,
+        )
+
+        emitted_cards = await settlement.complete_in_tx(
+            t_s,
+            deps=deps,
+            result=result,
+            now=end_now,
+            elapsed_ms=total_elapsed,
+            ttl_seconds=ttl_seconds,
+        )
+        await t_s.commit()
+        await p_s.rollback()
+
+    if proposal_event is not None:
+        yield DataChunk(type="data-analysis-proposal", data=proposal_event.model_dump(mode="json"))
+    if answer is not None:
+        yield DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json"))
+    for card in emitted_cards:
+        yield DataChunk(
+            type="data-ai-confirmation",
+            data=card.model_dump(mode="json"),
+        )
+
+
 async def stream_ai_chat(
     *,
     platform_session_factory: async_sessionmaker[AsyncSession],
@@ -966,35 +1026,56 @@ async def stream_ai_chat(
     effective_clock = clock if clock is not None else (lambda: datetime.now(UTC))
     now = effective_clock().astimezone(UTC)
 
-    analysis_request = payload if isinstance(payload, AnalysisChatRequest) else None
-    scene = AiScene.ANALYSIS_CHAT if analysis_request is not None else AiScene.ASSISTANT_CHAT
-    # 固定场景只接受服务端构造的单条消息，不进入审批续跑分支。
-    if isinstance(payload, AnalysisChatRequest):
-        payload = AiChatStreamRequest(
-            messages=[{"id": str(uuid4()), "role": "user", "parts": [{"type": "text", "text": "分析问答"}]}]
-        )
-    # 1) 校验页面语境路由名（不合法立即返回 422 ai_context_route_unknown）
-    context_summary, context_suffix = _build_context_instruction_suffix(payload.context)
-
-    # 2) 判断普通对话还是审批续跑
-    is_resume = (
-        payload.trigger == "resume-approval"
-        or len(payload.messages) == 0
-        or str(payload.messages[-1].get("role") or "") == "assistant"
-    )
     user_title_candidate: str | None = None
     clean_user_message: dict[str, Any] | None = None
-    if not is_resume:
-        user_title_candidate, clean_user_message = _extract_and_validate_latest_user_message(payload.messages)
+    if isinstance(payload, AnalysisChatRequest):
+        # 分析问答的输入只来自服务器解析出的受控意图，不解析助手消息或进入审批续跑。
+        scene = AiScene.ANALYSIS_CHAT
+        context_summary, context_suffix = None, ""
+        is_resume = False
+        trigger = "submit-message"
+    else:
+        scene = AiScene.ASSISTANT_CHAT
+        context_summary, context_suffix = _build_context_instruction_suffix(payload.context)
+        trigger = payload.trigger
+        is_resume = (
+            trigger == "resume-approval" or not payload.messages or payload.messages[-1].get("role") == "assistant"
+        )
+        if not is_resume:
+            user_title_candidate, clean_user_message = _extract_and_validate_latest_user_message(payload.messages)
 
-    # 3) 流前校验会话归属、暂停态、路由、限流并原子占用会话租约
     run_id = uuid4()
     runtime_params = load_agent_runtime_params(ctx.tenant_id, scene)
-    turn: AnalysisTurn | None = None
-    base = None
+    analysis: AnalysisChat | None = None
     lease_until = now + timedelta(seconds=runtime_params.run_timeout_seconds + _CONVERSATION_LEASE_BUFFER_SECONDS)
 
+    actor_account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
+    initial_deps = AiRunDeps(
+        tenant_id=ctx.tenant_id,
+        account_id=actor_account_id,
+        employee_id=employee_id,
+        session_id=session_id,
+        session_version=session_version,
+        tenant_context=ctx,
+        platform_session_factory=platform_session_factory,
+        run_id=run_id,
+        scene=scene,
+        conversation_id=conversation_id,
+        engine_pool=engine_pool,
+        storage_root=storage_root,
+        clock=effective_clock,
+        is_support_session=ctx.is_support_session,
+    )
+    extra_tools_by_name = {t.name: t for t in extra_tools}
+
+    def _tool_lookup(name: str) -> RegisteredAiTool | None:
+        if name in extra_tools_by_name:
+            return extra_tools_by_name[name]
+        return get_registered_tool(name)
+
+    settlement = ChatRunSettlement(initial=initial_deps, tool_lookup=_tool_lookup, is_resume=is_resume)
     async with (
+        settlement.guard_lease_claim(),
         platform_session_factory() as p_sess,
         open_tenant_session(ctx.tenant_id, platform_session=p_sess, engine_pool=engine_pool, now=now) as t_sess,
     ):
@@ -1007,112 +1088,28 @@ async def stream_ai_chat(
             or conv.deleted_at is not None
         ):
             raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
-        canvas_id = conv.canvas_id
-        if analysis_request is not None:
-            fresh = await refresh_tenant_grants(ctx, t_sess, platform_session=p_sess, now=now)
-            intent, comparison = parse_question(analysis_request.question)
-            token = analysis_request.evidence if intent == "facts" else None
-            anchor = None
-            if intent in PROPOSAL_INTENTS:
-                base = analysis_request.proposal
-                if not base:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先选择提案数据集")
-                if await t_sess.scalar(
-                    select(ProposalRow.id).where(
-                        ProposalRow.conversation_id == conversation_id, ProposalRow.turn_id == base.turn_id
-                    )
-                ):
-                    raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
-                try:
-                    catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, t_sess, canvas_id, base)
-                except KeyError, ValueError:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
-                receipt = None
-            else:
-                catalog, receipt = await analysis_service.analysis_snapshot(
-                    fresh, t_sess, canvas_id, token=token, box=secret_box, clock=effective_clock
-                )
-            if intent == "facts":
-                if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
-                if receipt is None:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中汇总节点")
-            user_title_candidate = QUESTIONS[intent]
-            assert clean_user_message is not None
-            clean_user_message["parts"] = [{"type": "text", "text": user_title_candidate}]
-
-            async def recheck() -> None:
-                await verify_live_ai_session_state(deps)
-                async with (
-                    platform_session_factory() as ps,
-                    open_tenant_session(
-                        ctx.tenant_id, platform_session=ps, engine_pool=engine_pool, now=effective_clock()
-                    ) as ts,
-                ):
-                    current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=effective_clock())
-                    if base is not None:
-                        latest = await analysis_service.proposal_input(current, ts, canvas_id, base)
-                        if (
-                            latest != (catalog, anchor, vocabulary)
-                            or current.grants.policy_version != fresh.grants.policy_version
-                        ):
-                            raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
-                        return
-                    snapshot = await analysis_service.analysis_snapshot(
-                        current, ts, canvas_id, token=token, box=secret_box, clock=effective_clock
-                    )
-                    if snapshot != (catalog, receipt):
-                        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布或权限已变更")
-
-            turn = AnalysisTurn(
-                intent,
-                catalog,
-                receipt.facts if receipt else None,
-                recheck,
+        if isinstance(payload, AnalysisChatRequest):
+            analysis = await prepare_analysis_chat(
+                p_sess,
+                t_sess,
+                deps=initial_deps,
+                request=payload,
+                canvas_id=conv.canvas_id,
+                now=now,
+                secret_box=secret_box,
+                settings=settings,
                 retry_limit=runtime_params.read_tool_retries,
-                anchor=anchor,
-                anchor_port=base.anchor_port if base else None,
             )
-            if base:
-                await analysis_service.node_input(fresh, t_sess, base, turn, secret_box, settings)
+            user_title_candidate = analysis.question
+            clean_user_message = {
+                "id": str(uuid4()),
+                "role": "user",
+                "parts": [{"type": "text", "text": analysis.question}],
+            }
         await t_sess.rollback()
 
-        # 先在独立提交事务中原子收敛跨会话、已过期或续跑租约已丢失的悬挂 PAUSED/RESUMING 运行，彻底杜绝 409 死锁
-        if not is_resume and turn is None:
-            async with t_sess.begin():
-                await converge_stale_paused_runs_in_tx(
-                    t_sess,
-                    conversation_id=conversation_id,
-                    current_session_id=session_id,
-                    current_session_version=session_version,
-                    now=now,
-                )
-            # 仍有同会话未过期的有效未决确认批次时，禁止发送新用户消息
-            paused_exists = (
-                await t_sess.execute(
-                    select(AiRun.id).where(
-                        AiRun.conversation_id == conversation_id,
-                        AiRun.status.in_((AiRunStatus.PAUSED, AiRunStatus.RESUMING)),
-                    )
-                )
-            ).first()
-            await t_sess.rollback()
-            if paused_exists is not None:
-                raise AppError(
-                    ErrorCode.AI_CONFIRMATION_INVALID,
-                    "请先处理当前会话中的待确认操作后再发送新消息",
-                    detail={"reason": "batch_pending"},
-                )
-        elif is_resume:
-            # 审批续跑前同样先恢复租约已丢失但尚未消费凭证的中断 RESUMING 运行（或终结已消费过的中断运行）
-            async with t_sess.begin():
-                await converge_stale_paused_runs_in_tx(
-                    t_sess,
-                    conversation_id=conversation_id,
-                    current_session_id=None,
-                    current_session_version=None,
-                    now=now,
-                )
+        if analysis is None:
+            await settlement.reconcile_paused(t_sess, now=now)
 
         # 解析路由并执行单用户 60s 滑窗限流（先读路由再扣限流，确保路由未配置直接 503）
         route = await resolve_scene_route(
@@ -1126,7 +1123,6 @@ async def stream_ai_chat(
         # 结束前面的只读隐式事务，再开启短写事务
         await p_sess.rollback()
         await t_sess.rollback()
-        actor_account_id = ctx.require_human_account_id("服务账号不支持调用 AI 助手对话")
         async with p_sess.begin():
             await check_and_record_user_rate_limit(
                 p_sess,
@@ -1136,74 +1132,11 @@ async def stream_ai_chat(
                 now=now,
             )
 
-        # 原子条件更新占用会话租约（短写事务走统一租户写守卫 P -> T，提交后立即释放锁，绝不跨外部模型调用长持锁）
-        await enter_tenant_write_guard(
-            ctx,
-            p_sess,
-            t_sess,
-            required_permission=AI_ASSISTANT_USE,
-            clock=lambda: now,
-        )
-        claimed_conv = (
-            await t_sess.execute(
-                update(AiConversation)
-                .where(
-                    AiConversation.id == conversation_id,
-                    AiConversation.scene == scene,
-                    AiConversation.employee_id == employee_id,
-                    AiConversation.account_id == actor_account_id,
-                    AiConversation.deleted_at.is_(None),
-                    or_(
-                        AiConversation.active_run_id.is_(None),
-                        AiConversation.active_run_lease_until.is_(None),
-                        AiConversation.active_run_lease_until < now,
-                    ),
-                )
-                .values(active_run_id=run_id, active_run_lease_until=lease_until)
-                .returning(AiConversation.id)
-            )
-        ).scalar_one_or_none()
-        await t_sess.commit()
-        await p_sess.rollback()
-        if claimed_conv is None:
-            raise AppError(ErrorCode.AI_CONVERSATION_BUSY, "该会话已有回复正在进行中，请稍候")
+        await settlement.claim_lease(p_sess, t_sess, now=now, lease_until=lease_until)
 
-    # 封装租约释放函数，保证流前异常或流结束后必定释放
-    async def _release_lease() -> None:
-        release_now = effective_clock().astimezone(UTC)
-        try:
-            async with (
-                platform_session_factory() as p_s,
-                open_tenant_session(
-                    ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=release_now
-                ) as t_s,
-                t_s.begin(),
-            ):
-                await t_s.execute(
-                    update(AiConversation)
-                    .where(
-                        AiConversation.id == conversation_id,
-                        AiConversation.scene == scene,
-                        AiConversation.employee_id == employee_id,
-                        AiConversation.account_id == actor_account_id,
-                        AiConversation.active_run_id == run_id,
-                    )
-                    .values(active_run_id=None, active_run_lease_until=None)
-                )
-        except Exception as exc:
-            logger.warning(
-                "释放 AI 会话租约失败，将随租约到期自动失效",
-                extra={"conversation_id": str(conversation_id), "error_type": type(exc).__qualname__},
-            )
+    settlement.started_mono = time.monotonic()
+    turn = analysis.turn if analysis else None
 
-    extra_tools_by_name = {t.name: t for t in extra_tools}
-
-    def _tool_lookup(name: str) -> RegisteredAiTool | None:
-        if name in extra_tools_by_name:
-            return extra_tools_by_name[name]
-        return get_registered_tool(name)
-
-    prepared_resume: PreparedResumeBatch | None = None
     try:
         async with (
             platform_session_factory() as p_sess,
@@ -1211,539 +1144,109 @@ async def stream_ai_chat(
         ):
             stored_history: list[ModelMessage] = []
             if turn is None:
-                stored_history, _ = await _load_stored_model_history(t_sess, conversation_id)
+                stored_history = await _load_stored_model_history(t_sess, conversation_id)
             await t_sess.rollback()
 
-            if is_resume:
-                # 事务 1（独立提交）：FOR UPDATE 锁 paused 运行行 -> 校验收齐 -> 置 resuming
-                try:
-                    async with t_sess.begin():
-                        (
-                            paused_run_id,
-                            paused_usage_snap,
-                            elapsed_pre_pause_ms,
-                            conf_ids,
-                        ) = await claim_paused_run_for_resume(
-                            t_sess,
-                            conversation_id=conversation_id,
-                            account_id=actor_account_id,
-                            session_id=session_id,
-                            session_version=session_version,
-                            now=now,
-                        )
-                except AppError as exc:
-                    if exc.detail and exc.detail.get("reason") == "session_changed":
-                        # session_changed 已在锁内作废整批凭证并结束暂停运行，需持久化后返回 409
-                        async with t_sess.begin():
-                            await t_sess.execute(
-                                update(AiConfirmation)
-                                .where(
-                                    AiConfirmation.conversation_id == conversation_id,
-                                    AiConfirmation.state == AiConfirmationState.OPEN,
-                                )
-                                .values(
-                                    state=AiConfirmationState.VOID,
-                                    void_reason="session_changed",
-                                    outcome=AiConfirmationOutcome.INVALID,
-                                )
-                            )
-                            await t_sess.execute(
-                                update(AiRun)
-                                .where(
-                                    AiRun.conversation_id == conversation_id,
-                                    AiRun.status == AiRunStatus.PAUSED,
-                                )
-                                .values(
-                                    status=AiRunStatus.STOPPED,
-                                    finish_reason="session_changed",
-                                    finished_at=now,
-                                )
-                            )
-                    raise
-
-                # 事务 2：原子消费已批准凭证、实时重算有效权限与套餐权限码、校验参数与目标版本
-                def _make_check_deps(fresh_tctx: TenantContext) -> AiRunDeps:
-                    return AiRunDeps(
-                        tenant_id=ctx.tenant_id,
-                        account_id=actor_account_id,
-                        employee_id=employee_id,
-                        session_id=session_id,
-                        session_version=session_version,
-                        tenant_context=fresh_tctx,
-                        platform_session_factory=platform_session_factory,
-                        run_id=run_id,
-                        scene=AiScene.ASSISTANT_CHAT,
-                        conversation_id=conversation_id,
-                        engine_pool=engine_pool,
-                        storage_root=storage_root,
-                        clock=effective_clock,
-                        is_support_session=ctx.is_support_session,
-                    )
-
-                async with t_sess.begin():
-                    prepared_resume = await consume_and_verify_resume_batch(
-                        p_sess,
-                        t_sess,
-                        ctx=ctx,
-                        session_id=session_id,
-                        session_version=session_version,
-                        paused_run_id=paused_run_id,
-                        paused_usage_snapshot=paused_usage_snap,
-                        elapsed_pre_pause_ms=elapsed_pre_pause_ms,
-                        confirmation_ids=conf_ids,
-                        stored_history=stored_history,
-                        deps_factory=_make_check_deps,
-                        now=now,
-                        tool_lookup=_tool_lookup,
-                    )
-                    t_sess.add(
-                        AiRun(
-                            id=run_id,
-                            conversation_id=conversation_id,
-                            scene=AiScene.ASSISTANT_CHAT,
-                            run_type=AiRunType.RESUME,
-                            parent_run_id=paused_run_id,
-                            status=AiRunStatus.RUNNING,
-                            elapsed_ms=elapsed_pre_pause_ms,
-                            started_at=now,
-                        )
-                    )
-                effective_ctx = prepared_resume.fresh_tenant_context
-                initial_usage = deserialize_run_usage(prepared_resume.paused_usage_snapshot)
+            deps = await settlement.start_run(p_sess, t_sess, stored_history=stored_history, turn=turn, now=now)
+            if settlement.resume is not None:
+                initial_usage = deserialize_run_usage(settlement.resume.paused_usage_snapshot)
                 effective_run_timeout = runtime_params.remaining_run_timeout_seconds(
-                    prepared_resume.elapsed_pre_pause_ms
+                    settlement.resume.elapsed_pre_pause_ms
                 )
-                elapsed_pre_pause_base_ms = prepared_resume.elapsed_pre_pause_ms
                 adapter_request_data = build_adapter_request_data(
                     conversation_id=conversation_id,
                     messages=[],
                     trigger="submit-message",
                 )
             else:
-                # 普通对话：实时重算当前用户最新有效权限（不读缓存）并写入 running 运行记录
-                effective_ctx = await refresh_tenant_grants(
-                    ctx,
-                    t_sess,
-                    platform_session=p_sess,
-                    now=now,
-                )
-                await t_sess.rollback()
-                async with t_sess.begin():
-                    t_sess.add(
-                        AiRun(
-                            id=run_id,
-                            conversation_id=conversation_id,
-                            scene=scene,
-                            run_type=AiRunType.CHAT,
-                            parent_run_id=None,
-                            status=AiRunStatus.RUNNING,
-                            elapsed_ms=0,
-                            started_at=now,
-                        )
-                    )
                 initial_usage = RunUsage()
                 effective_run_timeout = float(runtime_params.run_timeout_seconds)
-                elapsed_pre_pause_base_ms = 0
                 assert clean_user_message is not None
                 adapter_request_data = build_adapter_request_data(
                     conversation_id=conversation_id,
                     messages=[clean_user_message],
-                    trigger=payload.trigger,
+                    trigger=trigger,
                 )
-    except Exception:
-        await _release_lease()
-        raise
 
-    # 4) 组装 GatewayModel、权限过滤 FunctionToolset、智能体与 AI SDK v7 协议适配器
-    prompt_ver = get_prompt_version(scene, route.prompt_version)
-    full_instructions = prompt_ver.instructions + context_suffix
+        # 装配模型和适配器前结束数据库会话。
+        prompt_ver = get_prompt_version(scene, route.prompt_version)
+        full_instructions = prompt_ver.instructions + context_suffix
 
-    deps = AiRunDeps(
-        tenant_id=ctx.tenant_id,
-        account_id=actor_account_id,
-        employee_id=employee_id,
-        session_id=session_id,
-        session_version=session_version,
-        tenant_context=effective_ctx,
-        platform_session_factory=platform_session_factory,
-        run_id=run_id,
-        scene=scene,
-        analysis=turn,
-        conversation_id=conversation_id,
-        engine_pool=engine_pool,
-        storage_root=storage_root,
-        clock=effective_clock,
-        is_support_session=ctx.is_support_session,
-        approved_confirmations=(prepared_resume.approved_confirmations if prepared_resume is not None else {}),
-    )
-    gateway_model = GatewayModel(
-        route=route,
-        tenant_id=ctx.tenant_id,
-        account_id=actor_account_id,
-        employee_id=employee_id,
-        run_id=run_id,
-        conversation_id=conversation_id,
-        platform_session_factory=platform_session_factory,
-        engine_pool=engine_pool,
-        clock=effective_clock,
-        inner_model_builder=inner_model_builder,
-    )
-    gateway_model.analysis = turn
-    toolset = build_toolset_for_run(
-        tenant_context=effective_ctx,
-        scene=scene,
-        read_tool_retries=runtime_params.read_tool_retries,
-        tool_timeout_seconds=float(runtime_params.tool_timeout_seconds),
-        extra_tools=extra_tools,
-    )
-    agent = (create_analysis_agent if turn else create_chat_agent)(
-        model=gateway_model,
-        instructions=full_instructions,
-        tool_timeout=float(runtime_params.tool_timeout_seconds) + 1.0,
-        toolset=toolset,
-    )
+        gateway_model = GatewayModel(
+            route=route,
+            tenant_id=ctx.tenant_id,
+            account_id=actor_account_id,
+            employee_id=employee_id,
+            run_id=run_id,
+            conversation_id=conversation_id,
+            platform_session_factory=platform_session_factory,
+            engine_pool=engine_pool,
+            clock=effective_clock,
+            inner_model_builder=inner_model_builder,
+        )
+        gateway_model.analysis = turn
+        toolset = build_toolset_for_run(
+            tenant_context=deps.tenant_context,
+            scene=scene,
+            read_tool_retries=runtime_params.read_tool_retries,
+            tool_timeout_seconds=float(runtime_params.tool_timeout_seconds),
+            extra_tools=extra_tools,
+        )
+        agent = (create_analysis_agent if turn else create_chat_agent)(
+            model=gateway_model,
+            instructions=full_instructions,
+            tool_timeout=float(runtime_params.tool_timeout_seconds) + 1.0,
+            toolset=toolset,
+        )
 
-    run_started_mono = time.monotonic()
+        settlement.started_mono = time.monotonic()
 
-    async def _mark_run_terminated(status: AiRunStatus, finish_reason: str) -> None:
-        end_now = effective_clock().astimezone(UTC)
-        total_elapsed = elapsed_pre_pause_base_ms + int((time.monotonic() - run_started_mono) * 1000)
-        try:
-            async with (
-                platform_session_factory() as p_s,
-                open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
-                t_s.begin(),
-            ):
-                run_row = await t_s.get(AiRun, run_id)
-                if run_row is not None:
-                    run_row.status = status
-                    run_row.elapsed_ms = total_elapsed
-                    run_row.finish_reason = finish_reason
-                    run_row.finished_at = end_now
-                if prepared_resume is not None:
-                    parent = await t_s.get(AiRun, prepared_resume.paused_run_id)
-                    if parent is not None and parent.status is AiRunStatus.RESUMING:
-                        parent.status = status
-                        parent.finish_reason = finish_reason
-                        parent.finished_at = end_now
-                    await finalize_confirmation_outcomes(
-                        t_s,
-                        confirmation_ids_by_tool_call=prepared_resume.confirmation_ids_by_tool_call,
-                        outcomes_by_tool_call=deps.confirmation_outcomes,
-                    )
-        except Exception as exc:
-            logger.warning(
-                "回写 AI 运行终止状态失败",
-                extra={"run_id": str(run_id), "error_type": type(exc).__qualname__},
-            )
+        adapter = AdminVercelAIAdapter(
+            agent=agent,
+            run_input=adapter_request_data,
+            context_summary=context_summary,
+            on_stream_error=settlement.on_stream_error,
+        )
 
-    async def _on_stream_error(err_payload: AiErrorPayload, _exc: Exception) -> None:
-        await _mark_run_terminated(AiRunStatus.FAILED, err_payload.code.value.lower())
-
-    async def _on_complete(result: AgentRunResult[Any]) -> AsyncIterator[BaseChunk]:
-        end_now = effective_clock().astimezone(UTC)
-        total_elapsed = elapsed_pre_pause_base_ms + int((time.monotonic() - run_started_mono) * 1000)
-        emitted_cards: list[AiConfirmationCardPayload] = []
-        answer = None
-        proposal_event = None
-        if turn is not None:
-            await turn.check()
-            answer = AnalysisAnswer(
-                run_id=run_id,
-                text=turn.answer(
-                    result.output,
-                    comparison=comparison,
-                    aliases=receipt.aliases if receipt else (),
-                    groups=receipt.groups if receipt else (),
-                ),
-                node_code=turn.facts.node if turn.facts else None,
-                suppressed=bool(turn.facts and turn.facts.suppressed),
-            )
-        async with (
-            platform_session_factory() as p_s,
-            open_tenant_session(ctx.tenant_id, platform_session=p_s, engine_pool=engine_pool, now=end_now) as t_s,
-        ):
-            await p_s.rollback()
-            checked = None
-            if base and turn and turn.batch and result.output == turn.intent:
-                try:
-                    checked = await analysis_service.prepare_proposal(ctx, t_s, base, turn, secret_box, settings)
-                except KeyError, ValueError:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
-                await turn.check()
-                end_now = effective_clock().astimezone(UTC)
-            guard = await enter_tenant_write_guard(
-                ctx,
-                p_s,
-                t_s,
-                required_permission=AI_ASSISTANT_USE,
-                clock=lambda: end_now,
-            )
-            if base and turn and checked:
-                try:
-                    proposal_id = await analysis_service.publish_proposal(
-                        guard.ctx, t_s, conversation_id, run_id, base, turn, checked, end_now
-                    )
-                except KeyError, ValueError:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
-                proposal_event = AnalysisProposal(
-                    proposal_id=proposal_id, turn_id=base.turn_id, base_version=base.draft.version
-                )
-            # 1) 持久化本轮新增模型消息（含经适配器入参的本轮用户消息与助手回复）与 UI 消息
-            if turn is not None and answer is not None:
-                # 不存储原问题、工具载荷、模型文本或旧数值。历史只回放受控意图和结构答复。
-                safe_reply = "历史汇总不保留数值，请重新运行节点查看。" if turn.facts else answer.text
-                turn_new_messages: list[ModelMessage] = [
-                    ModelRequest(parts=[UserPromptPart(QUESTIONS[turn.intent])]),
-                    ModelResponse(parts=[TextPart(safe_reply)]),
-                ]
-            else:
-                all_msgs = result.all_messages()
-                turn_new_messages = (
-                    all_msgs[len(stored_history) :] if len(all_msgs) >= len(stored_history) else result.new_messages()
-                )
-            await _append_messages_in_tx(
-                t_s,
-                conversation_id=conversation_id,
-                run_id=run_id,
-                new_messages=turn_new_messages,
+        event_stream = adapter.run_stream(
+            message_history=stored_history,
+            deferred_tool_results=(settlement.resume.deferred_tool_results if settlement.resume is not None else None),
+            conversation_id=str(conversation_id),
+            run_id=str(run_id),
+            deps=deps,
+            usage_limits=runtime_params.to_usage_limits(),
+            timeout=effective_run_timeout,
+            usage=initial_usage,
+            on_complete=partial(
+                _complete_chat_turn,
+                settlement=settlement,
+                deps=deps,
+                analysis=analysis,
+                history_size=len(stored_history),
                 user_title_candidate=user_title_candidate,
-                now=end_now,
-            )
-
-            # 2) 若是审批续跑，完成父暂停运行并写回本批次执行结果
-            if prepared_resume is not None:
-                parent = await t_s.get(AiRun, prepared_resume.paused_run_id)
-                if parent is not None and parent.status is AiRunStatus.RESUMING:
-                    parent.status = AiRunStatus.COMPLETED
-                    parent.finish_reason = "resumed_completed"
-                    parent.finished_at = end_now
-                emitted_cards.extend(prepared_resume.pre_denied_cards)
-                finalized_cards = await finalize_confirmation_outcomes(
-                    t_s,
-                    confirmation_ids_by_tool_call=prepared_resume.confirmation_ids_by_tool_call,
-                    outcomes_by_tool_call=deps.confirmation_outcomes,
-                )
-                emitted_cards.extend(finalized_cards)
-
-            # 3) 根据输出判定完成或再次暂停生成新确认凭证批次
-            run_row = await t_s.get(AiRun, run_id)
-            assert run_row is not None
-            if isinstance(result.output, DeferredToolRequests):
-                new_cards = await create_confirmations_on_pause(
-                    t_s,
-                    run_row=run_row,
-                    deps=deps,
-                    deferred=result.output,
-                    usage=result.usage,
-                    elapsed_ms=total_elapsed,
-                    ttl_seconds=runtime_params.confirmation_ttl_seconds,
-                    now=end_now,
-                    tool_lookup=_tool_lookup,
-                )
-                emitted_cards.extend(new_cards)
-            else:
-                run_row.status = AiRunStatus.COMPLETED
-                run_row.elapsed_ms = total_elapsed
-                run_row.finish_reason = "stop"
-                run_row.finished_at = end_now
-            await t_s.commit()
-            await p_s.rollback()
-
-        if proposal_event is not None:
-            yield DataChunk(type="data-analysis-proposal", data=proposal_event.model_dump(mode="json"))
-        if answer is not None:
-            yield DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json"))
-        for card in emitted_cards:
-            yield DataChunk(
-                type="data-ai-confirmation",
-                data=card.model_dump(mode="json"),
-            )
-
-    async def _on_cancel(cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
-        reason = "run_timeout" if isinstance(cancelled, RunTimedOut) else "cancelled"
-        await _mark_run_terminated(AiRunStatus.STOPPED, reason)
-        return
-        yield  # pragma: no cover
-
-    adapter = AdminVercelAIAdapter(
-        agent=agent,
-        run_input=adapter_request_data,
-        context_summary=context_summary,
-        on_stream_error=_on_stream_error,
-    )
-
-    event_stream = adapter.run_stream(
-        message_history=stored_history,
-        deferred_tool_results=(prepared_resume.deferred_tool_results if prepared_resume is not None else None),
-        conversation_id=str(conversation_id),
-        run_id=str(run_id),
-        deps=deps,
-        usage_limits=runtime_params.to_usage_limits(),
-        timeout=effective_run_timeout,
-        usage=initial_usage,
-        on_complete=_on_complete,
-        on_cancel=_on_cancel,
-    )
-
-    async def _guarded_event_stream() -> AsyncGenerator[BaseChunk]:
-        session_invalidated = asyncio.Event()
-        invalidation_errors: list[AppError] = []
-        stream_done = asyncio.Event()
-
-        def _trigger_session_invalidation(err: AppError) -> None:
-            if not invalidation_errors:
-                invalidation_errors.append(err)
-            session_invalidated.set()
-
-        def _on_session_changed_notify(raw_payload: str) -> None:
-            try:
-                parsed = json.loads(raw_payload)
-            except json.JSONDecodeError:
-                logger.warning("忽略无法解析的 session_changed 通知", extra={"session_id": str(session_id)})
-                return
-            if not isinstance(parsed, dict) or parsed.get("session_id") != str(session_id):
-                return
-            reason = str(parsed.get("reason") or "revoked")
-            if reason == "stale":
-                _trigger_session_invalidation(
-                    AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，已中止当前对话生成")
-                )
-            elif reason == "tenant_unavailable":
-                _trigger_session_invalidation(
-                    AppError(ErrorCode.TENANT_UNAVAILABLE, "当前工作区已不可用，已中止当前对话生成")
-                )
-            else:
-                _trigger_session_invalidation(
-                    AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，已中止当前对话生成")
-                )
-
-        # 以 session_changed LISTEN 通知为主通道，低频周期看门狗（5 秒）仅作断线兜底校准，避免高频占用平台连接池
-        watchdog_poll_seconds = 5.0
-
-        async def _periodic_session_watchdog() -> None:
-            while not stream_done.is_set() and not session_invalidated.is_set():
-                try:
-                    await verify_live_ai_session_state(deps, check_announcement_gate=False)
-                except AppError as exc:
-                    _trigger_session_invalidation(exc)
-                    return
-                except Exception:
-                    # 看门狗只是 LISTEN 主通道的兜底校准：单次校准失败记录后继续下一轮，不中断正在生成的对话
-                    logger.exception(
-                        "AI 对话会话看门狗校准失败",
-                        extra={"tenant_id": str(deps.tenant_id), "run_id": str(run_id), "session_id": str(session_id)},
-                    )
-                try:
-                    await asyncio.wait_for(stream_done.wait(), timeout=watchdog_poll_seconds)
-                    return
-                except TimeoutError:
-                    continue
-
-        if platform_listener is not None:
-            platform_listener.add_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
-
-        chunk_queue: asyncio.Queue[BaseChunk | BaseException | None] = asyncio.Queue(maxsize=32)
-
-        async def _pump_chunks() -> None:
-            try:
-                async for chunk in event_stream:
-                    await chunk_queue.put(chunk)
-            except BaseException as exc:
-                await chunk_queue.put(exc)
-            else:
-                await chunk_queue.put(None)
-
-        watchdog_task = asyncio.create_task(
-            _periodic_session_watchdog(),
-            name=f"ai-chat-session-watchdog-{run_id}",
+                ttl_seconds=runtime_params.confirmation_ttl_seconds,
+                secret_box=secret_box,
+                settings=settings,
+            ),
+            on_cancel=settlement.on_cancel,
         )
-        producer_task = asyncio.create_task(
-            _pump_chunks(),
-            name=f"ai-chat-stream-producer-{run_id}",
+
+        chunks = guarded_event_stream(
+            event_stream,
+            deps=deps,
+            platform_listener=platform_listener,
+            terminate=settlement.terminate,
+            release_lease=settlement.release_lease,
         )
-        invalid_wait_task = asyncio.create_task(
-            session_invalidated.wait(),
-            name=f"ai-chat-session-invalidated-{run_id}",
+        response = adapter.streaming_response(analysis_event_stream(chunks, run_id=run_id) if turn else chunks)
+        return ChatStreamingResponse(response, chunks, settlement.finish_setup_failure)
+    except BaseException as exc:
+        # 响应尚未交给流，流的 finally 不会运行。只处理本次运行并立即交还租约。
+        await await_completion(
+            settlement.finish_setup_failure(isinstance(exc, asyncio.CancelledError)),
+            cancel_sink=[exc] if isinstance(exc, asyncio.CancelledError) else None,
         )
-        emitted_any = False
-        try:
-            while True:
-                get_task = asyncio.create_task(chunk_queue.get())
-                done, _ = await asyncio.wait(
-                    {get_task, invalid_wait_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if invalid_wait_task in done:
-                    if not get_task.done():
-                        get_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await get_task
-                    producer_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await producer_task
-                    await _mark_run_terminated(AiRunStatus.STOPPED, "session_invalidated")
-                    if emitted_any and invalidation_errors:
-                        err = invalidation_errors[0]
-                        err_payload = AiErrorPayload(code=err.code, message=err.message, detail=err.detail)
-                        yield DataChunk(
-                            type="data-ai-error",
-                            data=err_payload.model_dump(mode="json"),
-                        )
-                    break
-
-                item = get_task.result()
-                if item is None:
-                    break
-                if isinstance(item, BaseException):
-                    raise item
-                emitted_any = True
-                yield item
-        finally:
-            stream_done.set()
-            if platform_listener is not None:
-                platform_listener.remove_channel_observer(SESSION_CHANGED_CHANNEL, _on_session_changed_notify)
-            for bg_task in (invalid_wait_task, watchdog_task, producer_task):
-                if not bg_task.done():
-                    bg_task.cancel()
-            await asyncio.gather(invalid_wait_task, watchdog_task, producer_task, return_exceptions=True)
-            await _release_lease()
-
-    async def safe_stream() -> AsyncIterator[BaseChunk]:
-        # 只放行提交后由服务端生成的答案。工具参数、思考、原始文本和错误绝不进入浏览器。
-        async with contextlib.aclosing(_guarded_event_stream()) as chunks:
-            async for event in chunks:
-                if isinstance(event, StartChunk):
-                    yield StartChunk(message_id=str(run_id))
-                    yield DataChunk(type="data-analysis-progress", data={"stage": "reading"})
-                elif isinstance(event, DataChunk) and event.type == "data-analysis-proposal":
-                    yield DataChunk(
-                        type=event.type, data=AnalysisProposal.model_validate(event.data).model_dump(mode="json")
-                    )
-                elif isinstance(event, DataChunk) and event.type == "data-analysis-answer":
-                    checked = AnalysisAnswer.model_validate(event.data)
-                    yield TextStartChunk(id=str(run_id))
-                    for line in checked.text.splitlines(keepends=True):
-                        yield TextDeltaChunk(id=str(run_id), delta=line)
-                    yield TextEndChunk(id=str(run_id))
-                    yield event
-                elif (isinstance(event, DataChunk) and event.type == "data-ai-error") or isinstance(
-                    event, ErrorChunk | AbortChunk
-                ):
-                    message = "分析问答未完成，请检查权限或重新运行汇总节点"
-                    yield DataChunk(
-                        type="data-ai-error",
-                        data=AiErrorPayload(code=ErrorCode.AI_UNAVAILABLE, message=message).model_dump(mode="json"),
-                    )
-                    yield ErrorChunk(error_text=message)
-                    yield DoneChunk()
-                    return
-                elif isinstance(event, FinishChunk):
-                    yield FinishChunk()
-                elif isinstance(event, DoneChunk):
-                    yield DoneChunk()
-
-    return adapter.streaming_response(safe_stream() if turn else _guarded_event_stream())
+        raise
 
 
 # ---------------------------------------------------------------------------

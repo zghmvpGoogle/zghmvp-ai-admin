@@ -20,7 +20,7 @@ import { retryTenantProvisioning } from '@/api/generated/react-query/tenants/ten
 import { downloadEmployeeExport, retryEmployeeExport } from '@/api/generated/react-query/users/users'
 import { hasPermission } from '@/components/common/Can'
 import { TASK_PERMISSIONS } from '@/features/tasks/constants'
-import { parseContentDispositionFileName, triggerBrowserBlobDownload } from '@/features/tasks/utils/task-helpers'
+import { parseContentDispositionFileName, triggerBrowserBlobDownload } from '@/lib/download'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
 import { useSseEvent, useSseResync } from '@/lib/sse'

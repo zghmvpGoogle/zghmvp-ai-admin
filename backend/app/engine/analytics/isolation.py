@@ -51,6 +51,9 @@ class Exit(IntEnum):
     FAILED = 74
 
 
+_EXIT_WAIT_SECONDS = 0.2
+
+
 class Budget(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     cpu: int = Field(ge=1, le=60)
@@ -136,10 +139,19 @@ class Job:
         self._closed.set()
         self._watchdog.join()
 
+    def _stop_watched_group(self, proc: subprocess.Popen[bytes]) -> bool:
+        # 看门狗在后台线程执行。把失败交给作业检查点，同时继续清理其他进程组。
+        try:
+            self._kill(proc)
+        except IsolationError, OSError:
+            self._failure = IsolationError("无法终止分析进程组")
+            return False
+        return True
+
     def _watch(self) -> None:
         while not self._closed.wait(0.01):
             with self._lock:
-                for proc, cap in self._groups.items():
+                for proc, cap in tuple(self._groups.items()):
                     if cap is None:
                         continue
                     try:
@@ -147,13 +159,26 @@ class Job:
                             self._failure = LimitExceeded("分析工作内存超过上限")
                             break
                     except IsolationError as exc:
-                        # 子进程正常退出后可能不再有常驻记录，退出码由创建方处理。
-                        if proc.poll() is None:
-                            self._failure = exc
-                            break
+                        if proc.poll() is not None:
+                            continue
+                        # Darwin 可能先撤销常驻记录，稍后才交付退出码。监测失败仍立即停组，
+                        # 确认正常退出或校验失败后仍由管道核对结束帧或还原业务错误。
+                        if not self._stop_watched_group(proc):
+                            for sibling in tuple(self._groups):
+                                if sibling is not proc:
+                                    self._stop_watched_group(sibling)
+                            return
+                        try:
+                            if proc.wait(timeout=_EXIT_WAIT_SECONDS) in (0, Exit.INVALID):
+                                continue
+                        except subprocess.TimeoutExpired, OSError:
+                            # 退出状态未知时保留原始监测失败。
+                            pass
+                        self._failure = exc
+                        break
                 if self._failure or monotonic() >= self.deadline:
                     for proc in tuple(self._groups):
-                        self._kill(proc)
+                        self._stop_watched_group(proc)
                     return
 
     def check(self) -> None:
@@ -165,7 +190,7 @@ class Job:
             raise TimeoutError("分析运行超时")
 
     def _kill(self, proc: subprocess.Popen[bytes]) -> None:
-        # 持锁登记已发信号的组。取消、超时和管道清理可能并发，只有创建方负责 wait。
+        # 持锁登记已发信号的组。取消、超时和管道清理可能并发，创建方始终负责最终回收。
         if proc not in self._groups:
             return
         if proc.returncode is not None:
@@ -258,7 +283,7 @@ class Job:
             with self._lock:
                 self.check()
                 try:
-                    code = proc.wait(timeout=0.2)
+                    code = proc.wait(timeout=_EXIT_WAIT_SECONDS)
                 except subprocess.TimeoutExpired:
                     raise IsolationError("分析进程管道中断") from exc
             if code == Exit.LIMIT:

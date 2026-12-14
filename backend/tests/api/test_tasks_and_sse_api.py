@@ -350,15 +350,13 @@ def test_c1_c2_c3_task_visibility_progress_failure_and_manual_retry(
 
                 # C2：注入技术异常运行真实 Procrastinate worker -> failed, retryable=True, 安全中文原因不含原始异常文本
                 raw_exc_secret = "SECRET_DISK_IO_STACK_9981"
-                original_render = exports_service.render_xlsx_bytes
 
-                def _boom_render(**kwargs: object) -> bytes:
-                    _ = kwargs
+                def fail_save(*_args: object) -> None:
                     raise OSError(raw_exc_secret)
 
-                monkeypatch.setattr(exports_service, "render_xlsx_bytes", _boom_render)
-                asyncio.run(drain_queued_tasks_once(db_url, file_storage_root=storage_root))
-                monkeypatch.setattr(exports_service, "render_xlsx_bytes", original_render)
+                with monkeypatch.context() as failure:
+                    failure.setattr(exports_service.Workbook, "save", fail_save)
+                    asyncio.run(drain_queued_tasks_once(db_url, file_storage_root=storage_root))
 
                 r_failed_task = client.get(f"/api/v1/me/tasks/{business_op_id}", headers=_auth(chen_a_tok))
                 assert r_failed_task.status_code == 200

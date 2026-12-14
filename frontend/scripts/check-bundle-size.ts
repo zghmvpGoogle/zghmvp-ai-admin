@@ -31,11 +31,11 @@ function readSourcemapSources(jsFileName: string): string[] {
   if (!existsSync(mapPath)) {
     return []
   }
-  const parsed = JSON.parse(readFileSync(mapPath, 'utf8')) as SourceMapPayload
-  if (!Array.isArray(parsed.sources)) {
+  const parsed = JSON.parse(readFileSync(mapPath, 'utf8')) as SourceMapPayload | null
+  if (!Array.isArray(parsed?.sources) || !parsed.sources.every((item): item is string => typeof item === 'string')) {
     return []
   }
-  return parsed.sources.filter((item): item is string => typeof item === 'string')
+  return parsed.sources
 }
 
 function main(): void {
@@ -50,6 +50,10 @@ function main(): void {
   const jsFiles = readdirSync(ASSETS_DIR)
     .filter((fileName) => fileName.endsWith('.js'))
     .sort((a, b) => a.localeCompare(b))
+
+  for (const entry of initialSet) {
+    if (!jsFiles.includes(entry)) throw new Error(`[bundle-gate] 首屏脚本缺失：${entry}`)
+  }
 
   const metrics: JsAssetMetric[] = jsFiles.map((fileName) => {
     const buffer = readFileSync(resolve(ASSETS_DIR, fileName))

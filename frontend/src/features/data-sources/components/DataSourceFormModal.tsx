@@ -1,6 +1,6 @@
 import { Alert, Button, Input, Modal, TextArea } from '@heroui/react'
 import { Database, PlugZap } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import {
   DataSourceDbKind,
@@ -68,6 +68,8 @@ interface FormFieldErrors {
   schema_name?: string
   username?: string
   password?: string
+  // 编辑时的跨字段校验只在连接目标仍有变化时生效，独立保留服务端字段错误。
+  targetPassword?: string
   allowed_tables?: string
 }
 
@@ -97,8 +99,11 @@ function DataSourceFormModalContent({
   const [allowedTablesText, setAllowedTablesText] = useState(() =>
     mode === 'edit' && target ? (target.allowed_tables ?? []).join('\n') : '',
   )
-  const [fieldErrors, setFieldErrors] = useState<FormFieldErrors>({})
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [saveFields, setSaveFields] = useState<FormFieldErrors>({})
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [previewError, setPreviewError] = useState<{ fields: FormFieldErrors; message?: string } | null>(null)
+  const fieldErrors = { ...saveFields, ...previewError?.fields }
+  const submitErrors = [...new Set([saveError, previewError?.message].filter((message) => message != null))]
   const [previewResult, setPreviewResult] = useState<DataSourceConnectionTestResponse | null>(null)
 
   const parsedTables = useMemo(() => parseAllowedTablesInput(allowedTablesText), [allowedTablesText])
@@ -117,76 +122,19 @@ function DataSourceFormModalContent({
   const isSubmitting = createMutation.isPending || updateMutation.isPending
   const isPreviewing = previewMutation.isPending
 
-  const validateConnectionFields = (requirePasswordOnCreate: boolean): boolean => {
-    const errors: FormFieldErrors = {}
-    const cleanHost = host.trim()
-    const cleanDb = databaseName.trim()
-    const cleanSchema = schemaName.trim()
-    const cleanUser = username.trim()
-
-    if (!cleanHost) {
-      errors.host = '请输入数据库主机地址'
-    } else if (cleanHost.length > 255) {
-      errors.host = '主机地址长度不能超过 255 个字符'
-    }
-
-    if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) {
-      errors.port = '端口须为 1–65535 之间的整数'
-    }
-
-    if (!cleanDb) {
-      errors.database_name = '请输入业务数据库名'
-    } else if (cleanDb.length > 63) {
-      errors.database_name = '数据库名长度不能超过 63 个字符'
-    }
-
-    if (!cleanSchema || !SCHEMA_REGEX.test(cleanSchema)) {
-      errors.schema_name = 'Schema 须为合法 SQL 标识符（字母或下划线开头）'
-    }
-
-    if (!cleanUser) {
-      errors.username = '请输入只读数据库账号'
-    } else if (cleanUser.length > 63) {
-      errors.username = '账号长度不能超过 63 个字符'
-    }
-
-    if (requirePasswordOnCreate && mode === 'create' && !password) {
-      errors.password = '请输入只读数据库密码'
-    } else if (mode === 'edit' && requiresPasswordOnEdit && !password.trim()) {
-      errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
-    }
-
-    setFieldErrors((prev) => ({ ...prev, ...errors }))
-    return Object.keys(errors).length === 0
+  const previewVersion = useRef(0)
+  const invalidatePreview = () => {
+    previewVersion.current += 1
+    setPreviewResult(null)
+    setPreviewError(null)
   }
 
-  const validateBeforeSubmit = (): boolean => {
+  const connectionErrors = (): FormFieldErrors => {
     const errors: FormFieldErrors = {}
-    const cleanCode = code.trim()
-    const cleanName = name.trim()
-    const cleanDesc = description.trim()
     const cleanHost = host.trim()
     const cleanDb = databaseName.trim()
     const cleanSchema = schemaName.trim()
     const cleanUser = username.trim()
-
-    if (mode === 'create') {
-      if (!cleanCode) {
-        errors.code = '请输入数据源编码'
-      } else if (!CODE_REGEX.test(cleanCode)) {
-        errors.code = '须以小写字母开头，仅含小写字母、数字、下划线或连字符，长度 2–32 位'
-      }
-    }
-
-    if (!cleanName) {
-      errors.name = '请输入数据源名称'
-    } else if (cleanName.length > 64) {
-      errors.name = '数据源名称长度不能超过 64 个字符'
-    }
-
-    if (cleanDesc.length > 200) {
-      errors.description = '用途说明长度不能超过 200 个字符'
-    }
 
     if (!cleanHost) {
       errors.host = '请输入数据库主机地址'
@@ -217,7 +165,33 @@ function DataSourceFormModalContent({
     if (mode === 'create' && !password) {
       errors.password = '请输入只读数据库密码'
     } else if (mode === 'edit' && requiresPasswordOnEdit && !password.trim()) {
-      errors.password = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
+      errors.targetPassword = TARGET_CHANGE_PASSWORD_REQUIRED_MESSAGE
+    }
+
+    return errors
+  }
+
+  const validateBeforeSubmit = (): boolean => {
+    const errors = connectionErrors()
+    const cleanCode = code.trim()
+    const cleanName = name.trim()
+    const cleanDesc = description.trim()
+    if (mode === 'create') {
+      if (!cleanCode) {
+        errors.code = '请输入数据源编码'
+      } else if (!CODE_REGEX.test(cleanCode)) {
+        errors.code = '须以小写字母开头，仅含小写字母、数字、下划线或连字符，长度 2–32 位'
+      }
+    }
+
+    if (!cleanName) {
+      errors.name = '请输入数据源名称'
+    } else if (cleanName.length > 64) {
+      errors.name = '数据源名称长度不能超过 64 个字符'
+    }
+
+    if (cleanDesc.length > 200) {
+      errors.description = '用途说明长度不能超过 200 个字符'
     }
 
     if (parsedTables.invalidNames.length > 0) {
@@ -229,15 +203,16 @@ function DataSourceFormModalContent({
       }
     }
 
-    setFieldErrors(errors)
+    setSaveFields(errors)
     return Object.keys(errors).length === 0
   }
 
   const handlePreviewConnection = async () => {
-    setSubmitError(null)
-    setPreviewResult(null)
-    setFieldErrors({})
-    if (!validateConnectionFields(true)) {
+    invalidatePreview()
+    const version = previewVersion.current
+    const errors = connectionErrors()
+    if (Object.keys(errors).length > 0) {
+      setPreviewError({ fields: errors })
       return
     }
     try {
@@ -253,25 +228,23 @@ function DataSourceFormModalContent({
           ssl_mode: sslMode,
         },
       })
-      if (res.status === 200) {
+      if (version === previewVersion.current && res.status === 200) {
         setPreviewResult(res.data)
       }
     } catch (error) {
-      const fieldMap = extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS)
-      if (Object.keys(fieldMap).length > 0) {
-        setFieldErrors((prev) => ({ ...prev, ...fieldMap }))
-      }
-      const resolved = resolveDataSourceActionError(error)
-      if (resolved) {
-        setSubmitError(resolved.message)
-      }
+      if (version !== previewVersion.current) return
+      setPreviewError({
+        fields: extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS),
+        message: resolveDataSourceActionError(error)?.message,
+      })
     } finally {
       previewMutation.reset()
     }
   }
 
   const handleSubmit = async () => {
-    setSubmitError(null)
+    setPreviewError(null)
+    setSaveError(null)
     if (!validateBeforeSubmit()) {
       return
     }
@@ -323,11 +296,11 @@ function DataSourceFormModalContent({
     } catch (error) {
       const fieldMap = extractDataSourceValidationFieldErrors(error, ALLOWED_ERROR_FIELDS)
       if (Object.keys(fieldMap).length > 0) {
-        setFieldErrors((prev) => ({ ...prev, ...fieldMap }))
+        setSaveFields((prev) => ({ ...prev, ...fieldMap }))
       }
       const resolved = resolveDataSourceActionError(error)
       if (resolved) {
-        setSubmitError(resolved.message)
+        setSaveError(resolved.message)
         if (resolved.shouldRefresh) {
           onVersionConflict?.()
         }
@@ -348,11 +321,17 @@ function DataSourceFormModalContent({
       </Modal.Header>
 
       <Modal.Body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
-        {submitError ? (
+        {submitErrors.length > 0 ? (
           <Alert status="danger">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Description>{submitError}</Alert.Description>
+              <Alert.Description>
+                {submitErrors.map((message) => (
+                  <span key={message} className="block">
+                    {message}
+                  </span>
+                ))}
+              </Alert.Description>
             </Alert.Content>
           </Alert>
         ) : null}
@@ -387,7 +366,7 @@ function DataSourceFormModalContent({
               placeholder="例如：sales_dw"
               onChange={(event) => {
                 setCode(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, code: undefined }))
+                setSaveFields((prev) => ({ ...prev, code: undefined }))
               }}
             />
           </FormField>
@@ -400,7 +379,7 @@ function DataSourceFormModalContent({
               placeholder="例如：销售业务数仓（只读）"
               onChange={(event) => {
                 setName(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, name: undefined }))
+                setSaveFields((prev) => ({ ...prev, name: undefined }))
               }}
             />
           </FormField>
@@ -420,8 +399,9 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="例如：10.0.10.21 或 pg-ro.internal"
               onChange={(event) => {
+                invalidatePreview()
                 setHost(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, host: undefined }))
+                setSaveFields((prev) => ({ ...prev, host: undefined }))
               }}
             />
           </FormField>
@@ -437,8 +417,9 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               isInvalid={Boolean(fieldErrors.port)}
               onChange={(next) => {
+                invalidatePreview()
                 setPort(next)
-                setFieldErrors((prev) => ({ ...prev, port: undefined }))
+                setSaveFields((prev) => ({ ...prev, port: undefined }))
               }}
             />
           </FormField>
@@ -458,8 +439,9 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="例如：sales_analytics"
               onChange={(event) => {
+                invalidatePreview()
                 setDatabaseName(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, database_name: undefined }))
+                setSaveFields((prev) => ({ ...prev, database_name: undefined }))
               }}
             />
           </FormField>
@@ -471,8 +453,9 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="public"
               onChange={(event) => {
+                invalidatePreview()
                 setSchemaName(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, schema_name: undefined }))
+                setSaveFields((prev) => ({ ...prev, schema_name: undefined }))
               }}
             />
           </FormField>
@@ -486,8 +469,9 @@ function DataSourceFormModalContent({
               disabled={isSubmitting}
               placeholder="例如：analytics_ro"
               onChange={(event) => {
+                invalidatePreview()
                 setUsername(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, username: undefined }))
+                setSaveFields((prev) => ({ ...prev, username: undefined }))
               }}
             />
           </FormField>
@@ -503,7 +487,7 @@ function DataSourceFormModalContent({
                   : `留空保留原加密密码（${target.password_masked}）`
                 : '服务端以 AES-256-GCM 加密存库'
             }
-            error={fieldErrors.password}
+            error={(requiresPasswordOnEdit && fieldErrors.targetPassword) || fieldErrors.password}
           >
             <Input
               id="ds-password-input"
@@ -519,8 +503,9 @@ function DataSourceFormModalContent({
                   : '请输入只读账号密码'
               }
               onChange={(event) => {
+                invalidatePreview()
                 setPassword(event.target.value)
-                setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                setSaveFields((prev) => ({ ...prev, password: undefined, targetPassword: undefined }))
               }}
             />
           </FormField>
@@ -538,6 +523,7 @@ function DataSourceFormModalContent({
                   next === DataSourceSslMode.prefer ||
                   next === DataSourceSslMode.require
                 ) {
+                  invalidatePreview()
                   setSslMode(next)
                 }
               }}
@@ -559,7 +545,7 @@ function DataSourceFormModalContent({
             placeholder={'monthly_sales_metrics\nemployee_targets'}
             onChange={(event) => {
               setAllowedTablesText(event.target.value)
-              setFieldErrors((prev) => ({ ...prev, allowed_tables: undefined }))
+              setSaveFields((prev) => ({ ...prev, allowed_tables: undefined }))
             }}
           />
           {parsedTables.tables.length > 0 ? (
@@ -599,7 +585,7 @@ function DataSourceFormModalContent({
             placeholder="例如：用于分析销售订单、开票与回款情况"
             onChange={(event) => {
               setDescription(event.target.value)
-              setFieldErrors((prev) => ({ ...prev, description: undefined }))
+              setSaveFields((prev) => ({ ...prev, description: undefined }))
             }}
           />
         </FormField>

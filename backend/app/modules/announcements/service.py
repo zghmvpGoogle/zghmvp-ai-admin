@@ -14,6 +14,7 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.ai.confirmed_writes import record_confirmed_write_in_tx
 from app.auth.authorization import TenantContext, allowed_domains, has_permission_anywhere
 from app.auth.guard import (
     AuthenticatedSession,
@@ -1092,6 +1093,14 @@ async def save_draft(
                 "changed_fields": ",".join(sorted(set(changed_fields))),
                 "version": ann.version,
             },
+        )
+        await record_confirmed_write_in_tx(
+            tenant_session,
+            fresh_ctx,
+            tool_name="announcement_update_draft",
+            target_type="announcement",
+            target_id=ann.id,
+            target_version=expected_version,
         )
         await tenant_session.commit()
         await platform_session.rollback()

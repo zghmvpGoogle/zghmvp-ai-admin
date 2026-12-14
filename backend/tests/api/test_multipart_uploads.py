@@ -6,11 +6,14 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.guard import get_clock
 from app.auth.permissions import FILE_ITEM_READ, FILE_ITEM_UPLOAD
@@ -28,6 +31,7 @@ from app.db.tenant.files import (
     FileStatus,
     MultipartUploadSession,
     MultipartUploadStatus,
+    StoredFile,
     TenantStorageUsage,
 )
 from app.main import create_app
@@ -580,3 +584,62 @@ def test_retention_sweep_expires_unfinished_multipart_and_cleans_orphan_dirs(
             asyncio.run(_sweep_and_check())
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+@pytest.mark.parametrize("failure", ["cleanup", "commit_ack"])
+def test_cleanup_error_after_commit_preserves_completed_file(
+    platform_db_url: str, tmp_path: Path, failure: str
+) -> None:
+    """真实提交后丢失提交应答或清理失败，成品仍由已提交的文件记录持有。"""
+    sample = asyncio.run(build_golden_sample(platform_db_url))
+    tenant = sample.tenants["A"]
+    settings = _make_settings(platform_db_url, tmp_path, secrets.token_hex(32), generate_encryption_key())
+    payload = _build_valid_pdf_payload(65536)
+    try:
+        with TestClient(create_app(settings=settings), base_url="https://testserver") as client:
+            headers = _auth(_login_tenant(client, username=tenant.initial_admin_username, tenant_id=tenant.tenant_id))
+            root = "/api/v1/tenant/files"
+            before = client.get(f"{root}/usage", headers=headers).json()
+            init = client.post(
+                f"{root}/multipart",
+                headers=headers,
+                json={
+                    "category": "business_attachment",
+                    "original_name": "清理测试.pdf",
+                    "total_size_bytes": len(payload),
+                    "part_size_bytes": len(payload),
+                },
+            )
+            assert init.status_code == 201, init.text
+            path = f"{root}/multipart/{init.json()['session_id']}"
+            part = client.put(
+                f"{path}/parts/1", headers={**headers, "Content-Type": "application/octet-stream"}, content=payload
+            )
+            assert part.status_code == 200, part.text
+            commit = AsyncSession.commit
+
+            async def lose_ack(session: AsyncSession) -> None:
+                saving_file = any(isinstance(row, StoredFile) for row in session.identity_map.values())
+                await commit(session)
+                if saving_file:
+                    raise RuntimeError("提交应答中断")
+
+            fault = (
+                patch.object(AsyncSession, "commit", new=lose_ack)
+                if failure == "commit_ack"
+                else patch.object(files_service, "remove_multipart_session_dir", side_effect=RuntimeError("清理中断"))
+            )
+            with fault:
+                failed = client.post(f"{path}/complete", headers=headers)
+            assert failed.status_code == 500
+            assert failed.json()["code"] == ErrorCode.INTERNAL_ERROR
+            saved = client.get(path, headers=headers).json()
+            assert saved["status"] == MultipartUploadStatus.COMPLETED.value
+            after = client.get(f"{root}/usage", headers=headers).json()
+            assert after["file_count"] == before["file_count"] + 1
+            assert after["used_bytes"] == before["used_bytes"] + len(payload)
+            files = list((tmp_path / "tenants" / str(tenant.tenant_id)).rglob(saved["result_file_id"]))
+            assert len(files) == 1
+            assert files[0].read_bytes() == payload
+    finally:
+        asyncio.run(cleanup_golden_sample(sample))

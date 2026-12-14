@@ -10,18 +10,21 @@ import hashlib
 import importlib
 import json
 import logging
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
+from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.tools import Tool
 from pydantic_ai.toolsets import FunctionToolset
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.agent import AiRunDeps
+from app.ai.agent import AiRunDeps, ConsumedConfirmationInfo
 from app.ai.protocol import AiConfirmationCardField, AnnouncementGateInterruptedError
 from app.auth.announcement_gate import (
     count_pending_enforced_platform_announcements,
@@ -33,13 +36,16 @@ from app.auth.tenant_audit import (
     TenantAuditAction,
     TenantAuditAiContext,
     bind_tenant_audit_ai_context,
+    has_confirmed_tool_audit,
     write_tenant_audit,
 )
 from app.auth.workspace_access import verify_support_grant_live, verify_tenant_workspace_access
+from app.core.cancellation import await_completion
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiConfirmationOutcome, AiScene
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.auth_sessions import ServerSession, SessionStatus, SessionType
+from app.db.tenant.ai import AiConfirmation
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.tenancy import open_tenant_session
 
@@ -538,28 +544,9 @@ async def _check_runtime_announcement_gate(deps: AiRunDeps) -> None:
     await verify_live_ai_session_state(deps, check_announcement_gate=True)
 
 
-async def _record_tool_audit(
-    deps: AiRunDeps,
-    *,
-    tool_name: str,
-    args_hash: str,
-    result_status: str,
-    confirmation_id: str | None = None,
-) -> None:
-    """在独立短事务中写入 ai.tool_called（data_access）审计，绝不记录参数明文或返回正文。"""
+@asynccontextmanager
+async def _tool_audit_session(deps: AiRunDeps) -> AsyncGenerator[AsyncSession]:
     now = deps.now()
-    outcome = (
-        TenantAuditOutcome.ALLOWED if result_status in {"ok", "not_found_or_denied"} else TenantAuditOutcome.DENIED
-    )
-    detail: dict[str, Any] = {
-        "tool_name": tool_name,
-        "args_hash": args_hash,
-        "status": result_status,
-        "run_id": str(deps.run_id),
-        "via_ai": True,
-    }
-    if confirmation_id is not None:
-        detail["confirmation_id"] = confirmation_id
     async with (
         deps.platform_session_factory() as p_sess,
         open_tenant_session(
@@ -570,18 +557,187 @@ async def _record_tool_audit(
         ) as t_sess,
         t_sess.begin(),
     ):
-        await write_tenant_audit(
-            t_sess,
-            action=TenantAuditAction.AI_TOOL_CALLED,
-            actor_type=TenantAuditActorType.ACCOUNT,
-            actor_account_id=deps.account_id,
-            actor_employee_id=deps.employee_id,
-            outcome=outcome,
-            denied_reason=None if outcome is TenantAuditOutcome.ALLOWED else result_status,
-            target_type="ai_tool",
-            target_id=deps.run_id,
-            detail=detail,
+        yield t_sess
+
+
+async def _append_tool_audit(
+    session: AsyncSession,
+    deps: AiRunDeps,
+    *,
+    tool_name: str,
+    args_hash: str,
+    result_status: str,
+    confirmation_id: str | None,
+) -> None:
+    outcome = (
+        TenantAuditOutcome.ALLOWED
+        if result_status in {"ok", "not_found_or_denied", "committed_response_failed"}
+        else TenantAuditOutcome.DENIED
+    )
+    detail: dict[str, Any] = {
+        "tool_name": tool_name,
+        "args_hash": args_hash,
+        "status": result_status,
+        "run_id": str(deps.run_id),
+        "via_ai": True,
+    }
+    if confirmation_id is not None:
+        detail["confirmation_id"] = confirmation_id
+    await write_tenant_audit(
+        session,
+        action=TenantAuditAction.AI_TOOL_CALLED,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=deps.account_id,
+        actor_employee_id=deps.employee_id,
+        outcome=outcome,
+        denied_reason=None if outcome is TenantAuditOutcome.ALLOWED else result_status,
+        target_type="ai_tool",
+        target_id=deps.run_id,
+        detail=detail,
+    )
+
+
+async def _record_tool_audit(
+    deps: AiRunDeps,
+    *,
+    tool_name: str,
+    args_hash: str,
+    result_status: str,
+    confirmation_id: str | None = None,
+) -> None:
+    """在独立短事务中写入 ai.tool_called（data_access）审计，绝不记录参数明文或返回正文。"""
+    async with _tool_audit_session(deps) as session:
+        if confirmation_id is not None:
+            # 与提交应答中断后的核对串行。首次审计只锁定本次已消费凭证。
+            await session.scalar(
+                select(AiConfirmation.id).where(AiConfirmation.id == UUID(confirmation_id)).with_for_update()
+            )
+        await _append_tool_audit(
+            session,
+            deps,
+            tool_name=tool_name,
+            args_hash=args_hash,
+            result_status=result_status,
+            confirmation_id=confirmation_id,
         )
+
+
+async def _write_committed(session: AsyncSession, approval: ConsumedConfirmationInfo) -> bool:
+    # 和草稿提交在同一确认行上串行，避免提交应答丢失时读取到旧状态。
+    outcome = await session.scalar(
+        select(AiConfirmation.outcome).where(AiConfirmation.id == approval.confirmation_id).with_for_update()
+    )
+    return outcome is AiConfirmationOutcome.EXECUTED
+
+
+async def _audit_interrupted_write(
+    deps: AiRunDeps, approval: ConsumedConfirmationInfo, result_status: str | None
+) -> None:
+    """只补中断的本次调用。审计提交后也可能收到取消，不重放写入或重复追加。"""
+    async with _tool_audit_session(deps) as session:
+        committed = await _write_committed(session, approval)
+        if result_status is None:
+            result_status = "committed_response_failed" if committed else "cancelled"
+        if await has_confirmed_tool_audit(session, run_id=deps.run_id, confirmation_id=approval.confirmation_id):
+            return
+        await _append_tool_audit(
+            session,
+            deps,
+            tool_name=approval.tool_name,
+            args_hash=approval.args_hash,
+            result_status=result_status,
+            confirmation_id=str(approval.confirmation_id),
+        )
+
+
+async def _write_error_result(
+    deps: AiRunDeps, approval: ConsumedConfirmationInfo, exc: Exception
+) -> tuple[dict[str, str | bool], str]:
+    """写工具不重试。先读业务事务的结果，再区分返回详情失败和真正未写入。"""
+    async with _tool_audit_session(deps) as session:
+        committed = await _write_committed(session, approval)
+    if committed:
+        logger.warning(
+            "AI 写入已提交，返回详情中断",
+            extra={"tool_name": approval.tool_name, "exception_type": type(exc).__qualname__},
+        )
+        status = "committed_response_failed"
+        outcome = AiConfirmationOutcome.EXECUTED
+        result: dict[str, str | bool] = {"ok": True, "message": "写入已提交，详情返回中断，请刷新页面核对。"}
+    elif isinstance(exc, TimeoutError):
+        status = "timeout"
+        outcome = AiConfirmationOutcome.FAILED
+        result = {"ok": False, "message": "写入执行超时，请刷新页面核对草稿实际状态"}
+    elif isinstance(exc, AppError):
+        conflict = exc.code is ErrorCode.OBJECT_VERSION_CONFLICT
+        status = "version_conflict" if conflict else "failed"
+        outcome = AiConfirmationOutcome.VERSION_CONFLICT if conflict else AiConfirmationOutcome.FAILED
+        result = {
+            "ok": False,
+            "code": exc.code.value,
+            "message": "草稿已被他人更新，本次写入未覆盖他人修改，请重新读取最新版本后再发起修改。"
+            if conflict
+            else f"写入执行未完成：{exc.message}，请刷新页面核对实际状态。",
+        }
+    else:
+        logger.exception(
+            "AI 工具执行发生未预期异常",
+            extra={"tool_name": approval.tool_name, "exception_type": type(exc).__qualname__},
+        )
+        status = "unexpected_error"
+        outcome = AiConfirmationOutcome.FAILED
+        result = {"ok": False, "message": "写入执行发生异常，请刷新页面并以审计记录为准核对实际状态。"}
+    deps.confirmation_outcomes[approval.tool_call_id] = (
+        outcome,
+        None if outcome is AiConfirmationOutcome.EXECUTED else str(result["message"]),
+    )
+    return result, status
+
+
+async def _audit_confirmed_write(deps: AiRunDeps, approval: ConsumedConfirmationInfo, status: str | None) -> None:
+    """首次记录与一次补记共用取消保护。业务中断时由凭证给出实际结果。"""
+    try:
+        if status is None:
+            await _audit_interrupted_write(deps, approval, None)
+        else:
+            await _record_tool_audit(
+                deps,
+                tool_name=approval.tool_name,
+                args_hash=approval.args_hash,
+                result_status=status,
+                confirmation_id=str(approval.confirmation_id),
+            )
+    except (asyncio.CancelledError, Exception) as exc:
+        logger.warning("确认写工具审计写入中断，正在核对提交结果", extra={"exception_type": type(exc).__qualname__})
+        # 上一次事务即使已经提交也可能没有回执。若核对或补记再次失败，向上层传播，不重放工具。
+        await _audit_interrupted_write(deps, approval, status)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+
+
+async def _execute_confirmed_write(
+    deps: AiRunDeps,
+    approval: ConsumedConfirmationInfo,
+    invoke: Callable[[], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """确认写工具只执行一次。取消时先完成审计，再将取消交回运行收尾。"""
+    cancellations: list[asyncio.CancelledError] = []
+    try:
+        with bind_tenant_audit_ai_context(TenantAuditAiContext(via_ai=True, confirmation_id=approval.confirmation_id)):
+            result = await invoke()
+    except asyncio.CancelledError as exc:
+        await await_completion(_audit_confirmed_write(deps, approval, None), cancel_sink=[exc])
+        raise
+    except Exception as exc:
+        # 工具已返回具体错误。核对、分类和登记结果全部完成后才能传播外层取消。
+        result, status = await await_completion(_write_error_result(deps, approval, exc), cancel_sink=cancellations)
+    else:
+        deps.confirmation_outcomes[approval.tool_call_id] = (AiConfirmationOutcome.EXECUTED, None)
+        status = "ok"
+    await await_completion(_audit_confirmed_write(deps, approval, status), cancel_sink=cancellations)
+    if cancellations:
+        raise cancellations[0]
+    return result
 
 
 def _make_pydantic_tool(
@@ -631,9 +787,16 @@ def _make_pydantic_tool(
                 detail={"reason": "args_mismatch"},
             ) from None
 
-        # 3) 写入类工具必须持有本次请求已原子消费且匹配 tool_call_id + args_hash 的确认凭证
-        confirmation_id_str: str | None = None
-        ai_audit_ctx: TenantAuditAiContext | None = None
+        async def invoke() -> object:
+            if tool_timeout_seconds is not None and tool_timeout_seconds > 0:
+                return await asyncio.wait_for(spec.handler(deps, validated_params), timeout=tool_timeout_seconds)
+            return await spec.handler(deps, validated_params)
+
+        def project(raw: object) -> dict[str, Any]:
+            projected = raw if isinstance(raw, spec.output_model) else spec.output_model.model_validate(raw)
+            return projected.model_dump(mode="json")
+
+        # 3) 写入类工具必须持有本次请求已原子消费且匹配 tool_call_id + args_hash 的确认凭证。
         if spec.risk is ToolRisk.CONFIRM_WRITE:
             tc_id = ctx.tool_call_id or ""
             consumed = deps.approved_confirmations.get(tc_id)
@@ -664,150 +827,53 @@ def _make_pydantic_tool(
                     "写操作缺少有效的已确认一次性凭证，已拒绝执行",
                     detail={"reason": "args_mismatch"},
                 )
-            confirmation_id_str = str(consumed.confirmation_id)
-            ai_audit_ctx = TenantAuditAiContext(
-                via_ai=True,
-                confirmation_id=consumed.confirmation_id,
-            )
 
-        # 4) 执行业务服务（写入类绑定 via_ai 上下文；只读类做友好错误/超时转换）
+            async def write() -> dict[str, Any]:
+                return project(await invoke())
+
+            return await _execute_confirmed_write(deps, consumed, write)
+
+        # 4) 每次真实执行只读工具都独立追加审计。同一运行内允许多次查询相同参数。
+        status = "cancelled"
         try:
-            with bind_tenant_audit_ai_context(ai_audit_ctx):
-                if tool_timeout_seconds is not None and tool_timeout_seconds > 0:
-                    raw_result = await asyncio.wait_for(
-                        spec.handler(deps, validated_params),
-                        timeout=tool_timeout_seconds,
-                    )
-                else:
-                    raw_result = await spec.handler(deps, validated_params)
+            with bind_tenant_audit_ai_context(None):
+                raw_result = await invoke()
         except TimeoutError:
-            await _record_tool_audit(
-                deps,
-                tool_name=spec.name,
-                args_hash=args_hash,
-                result_status="timeout",
-                confirmation_id=confirmation_id_str,
-            )
-            if spec.risk is ToolRisk.CONFIRM_WRITE:
-                if ctx.tool_call_id:
-                    deps.confirmation_outcomes[ctx.tool_call_id] = (
-                        AiConfirmationOutcome.FAILED,
-                        "执行超时，请刷新页面核对实际状态",
-                    )
-                return {"ok": False, "message": "写入执行超时，请刷新页面核对草稿实际状态"}
+            status = "timeout"
             return "工具执行超时，请缩小查询范围后重试"
         except AppError as exc:
+            status = exc.code.value.lower()
             if deps.scene is AiScene.ANALYSIS_CHAT:
-                await _record_tool_audit(
-                    deps, tool_name=spec.name, args_hash=args_hash, result_status=exc.code.value.lower()
-                )
                 raise AppError(exc.code, "分析工具不可用") from None
-            if spec.risk is ToolRisk.READ_ONLY:
-                if exc.code in {ErrorCode.NOT_FOUND, ErrorCode.PERMISSION_DENIED}:
-                    await _record_tool_audit(
-                        deps,
-                        tool_name=spec.name,
-                        args_hash=args_hash,
-                        result_status="not_found_or_denied",
-                    )
-                    return "无权限或不存在"
-                if exc.code is ErrorCode.VALIDATION_FAILED:
-                    await _record_tool_audit(
-                        deps,
-                        tool_name=spec.name,
-                        args_hash=args_hash,
-                        result_status="validation_failed",
-                    )
-                    raise ModelRetry(f"查询参数有误，请修正：{exc.message}") from None
-                await _record_tool_audit(
-                    deps,
-                    tool_name=spec.name,
-                    args_hash=args_hash,
-                    result_status=exc.code.value.lower(),
-                )
-                return f"工具调用失败：{exc.message}"
-
-            # 写入类严禁重试：记录真实结果并返回中文说明
-            if exc.code is ErrorCode.OBJECT_VERSION_CONFLICT:
-                if ctx.tool_call_id:
-                    deps.confirmation_outcomes[ctx.tool_call_id] = (
-                        AiConfirmationOutcome.VERSION_CONFLICT,
-                        exc.message,
-                    )
-                await _record_tool_audit(
-                    deps,
-                    tool_name=spec.name,
-                    args_hash=args_hash,
-                    result_status="version_conflict",
-                    confirmation_id=confirmation_id_str,
-                )
-                return {
-                    "ok": False,
-                    "code": ErrorCode.OBJECT_VERSION_CONFLICT.value,
-                    "message": "草稿已被他人更新，本次写入未覆盖他人修改，请重新读取最新版本后再发起修改。",
-                }
-            if ctx.tool_call_id:
-                deps.confirmation_outcomes[ctx.tool_call_id] = (
-                    AiConfirmationOutcome.FAILED,
-                    exc.message,
-                )
-            await _record_tool_audit(
-                deps,
-                tool_name=spec.name,
-                args_hash=args_hash,
-                result_status="failed",
-                confirmation_id=confirmation_id_str,
-            )
-            return {
-                "ok": False,
-                "code": exc.code.value,
-                "message": f"写入执行未完成：{exc.message}，请刷新页面核对实际状态。",
-            }
+            if exc.code in {ErrorCode.NOT_FOUND, ErrorCode.PERMISSION_DENIED}:
+                status = "not_found_or_denied"
+                return "无权限或不存在"
+            if exc.code is ErrorCode.VALIDATION_FAILED:
+                status = "validation_failed"
+                raise ModelRetry(f"查询参数有误，请修正：{exc.message}") from None
+            return f"工具调用失败：{exc.message}"
         except Exception as exc:
             logger.exception(
                 "AI 工具执行发生未预期异常",
                 extra={"tool_name": spec.name, "exception_type": type(exc).__qualname__},
             )
-            await _record_tool_audit(
-                deps,
-                tool_name=spec.name,
-                args_hash=args_hash,
-                result_status="unexpected_error",
-                confirmation_id=confirmation_id_str,
-            )
-            if spec.risk is ToolRisk.CONFIRM_WRITE:
-                if ctx.tool_call_id:
-                    deps.confirmation_outcomes[ctx.tool_call_id] = (
-                        AiConfirmationOutcome.FAILED,
-                        "执行发生内部异常，请刷新页面核对",
-                    )
-                return {
-                    "ok": False,
-                    "message": "写入执行发生异常，请刷新页面并以审计记录为准核对实际状态。",
-                }
+            status = "unexpected_error"
             return "工具暂时不可用，请稍后重试"
-
-        # 5) 出参严格按 output_model 白名单投影
-        projected = (
-            raw_result if isinstance(raw_result, spec.output_model) else spec.output_model.model_validate(raw_result)
-        )
-        projected_dict = projected.model_dump(mode="json")
-
-        if spec.risk is ToolRisk.CONFIRM_WRITE and ctx.tool_call_id:
-            deps.confirmation_outcomes[ctx.tool_call_id] = (AiConfirmationOutcome.EXECUTED, None)
-
-        await _record_tool_audit(
-            deps,
-            tool_name=spec.name,
-            args_hash=args_hash,
-            result_status="ok",
-            confirmation_id=confirmation_id_str,
-        )
+        else:
+            # 投影失败需按原契约抛错，禁止把失效结果返回给模型。
+            status = "invalid_output"
+            projected_dict = project(raw_result)
+            status = "ok"
+        finally:
+            # 投影已经抛错或执行已取消时，审计等待期间的重复取消不得覆盖原始异常。
+            await await_completion(
+                _record_tool_audit(deps, tool_name=spec.name, args_hash=args_hash, result_status=status),
+                cancel_sink=[] if status in {"invalid_output", "cancelled"} else None,
+            )
         if deps.analysis is not None:
             deps.analysis.returned.add(spec.name)
         return projected_dict
 
-    is_write = spec.risk is ToolRisk.CONFIRM_WRITE
     tool = Tool.from_schema(
         _wrapped,
         name=spec.name,
@@ -815,8 +881,9 @@ def _make_pydantic_tool(
         json_schema=spec.params_model.model_json_schema(),
         takes_ctx=True,
     )
-    tool.requires_approval = is_write
-    tool.max_retries = 0 if is_write else max(0, int(read_tool_retries))
+    tool.requires_approval = spec.requires_approval
+    fixed = spec.fixed_retries
+    tool.max_retries = fixed if fixed is not None else max(0, int(read_tool_retries))
     return tool
 
 

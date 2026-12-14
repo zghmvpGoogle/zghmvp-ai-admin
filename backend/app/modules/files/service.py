@@ -26,6 +26,7 @@ from app.auth.authorization import TenantContext, align_read_grants_to_snapshot,
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import FILE_ITEM_READ, FILE_ITEM_UPLOAD
 from app.auth.tenant_audit import TenantAuditAction, TenantAuditActorType, TenantAuditOutcome, write_tenant_audit
+from app.core.cancellation import await_completion
 from app.core.config_registry import (
     DEFAULT_UPLOAD_MULTIPART_MAX_SIZE_MB,
     DEFAULT_UPLOAD_MULTIPART_SESSION_TTL_HOURS,
@@ -2514,7 +2515,10 @@ async def complete_multipart_upload(
                 "result_file_id": str(file_id),
             },
         )
-        await tenant_session.commit()
+        # 提交应答丢失时数据库也可能已经落盘。进入提交阶段后只由留存任务核对
+        # 超过 24 小时且未被引用的文件，避免在提交结果未知时误删成品。
+        final_path = None
+        await await_completion(tenant_session.commit())
         if platform_session.in_transaction():
             await platform_session.rollback()
 

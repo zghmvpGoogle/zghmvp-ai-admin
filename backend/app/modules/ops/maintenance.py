@@ -4,7 +4,7 @@
 - 0：全部成功；
 - 1：预检不通过、冷备失败或前置条件不满足（升级未触碰任何数据库 DDL）；
 - 2：平台库升级失败（单事务自动回滚，未触碰任何租户库）；
-- 3：平台库升级成功，但至少一个租户库迁移失败（失败租户已标记维护中，其余租户正常）；
+- 3：平台库升级成功，但有租户执行失败或正在迁移，实际提交情况见运行记录；
 - 4：平台库或租户库迁移已提交后在收尾写状态、版本核验或审计落盘阶段发生异常（严禁自动回退旧版镜像）。
 
 不注册为 AI 工具：运维升级、冷备与回滚仅由主机/ops 容器 CLI 与系统定时任务调用。
@@ -27,6 +27,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import StatementError
 
 from app.core.config_registry import MIN_RETENTION_BACKUP_DAYS, RETENTION_BACKUP_DAYS_KEY
 from app.core.config_store import (
@@ -60,7 +61,8 @@ from app.tenancy.backup import (
     terminate_and_swap_databases,
     verify_pg_major_version_match,
 )
-from app.tenancy.migrator import migrate_all_tenants
+from app.tenancy.database import extract_pg_sqlstate, format_safe_database_error
+from app.tenancy.migrator import TenantMigrationOutcome, migrate_all_tenants
 from app.tenancy.naming import parse_platform_database_url
 from app.tenancy.schema_version import (
     DEFAULT_ALEMBIC_INI,
@@ -307,6 +309,31 @@ def _try_write_run_json(run_dir: Path, payload: dict[str, object]) -> None:
         _write_run_json(run_dir, payload)
 
 
+@dataclass(frozen=True, slots=True)
+class _SafeMaintenanceError:
+    """维护窗口升级失败的脱敏诊断摘要（严禁承载原始异常正文、连接串或口令）。"""
+
+    summary: str
+    error_type: str
+    sqlstate: str | None
+
+
+def _format_maintenance_error(exc: BaseException, *, prefix: str) -> _SafeMaintenanceError:
+    """保留 BackupToolError 的已脱敏中文摘要；其余异常统一收敛为类型、可选 SQLSTATE 与受控中文摘要。"""
+    raw_orig: BaseException | None = exc.orig if isinstance(exc, StatementError) else None
+    target_exc = raw_orig if raw_orig is not None else exc
+    error_type = type(target_exc).__name__
+    sqlstate = extract_pg_sqlstate(exc)
+    if isinstance(exc, BackupToolError):
+        summary = str(exc).strip() or f"{prefix}（{error_type}）"
+        return _SafeMaintenanceError(summary=summary, error_type=error_type, sqlstate=sqlstate)
+    return _SafeMaintenanceError(
+        summary=format_safe_database_error(exc, prefix=prefix),
+        error_type=error_type,
+        sqlstate=sqlstate,
+    )
+
+
 async def run_maintenance_upgrade(
     *,
     platform_database_url: str,
@@ -390,15 +417,28 @@ async def run_maintenance_upgrade(
                 _write_run_json(run_dir, run_state)
             except Exception as exc:
                 duration = round(time.monotonic() - started_monotonic, 3)
+                safe_err = _format_maintenance_error(exc, prefix="维护窗口冷备失败")
+                logger.warning(
+                    "维护窗口冷备失败",
+                    extra={
+                        "maintenance_run_id": resolved_run_id,
+                        "error_type": safe_err.error_type,
+                        "sqlstate": safe_err.sqlstate,
+                    },
+                )
                 steps_dict = run_state["steps"]
                 assert isinstance(steps_dict, dict)
                 steps_dict["cold_backup"] = {
                     "status": "failed",
                     "duration_seconds": round(time.monotonic() - step1_start, 3),
-                    "error": str(exc),
+                    "error": safe_err.summary,
+                    "error_type": safe_err.error_type,
+                    "sqlstate": safe_err.sqlstate,
                 }
                 run_state["exit_code"] = EXIT_PREFLIGHT_OR_BACKUP_FAILED
-                run_state["error"] = str(exc)
+                run_state["error"] = safe_err.summary
+                run_state["error_type"] = safe_err.error_type
+                run_state["sqlstate"] = safe_err.sqlstate
                 run_state["finished_at"] = datetime.now(UTC).isoformat()
                 _try_write_run_json(run_dir, run_state)
                 return MaintenanceUpgradeResult(
@@ -411,7 +451,7 @@ async def run_maintenance_upgrade(
                     failed_tenant_codes=(),
                     duration_seconds=duration,
                     exceeded_window_budget=duration > MAINTENANCE_WINDOW_BUDGET_SECONDS,
-                    error_message=str(exc),
+                    error_message=safe_err.summary,
                 )
 
             # Step 2: migrate_platform（单事务、lock_timeout=5s，迁移失败回滚退出码 2；提交后异常归入退出码 4）
@@ -426,16 +466,28 @@ async def run_maintenance_upgrade(
                 )
             except Exception as exc:
                 duration = round(time.monotonic() - started_monotonic, 3)
-                safe_err = f"平台库迁移失败并已回滚（{type(exc).__name__}）：{exc}"
+                safe_err = _format_maintenance_error(exc, prefix="平台库迁移失败并已回滚")
+                logger.warning(
+                    "维护窗口平台库迁移失败",
+                    extra={
+                        "maintenance_run_id": resolved_run_id,
+                        "error_type": safe_err.error_type,
+                        "sqlstate": safe_err.sqlstate,
+                    },
+                )
                 steps_dict = run_state["steps"]
                 assert isinstance(steps_dict, dict)
                 steps_dict["migrate_platform"] = {
                     "status": "failed",
                     "duration_seconds": round(time.monotonic() - step2_start, 3),
-                    "error": safe_err[:300],
+                    "error": safe_err.summary,
+                    "error_type": safe_err.error_type,
+                    "sqlstate": safe_err.sqlstate,
                 }
                 run_state["exit_code"] = EXIT_PLATFORM_MIGRATE_FAILED
-                run_state["error"] = safe_err[:300]
+                run_state["error"] = safe_err.summary
+                run_state["error_type"] = safe_err.error_type
+                run_state["sqlstate"] = safe_err.sqlstate
                 run_state["finished_at"] = datetime.now(UTC).isoformat()
                 _try_write_run_json(run_dir, run_state)
                 return MaintenanceUpgradeResult(
@@ -448,7 +500,7 @@ async def run_maintenance_upgrade(
                     failed_tenant_codes=(),
                     duration_seconds=duration,
                     exceeded_window_budget=duration > MAINTENANCE_WINDOW_BUDGET_SECONDS,
-                    error_message=safe_err[:300],
+                    error_message=safe_err.summary,
                 )
 
             platform_ddl_committed = True
@@ -470,13 +522,17 @@ async def run_maintenance_upgrade(
             )
             tenant_platform_engine = create_platform_engine(platform_database_url)
             try:
-                has_active_store = True
                 try:
-                    get_active_config_store()
+                    store = get_active_config_store()
                 except ConfigStoreNotReady:
-                    has_active_store = False
-
-                if has_active_store:
+                    # 独立 CLI 在平台库升级后加载真实配置快照。
+                    store = ConfigStore(
+                        platform_engine=tenant_platform_engine,
+                        secret_box=secret_box if secret_box is not None else SecretBox(generate_encryption_key()),
+                        engine_pool=None,
+                    )
+                    await store.load_platform_snapshot()
+                with bind_config_store(store):
                     tenant_summary = await migrate_all_tenants(
                         platform_engine=tenant_platform_engine,
                         migration_database_url=migration_database_url,
@@ -486,24 +542,6 @@ async def run_maintenance_upgrade(
                         os_user=resolved_user,
                         hostname=resolved_host,
                     )
-                else:
-                    # 独立 CLI 进程（ops maintenance upgrade）在平台库升级后按真实快照绑定 ConfigStore
-                    temp_store = ConfigStore(
-                        platform_engine=tenant_platform_engine,
-                        secret_box=secret_box if secret_box is not None else SecretBox(generate_encryption_key()),
-                        engine_pool=None,
-                    )
-                    await temp_store.load_platform_snapshot()
-                    with bind_config_store(temp_store):
-                        tenant_summary = await migrate_all_tenants(
-                            platform_engine=tenant_platform_engine,
-                            migration_database_url=migration_database_url,
-                            alembic_config=tenant_cfg,
-                            actor_type=AuditActorType.CLI,
-                            actor_description=f"维护窗口升级 ({resolved_user})",
-                            os_user=resolved_user,
-                            hostname=resolved_host,
-                        )
             finally:
                 await tenant_platform_engine.dispose()
             failed_codes = tuple(item.tenant_code for item in (*tenant_summary.failed, *tenant_summary.in_progress))
@@ -515,6 +553,18 @@ async def run_maintenance_upgrade(
                 "duration_seconds": round(time.monotonic() - step3_start, 3),
                 "migrated_count": migrated_count,
                 "failed_tenant_codes": list(failed_codes),
+                # 保留原汇总字段及顺序。这里只记录执行时快照，未确认终态时不能据此推断当前可用性。
+                "tenant_issues": [
+                    {
+                        "tenant_code": item.tenant_code,
+                        "outcome": item.outcome.value,
+                        "status_persisted": item.status_persisted,
+                        "migration_status": item.migration_status.value,
+                        "lifecycle_status": item.lifecycle_status.value,
+                    }
+                    for item in tenant_summary.results
+                    if item.outcome is not TenantMigrationOutcome.SUCCEEDED
+                ],
             }
             _write_run_json(run_dir, run_state)
 
@@ -595,13 +645,27 @@ async def run_maintenance_upgrade(
         duration = round(time.monotonic() - started_monotonic, 3)
         if not ddl_touched:
             err_exit_code = EXIT_PREFLIGHT_OR_BACKUP_FAILED
+            err_prefix = "维护窗口冷备失败"
         elif not platform_ddl_committed:
             err_exit_code = EXIT_PLATFORM_MIGRATE_FAILED
+            err_prefix = "平台库迁移失败并已回滚"
         else:
             err_exit_code = EXIT_POST_MIGRATE_ERROR
-        safe_msg = f"{type(exc).__name__}: {exc}"[:300]
+            err_prefix = "维护窗口升级收尾失败"
+        safe_err = _format_maintenance_error(exc, prefix=err_prefix)
+        logger.warning(
+            err_prefix,
+            extra={
+                "maintenance_run_id": resolved_run_id,
+                "error_type": safe_err.error_type,
+                "sqlstate": safe_err.sqlstate,
+                "exit_code": err_exit_code,
+            },
+        )
         run_state["exit_code"] = err_exit_code
-        run_state["error"] = safe_msg
+        run_state["error"] = safe_err.summary
+        run_state["error_type"] = safe_err.error_type
+        run_state["sqlstate"] = safe_err.sqlstate
         run_state["finished_at"] = datetime.now(UTC).isoformat()
         _try_write_run_json(run_dir, run_state)
         return MaintenanceUpgradeResult(
@@ -614,7 +678,7 @@ async def run_maintenance_upgrade(
             failed_tenant_codes=failed_codes,
             duration_seconds=duration,
             exceeded_window_budget=duration > MAINTENANCE_WINDOW_BUDGET_SECONDS,
-            error_message=safe_msg,
+            error_message=safe_err.summary,
         )
 
 

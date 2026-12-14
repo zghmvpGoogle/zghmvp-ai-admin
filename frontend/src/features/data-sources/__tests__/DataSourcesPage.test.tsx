@@ -4,16 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 
-import {
-  DataSourceDbKind,
-  DataSourceSslMode,
-  DataSourceStatus,
-  ErrorCode,
-  SessionType,
-  type CurrentSessionResponse,
-  type DataSourceItem,
-  type DataSourceTablesResponse,
-} from '@/api/generated/model'
+import { DataSourceStatus, ErrorCode, SessionType, type DataSourceItem } from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
 import { setDefaultApiRuntime } from '@/lib/api-client'
@@ -22,11 +13,9 @@ import { createInMemoryLockProvider, type SessionBroadcastChannel } from '@/lib/
 import { createSessionManager } from '@/lib/session-manager'
 import { sessionStore } from '@/stores/session-store'
 
-const server = setupServer(...handlers)
+import { DS_ID, TENANT_ID, makeSession, makeDataSourceItem, makeTablesResponse } from '@/test/data-source-fixtures'
 
-const TENANT_ID = '00000000-0000-4000-8000-000000000101'
-const DEPT_ROOT_ID = '00000000-0000-4000-8000-000000000201'
-const DS_ID = '00000000-0000-4000-8000-000000000901'
+const server = setupServer(...handlers)
 
 function createNoopChannel(): SessionBroadcastChannel {
   return {
@@ -35,88 +24,6 @@ function createNoopChannel(): SessionBroadcastChannel {
       return () => {}
     },
     close() {},
-  }
-}
-
-function makeSession(permissions: string[]): CurrentSessionResponse {
-  return {
-    session_type: SessionType.tenant,
-    session_version: 2,
-    password_change_required: false,
-    can_enter_platform: false,
-    account: {
-      account_id: '00000000-0000-4000-8000-000000000010',
-      username: 'admin_alpha',
-      display_name: '张明',
-      email: 'admin@alpha.example.com',
-    },
-    tenant: { tenant_id: TENANT_ID, code: 'alpha', name: '阿尔法集团' },
-    employee: {
-      employee_id: '00000000-0000-4000-8000-000000000301',
-      employee_no: 'EMP001',
-      display_name: '张明',
-      primary_department: { department_id: DEPT_ROOT_ID, name: '阿尔法集团' },
-    },
-    menus: [{ key: 'tenant.analysis.data_sources', title: '数据源', path: '/analysis/data-sources' }],
-    permissions,
-  }
-}
-
-function makeDataSourceItem(overrides?: Partial<DataSourceItem>): DataSourceItem {
-  return {
-    id: DS_ID,
-    code: 'sales_dw',
-    name: '销售业务数仓（只读）',
-    description: '用于分析订单与回款数据',
-    db_kind: DataSourceDbKind.postgresql,
-    host: '10.0.10.21',
-    port: 5432,
-    database_name: 'sales_analytics',
-    schema_name: 'public',
-    username: 'analytics_ro',
-    password_masked: '••••••••9012',
-    password_last4: '9012',
-    ssl_mode: DataSourceSslMode.prefer,
-    allowed_tables: ['monthly_sales', 'monthly_collections'],
-    status: DataSourceStatus.enabled,
-    last_tested_at: '2026-12-10T02:00:00Z',
-    last_test_ok: true,
-    last_test_message: '只读连接测试成功（PostgreSQL 18.6）',
-    version: 1,
-    created_by_employee_id: '00000000-0000-4000-8000-000000000301',
-    created_at: '2026-12-09T08:00:00Z',
-    updated_at: '2026-12-10T02:00:00Z',
-    ...overrides,
-  }
-}
-
-function makeTablesResponse(): DataSourceTablesResponse {
-  return {
-    data_source_id: DS_ID,
-    schema_name: 'public',
-    allowed_tables: ['monthly_sales'],
-    tables: [
-      {
-        table_name: 'monthly_sales',
-        exists_in_schema: true,
-        columns: [
-          {
-            column_name: 'employee_no',
-            data_type: 'character varying',
-            udt_name: 'varchar',
-            is_nullable: false,
-            ordinal_position: 1,
-          },
-          {
-            column_name: 'sales_actual',
-            data_type: 'double precision',
-            udt_name: 'float8',
-            is_nullable: false,
-            ordinal_position: 2,
-          },
-        ],
-      },
-    ],
   }
 }
 
@@ -337,12 +244,120 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     await user.type(hostInput, '10.0.10.99')
 
     await user.click(within(dialog).getByRole('button', { name: '测试连接' }))
-    expect(
-      await within(dialog).findByText('修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码'),
-    ).toBeInTheDocument()
+    const passwordError = '修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码'
+    expect(await within(dialog).findByText(passwordError)).toBeInTheDocument()
     expect(previewCalled).toBe(false)
 
     await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
     expect(patchCalled).toBe(false)
+    expect(within(dialog).getByText(passwordError)).toBeInTheDocument()
+    await user.clear(hostInput)
+    await user.type(hostInput, makeDataSourceItem().host)
+    await user.click(within(dialog).getByRole('button', { name: '测试连接' }))
+    expect(await within(dialog).findByText('只读连接测试通过')).toBeInTheDocument()
+    expect(previewCalled).toBe(true)
+    expect(within(dialog).queryByText(passwordError)).not.toBeInTheDocument()
+    expect(patchCalled).toBe(false)
+  })
+
+  test('修改连接参数清除预检错误，保留保存失败的提示和未改字段错误', async () => {
+    const user = userEvent.setup()
+    const invalid = (field: string, message: string) =>
+      HttpResponse.json(
+        {
+          code: ErrorCode.VALIDATION_FAILED,
+          message: '校验未通过',
+          detail: { fields: [{ loc: ['body', field], message }] },
+        },
+        { status: 422 },
+      )
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: [makeDataSourceItem()], total: 1, page: 1, page_size: 20 }),
+      ),
+      http.post('/api/v1/tenant/data-sources/preview-connection', () => invalid('username', '预检账号不匹配')),
+      http.patch('/api/v1/tenant/data-sources/:id', () => invalid('name', '保存名称重复')),
+    )
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
+    const row = (await screen.findByText('销售业务数仓（只读）')).closest('tr')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const preview = dialog.getByRole('button', { name: '测试连接' })
+    const schema = dialog.getByLabelText(/默认 Schema/)
+    await user.click(preview)
+    expect(await dialog.findByText('预检账号不匹配')).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+    await user.type(schema, 'a')
+    expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
+    expect(dialog.queryByText(/输入参数或目标连接校验失败/)).not.toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: '保存修改' }))
+    expect(await dialog.findByText('保存名称重复')).toBeInTheDocument()
+    await user.click(preview)
+    expect(await dialog.findByText('预检账号不匹配')).toBeInTheDocument()
+    expect(dialog.getAllByText(/输入参数或目标连接校验失败/)).toHaveLength(1)
+    await user.type(schema, 'b')
+    expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
+    expect(dialog.getByText('保存名称重复')).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+
+    server.use(
+      http.post('/api/v1/tenant/data-sources/preview-connection', () =>
+        HttpResponse.json({ code: ErrorCode.PERMISSION_DENIED, message: '拒绝', detail: null }, { status: 403 }),
+      ),
+    )
+    await user.click(preview)
+    expect(await dialog.findByText(/操作被拒绝/)).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+    await user.type(schema, 'c')
+    expect(dialog.queryByText(/操作被拒绝/)).not.toBeInTheDocument()
+    expect(dialog.queryByText('预检账号不匹配')).not.toBeInTheDocument()
+    expect(dialog.getByText('保存名称重复')).toBeInTheDocument()
+    expect(dialog.getByText(/输入参数或目标连接校验失败/)).toBeInTheDocument()
+  })
+
+  test.each([true, false, null])('连接参数已变更时丢弃上次预检结果（null 代表请求失败），响应为 %s', async (ok) => {
+    let pendingResolve!: () => void
+    const pending = new Promise<void>((resolve) => {
+      pendingResolve = resolve
+    })
+    let startedResolve!: () => void
+    const started = new Promise<void>((resolve) => {
+      startedResolve = resolve
+    })
+    const user = userEvent.setup()
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: [makeDataSourceItem()], total: 1, page: 1, page_size: 20 }),
+      ),
+      http.post('/api/v1/tenant/data-sources/preview-connection', async () => {
+        startedResolve()
+        await pending
+        if (ok === null)
+          return HttpResponse.json(
+            { code: ErrorCode.PERMISSION_DENIED, message: '拒绝', detail: null },
+            { status: 403 },
+          )
+        return HttpResponse.json({
+          ok,
+          latency_ms: 5,
+          server_version: '18.6',
+          message: '已过期的结果',
+          tested_at: '2026-12-10T02:00:00Z',
+        })
+      }),
+    )
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
+    const row = (await screen.findByText('销售业务数仓（只读）')).closest('tr')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.click(dialog.getByRole('button', { name: '测试连接' }))
+    await started
+    await user.type(dialog.getByLabelText(/PostgreSQL 主机地址/), '2')
+    pendingResolve()
+    await waitFor(() => {
+      expect(dialog.getByRole('button', { name: '保存修改' })).toBeEnabled()
+    })
+    expect(dialog.queryByText(/禁止连接系统内部平台库/)).not.toBeInTheDocument()
+    expect(dialog.queryByText(/已过期的结果/)).not.toBeInTheDocument()
   })
 })

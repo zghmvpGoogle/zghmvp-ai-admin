@@ -1,6 +1,8 @@
 """路由声明架构守卫：检查 operationId、路由类别、权限码、标签、契约样例与统一错误契约。"""
 
 import re
+from collections.abc import Mapping
+from enum import StrEnum
 
 from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
@@ -16,7 +18,16 @@ from app.core.deps import (
 )
 from app.core.errors import is_fastapi_http_validation_error_schema, is_fastapi_validation_error_schema
 
+
+class TenantNonGetReadMode(StrEnum):
+    """租户类非 GET 且声明 :read 权限码路由的显式登记类别。"""
+
+    WRITE_GUARD = "write_guard"
+    READ_ONLY = "read_only"
+
+
 _VALID_CATEGORIES = frozenset(category.value for category in RouteCategory)
+_VALID_TENANT_NON_GET_READ_MODES = frozenset(mode.value for mode in TenantNonGetReadMode)
 _MODULE_ROUTER_RE = re.compile(r"^app\.modules\.([a-z][a-z0-9_]*)\.router$")
 _BUILTIN_DOC_METHODS = frozenset({"GET", "HEAD"})
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
@@ -87,10 +98,19 @@ def _collect_schema_refs(node: object, refs: set[str]) -> None:
             _collect_schema_refs(item, refs)
 
 
-def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
+def route_violations(
+    app: FastAPI,
+    whitelist: frozenset[str],
+    *,
+    tenant_non_get_read_whitelist: Mapping[str, str] | None = None,
+) -> list[str]:
     violations: list[str] = []
     seen_operation_ids: dict[str, str] = {}
     observed_public_or_limited: set[str] = set()
+    observed_tenant_non_get_read: set[str] = set()
+    non_get_read_whitelist: Mapping[str, str] = (
+        tenant_non_get_read_whitelist if tenant_non_get_read_whitelist is not None else {}
+    )
     seen_builtin_paths: set[str] = set()
     openapi = app.openapi()
     paths = openapi.get("paths", {})
@@ -162,6 +182,28 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
                     f"[R1h] tenant 类路由 {route_label} 必须声明并使用 app.auth 的租户权限依赖"
                     "（TenantContextDep / get_tenant_context）"
                 )
+            # R1i: 租户类非 GET 且使用 :read 权限码的路由必须显式登记为 write_guard 或 read_only
+            non_get_methods = [m for m in methods if m not in {"GET", "HEAD", "OPTIONS"}]
+            if (
+                category is RouteCategory.TENANT
+                and non_get_methods
+                and isinstance(permission, str)
+                and permission.strip().endswith(":read")
+                and op_id
+            ):
+                observed_tenant_non_get_read.add(op_id)
+                if op_id not in non_get_read_whitelist:
+                    violations.append(
+                        f"[R1i] tenant 类非 GET 且使用 :read 权限码的路由 {route_label}（{op_id}，{permission}）"
+                        "不在显式白名单中，必须登记为 write_guard 或 read_only"
+                    )
+                else:
+                    mode = non_get_read_whitelist[op_id]
+                    if not isinstance(mode, str) or mode not in _VALID_TENANT_NON_GET_READ_MODES:
+                        violations.append(
+                            f"[R1i] tenant 类非 GET 且使用 :read 权限码的路由 {route_label}（{op_id}）"
+                            f"白名单标记非法：{mode!r}，仅允许 write_guard 或 read_only"
+                        )
         elif category in {RouteCategory.PUBLIC, RouteCategory.LIMITED}:
             if permission is not None:
                 violations.append(f"[R1c] {category.value} 类路由 {route_label} 不得声明权限码（{PERMISSION_KEY}）")
@@ -283,6 +325,12 @@ def route_violations(app: FastAPI, whitelist: frozenset[str]) -> list[str]:
     violations.extend(
         f"[R1d] 白名单中存在未匹配任何公开/限用途接口的残留项：{stale_op_id}"
         for stale_op_id in sorted(whitelist - observed_public_or_limited)
+    )
+
+    # R1i 反向检查：tenant 非 GET :read 白名单不得残留未匹配条目
+    violations.extend(
+        f"[R1i] tenant 类非 GET :read 白名单中存在未匹配任何对应路由的残留项：{stale_op_id}"
+        for stale_op_id in sorted(set(non_get_read_whitelist) - observed_tenant_non_get_read)
     )
 
     return violations

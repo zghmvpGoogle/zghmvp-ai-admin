@@ -12,7 +12,7 @@ import {
   Save,
   Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { CanvasItem, DatasetItem, RunParameters, Position } from '@/api/generated/model'
 import {
@@ -76,10 +76,9 @@ type ModalState =
 interface CanvasPageProps {
   initialCanvasId?: string
   onCanvasChange: (id?: string) => void
-  sourceActions?: ReactNode
 }
 
-export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: CanvasPageProps) {
+export function CanvasPage({ initialCanvasId, onCanvasChange }: CanvasPageProps) {
   const session = useStore(sessionManager.store, (s) => s.session)
   const tenant = session?.tenant?.tenant_id ?? null
   const can = (code: string) => hasPermission(session?.permissions, code)
@@ -687,7 +686,6 @@ export function CanvasPage({ initialCanvasId, onCanvasChange, sourceActions }: C
             className={`${collapsed ? 'hidden' : 'flex'} max-h-36 min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain border-b border-separator bg-surface p-3 @min-[640px]:max-h-none @min-[640px]:w-[208px] @min-[640px]:border-e @min-[640px]:border-b-0`}
           >
             <h2 className="text-xs font-semibold text-muted">数据集</h2>
-            {editable && source.can_add && sourceActions}
             {editable && source.can_add && (
               <div
                 draggable={!busy && plan.nodes.length < 64}

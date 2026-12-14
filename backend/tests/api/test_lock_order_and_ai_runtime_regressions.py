@@ -433,14 +433,13 @@ def test_m06_prelock_order_support_revoke_notify_and_export_retry_lock_order(
                         await engine.dispose()
 
                 asyncio.run(_relay_export())
-                original_render = exports_service.render_xlsx_bytes
 
-                def _fail_render(**_kw: object) -> bytes:
+                def fail_save(*_args: object) -> None:
                     raise OSError("模拟导出渲染失败")
 
-                monkeypatch.setattr(exports_service, "render_xlsx_bytes", _fail_render)
-                asyncio.run(drain_queued_tasks_once(db_url, file_storage_root=storage_root))
-                monkeypatch.setattr(exports_service, "render_xlsx_bytes", original_render)
+                with monkeypatch.context() as failure:
+                    failure.setattr(exports_service.Workbook, "save", fail_save)
+                    asyncio.run(drain_queued_tasks_once(db_url, file_storage_root=storage_root))
 
                 r_retry = client.post(
                     f"/api/v1/tenant/users/exports/{export_id}/retry",

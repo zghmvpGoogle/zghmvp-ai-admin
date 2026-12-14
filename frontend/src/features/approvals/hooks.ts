@@ -21,24 +21,9 @@ import {
   useRejectTenantApproval,
 } from '@/api/generated/react-query/approvals/approvals'
 import { downloadEmployeeExport } from '@/api/generated/react-query/users/users'
+import { parseContentDispositionFileName } from '@/lib/download'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
-
-function parseFileNameFromContentDisposition(headerValue: string | null): string | null {
-  if (!headerValue) {
-    return null
-  }
-  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(headerValue)
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim())
-    } catch {
-      return utf8Match[1].trim()
-    }
-  }
-  const plainMatch = /filename="?([^";]+)"?/i.exec(headerValue)
-  return plainMatch?.[1]?.trim() ?? null
-}
 
 export function usePlatformApprovalsListQuery(params: ListPlatformApprovalsParams, options?: { enabled?: boolean }) {
   return useListPlatformApprovals(params, {
@@ -96,7 +81,7 @@ export function useDownloadArchiveExportMutation() {
       if (response.status !== 200) {
         throw new Error('下载全量导出文件失败')
       }
-      const parsedName = parseFileNameFromContentDisposition(response.headers.get('content-disposition'))
+      const parsedName = parseContentDispositionFileName(response.headers.get('content-disposition'))
       return {
         blob: response.data,
         fileName: parsedName?.trim() || `tenant_archive_${exportId}.xlsx`,

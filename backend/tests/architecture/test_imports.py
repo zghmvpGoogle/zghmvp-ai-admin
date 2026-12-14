@@ -1,5 +1,9 @@
+import subprocess
+import sys
 from graphlib import TopologicalSorter
 from pathlib import Path
+
+import pytest
 
 import app.tasks.dispatch as dispatch_facade
 from tests.architecture.import_rules import (
@@ -14,6 +18,23 @@ from tests.architecture.import_rules import (
 )
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "app.modules.ai.admin_service",
+        "app.modules.audit.retention",
+        "app.modules.ai.service",
+        "app.modules.audit.service",
+    ],
+)
+def test_ai_and_audit_can_be_imported_first(module: str) -> None:
+    # pytest 夹具已导入应用，必须让每个入口在独立解释器中第一个加载。
+    result = subprocess.run(
+        [sys.executable, "-E", "-c", f"import {module}"], cwd=BACKEND_DIR, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_analysis_service_and_proposals_have_no_import_cycle() -> None:
