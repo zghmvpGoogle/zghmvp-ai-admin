@@ -366,6 +366,11 @@ async def _dispatch_pre_db_command(
                     f"以下租户需核查迁移结果：{', '.join(upg.failed_tenant_codes)}。"
                     "请在 run.json 的 steps.migrate_tenants.tenant_issues 中核对执行及提交状态。\n"
                 )
+            if upg.unconfirmed_tenant_codes:
+                stderr.write(
+                    f"以下租户迁移终态未确认或被并发占锁：{', '.join(upg.unconfirmed_tenant_codes)}。"
+                    "按 fail-closed 策略返回退出码 4，须保留全站维护开关并人工核查后再开放。\n"
+                )
             if upg.exceeded_window_budget:
                 stderr.write("警告：本次维护窗口升级总耗时已超过 30 分钟预算。\n")
             if upg.error_message:

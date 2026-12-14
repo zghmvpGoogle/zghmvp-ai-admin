@@ -6,3 +6,11 @@
 
 - 每次发布都有停机时间；最长停机时长（≤ 30 分钟）、计划内 RPO（0 分钟）、意外故障 RPO（≤ 5 分钟，WAL `archive_timeout = 300s`）及意外故障 RTO（单租户 ≤ 30 分钟 / 整实例 ≤ 60 分钟）已签定，见 ADR 0014。
 - 服务启动只要求平台库版本正确，不再要求所有租户库一致。
+
+## 退出码与终态不明租户处置（2026-12-14 补充签定）
+
+“单个租户失败时其余租户照常开放”的前提是该失败租户已在平台库确认落盘隔离（`lifecycle_status` 为 `maintenance` 或 `disabled`、`migration_status` 为 `failed`、`status_persisted = True`）。按 Fail-Fast 原则，区分以下两类非全成功结果：
+
+- **退出码 3（放行健康租户、撤除全站维护开关）**：平台库升级成功，存在迁移失败租户，但**全部**非成功租户均已明确失败并完成平台库状态落盘隔离（`maintenance` 或 `disabled`）。
+- **退出码 4（保留全站维护开关、严禁自动回退旧版镜像）**：平台库或租户库迁移已提交后，在收尾写状态、版本核验或审计落盘阶段发生异常，或**存在任意终态不明租户**——包括停机窗口内出现意外并发占锁（`in_progress`）、平台库终态回写未确认（`status_persisted` 为 `False` 或 `None`）、以及成功终态提交后的收尾清理失败（租户仍处于 `ready` / `completed` 但释放锁或连接异常）。若某租户已确认落盘隔离（`migration_status = failed`、`lifecycle_status` 为 `maintenance` 或 `disabled`、`status_persisted = True`），仅在之后的释放锁或连接清理阶段异常，仍按已确认隔离处理（计入退出码 3 而非 4）。
+- **回写未确认不得自动视为可用**：即便某租户库物理 `alembic_version` 已到 head，只要平台库状态回写未确认，运行时访问判定以平台库状态为准，不得自动放行；须保留全站维护开关，由运维核查 `run.json` 与 `alembic_version` 后显式续跑收敛。

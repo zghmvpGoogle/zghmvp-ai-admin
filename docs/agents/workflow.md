@@ -18,6 +18,7 @@
 
 - 后端（`backend/`）：`uv run ruff check`、`uv run ruff format --check`、`uv run ty check`、`uv run pytest`（默认 pytest-xdist 并行，临时库从会话模板库克隆；`-n0` 只用于排障，机制见 `docs/dev/本地开发环境.md`）。
 - 前端（`frontend/`）：`pnpm lint`、`pnpm typecheck`、`pnpm format:check`、`pnpm test`。改了构建配置、依赖或路由分包时加 `pnpm build`，再用 `git diff --exit-code -- src/routeTree.gen.ts` 核对路由树。手动触发的 CI 每次都执行构建及路由树检查。
+  - 跑完前端命令后，如果 `frontend/pnpm-lock.yaml` 出现差异，必须先查明原因，不得随手 `git checkout` 丢弃。
 - 改了迁移：两套迁移树（`uv run alembic -n platform|tenant …`）各保持单 head 且过 `alembic check`。涉及数据清理时，另用升级前种子验证存量库升级、空库开通与单租户失败续跑，记录文件留存和审计核对结果。
 - 改了后端契约：`pnpm api:generate` 后 `backend/openapi.json` 与 `frontend/src/api/generated/` 和提交一致。
 - E2E：只跑受影响流程的用例，如 `pnpm test:e2e e2e/<相关用例>.spec.ts`。`playwright.config.ts` 固定 `workers: 1`、本地用已装的 Chrome（`channel: 'chrome'`），不执行 `playwright install chromium`。全仓 E2E 只在发版前或主人要求时跑。

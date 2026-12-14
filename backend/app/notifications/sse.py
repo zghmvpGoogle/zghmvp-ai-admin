@@ -576,6 +576,7 @@ class SseConnection:
     queue: asyncio.Queue[_QueuedItem | None] = field(default_factory=lambda: asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE))
     closed: bool = False
     overflowed: bool = False
+    capabilities_stale: bool = False
 
 
 class SseHub:
@@ -1075,7 +1076,11 @@ class SseHub:
         task.add_done_callback(self._background_tasks.discard)
 
     async def _refresh_tenant_capabilities_and_notify(self, tenant_id: UUID, policy_version: int) -> None:
-        """收到 auth_policy_changed 后按统一授权判定重算该租户连接的能力集合并推送 permissions.changed。"""
+        """收到 auth_policy_changed 后按统一授权判定重算该租户连接的能力集合并推送 permissions.changed。
+
+        重算失败时按 fail-closed 立即清空 capabilities 并标记 capabilities_stale=True，保持连接不断开且照常推送
+        permissions.changed；后续心跳周期校准（calibrate_all_connections）或下次策略变更时自动重算恢复。
+        """
         conn_ids = list(self._by_tenant.get(tenant_id, ()))
         if not conn_ids:
             return
@@ -1114,9 +1119,11 @@ class SseHub:
                         if grants.has_permission_anywhere(TASK_ITEM_READ):
                             new_caps.add(TASK_ITEM_READ)
                         conn.capabilities = new_caps
+                        conn.capabilities_stale = False
                     except Exception as exc:
                         # 重算失败时立即清空能力集合，防止保留旧能力继续投递受限事件；连接与变更通知照常保留
                         conn.capabilities = set()
+                        conn.capabilities_stale = True
                         if getattr(t_sess, "in_transaction", None) and t_sess.in_transaction():
                             with contextlib.suppress(Exception):
                                 await t_sess.rollback()
@@ -1145,6 +1152,7 @@ class SseHub:
                 if conn is None or conn.closed or conn.employee_id is None:
                     continue
                 conn.capabilities = set()
+                conn.capabilities_stale = True
                 event = SsePermissionsChangedEvent(
                     tenant_id=tenant_id,
                     session_version=conn.session_version,
@@ -1283,6 +1291,78 @@ class SseHub:
                 )
                 if not decision.allowed:
                     self.close_connection_with_reason(conn, "tenant_unavailable")
+
+        await self._recompute_stale_tenant_capabilities()
+
+    async def _recompute_stale_tenant_capabilities(self) -> None:
+        """在周期校准末尾仅对 capabilities_stale=True 的活跃租户连接重试能力重算（正常路径零额外查询）。"""
+        stale_by_tenant: dict[UUID, list[str]] = {}
+        for conn in list(self._connections.values()):
+            if (
+                conn.closed
+                or not conn.capabilities_stale
+                or conn.session_type is not SessionType.TENANT
+                or conn.tenant_id is None
+                or conn.employee_id is None
+            ):
+                continue
+            stale_by_tenant.setdefault(conn.tenant_id, []).append(conn.connection_id)
+
+        for tenant_id, conn_ids in stale_by_tenant.items():
+            try:
+                async with (
+                    asyncio.timeout(_CALIBRATION_TIMEOUT_SECONDS),
+                    self._platform_session_factory() as p_sess,
+                    open_tenant_session(tenant_id, platform_session=p_sess, engine_pool=self._engine_pool) as t_sess,
+                ):
+                    plan_perms_raw = (
+                        await p_sess.execute(
+                            select(Plan.permission_codes)
+                            .join(Tenant, Tenant.plan_id == Plan.id)
+                            .where(Tenant.id == tenant_id)
+                        )
+                    ).scalar_one_or_none()
+                    plan_permissions = frozenset(str(code) for code in (plan_perms_raw or ()))
+                    if p_sess.in_transaction():
+                        await p_sess.rollback()
+                    for cid in conn_ids:
+                        conn = self._connections.get(cid)
+                        if conn is None or conn.closed or conn.employee_id is None or not conn.capabilities_stale:
+                            continue
+                        try:
+                            grants = await load_tenant_grants(
+                                t_sess,
+                                tenant_id=tenant_id,
+                                employee_id=conn.employee_id,
+                                plan_permissions=plan_permissions,
+                                cache=self._grants_cache,
+                                fresh=True,
+                            )
+                            new_caps: set[str] = set()
+                            if grants.has_permission_anywhere(TASK_ITEM_READ):
+                                new_caps.add(TASK_ITEM_READ)
+                            conn.capabilities = new_caps
+                            conn.capabilities_stale = False
+                        except Exception as exc:
+                            conn.capabilities = set()
+                            conn.capabilities_stale = True
+                            if getattr(t_sess, "in_transaction", None) and t_sess.in_transaction():
+                                with contextlib.suppress(Exception):
+                                    await t_sess.rollback()
+                            logger.warning(
+                                "周期校准重算 SSE 连接租户能力集合失败",
+                                extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
+                            )
+            except Exception as exc:
+                logger.warning(
+                    "周期校准打开租户会话重算 SSE 能力失败",
+                    extra={"tenant_id": str(tenant_id), "error_type": type(exc).__name__},
+                )
+                for cid in conn_ids:
+                    conn = self._connections.get(cid)
+                    if conn is not None and not conn.closed and conn.employee_id is not None:
+                        conn.capabilities = set()
+                        conn.capabilities_stale = True
 
 
 async def compute_platform_sse_capabilities(

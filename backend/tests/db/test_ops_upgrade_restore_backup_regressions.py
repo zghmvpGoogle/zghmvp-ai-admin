@@ -1022,3 +1022,225 @@ def test_d3_cold_backup_error_sanitization_redacts_secrets_and_preserves_backup_
         assert lock_run_data["sqlstate"] == "08006"
         assert caplog.records
         assert all(rec.exc_info is None for rec in caplog.records)
+
+
+def test_q43_exit_code_matrix_distinguishes_confirmed_isolation_from_unconfirmed_states(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Q43/ADR 0006 完整矩阵：仅当全部非成功租户均已确认隔离（maintenance/disabled + failed）时返回 3，
+    任何占锁、首笔未提交、回写未确认或提交后收尾清理失败均返回 4 保留全站维护开关。"""
+    from uuid import uuid4
+
+    import app.modules.ops.maintenance as maintenance_mod
+    from app.db.platform.tenants import TenantLifecycleStatus, TenantMigrationStatus
+    from app.modules.ops.maintenance import EXIT_TENANT_MIGRATE_FAILED
+    from app.tenancy.migrator import MigrateAllTenantsResult, TenantMigrationOutcome, TenantMigrationResult
+
+    def _item(
+        code: str,
+        *,
+        outcome: TenantMigrationOutcome,
+        status_persisted: bool | None,
+        lifecycle_status: TenantLifecycleStatus,
+        migration_status: TenantMigrationStatus,
+    ) -> TenantMigrationResult:
+        return TenantMigrationResult(
+            tenant_id=uuid4(),
+            tenant_code=code,
+            database_name=f"tenant_{code}",
+            outcome=outcome,
+            previous_revision="rev_old",
+            schema_revision="rev_new" if migration_status is TenantMigrationStatus.COMPLETED else "rev_old",
+            previous_lifecycle_status=lifecycle_status,
+            lifecycle_status=lifecycle_status,
+            migration_status=migration_status,
+            status_persisted=status_persisted,
+            error_message=None if outcome is TenantMigrationOutcome.SUCCEEDED else "模拟故障",
+        )
+
+    cases: list[tuple[str, tuple[TenantMigrationResult, ...], int, tuple[str, ...]]] = [
+        (
+            "confirmed_maintenance",
+            (
+                _item(
+                    "t_maint",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=True,
+                    lifecycle_status=TenantLifecycleStatus.MAINTENANCE,
+                    migration_status=TenantMigrationStatus.FAILED,
+                ),
+            ),
+            EXIT_TENANT_MIGRATE_FAILED,
+            (),
+        ),
+        (
+            "confirmed_disabled",
+            (
+                _item(
+                    "t_disabled",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=True,
+                    lifecycle_status=TenantLifecycleStatus.DISABLED,
+                    migration_status=TenantMigrationStatus.FAILED,
+                ),
+            ),
+            EXIT_TENANT_MIGRATE_FAILED,
+            (),
+        ),
+        (
+            "lock_contention_in_progress",
+            (
+                _item(
+                    "t_busy",
+                    outcome=TenantMigrationOutcome.IN_PROGRESS,
+                    status_persisted=False,
+                    lifecycle_status=TenantLifecycleStatus.READY,
+                    migration_status=TenantMigrationStatus.COMPLETED,
+                ),
+            ),
+            EXIT_POST_MIGRATE_ERROR,
+            ("t_busy",),
+        ),
+        (
+            "pre_commit_unpersisted",
+            (
+                _item(
+                    "t_pre",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=False,
+                    lifecycle_status=TenantLifecycleStatus.READY,
+                    migration_status=TenantMigrationStatus.COMPLETED,
+                ),
+            ),
+            EXIT_POST_MIGRATE_ERROR,
+            ("t_pre",),
+        ),
+        (
+            "writeback_unconfirmed",
+            (
+                _item(
+                    "t_unknown",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=None,
+                    lifecycle_status=TenantLifecycleStatus.READY,
+                    migration_status=TenantMigrationStatus.MIGRATING,
+                ),
+            ),
+            EXIT_POST_MIGRATE_ERROR,
+            ("t_unknown",),
+        ),
+        (
+            "post_commit_cleanup_failure",
+            (
+                _item(
+                    "t_cleanup",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=True,
+                    lifecycle_status=TenantLifecycleStatus.READY,
+                    migration_status=TenantMigrationStatus.COMPLETED,
+                ),
+            ),
+            EXIT_POST_MIGRATE_ERROR,
+            ("t_cleanup",),
+        ),
+        (
+            "mixed_isolated_and_unconfirmed",
+            (
+                _item(
+                    "t_maint",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=True,
+                    lifecycle_status=TenantLifecycleStatus.MAINTENANCE,
+                    migration_status=TenantMigrationStatus.FAILED,
+                ),
+                _item(
+                    "t_unknown",
+                    outcome=TenantMigrationOutcome.FAILED,
+                    status_persisted=None,
+                    lifecycle_status=TenantLifecycleStatus.READY,
+                    migration_status=TenantMigrationStatus.MIGRATING,
+                ),
+            ),
+            EXIT_POST_MIGRATE_ERROR,
+            ("t_unknown",),
+        ),
+    ]
+
+    with temporary_platform_database(platform_admin_url) as (_, platform_url):
+        for label, results, expected_rc, expected_unconfirmed in cases:
+
+            async def _fake_migrate_all(
+                *_args: object,
+                _results: tuple[TenantMigrationResult, ...] = results,
+                **_kwargs: object,
+            ) -> MigrateAllTenantsResult:
+                return MigrateAllTenantsResult(results=_results, skipped=())
+
+            monkeypatch.setattr(maintenance_mod, "migrate_all_tenants", _fake_migrate_all)
+            backup_root = tmp_path / f"bk_{label}"
+            res = asyncio.run(
+                run_maintenance_upgrade(
+                    platform_database_url=platform_url,
+                    migration_database_url=platform_url,
+                    backup_root=backup_root,
+                    release_tag=f"v1.2.0-{label}",
+                )
+            )
+            assert res.exit_code == expected_rc, f"{label}: 期望退出码 {expected_rc}，实际 {res.exit_code}"
+            assert res.unconfirmed_tenant_codes == expected_unconfirmed
+            run_data = json.loads((res.run_dir / "run.json").read_text(encoding="utf-8"))
+            assert run_data["exit_code"] == expected_rc
+            step = run_data["steps"]["migrate_tenants"]
+            assert step["unconfirmed_tenant_codes"] == list(expected_unconfirmed)
+            assert step["status"] == ("unconfirmed" if expected_unconfirmed else "partial_failed")
+
+
+def test_d3_reconcile_restored_database_security_sanitizes_raw_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D3 全仓口径统一：单租户恢复安全核对失败时，BackupToolError 不得拼接原始异常文本或连接串/口令。"""
+    import psycopg
+    from sqlalchemy.exc import OperationalError as SAOperationalError
+
+    import app.tenancy.backup as backup_mod
+
+    secret_dsn = "postgresql://mig_user:RestoreSecret#2026!@10.9.8.7:5432/tenant_restored"
+    secret_sql = "ALTER TABLE audit_logs OWNER TO zghmvp_audit_owner /* secret-comment */"
+
+    class _DummyConn:
+        def __enter__(self) -> object:
+            return object()
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    class _DummyEngine:
+        def begin(self) -> _DummyConn:
+            return _DummyConn()
+
+        def dispose(self) -> None:
+            return None
+
+    def _boom(_conn: object) -> None:
+        orig = psycopg.OperationalError(f"permission denied on {secret_dsn}")
+        orig.sqlstate = "42501"
+        raise SAOperationalError(secret_sql, None, orig) from orig
+
+    monkeypatch.setattr(backup_mod, "create_migration_sync_engine", lambda _url: _DummyEngine())
+    monkeypatch.setattr(backup_mod, "restore_and_verify_audit_ownership_and_acls", _boom)
+
+    with pytest.raises(BackupToolError) as exc_info:
+        backup_mod.reconcile_restored_database_security(
+            "postgresql+psycopg://mig_user:RestoreSecret#2026!@10.9.8.7:5432/platform_db",
+            database_name="tenant_restored",
+        )
+
+    msg = str(exc_info.value)
+    assert "恢复数据库 tenant_restored 审计属主与最小权限校验失败" in msg
+    assert "OperationalError" in msg
+    assert "SQLSTATE 42501" in msg
+    assert secret_dsn not in msg
+    assert "RestoreSecret#2026!" not in msg
+    assert secret_sql not in msg

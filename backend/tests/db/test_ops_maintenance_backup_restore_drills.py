@@ -55,6 +55,7 @@ from app.modules.files.storage import StorageNamespace, build_storage_key, resol
 from app.modules.ops.maintenance import (
     EXIT_OK,
     EXIT_PLATFORM_MIGRATE_FAILED,
+    EXIT_POST_MIGRATE_ERROR,
     EXIT_TENANT_MIGRATE_FAILED,
     MaintenanceUpgradeResult,
     run_daily_backup,
@@ -1347,9 +1348,12 @@ def test_upgrade_records_tenant_contention_and_unknown_writeback(
                 ).all()
                 assert states == [(first.code, "ready", "completed"), (second.code, "ready", "migrating")]
                 assert result.failed_tenant_codes == (second.code, first.code)
-                assert result.exit_code == EXIT_TENANT_MIGRATE_FAILED
+                assert result.unconfirmed_tenant_codes == (second.code, first.code)
+                assert result.exit_code == EXIT_POST_MIGRATE_ERROR
                 run = json.loads((result.run_dir / "run.json").read_text(encoding="utf-8"))
                 step = run["steps"]["migrate_tenants"]
+                assert step["status"] == "unconfirmed"
+                assert step["unconfirmed_tenant_codes"] == [second.code, first.code]
                 assert step["tenant_issues"] == [
                     {
                         "tenant_code": first.code,

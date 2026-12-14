@@ -1291,25 +1291,79 @@ def test_c2_support_session_denied_on_analysis_dataset_rename_and_draft_discard(
                 assert r_derive.status_code == 200, r_derive.text
                 assert r_derive.json()["nodes"]
 
-                # 5) 排障会话调用 renameAnalysisDataset -> 必须被写守卫拦截返回 403 PERMISSION_DENIED
-                r_rename = sup_client.patch(
-                    f"/api/v1/tenant/analysis/datasets/{dataset_id}",
-                    headers=_auth(sup_tok),
-                    json={"name": "排障越权改名", "version": 1},
-                )
-                assert r_rename.status_code == 403, r_rename.text
-                assert r_rename.json()["code"] == ErrorCode.PERMISSION_DENIED
-                assert "排障会话仅允许只读操作" in r_rename.json()["message"]
+                # 5) 按 R1i 白名单参数化校验全部 WRITE_GUARD 路由：排障会话调用必须返回 403 PERMISSION_DENIED
+                from tests.architecture.route_rules import TenantNonGetReadMode
+                from tests.architecture.test_routes import TENANT_NON_GET_READ_OPERATIONS
 
-                # 6) 排障会话调用 discardAnalysisDraft -> 必须被写守卫拦截返回 403 PERMISSION_DENIED
-                r_discard = sup_client.delete(
-                    "/api/v1/tenant/analysis/draft",
-                    headers=_auth(sup_tok),
-                    params={"revision": draft_revision},
-                )
-                assert r_discard.status_code == 403, r_discard.text
-                assert r_discard.json()["code"] == ErrorCode.PERMISSION_DENIED
-                assert "排障会话仅允许只读操作" in r_discard.json()["message"]
+                dummy_approval_id = str(uuid4())
+                write_guard_probes: dict[
+                    str, tuple[str, str, dict[str, object] | None, dict[str, str] | None, bool]
+                ] = {
+                    "createTenantApproval": (
+                        "POST",
+                        "/api/v1/tenant/approvals",
+                        {
+                            "action_type": "role.delete",
+                            "target_id": str(uuid4()),
+                            "reason": "排障越权发起审批",
+                        },
+                        None,
+                        False,
+                    ),
+                    "approveTenantApproval": (
+                        "POST",
+                        f"/api/v1/tenant/approvals/{dummy_approval_id}/approve",
+                        {"comment": "排障越权批准"},
+                        None,
+                        False,
+                    ),
+                    "rejectTenantApproval": (
+                        "POST",
+                        f"/api/v1/tenant/approvals/{dummy_approval_id}/reject",
+                        {"comment": "排障越权拒绝"},
+                        None,
+                        False,
+                    ),
+                    "cancelTenantApproval": (
+                        "POST",
+                        f"/api/v1/tenant/approvals/{dummy_approval_id}/cancel",
+                        {"reason": "排障越权撤回"},
+                        None,
+                        False,
+                    ),
+                    "renameAnalysisDataset": (
+                        "PATCH",
+                        f"/api/v1/tenant/analysis/datasets/{dataset_id}",
+                        {"name": "排障越权改名", "version": 1},
+                        None,
+                        True,
+                    ),
+                    "discardAnalysisDraft": (
+                        "DELETE",
+                        "/api/v1/tenant/analysis/draft",
+                        None,
+                        {"revision": draft_revision},
+                        True,
+                    ),
+                }
+                expected_write_guard_ops = {
+                    op_id
+                    for op_id, mode in TENANT_NON_GET_READ_OPERATIONS.items()
+                    if mode is TenantNonGetReadMode.WRITE_GUARD
+                }
+                assert set(write_guard_probes) == expected_write_guard_ops
+                for op_id, (method, url, json_body, query_params, expect_write_guard_msg) in write_guard_probes.items():
+                    resp = sup_client.request(
+                        method,
+                        url,
+                        headers=_auth(sup_tok),
+                        json=json_body,
+                        params=query_params,
+                    )
+                    assert resp.status_code == 403, f"{op_id}: {resp.status_code} {resp.text}"
+                    assert resp.json()["code"] == ErrorCode.PERMISSION_DENIED, op_id
+                    if expect_write_guard_msg:
+                        assert "排障会话仅允许只读操作" in resp.json()["message"], op_id
 
                 # 7) 核对接口与数据库状态均未被修改
                 r_draft_after = admin_client.get("/api/v1/tenant/analysis/draft", headers=_auth(admin_tok))
