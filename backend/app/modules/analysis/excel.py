@@ -24,11 +24,18 @@ from app.auth.permissions import (
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError
 from app.db.tenant.departments import Department
-from app.engine.analytics.excel import SHEET_ROW, Layout, Selection
+from app.engine.analytics.excel import ERROR_MESSAGES, SHEET_ROW, Layout, Selection
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, Limits
 from app.modules.analysis.runs import RunTracker
-from app.modules.analysis.schemas import Classification, DepartmentMode, ExcelInspection, ExcelPreview
+from app.modules.analysis.schemas import (
+    Classification,
+    DepartmentMode,
+    ExcelGridRow,
+    ExcelInspection,
+    ExcelMergedSpan,
+    ExcelPreview,
+)
 
 _DEPARTMENT_INPUT = "_excel_department"
 _RESOLVED = "_resolved_department"
@@ -136,25 +143,47 @@ def _resolve(frame: pl.DataFrame, directory: Departments, mode: DepartmentMode) 
 
 
 def _parse(job: Job, payload: ExcelInspection) -> tuple[Layout, pl.DataFrame]:
+    include_grid = not bool(payload.mapping or payload.department is not None or payload.department_mode is not None)
     try:
         raw = base64.b64decode(payload.xlsx, validate=True)
-        selection = Selection(sheet=payload.sheet, header=payload.header, rows=min(10000, job.limits.source_max_rows))
+        selection = Selection(
+            sheet=payload.sheet,
+            header=payload.header,
+            header_end=payload.header_end,
+            header_separator=payload.header_separator,
+            data_start=payload.data_start,
+            skip_tail_rows=payload.skip_tail_rows,
+            fill_merged_cells=payload.fill_merged_cells,
+            ignore_hidden=payload.ignore_hidden,
+            formula_errors_as_null=payload.formula_errors_as_null,
+            rows=min(10000, job.limits.source_max_rows),
+            file_format=payload.file_format,
+            include_grid=include_grid,
+        )
         with job, job.process("excel") as pipe:
             pipe.send(selection.model_dump_json().encode())
             pipe.send(raw)
+            status = pipe.receive()
+            if status != b"ok":
+                code = status.removeprefix(b"err:").decode("ascii", errors="ignore")
+                message = ERROR_MESSAGES.get(code, ERROR_MESSAGES["corrupted_file"])  # type: ignore[arg-type]
+                raise AppError(ErrorCode.VALIDATION_FAILED, message)
             layout = Layout.model_validate_json(pipe.receive())
             frame = pipe.read_frame(selection.rows) if payload.sheet else pl.DataFrame()
             return layout, frame
+    except AppError:
+        raise
     except IsolationError:
         raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立工作簿解析隔离") from None
     except LimitExceeded:
-        raise AppError(ErrorCode.ANALYSIS_LIMIT, "工作簿超过解析上限，请缩小范围") from None
-    except TimeoutError:
-        raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "工作簿解析超时") from None
-    except ValueError, WorkerCrashed:
         raise AppError(
-            ErrorCode.VALIDATION_FAILED, "请检查工作表和表头，仅支持无宏、公式和外部链接的 .xlsx 文件"
+            ErrorCode.ANALYSIS_LIMIT,
+            "表格超过解析上限（最多 2 MiB、10,000 行或 150,000 单元格），请缩小范围",
         ) from None
+    except TimeoutError:
+        raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "表格解析超时") from None
+    except ValueError, WorkerCrashed:
+        raise AppError(ErrorCode.VALIDATION_FAILED, ERROR_MESSAGES["corrupted_file"]) from None
 
 
 async def inspect(
@@ -182,6 +211,58 @@ async def inspect(
                 await asyncio.gather(work, return_exceptions=True)
 
 
+_DEPARTMENT_HEADER_HINTS = ("department_id", "部门编号", "部门名称", "部门路径", "部门", "所属部门", "主部门")
+
+
+def _parse_numeric_expr(column: str) -> pl.Expr:
+    """兼容千分位逗号、常见货币符号（¥/￥/$）与百分比的纯 Polars 数值解析表达式。"""
+    raw = pl.col(column).cast(pl.String).str.strip_chars()
+    non_empty = pl.when(raw == "").then(None).otherwise(raw)
+    no_comma = non_empty.str.replace_all(",", "")
+    is_pct = no_comma.str.ends_with("%")
+    stripped = (
+        pl.when(is_pct)
+        .then(no_comma.str.slice(0, no_comma.str.len_chars() - 1))
+        .otherwise(no_comma)
+        .str.strip_chars()
+        .str.replace(r"^([+-]?)\s*[¥￥$]\s*", "${1}")
+        .str.strip_chars()
+    )
+    numeric = stripped.cast(pl.Float64, strict=False)
+    return pl.when(is_pct).then(numeric / 100.0).otherwise(numeric)
+
+
+def _match_headers(
+    headers: list[str], separator: str, fields: dict[str, Classification]
+) -> tuple[dict[str, int], int | None]:
+    """按精确表头名或多行表头末级段唯一匹配模板字段与部门列。"""
+    exact = {name: i for i, name in enumerate(headers, 1) if name}
+    leaf_counts: dict[str, list[int]] = {}
+    for i, name in enumerate(headers, 1):
+        if not name:
+            continue
+        leaf = name.rsplit(separator, 1)[-1].strip()
+        if leaf and leaf != name:
+            leaf_counts.setdefault(leaf, []).append(i)
+    unique_leaf = {leaf: idxs[0] for leaf, idxs in leaf_counts.items() if len(idxs) == 1}
+
+    suggested: dict[str, int] = {}
+    for field in fields:
+        if field in exact:
+            suggested[field] = exact[field]
+        elif field in unique_leaf:
+            suggested[field] = unique_leaf[field]
+
+    dept_candidates: list[int] = []
+    for hint in _DEPARTMENT_HEADER_HINTS:
+        if hint in exact and exact[hint] not in dept_candidates:
+            dept_candidates.append(exact[hint])
+        elif hint in unique_leaf and unique_leaf[hint] not in dept_candidates:
+            dept_candidates.append(unique_leaf[hint])
+    department = dept_candidates[0] if len(dept_candidates) == 1 else None
+    return suggested, department
+
+
 def preview(
     ctx: TenantContext,
     payload: ExcelInspection,
@@ -192,17 +273,40 @@ def preview(
     box: SecretBox,
     clock: UtcClock,
 ) -> ExcelPreview:
-    # 任意数据行都可能被指定为表头。未授权前只返回列序号和命中模板的建议，不返回原始表头。
-    indexes = {name: i for i, name in enumerate(layout.headers, 1)}
-    department_columns = [indexes[k] for k in ("department_id", "部门编号", "部门名称", "部门路径") if k in indexes]
+    # 结构探测阶段（未提交映射）仅向本人返回 no-store 拼接表头与前 15 行网格；完成授权后仅返回授权字段预览与凭据。
+    columns = layout.column_letters or [get_column_letter(i) for i in range(1, len(layout.headers) + 1)]
+    suggested, dept_hint = _match_headers(layout.headers, payload.header_separator, fields)
+    is_structure_only = not payload.mapping and payload.department is None and payload.department_mode is None
     result = ExcelPreview(
         sheets=layout.sheets,
-        columns=[get_column_letter(i) for i in range(1, len(indexes) + 1)],
-        suggested={k: indexes[k] for k in fields if k in indexes},
-        department=department_columns[0] if len(department_columns) == 1 else None,
+        columns=columns,
+        headers=layout.headers,
+        total_rows=layout.total_rows,
+        detected_format=layout.detected_format,
+        header_warning=layout.header_warning,
+        grid=[ExcelGridRow(row_number=r.row_number, cells=r.cells) for r in layout.grid] if is_structure_only else [],
+        merged_spans=(
+            [
+                ExcelMergedSpan(
+                    start_row=s.start_row,
+                    end_row=s.end_row,
+                    start_col=s.start_col,
+                    end_col=s.end_col,
+                )
+                for s in layout.merged_spans
+            ]
+            if is_structure_only
+            else []
+        ),
+        suggested=suggested,
+        department=dept_hint,
     )
-    if not payload.mapping and payload.department is None and payload.department_mode is None:
+    if is_structure_only:
         return result
+    if layout.header_warning:
+        raise AppError(ErrorCode.VALIDATION_FAILED, layout.header_warning)
+    if frame.is_empty():
+        raise AppError(ErrorCode.VALIDATION_FAILED, ERROR_MESSAGES["empty_data"])
     if payload.department_mode is None:
         raise AppError(ErrorCode.VALIDATION_FAILED, "请选择部门匹配方式")
     mapping = payload.mapping
@@ -215,24 +319,43 @@ def preview(
         or not positions <= set(range(1, len(layout.headers) + 1))
     ):
         raise AppError(ErrorCode.VALIDATION_FAILED, "请为部门和每个授权字段分别选择不同的列")
+    dept_expr = pl.col(str(payload.department)).cast(pl.String).str.strip_chars()
     data = (
         frame.lazy()
         .select(
             pl.col(SHEET_ROW),
-            pl.col(str(payload.department)).alias(_DEPARTMENT_INPUT),
+            pl.when(dept_expr == "").then(None).otherwise(dept_expr).alias(_DEPARTMENT_INPUT),
             *(pl.col(str(mapping[k])).alias(k) for k in fields),
         )
         .collect()
     )
     data = _resolve(data, allowed, payload.department_mode)
+    normalized_cols: list[pl.Expr] = []
     for name, kind in fields.items():
-        values = data[name].drop_nulls()
-        numeric = values.cast(pl.Float64, strict=False)
-        number = bool(len(values)) and not numeric.null_count() and numeric.is_finite().all()
-        if kind == "measure" and not number:
-            raise AppError(ErrorCode.VALIDATION_FAILED, "度量列须包含数值，且所有非空值都必须是有限数值")
-        result.types[name] = "数值" if number else "文本"
-    data = data.select([*fields, ROW_DEPARTMENT, SHEET_ROW, _DEPARTMENT_INPUT]).cast(structure(fields).schema)
+        non_empty = data.select(
+            pl.col(SHEET_ROW),
+            pl.col(name).cast(pl.String).str.strip_chars().alias("_raw"),
+            _parse_numeric_expr(name).alias("_num"),
+        ).filter(pl.col("_raw").is_not_null() & (pl.col("_raw") != ""))
+        invalid_rows = non_empty.filter(pl.col("_num").is_null() | ~pl.col("_num").is_finite())[SHEET_ROW]
+        is_number = non_empty.height > 0 and len(invalid_rows) == 0
+        if kind == "measure":
+            if non_empty.height == 0:
+                raise AppError(ErrorCode.VALIDATION_FAILED, f"度量列「{name}」缺少有效数值")
+            if len(invalid_rows) > 0:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"度量列「{name}」{_row_hint(invalid_rows)}不是有效有限数值，请检查列映射或单元格格式",
+                )
+            normalized_cols.append(_parse_numeric_expr(name).alias(name))
+        else:
+            normalized_cols.append(pl.col(name).cast(pl.String).alias(name))
+        result.types[name] = "数值" if is_number else "文本"
+    data = (
+        data.with_columns(normalized_cols)
+        .select([*fields, ROW_DEPARTMENT, SHEET_ROW, _DEPARTMENT_INPUT])
+        .cast(structure(fields).schema)
+    )
     binding = Binding(payload.run_id, payload.node_id, payload.dataset_id, payload.version)
     sealed = json.dumps(
         [int(read_clock(clock).timestamp()) + 240, payload.department_mode, data.to_dict(as_series=False)],

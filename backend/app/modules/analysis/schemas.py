@@ -352,24 +352,59 @@ class RunStatus(Strict):
 DepartmentMode = Literal["uuid", "name", "path"]
 
 
+class ExcelGridRow(Strict):
+    row_number: int
+    cells: list[str]
+
+
+class ExcelMergedSpan(Strict):
+    start_row: int
+    end_row: int
+    start_col: int
+    end_col: int
+
+
 class ExcelInspection(Strict):
     run_id: UUID
     node_id: Identifier
     dataset_id: UUID
     version: int = Field(ge=1)
-    xlsx: str = Field(min_length=1, max_length=2796204, repr=False, description="仅本次预检使用的 Base64 工作簿")
+    xlsx: str = Field(min_length=1, max_length=2796204, repr=False, description="仅本次预检使用的 Base64 表格文件")
     sheet: str | None = Field(None, min_length=1, max_length=31)
     header: int = Field(1, ge=1, le=100)
+    header_end: int | None = Field(None, ge=1, le=100, description="多行表头结束行，留空表示单行表头")
+    header_separator: str = Field(" / ", min_length=1, max_length=8, description="多行表头层级拼接分隔符")
+    data_start: int | None = Field(None, ge=2, le=200, description="数据起始行，留空默认紧跟表头末行下一行")
+    skip_tail_rows: int = Field(0, ge=0, le=50, description="跳过数据区末尾行数（如合计/签字行）")
+    fill_merged_cells: bool = Field(True, description="是否对数据区合并单元格向下/向右填充主单元格值")
+    ignore_hidden: bool = Field(False, description="是否忽略工作表中隐藏的行与列")
+    formula_errors_as_null: bool = Field(True, description="是否将公式错误值（如 #DIV/0!）视为空值")
+    file_format: Literal["auto", "xlsx", "csv"] = Field("auto", description="文件格式，默认自动识别 .xlsx / .csv")
     department: int | None = Field(None, ge=1, le=65)
     department_mode: DepartmentMode | None = Field(
         None, description="预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
     )
     mapping: dict[Identifier, Annotated[int, Field(ge=1, le=65)]] = Field(default_factory=dict, max_length=64)
 
+    @model_validator(mode="after")
+    def _validate_header_bounds(self) -> ExcelInspection:
+        end = self.header_end if self.header_end is not None else self.header
+        if end < self.header:
+            raise ValueError("表头结束行不能小于表头起始行")
+        if self.data_start is not None and self.data_start <= end:
+            raise ValueError("数据起始行必须位于表头结束行之后")
+        return self
+
 
 class ExcelPreview(Strict):
     sheets: list[str]
     columns: list[str]
+    headers: list[str] = Field(default_factory=list)
+    total_rows: int = 0
+    detected_format: Literal["xlsx", "csv"] = "xlsx"
+    header_warning: str | None = None
+    grid: list[ExcelGridRow] = Field(default_factory=list, repr=False)
+    merged_spans: list[ExcelMergedSpan] = Field(default_factory=list)
     suggested: dict[str, int]
     department: int | None = None
     types: dict[str, str] = Field(default_factory=dict)

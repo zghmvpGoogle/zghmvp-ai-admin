@@ -120,8 +120,11 @@ def test_excel_run(platform_admin_url: str) -> None:
                 assert client.post(inspect, headers=owner, json={**body, "dataset_id": employee}).status_code == 403
                 body.update(sheet="明细", header=2)
                 columns = client.post(inspect, headers=owner, json=body)
+                assert columns.status_code == 200, columns.text
                 assert columns.json()["suggested"] == {"name": 2}
-                assert "未授权列" not in columns.text
+                # 签定修订：结构探测阶段仅向本人 no-store 返回拼接表头与前 15 行预览网格，授权预览仍不含未授权列
+                assert columns.json()["headers"] == ["部门编号", "name", "未授权列"]
+                assert len(columns.json()["grid"]) > 0
                 assert not columns.json()["rows"]
                 body.update(department=1, mapping={"name": 2})
                 assert client.post(inspect, headers=owner, json=body).status_code == 422
@@ -212,8 +215,10 @@ def test_excel_run(platform_admin_url: str) -> None:
                 success = mapped("path", full, f"{root_name}/销售一部", owner)
                 assert success.status_code == 200, success.text
                 assert root_name not in success.text
+                # 首尾空白会自动去除并匹配成功；内部多余空格、空值、越权和不存在部门仍返回一致的 403 提示
+                assert mapped("name", "销售一部", " 销售一部 ", limited).status_code == 200
                 errors = []
-                for bad_value in (None, "销售一部 ", "销售", "销售二部", "不存在"):
+                for bad_value in (None, "销售 一部", "销售", "销售二部", "不存在"):
                     rejected = mapped("name", "销售一部", bad_value, limited)
                     assert rejected.status_code == 403, rejected.text
                     assert "第 13 行" in rejected.text

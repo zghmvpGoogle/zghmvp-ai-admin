@@ -2766,6 +2766,24 @@ export const inspectAnalysisExcelBodyHeaderDefault = 1;
 export const inspectAnalysisExcelBodyHeaderMin = 1;
 export const inspectAnalysisExcelBodyHeaderMax = 100;
 
+export const inspectAnalysisExcelBodyHeaderEndOneMin = 1;
+export const inspectAnalysisExcelBodyHeaderEndOneMax = 100;
+
+export const inspectAnalysisExcelBodyHeaderSeparatorDefault = ` / `;
+export const inspectAnalysisExcelBodyHeaderSeparatorMin = 1;
+export const inspectAnalysisExcelBodyHeaderSeparatorMax = 8;
+
+export const inspectAnalysisExcelBodyDataStartOneMin = 2;
+export const inspectAnalysisExcelBodyDataStartOneMax = 200;
+
+export const inspectAnalysisExcelBodySkipTailRowsDefault = 0;
+export const inspectAnalysisExcelBodySkipTailRowsMin = 0;
+export const inspectAnalysisExcelBodySkipTailRowsMax = 50;
+
+export const inspectAnalysisExcelBodyFillMergedCellsDefault = true;
+export const inspectAnalysisExcelBodyIgnoreHiddenDefault = false;
+export const inspectAnalysisExcelBodyFormulaErrorsAsNullDefault = true;
+export const inspectAnalysisExcelBodyFileFormatDefault = `auto`;
 export const inspectAnalysisExcelBodyDepartmentOneMin = 1;
 export const inspectAnalysisExcelBodyDepartmentOneMax = 65;
 
@@ -2776,9 +2794,17 @@ export const InspectAnalysisExcelBody = zod.object({
   "node_id": zod.string().regex(inspectAnalysisExcelBodyNodeIdRegExp),
   "dataset_id": zod.uuid(),
   "version": zod.int().min(inspectAnalysisExcelBodyVersionMin),
-  "xlsx": zod.string().min(inspectAnalysisExcelBodyXlsxMin).max(inspectAnalysisExcelBodyXlsxMax).describe('仅本次预检使用的 Base64 工作簿'),
+  "xlsx": zod.string().min(inspectAnalysisExcelBodyXlsxMin).max(inspectAnalysisExcelBodyXlsxMax).describe('仅本次预检使用的 Base64 表格文件'),
   "sheet": zod.union([zod.string().min(inspectAnalysisExcelBodySheetOneMin).max(inspectAnalysisExcelBodySheetOneMax),zod.null()]).optional(),
   "header": zod.int().min(inspectAnalysisExcelBodyHeaderMin).max(inspectAnalysisExcelBodyHeaderMax).default(inspectAnalysisExcelBodyHeaderDefault),
+  "header_end": zod.union([zod.int().min(inspectAnalysisExcelBodyHeaderEndOneMin).max(inspectAnalysisExcelBodyHeaderEndOneMax),zod.null()]).optional().describe('多行表头结束行，留空表示单行表头'),
+  "header_separator": zod.string().min(inspectAnalysisExcelBodyHeaderSeparatorMin).max(inspectAnalysisExcelBodyHeaderSeparatorMax).default(inspectAnalysisExcelBodyHeaderSeparatorDefault).describe('多行表头层级拼接分隔符'),
+  "data_start": zod.union([zod.int().min(inspectAnalysisExcelBodyDataStartOneMin).max(inspectAnalysisExcelBodyDataStartOneMax),zod.null()]).optional().describe('数据起始行，留空默认紧跟表头末行下一行'),
+  "skip_tail_rows": zod.int().min(inspectAnalysisExcelBodySkipTailRowsMin).max(inspectAnalysisExcelBodySkipTailRowsMax).default(inspectAnalysisExcelBodySkipTailRowsDefault).describe('跳过数据区末尾行数（如合计/签字行）'),
+  "fill_merged_cells": zod.boolean().default(inspectAnalysisExcelBodyFillMergedCellsDefault).describe('是否对数据区合并单元格向下/向右填充主单元格值'),
+  "ignore_hidden": zod.boolean().default(inspectAnalysisExcelBodyIgnoreHiddenDefault).describe('是否忽略工作表中隐藏的行与列'),
+  "formula_errors_as_null": zod.boolean().default(inspectAnalysisExcelBodyFormulaErrorsAsNullDefault).describe('是否将公式错误值（如 #DIV/0!）视为空值'),
+  "file_format": zod.enum(['auto', 'xlsx', 'csv']).default(inspectAnalysisExcelBodyFileFormatDefault).describe('文件格式，默认自动识别 .xlsx / .csv'),
   "department": zod.union([zod.int().min(inspectAnalysisExcelBodyDepartmentOneMin).max(inspectAnalysisExcelBodyDepartmentOneMax),zod.null()]).optional(),
   "department_mode": zod.union([zod.enum(['uuid', 'name', 'path']),zod.null()]).optional().describe('预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径'),
   "mapping": zod.looseObject({
@@ -2786,11 +2812,27 @@ export const InspectAnalysisExcelBody = zod.object({
 }).optional()
 })
 
+export const inspectAnalysisExcel200ResponseTotalRowsDefault = 0;
+export const inspectAnalysisExcel200ResponseDetectedFormatDefault = `xlsx`;
 export const inspectAnalysisExcel200ResponseCountDefault = 0;
 
 export const InspectAnalysisExcel200Response = zod.object({
   "sheets": zod.array(zod.string()),
   "columns": zod.array(zod.string()),
+  "headers": zod.array(zod.string()).optional(),
+  "total_rows": zod.int().default(inspectAnalysisExcel200ResponseTotalRowsDefault),
+  "detected_format": zod.enum(['xlsx', 'csv']).default(inspectAnalysisExcel200ResponseDetectedFormatDefault),
+  "header_warning": zod.union([zod.string(),zod.null()]).optional(),
+  "grid": zod.array(zod.object({
+  "row_number": zod.int(),
+  "cells": zod.array(zod.string())
+})).optional(),
+  "merged_spans": zod.array(zod.object({
+  "start_row": zod.int(),
+  "end_row": zod.int(),
+  "start_col": zod.int(),
+  "end_col": zod.int()
+})).optional(),
   "suggested": zod.record(zod.string(), zod.int()),
   "department": zod.union([zod.int(),zod.null()]).optional(),
   "types": zod.record(zod.string(), zod.string()).optional(),

@@ -5206,6 +5206,12 @@ export const responseExamples = {
         "部门"
       ],
       "columns": [],
+      "headers": [],
+      "total_rows": 0,
+      "detected_format": "xlsx",
+      "header_warning": null,
+      "grid": [],
+      "merged_spans": [],
       "suggested": {},
       "department": null,
       "types": {},

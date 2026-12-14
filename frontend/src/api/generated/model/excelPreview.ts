@@ -4,6 +4,9 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { ExcelGridRow } from './excelGridRow';
+import type { ExcelMergedSpan } from './excelMergedSpan';
+import type { ExcelPreviewDetectedFormat } from './excelPreviewDetectedFormat';
 import type { ExcelPreviewRowsItem } from './excelPreviewRowsItem';
 import type { ExcelPreviewSuggested } from './excelPreviewSuggested';
 import type { ExcelPreviewTypes } from './excelPreviewTypes';
@@ -11,6 +14,12 @@ import type { ExcelPreviewTypes } from './excelPreviewTypes';
 export interface ExcelPreview {
   sheets: string[];
   columns: string[];
+  headers?: string[];
+  total_rows?: number;
+  detected_format?: ExcelPreviewDetectedFormat;
+  header_warning?: string | null;
+  grid?: ExcelGridRow[];
+  merged_spans?: ExcelMergedSpan[];
   suggested: ExcelPreviewSuggested;
   department?: number | null;
   types?: ExcelPreviewTypes;

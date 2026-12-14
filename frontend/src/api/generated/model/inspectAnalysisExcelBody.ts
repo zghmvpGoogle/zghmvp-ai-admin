@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { InspectAnalysisExcelBodyDepartmentMode } from './inspectAnalysisExcelBodyDepartmentMode';
+import type { InspectAnalysisExcelBodyFileFormat } from './inspectAnalysisExcelBodyFileFormat';
 import type { InspectAnalysisExcelBodyMapping } from './inspectAnalysisExcelBodyMapping';
 
 export type InspectAnalysisExcelBody = {
@@ -15,7 +16,7 @@ export type InspectAnalysisExcelBody = {
   /** @minimum 1 */
   version: number;
   /**
-     * 仅本次预检使用的 Base64 工作簿
+     * 仅本次预检使用的 Base64 表格文件
      * @minLength 1
      * @maxLength 2796204
      */
@@ -26,6 +27,30 @@ export type InspectAnalysisExcelBody = {
      * @maximum 100
      */
   header?: number;
+  /** 多行表头结束行，留空表示单行表头 */
+  header_end?: number | null;
+  /**
+     * 多行表头层级拼接分隔符
+     * @minLength 1
+     * @maxLength 8
+     */
+  header_separator?: string;
+  /** 数据起始行，留空默认紧跟表头末行下一行 */
+  data_start?: number | null;
+  /**
+     * 跳过数据区末尾行数（如合计/签字行）
+     * @minimum 0
+     * @maximum 50
+     */
+  skip_tail_rows?: number;
+  /** 是否对数据区合并单元格向下/向右填充主单元格值 */
+  fill_merged_cells?: boolean;
+  /** 是否忽略工作表中隐藏的行与列 */
+  ignore_hidden?: boolean;
+  /** 是否将公式错误值（如 #DIV/0!）视为空值 */
+  formula_errors_as_null?: boolean;
+  /** 文件格式，默认自动识别 .xlsx / .csv */
+  file_format?: InspectAnalysisExcelBodyFileFormat;
   department?: number | null;
   /** 预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径 */
   department_mode?: InspectAnalysisExcelBodyDepartmentMode;

@@ -94,7 +94,7 @@ it('只核对目标祖先，修改映射后须再次预览，确认后重跑须�
   await user.click(screen.getByText('运行'))
   expect(screen.getByText(/节点 Excel 输入 1/)).toBeInTheDocument()
   expect(screen.queryByText(/节点 file/)).toBeNull()
-  expect(screen.getByText(/2 MiB.*\.xlsx.*宏、公式或外部链接/)).toBeVisible()
+  expect(screen.getByText(/2 MiB.*\.xlsx.*\.csv.*多行合并表头/)).toBeVisible()
   await user.upload(picker(), new File(['内容'], '测试.xlsx'))
   await screen.findByText('工作表')
   await user.click(screen.getByText('读取表头'))
@@ -306,4 +306,80 @@ it('保留前端显式错误提示，空表头明确报错，画布 revision 变
   })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(result).toHaveBeenCalledWith(null)
+})
+
+it('支持 .csv 上传、多行表头、高级结构选项、前 15 行网格预览与真实表头列名映射', async () => {
+  vi.mocked(inspectAnalysisExcel).mockImplementation((body) => {
+    if (!body.sheet) {
+      return Promise.resolve(respond({ sheets: ['CSV'], columns: [], suggested: {}, detected_format: 'csv' }))
+    }
+    if (!body.mapping) {
+      return Promise.resolve(
+        respond({
+          sheets: ['CSV'],
+          columns: ['A', 'B', 'C'],
+          headers: ['部门名称', '2026Q1 / name', '2026Q1 / 备注'],
+          total_rows: 2,
+          detected_format: 'csv',
+          grid: [
+            { row_number: 1, cells: ['报表标题', '', ''] },
+            { row_number: 2, cells: ['部门名称', '2026Q1', '2026Q1'] },
+            { row_number: 3, cells: ['', 'name', '备注'] },
+            { row_number: 4, cells: ['销售一部', '项目甲', 'ok'] },
+          ],
+          merged_spans: [{ start_row: 2, end_row: 2, start_col: 2, end_col: 3 }],
+          department: 1,
+          suggested: { name: 2 },
+        }),
+      )
+    }
+    return Promise.resolve(
+      respond({
+        sheets: ['CSV'],
+        columns: ['A', 'B', 'C'],
+        headers: ['部门名称', '2026Q1 / name', '2026Q1 / 备注'],
+        suggested: { name: 2 },
+        ticket: 'csv-ticket',
+        types: { name: '文本' },
+        rows: [{ name: '项目甲' }],
+        count: 2,
+      }),
+    )
+  })
+
+  const { user, result } = mount('target')
+  await user.click(screen.getByText('运行'))
+  await user.upload(picker(), new File(['部门名称,name\n销售一部,项目甲\n'], '台账.csv', { type: 'text/csv' }))
+  await screen.findByText('工作表')
+
+  // 展开高级表结构设置并开启多行表头
+  await user.click(screen.getByText(/高级表结构设置/))
+  expect(screen.getByText('数据区合并单元格向下填充')).toBeVisible()
+  expect(screen.getByText('忽略隐藏行与隐藏列')).toBeVisible()
+
+  await user.click(screen.getByText('读取表头'))
+  // 验证前 15 行原始表结构网格与合并单元格提示显示
+  expect(await screen.findByRole('table', { name: '原始表结构预览' })).toBeVisible()
+  expect(screen.getByText(/检测到 1 处合并单元格/)).toBeVisible()
+  // 列映射下拉显示真实拼接表头名而非盲选字母
+  expect(screen.getByRole('button', { name: /部门列/ })).toHaveTextContent('A · 部门名称')
+  expect(screen.getByRole('button', { name: /name · 维度/ })).toHaveTextContent('B · 2026Q1 / name')
+
+  // 点击网格第 2 行行号快速切换表头起始行并刷新结构
+  await user.click(screen.getByTitle('将第 2 行设为表头起始行并刷新'))
+  await waitFor(() => {
+    expect(vi.mocked(inspectAnalysisExcel).mock.calls.at(-1)?.[0]).toMatchObject({
+      sheet: 'CSV',
+      header: 2,
+      header_end: 2,
+    })
+  })
+
+  await user.click(screen.getByRole('button', { name: /部门匹配方式/ }))
+  await user.click(await screen.findByRole('option', { name: '唯一部门名称' }))
+  await user.click(screen.getByText('核对并预览'))
+  const authorizedTable = await screen.findByRole('table', { name: '授权数据预览' })
+  expect(within(authorizedTable).getByText('项目甲')).toBeVisible()
+  await user.click(screen.getByText('确认并运行'))
+  expect(result).toHaveBeenCalledWith(expect.objectContaining({ excel_inputs: { file: 'csv-ticket' } }))
 })
