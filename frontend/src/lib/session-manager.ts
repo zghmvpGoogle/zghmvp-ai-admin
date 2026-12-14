@@ -47,6 +47,7 @@ import {
   type SessionLockProvider,
 } from '@/lib/session-coordinator'
 import { deserializeRefreshError, serializeRefreshError } from '@/lib/session-refresh-errors'
+import { subscribeSessionSync } from '@/lib/session-sse-sync'
 import { createSseClient, setDefaultSseClient, type SseBackoffOptions, type SseClient } from '@/lib/sse'
 import {
   createSessionStore,
@@ -250,9 +251,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
   let inFlightInit: { epoch: number; promise: Promise<CurrentSessionResponse | null> } | null = null
   let inFlightStaleRecovery: { epoch: number; promise: Promise<void> } | null = null
   let inFlightRefreshSwitch: { localVersion: number; promise: Promise<CurrentSessionResponse> } | null = null
-  let inFlightSseSessionSync: Promise<void> | null = null
   let lastRefreshSwitchLocalVersion: number | null = null
-  let lastReadyLocalVersion: number | null = null
   let autoRefreshPauseCount = 0
   let activeSelfCredentialHold: {
     epoch: number
@@ -412,7 +411,6 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、触发 AI 等订阅者收尾、取消并清空旧工作区缓存后，才清空内存凭据并推进本页会话代次
     sseClient.stop()
     notifySessionReset('clear')
-    lastReadyLocalVersion = null
     rotateAbortController()
     const cancelledOldQueries = queryClient.cancelQueries()
     queryClient.clear()
@@ -470,7 +468,6 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     // 1. 同一同步步内：中止旧请求、关闭旧 SSE 流、触发 AI 等订阅者收尾、取消并清空旧工作区缓存后，才暴露新代次与新令牌；订阅者观测到新令牌时旧租户缓存必已不存在
     sseClient.stop()
     notifySessionReset('switch')
-    lastReadyLocalVersion = null
     rotateAbortController()
     const cancelledOldQueries = queryClient.cancelQueries()
     queryClient.clear()
@@ -1090,32 +1087,6 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
 
   runtimeRef = apiRuntime
 
-  async function resyncCurrentSessionFromSse(): Promise<void> {
-    if (inFlightSseSessionSync !== null) {
-      await inFlightSseSessionSync
-      return
-    }
-    if (store.getState().accessToken === null || autoRefreshPauseCount > 0) {
-      return
-    }
-    const task = (async () => {
-      try {
-        const latestSession = await syncCurrentSession()
-        onSessionSyncedFn?.(latestSession)
-      } catch {
-        // 瞬态失败或过时会话响应在 sse/api-client 层处理，不向事件分发器抛未捕获异常
-      }
-    })()
-    inFlightSseSessionSync = task
-    try {
-      await task
-    } finally {
-      if (inFlightSseSessionSync === task) {
-        inFlightSseSessionSync = null
-      }
-    }
-  }
-
   const sseClient = createSseClient({
     fetchImpl: options?.sseFetchImpl ?? options?.fetchImpl,
     allowedOrigin: options?.allowedOrigin,
@@ -1208,19 +1179,12 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
     },
   })
 
-  sseClient.subscribe('permissions.changed', () => {
-    void resyncCurrentSessionFromSse()
-  })
-  sseClient.subscribe('config.changed', () => {
-    void resyncCurrentSessionFromSse()
-  })
-  sseClient.subscribeResync(() => {
-    const currentLocalVersion = store.getState().sessionVersion
-    if (lastReadyLocalVersion === currentLocalVersion) {
-      void resyncCurrentSessionFromSse()
-    } else {
-      lastReadyLocalVersion = currentLocalVersion
-    }
+  const unsubscribeSessionSync = subscribeSessionSync(sseClient, {
+    getLocalVersion: () => store.getState().sessionVersion,
+    canSync: () => store.getState().accessToken !== null && autoRefreshPauseCount === 0,
+    sync: syncCurrentSession,
+    onSynced: (session) => onSessionSyncedFn?.(session),
+    onError: (error) => onSyncErrorFn?.(error),
   })
 
   async function initializeSession(): Promise<CurrentSessionResponse | null> {
@@ -1564,6 +1528,7 @@ export function createSessionManager(options?: CreateSessionManagerOptions): Ses
       if (typeof window !== 'undefined') {
         window.removeEventListener('offline', handleConnectivityLost)
       }
+      unsubscribeSessionSync()
       announcementGate.dispose()
       sseClient.stop()
       sessionAbortController.abort()

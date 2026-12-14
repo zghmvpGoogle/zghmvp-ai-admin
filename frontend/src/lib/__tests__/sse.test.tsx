@@ -583,6 +583,123 @@ describe('lib/sse.ts（F1 帧解析/退避/补拉/过滤、F2 双标签单次刷
     }
   })
 
+  test.each(['同一租户', '同一租户前次同步失败', '切换租户'] as const)(
+    '%s：旧补拉尚未完成时，新事件仍能触发当前会话同步',
+    async (scenario) => {
+      const first = '00000000-0000-4000-8000-000000000010'
+      const second = '00000000-0000-4000-8000-000000000020'
+      const switching = scenario === '切换租户'
+      const sse = createControlledSseFetch()
+      let resolvePending!: (value: Response) => void
+      const pending = new Promise<Response>((resolve) => {
+        resolvePending = resolve
+      })
+      let tenantId = first
+      let version = 2
+      let enabled = false
+      let oldSignal: AbortSignal | null | undefined
+      let meCalls = 0
+      const failFirst = scenario === '同一租户前次同步失败'
+      const onSyncError = vi.fn()
+      const seen: boolean[] = []
+      const manager = createSessionManager({
+        store: createSessionStore(),
+        queryClient: createAppQueryClient(),
+        lockProvider: createInMemoryLockProvider(),
+        broadcastChannel: new InMemoryBroadcastBus().createChannel(),
+        allowedOrigin: 'http://localhost',
+        sseFetchImpl: sse.fetchImpl,
+        onSyncError,
+        onSessionSynced: (session) => seen.push(session?.display?.watermark.enabled === true),
+        fetchImpl: (input, init) => {
+          const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+          if (url.pathname === PENDING_ANNOUNCEMENTS_PATH) return Promise.resolve(emptyPendingAnnouncementsResponse())
+          if (url.pathname !== '/api/v1/session/me') throw new Error(`意外请求 ${url.pathname}`)
+          meCalls += 1
+          if (meCalls === 2) {
+            oldSignal = init?.signal
+            return pending
+          }
+          return Promise.resolve(
+            jsonResponse(makeTenantSession(tenantId, tenantId === first ? 'alpha' : 'beta', version, enabled)),
+          )
+        },
+      })
+      const received: number[] = []
+      const unsubscribe = manager.sseClient.subscribe('config.changed', (event) => received.push(event.data.version))
+      const enter = () =>
+        manager.switchSession({
+          accessToken: `test-${String(version)}`,
+          expiresIn: 900,
+          broadcast: false,
+          tokenMeta: { sessionType: SessionType.tenant, sessionVersion: version, tenantId },
+        })
+      const change = (changeVersion: number) =>
+        sse.connections.at(-1)?.pushEvent({
+          type: 'config.changed',
+          tenant_id: tenantId,
+          session_version: version,
+          emitted_at: '2026-12-05T08:05:00Z',
+          data: { scope: 'tenant', version: changeVersion },
+        })
+      try {
+        await enter()
+        await vi.waitFor(() => {
+          expect(sse.connections).toHaveLength(1)
+        })
+        change(2)
+        await vi.waitFor(() => {
+          expect(meCalls).toBe(2)
+        })
+        if (switching) {
+          tenantId = second
+          version = 3
+          await enter()
+          expect(oldSignal?.aborted).toBe(true)
+          await vi.waitFor(() => {
+            expect(sse.connections).toHaveLength(2)
+          })
+        }
+        enabled = true
+        change(3)
+        if (!switching) {
+          change(4)
+          await vi.waitFor(() => {
+            expect(received).toEqual([2, 3, 4])
+          })
+          expect(meCalls).toBe(2)
+          resolvePending(
+            failFirst
+              ? jsonResponse({ code: ErrorCode.INTERNAL_ERROR, message: '本次同步失败', detail: null }, 500)
+              : jsonResponse(makeTenantSession(first, 'alpha', 2)),
+          )
+        }
+        if (switching)
+          await vi.waitFor(() => {
+            expect(received).toEqual([2, 3])
+          })
+        await vi.waitFor(() => {
+          expect(meCalls).toBe(switching ? 4 : 3)
+        })
+        await vi.waitFor(() => {
+          expect(manager.store.getState().session?.display?.watermark.enabled).toBe(true)
+        })
+        if (switching) resolvePending(jsonResponse(makeTenantSession(first, 'alpha', 2)))
+        await pending
+        await flushMicrotasks()
+        expect(onSyncError).toHaveBeenCalledTimes(failFirst ? 1 : 0)
+        expect(meCalls).toBe(switching ? 4 : 3)
+        expect(manager.store.getState().session?.tenant?.tenant_id).toBe(tenantId)
+        expect(manager.store.getState().session?.display?.watermark.enabled).toBe(true)
+        expect(seen.at(-1)).toBe(true)
+      } finally {
+        resolvePending(jsonResponse(makeTenantSession(first, 'alpha', 2)))
+        unsubscribe()
+        manager.dispose()
+      }
+    },
+  )
+
   test('F3（水印/会话轮询删除）：假定时器推进 5 分钟零周期请求，仅在 config.changed / permissions.changed 或窗口聚焦时重取', async () => {
     vi.useFakeTimers()
     const bus = new InMemoryBroadcastBus()
