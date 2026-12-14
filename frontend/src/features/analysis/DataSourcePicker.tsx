@@ -60,7 +60,7 @@ export function DataSourcePicker({ value, onChange }: { value: string; onChange:
           placeholder="搜索编码、名称、主机或库名"
           className="min-w-0 flex-1"
         />
-        <Button type="submit" size="sm" variant="secondary">
+        <Button type="submit" variant="secondary">
           查询
         </Button>
       </form>

@@ -364,7 +364,6 @@ export function AnnouncementStatsPage({
         <Card.Content className="flex flex-row flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
-              size="sm"
               variant="ghost"
               onPress={() => {
                 void router.navigate({ href: getAnnouncementEditHref(workspace, announcementId) })
@@ -417,7 +416,6 @@ export function AnnouncementStatsPage({
             {activeVersionId ? (
               <Can permission={perms.publish} sessionManager={sessionManager}>
                 <Button
-                  size="sm"
                   variant="outline"
                   isDisabled={!isActiveVersion || remindMutation.isPending}
                   isPending={remindMutation.isPending}
@@ -434,7 +432,6 @@ export function AnnouncementStatsPage({
             {activeVersionId ? (
               <Can permission={perms.export} sessionManager={sessionManager}>
                 <Button
-                  size="sm"
                   variant="primary"
                   isDisabled={exportMutation.isPending}
                   onPress={() => {

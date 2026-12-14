@@ -711,7 +711,6 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
         </div>
         <Button
           type="button"
-          size="sm"
           variant="outline"
           onPress={() => {
             if (canReadSettings) {

@@ -399,6 +399,18 @@ describe('PlansPage 功能套餐管理页', () => {
       expect(concurrentTasksInput).toHaveValue('5')
       expect(aiTokenInput).toHaveValue('5000000')
       expect(aiRateInput).toHaveValue('10')
+      expect(within(modal).queryByText('存储空间配额（GB）')).not.toBeInTheDocument()
+      for (const [inputEl, expectedUnit] of [
+        [maxUsersInput, '人'],
+        [storageInput, 'GB'],
+        [concurrentTasksInput, '个'],
+        [aiTokenInput, 'Token'],
+        [aiRateInput, '次/分'],
+      ] as const) {
+        const group = inputEl.closest('[data-slot="input-group"]')
+        expect(group).not.toBeNull()
+        expect(group?.querySelector('[data-slot="input-group-suffix"]')).toHaveTextContent(expectedUnit)
+      }
 
       // 2. 权限码选项为空时展示约定空态文案
       expect(await within(modal).findByText('暂无可选的功能权限')).toBeInTheDocument()

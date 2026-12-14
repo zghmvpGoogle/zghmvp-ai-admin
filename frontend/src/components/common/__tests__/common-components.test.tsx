@@ -141,6 +141,15 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
     await user.click(await screen.findByRole('menuitemradio', { name: '紧凑' }))
     expect(grid).toHaveAttribute('data-density', 'compact')
 
+    // 工具栏按钮与分页器采用统一 32px 标准密度（不回退至 button--sm / pagination--sm）
+    expect(screen.getByRole('button', { name: '表格密度' }).className).not.toContain('button--sm')
+    expect(screen.getByRole('button', { name: '列设置' }).className).not.toContain('button--sm')
+    const pageSizeTrigger = screen.getByRole('button', { name: /每页条数/ })
+    expect(pageSizeTrigger.className).toContain('h-8')
+    expect(pageSizeTrigger.className).toContain('tabular-nums')
+    const paginationNav = screen.getByRole('navigation')
+    expect(paginationNav.className).not.toContain('pagination--sm')
+
     // 列显隐切换与重置
     expect(within(grid).getByText('第一项')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '列设置' }))
@@ -176,6 +185,11 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
 
     expect(screen.getByLabelText('关键字')).toBeInTheDocument()
     expect(screen.queryByLabelText('角色')).not.toBeInTheDocument()
+
+    // 筛选操作按钮统一为 32px 标准密度（不回退至 button--sm）
+    expect(screen.getByRole('button', { name: '展开' }).className).not.toContain('button--sm')
+    expect(screen.getByRole('button', { name: '查询' }).className).not.toContain('button--sm')
+    expect(screen.getByRole('button', { name: '重置' }).className).not.toContain('button--sm')
 
     await user.click(screen.getByRole('button', { name: '展开' }))
     expect(screen.getByLabelText('角色')).toBeInTheDocument()

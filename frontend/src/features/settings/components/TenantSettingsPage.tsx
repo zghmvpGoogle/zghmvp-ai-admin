@@ -131,7 +131,7 @@ export function TenantSettingsPage({ sessionManager = defaultSessionManager }: T
             </div>
           </div>
 
-          <Button size="sm" variant="outline" isDisabled={settingsQuery.isFetching} onPress={handleRefresh}>
+          <Button variant="outline" isDisabled={settingsQuery.isFetching} onPress={handleRefresh}>
             <RefreshCw className={`size-3.5 ${settingsQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
             刷新
           </Button>

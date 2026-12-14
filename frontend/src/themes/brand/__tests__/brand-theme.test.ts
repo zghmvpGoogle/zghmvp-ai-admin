@@ -109,6 +109,7 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
   const variablesCss = readText(resolve(BRAND_DIR, 'variables.css'))
   const componentsIndexCss = readText(resolve(BRAND_DIR, 'components/index.css'))
   const buttonCss = readText(resolve(BRAND_DIR, 'components/button.css'))
+  const fieldCss = readText(resolve(BRAND_DIR, 'components/field.css'))
   const navigationCss = readText(resolve(BRAND_DIR, 'components/navigation.css'))
 
   const componentFiles = ['button.css', 'card.css', 'chip.css', 'field.css', 'overlay.css', 'navigation.css']
@@ -275,6 +276,21 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
     expect(navigationCss).toContain(":not([data-selected='true']):not([data-drop-target='true'])")
     expect(navigationCss).toContain("&[data-selected='true'] .table__cell")
     expect(navigationCss).toContain("&[data-drop-target='true'] .table__cell")
+    expect(navigationCss).toContain('.pagination__link {')
+    expect(navigationCss).toContain('height: 2rem;')
+    expect(navigationCss).toContain('font-variant-numeric: tabular-nums;')
+    expect(navigationCss).toContain('.pagination--sm {')
+
+    expect(fieldCss).toContain('.input-group {')
+    expect(fieldCss).toContain('.input-group__input {')
+    expect(fieldCss).toContain('min-width: 0;')
+    expect(fieldCss).toContain('.input-group__suffix')
+    expect(fieldCss).toContain('&:has(.select__indicator),')
+    expect(fieldCss).toContain('padding-inline-end: 2rem;')
+    expect(fieldCss).toContain('.select__value,')
+    expect(fieldCss).toContain('text-overflow: ellipsis;')
+    expect(fieldCss).toContain('.select__indicator,')
+    expect(fieldCss).toContain('pointer-events: none;')
   })
 
   it('严格遵守 HeroUI v3 样式红线：禁用 !important，禁用阴影令牌写 none', () => {

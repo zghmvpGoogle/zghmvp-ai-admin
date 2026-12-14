@@ -82,7 +82,6 @@ function AccessReviewsFilterBar({ search, isSubmitting, onApply, onReset }: Acce
               setDraftKeyword(event.target.value)
             }}
             placeholder="周期编码 / 批次标题"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -95,7 +94,6 @@ function AccessReviewsFilterBar({ search, isSubmitting, onApply, onReset }: Acce
           <ProSelect
             id="filter-ar-status"
             aria-label="筛选批次状态"
-            size="sm"
             value={draftStatus}
             options={STATUS_FILTER_OPTIONS}
             onChange={setDraftStatus}
@@ -111,7 +109,6 @@ function AccessReviewsFilterBar({ search, isSubmitting, onApply, onReset }: Acce
           <ProSelect
             id="filter-ar-trigger-mode"
             aria-label="筛选触发方式"
-            size="sm"
             value={draftTriggerMode}
             options={TRIGGER_MODE_FILTER_OPTIONS}
             onChange={setDraftTriggerMode}
@@ -397,7 +394,6 @@ export function AccessReviewsPage({
           <Can permission={ACCESS_REVIEW_PERMISSIONS.manage} sessionManager={sessionManager}>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setIsCreateOpen(true)

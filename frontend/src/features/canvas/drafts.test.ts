@@ -1,18 +1,27 @@
+import { StrictMode } from 'react'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DraftContent, Plan } from '@/api/generated/model'
+import { ErrorCode, type CanvasItem, type DraftContent, type Plan } from '@/api/generated/model'
 import {
+  deriveAnalysisSchema,
   discardAnalysisDraft,
+  getAnalysisCanvas,
   getAnalysisDraft,
   saveAnalysisDraft,
+  validateAnalysisDraft,
 } from '@/api/generated/react-query/analysis/analysis'
+import { ApiError } from '@/lib/api-client'
 import { sessionStore } from '@/stores/session-store'
-import { contentOf, createDraftSession } from './drafts'
+import { contentOf, createDraftSession, draftContentKey, useDraftSession } from './drafts'
 import { createWorkspace } from './model'
 
 vi.mock('@/api/generated/react-query/analysis/analysis', () => ({
+  getAnalysisCanvas: vi.fn(),
   getAnalysisDraft: vi.fn(),
   saveAnalysisDraft: vi.fn(),
   discardAnalysisDraft: vi.fn(),
+  deriveAnalysisSchema: vi.fn(),
+  validateAnalysisDraft: vi.fn(),
 }))
 
 const plan: Plan = {
@@ -125,5 +134,213 @@ describe('工作副本', () => {
     session.schedule(draft, plan)
     await expect(session.flush()).rejects.toThrow('请先解决个人草稿同步问题')
     expect(store.getState().draftError).toBe('连接失败')
+    expect(store.getState().draftStatus).toBe('')
+  })
+
+  it('去重键覆盖完整 DraftContent，写入失败不误报已保存，409 标记冲突态', async () => {
+    vi.useFakeTimers()
+    const keyBase = draftContentKey(draft)
+    expect(draftContentKey({ ...draft, version: 2 })).not.toBe(keyBase)
+    expect(draftContentKey({ ...draft, parameters: [{ name: 'p', kind: 'number' }] })).not.toBe(keyBase)
+    expect(draftContentKey({ ...draft, dataset_versions: { [first]: 2 } })).not.toBe(keyBase)
+    expect(draftContentKey(null, 'canvas-1')).not.toBe(draftContentKey(null, 'canvas-2'))
+
+    const store = createWorkspace()
+    store.setState({ current: { plan, parameters: [], selected: 'root' } })
+    const session = createDraftSession(store)
+    vi.mocked(saveAnalysisDraft).mockRejectedValueOnce(
+      new ApiError(409, { code: ErrorCode.OBJECT_VERSION_CONFLICT, message: '版本冲突' }),
+    )
+    session.schedule(draft, plan)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.getState().draftConflictError).toBe(true)
+    expect(store.getState().draftStatus).toBe('')
+    expect(store.getState().draftError).toContain('重新打开或丢弃')
+  })
+
+  it('preserveOfficial 保留正式版运行态与已有草稿修订号，恢复草稿和后续编辑不产生 409', async () => {
+    const store = createWorkspace()
+    const session = createDraftSession(store)
+    const savedCanvas: CanvasItem = {
+      id: 'canvas-1',
+      name: '正式画布',
+      definition: plan,
+      parameters: [],
+      is_recipe: false,
+      can_edit: true,
+      is_owner: true,
+      updated_at: '2026-12-12T00:00:00Z',
+      version: 1,
+      confirmations: {},
+      python_provenance: {},
+      grants: [],
+    }
+    const editedPlan: Plan = { ...plan, positions: { root: { x: 40, y: 20 } } }
+    const existingDraft: DraftContent = contentOf(
+      { plan: editedPlan, parameters: [], selected: '' },
+      { [first]: 1 },
+      savedCanvas,
+    )
+    vi.mocked(getAnalysisCanvas).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: savedCanvas,
+    })
+    vi.mocked(getAnalysisDraft).mockResolvedValueOnce(response(existingDraft, 'rev-existing'))
+    vi.mocked(saveAnalysisDraft).mockResolvedValueOnce(response(existingDraft, 'rev-next'))
+
+    await session.load(savedCanvas.id, false, true, undefined, { preserveOfficial: true })
+    expect(store.getState().current.plan).toEqual(plan)
+    expect(store.getState().pendingDraft?.revision).toBe('rev-existing')
+    expect(store.getState().draftStatus).toContain('检测到未恢复的个人草稿')
+
+    // 若用户直接编辑正式版，写入草稿必须携带已获取的 rev-existing，不会以 null 触发 409。
+    session.schedule(
+      contentOf(
+        { plan: { ...plan, positions: { root: { x: 80, y: 30 } } }, parameters: [], selected: '' },
+        { [first]: 1 },
+        savedCanvas,
+      ),
+      plan,
+    )
+    expect(await session.flush()).toBe('rev-next')
+    expect(vi.mocked(saveAnalysisDraft).mock.calls[0]?.[0].revision).toBe('rev-existing')
+
+    // 若选择恢复草稿，则切换到 pendingDraft 内容。
+    vi.mocked(getAnalysisCanvas).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: savedCanvas,
+    })
+    vi.mocked(getAnalysisDraft).mockResolvedValueOnce(response(existingDraft, 'rev-2'))
+    await session.load(savedCanvas.id, false, true, undefined, { preserveOfficial: true })
+    session.restorePendingDraft()
+    expect(store.getState().current.plan).toEqual(editedPlan)
+    expect(store.getState().pendingDraft).toBeUndefined()
+    expect(store.getState().draftStatus).toBe('已恢复个人草稿')
+  })
+
+  it('损坏草稿进入 draftCorrupted 且保留 revision 以便丢弃，快速连续切换时旧响应不覆盖新画布', async () => {
+    const store = createWorkspace()
+    const session = createDraftSession(store)
+    const cyclicDraft: DraftContent = {
+      definition: {
+        schema_version: 2,
+        nodes: [
+          { id: 'a', type: 'output', config_version: 1, config: {} },
+          { id: 'b', type: 'output', config_version: 1, config: {} },
+        ],
+        edges: [
+          { id: 'e1', source: 'a', target: 'b', source_port: 'output', target_port: 'main', ordinal: 0 },
+          { id: 'e2', source: 'b', target: 'a', source_port: 'output', target_port: 'main', ordinal: 0 },
+        ],
+      },
+      dataset_versions: {},
+    }
+    vi.mocked(getAnalysisDraft).mockResolvedValueOnce(response(cyclicDraft, 'rev-bad'))
+    await session.open()
+    expect(store.getState().draftCorrupted).toContain('循环连线')
+    await session.discard()
+    expect(discardAnalysisDraft).toHaveBeenCalledWith({ canvas_id: undefined, revision: 'rev-bad' })
+    expect(store.getState().draftCorrupted).toBe('')
+
+    // 快速连续切换 canvasA -> canvasB，A 迟到响应不得覆盖 B。
+    let resolveA!: (value: { status: 200; headers: Headers; data: CanvasItem }) => void
+    const pendingA = new Promise<{ status: 200; headers: Headers; data: CanvasItem }>((r) => {
+      resolveA = r
+    })
+    const makeItem = (id: string, name: string): CanvasItem => ({
+      id,
+      name,
+      definition: plan,
+      parameters: [],
+      is_recipe: false,
+      can_edit: true,
+      is_owner: true,
+      updated_at: '2026-12-12T00:00:00Z',
+      version: 1,
+      confirmations: {},
+      python_provenance: {},
+      grants: [],
+    })
+    vi.mocked(getAnalysisCanvas)
+      .mockReturnValueOnce(pendingA)
+      .mockResolvedValueOnce({ status: 200, headers: new Headers(), data: makeItem('canvas-b', '画布B') })
+    vi.mocked(getAnalysisDraft).mockResolvedValue(response(null, null))
+
+    const loadA = session.load('canvas-a').catch(() => undefined)
+    const loadB = session.load('canvas-b')
+    await loadB
+    resolveA({ status: 200, headers: new Headers(), data: makeItem('canvas-a', '画布A') })
+    await loadA
+    expect(store.getState().saved?.id).toBe('canvas-b')
+  })
+
+  it('useDraftSession 仅在数据集版本真实变化时清理结果并触发 onVersionsChanged', async () => {
+    const store = createWorkspace()
+    vi.mocked(getAnalysisDraft).mockResolvedValue(response(null, null))
+    vi.mocked(validateAnalysisDraft).mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      data: { nodes: [], issues: [], sql_pending: [] },
+    })
+    vi.mocked(deriveAnalysisSchema).mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      data: { nodes: [] },
+    })
+    const onVersionsChanged = vi.fn()
+    const sampleResult = {
+      node_id: 'root',
+      port: 'output',
+      columns: { a: 'String' },
+      dimensions: ['a'],
+      rows: [{ a: '1' }],
+      suppressed: false,
+      schema_only: false,
+      protected_display: null,
+      small_groups: 0,
+      min_group_size: 5,
+    }
+    const { rerender } = renderHook(
+      ({ versions }: { versions: Record<string, number> }) =>
+        useDraftSession(store, true, true, versions, false, true, vi.fn(), undefined, { onVersionsChanged }),
+      { initialProps: { versions: { [first]: 1 } } },
+    )
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(store.getState().draftReady).toBe(true)
+    store.setState({ results: { 'root:output': sampleResult } })
+
+    // 相同版本对象重新引用（模拟 refetch 无版本变化）不得清理结果
+    rerender({ versions: { [first]: 1 } })
+    expect(onVersionsChanged).not.toHaveBeenCalled()
+    expect(store.getState().results['root:output']).toBeDefined()
+
+    // 版本号真实升级后触发 onVersionsChanged 并清理旧结果
+    rerender({ versions: { [first]: 2 } })
+    expect(onVersionsChanged).toHaveBeenCalledTimes(1)
+    expect(store.getState().results).toEqual({})
+  })
+
+  it('useDraftSession 在 React StrictMode 双重挂载下正常完成初始化且不卡死在 draftReady=false', async () => {
+    const store = createWorkspace()
+    vi.mocked(getAnalysisDraft).mockImplementation(async (_params, options) => {
+      await Promise.resolve()
+      options?.signal?.throwIfAborted()
+      return response(null, null)
+    })
+    renderHook(() => useDraftSession(store, true, true, { [first]: 1 }, false, true, vi.fn(), undefined), {
+      wrapper: StrictMode,
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(store.getState().draftReady).toBe(true)
+    expect(store.getState().draftError).toBe('')
   })
 })

@@ -114,6 +114,11 @@ export function ProSelect({
     return value
   }, [emptySentinel, hasEmptyOption, value])
 
+  const selectedOption = useMemo(
+    () => (selectedKey === null ? undefined : encodedOptions.find((opt) => opt.key === selectedKey)),
+    [encodedOptions, selectedKey],
+  )
+
   const isSearchable = searchable ?? options.length > 8
   const showClearButton = clearable && !disabled && value !== ''
 
@@ -126,7 +131,10 @@ export function ProSelect({
     onChange(raw === emptySentinel ? '' : raw)
   }
 
-  const triggerSizeClass = size === 'sm' ? 'min-h-7 h-7 py-0.5 px-2 text-xs' : 'min-h-8 h-8 py-1 px-2.5 text-sm'
+  const triggerSizeClass =
+    size === 'sm'
+      ? 'h-7 min-h-7 items-center gap-1 py-0.5 ps-2 pe-7 text-xs'
+      : 'h-8 min-h-8 items-center gap-1 py-1 ps-2.5 pe-8 text-sm'
 
   const listBoxNode = (
     <ListBox
@@ -184,7 +192,7 @@ export function ProSelect({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       aria-describedby={ariaDescribedBy}
-      className={className}
+      className={`min-w-0 ${className}`.trim()}
     >
       {label !== undefined && label !== null && label !== '' ? (
         <Label className="text-xs font-medium text-foreground">{label}</Label>
@@ -194,11 +202,25 @@ export function ProSelect({
         id={id}
         data-testid={testId}
         data-value={value}
-        className={`rounded-md border border-border bg-surface text-foreground transition-colors motion-reduce:transition-none ${triggerSizeClass} ${triggerClassName}`.trim()}
+        className={`w-full max-w-full min-w-0 rounded-md border border-border bg-surface text-foreground transition-colors motion-reduce:transition-none ${triggerSizeClass} ${triggerClassName}`.trim()}
       >
-        <Select.Value className="truncate" />
-        {showClearButton ? <Select.ClearButton /> : null}
-        <Select.Indicator />
+        <Select.Value className="block min-w-0 flex-1 truncate">
+          {({ defaultChildren, isPlaceholder }) => {
+            if (isPlaceholder) {
+              return defaultChildren
+            }
+            if (selectedOption !== undefined) {
+              return (
+                <span className="block truncate" title={selectedOption.label}>
+                  {selectedOption.label}
+                </span>
+              )
+            }
+            return defaultChildren
+          }}
+        </Select.Value>
+        {showClearButton ? <Select.ClearButton className={size === 'sm' ? 'size-4 p-0.5' : undefined} /> : null}
+        <Select.Indicator className={size === 'sm' ? 'size-3.5' : undefined} />
       </Select.Trigger>
 
       <Select.Popover
@@ -210,7 +232,7 @@ export function ProSelect({
           <Autocomplete.Filter filter={contains}>
             <div className="border-b border-separator p-1.5">
               <SearchField aria-label="搜索选项" autoFocus variant="secondary">
-                <SearchField.Group className="h-7 min-h-7 rounded-md border border-border bg-surface">
+                <SearchField.Group className="h-8 min-h-8 rounded-md border border-border bg-surface">
                   <SearchField.SearchIcon />
                   <SearchField.Input placeholder={searchPlaceholder} className="text-xs" />
                   <SearchField.ClearButton />

@@ -19,11 +19,76 @@
   height: 2rem;
 }
 
+.input-group {
+  overflow: hidden;
+}
+
 .input-group:has([data-slot='input-group-textarea']) {
   height: auto;
 }
 
+.input-group__input {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding-block: 0.25rem;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.input-group__input[data-slot='input-group-textarea'] {
+  height: auto;
+  padding-block: 0.375rem;
+}
+
+.input-group:has([data-slot='input-group-prefix']) .input-group__input {
+  padding-inline-start: 0.5rem;
+}
+
+.input-group:has([data-slot='input-group-suffix']) .input-group__input {
+  padding-inline-end: 0.5rem;
+}
+
+.input-group__prefix,
+.input-group__suffix {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-inline: 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--muted);
+  border-color: var(--separator);
+}
+
+.input-group__prefix {
+  border-inline-end-color: var(--separator);
+}
+
+.input-group__suffix {
+  border-inline-start-color: var(--separator);
+}
+
+.search-field__input {
+  min-width: 0;
+  width: 100%;
+  padding-block: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.search-field__search-icon {
+  margin-inline-start: 0.625rem;
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.search-field__clear-button {
+  margin-inline-end: 0.375rem;
+}
+
 .date-input-group__input {
+  min-width: 0;
   padding-block: 0.25rem;
   padding-inline: 0.625rem;
   font-size: 0.875rem;
@@ -83,14 +148,41 @@
 .select__trigger,
 .autocomplete__trigger {
   min-height: 2rem;
+  align-items: center;
+  gap: 0.25rem;
   padding-block: 0.25rem;
-  padding-inline: 0.75rem;
+  padding-inline-start: 0.75rem;
+  padding-inline-end: 0.75rem;
   font-size: 0.875rem;
+  line-height: 1.25rem;
+
+  &:has(.select__indicator),
+  &:has(.autocomplete__indicator) {
+    padding-inline-end: 2rem;
+  }
+}
+
+.select__value,
+.autocomplete__value {
+  min-width: 0;
+  flex: 1 1 0%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: inherit;
+  line-height: 1.25rem;
+}
+
+.select__indicator,
+.autocomplete__indicator {
+  pointer-events: none;
+  inset-inline-end: 0.5rem;
 }
 
 .select__clear-button,
 .autocomplete__clear-button {
   border-radius: var(--radius-sm);
+  margin-inline-end: 0.125rem;
 }
 
 /* 复选框采用 4px 微圆角 */

@@ -289,7 +289,6 @@ export function TenantSupportAccessPage({
           <Can permission={SUPPORT_PERMISSIONS.manage}>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)

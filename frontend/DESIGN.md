@@ -41,9 +41,9 @@ frontend/src/themes/brand/
     ├── button.css            # Button / ToggleButton / ButtonGroup / ToggleButtonGroup：32px 高度、6px 圆角（sm 4px / 内接角 0px）、主按钮轻阴影、描边次按钮、AA 实心危险按钮
     ├── card.css              # Card：8px 圆角、1px separator 细边、重申 secondary/tertiary/transparent 变体
     ├── chip.css              # Chip / Tag：4px 微圆角、AntD 5 浅底细边语义色
-    ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / DateField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角、紧凑步进与日期分段
+    ├── field.css             # Input / TextArea / InputGroup / Select / SearchField / NumberField / DateField / Checkbox：32px 高度、6px 输入框圆角、4px 复选框圆角、InputGroup 内嵌单位后缀与防重叠收缩、Select/Autocomplete 右侧箭头预留与单行截断、紧凑步进与日期分段
     ├── overlay.css           # Popover / Select / Dropdown / ComboBox / Autocomplete / DatePicker / DateRangePicker / Calendar / Modal / AlertDialog / Tooltip / Toast / Alert / MenuItem / ListBoxItem：收敛至 6px/8px 微圆角、统一居中弹窗与选中态高亮
-    └── navigation.css        # Pagination / Tabs / Table：6px 分页块与选中框、6px 标签页、44px 标准表行、8px 表格白卡与 selected / drop-target 独立状态底色
+    └── navigation.css        # Pagination / Tabs / Table：32px/6px 分页块（sm 28px）与等宽页码、6px 标签页、44px 标准表行、8px 表格白卡与 selected / drop-target 独立状态底色
 ```
 
 ### 根节点激活方式
@@ -192,8 +192,8 @@ frontend/src/themes/brand/
 
 ### 6.2 独立 QueryFilter 筛选白卡
 
-- 独立于表格的 `<Card>` 容器，单行横排高频筛选项（每项 `32px` 控件高度、标签与输入框紧凑对齐），支持超出项折叠展开；
-- 右侧放置「查询」（`variant="primary"`）、「重置」（`variant="outline"`）与 `<AiFilter>` 自然语言筛选入口（由 AI 转成结构化条件回填筛选栏，经用户核对后查询）。
+- 独立于表格的 `<Card>` 容器，单行横排高频筛选项（`Input`、`ProSelect`、`ProDateTimePicker` 统一 `32px` 高度与 `14px` 正文字号，标签与输入框紧凑对齐），支持超出项折叠展开；
+- 右侧放置「查询」（`variant="primary"`）、「重置」（`variant="outline"`）、「展开/收起」（`variant="ghost"`）与 `<AiFilter>` 自然语言筛选入口，按钮统一 `32px` 标准密度（默认 `md`，不在筛选栏或列表主工具栏混用 `size="sm"`）。
 
 ### 6.3 ProTable 黄金范式（TanStack Table + TanStack Virtual）
 
@@ -210,7 +210,13 @@ frontend/src/themes/brand/
    - 操作列宽度按该表最多可同时出现的按钮数单行完整显示来设定，不得截断、省略或挤压按钮文字；
    - 表格空状态相对于横向滚动容器的可视区域居中，横向滚动时提示保持可见；
    - 表格横向滚动容器通过 `useTableScrollPing` 实时维护 `data-ping-left` / `data-ping-right`；仅当右侧仍存在未滚到的横向溢出（`data-ping-right="true"`）时，在固定列左侧边缘呈现 `1px var(--separator)` 细分隔线与 Ant Design 5 风格柔和方向投影（`--brand-table-sticky-shadow`），滚动至最右或无横向溢出时自动隐去。
-5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、每页条数选择器、页码块（`32px`、`6px` 圆角，当前页 `border-accent text-link bg-surface`）与快速跳转；全部列表默认服务端分页。
+5. **分页器**：位于表格白卡底部，完整展示「共 N 条」、`32px` 每页条数选择器（`ProSelect`、`tabular-nums`）与 `32px` 页码块（`6px` 圆角、`1px border-separator`、`tabular-nums`，当前页 `border-accent text-link bg-surface`）；全部列表默认服务端分页。
+
+### 6.5 表单控件与内嵌单位规范（ProSelect / InputGroup）
+
+- **下拉选择防重叠**：`ProSelect` 触发器通过 `pe-8`（`md`）/ `pe-7`（`sm`）与 `field.css` 的 `.select__trigger:has(.select__indicator)` 固定为绝对定位箭头预留末端空间，`Select.Value` 使用 `min-w-0 flex-1 truncate` 仅回显纯文本 `label`（附 `title` 悬停提示），长选项与 `clearable` 清除按钮共存时互不重叠。
+- **数值项内嵌单位后缀**：凡带计量单位的文本数值输入框（如系统参数、套餐资源配额等），一律使用 HeroUI `<InputGroup>` + `<InputGroup.Input className="min-w-0 flex-1 tabular-nums" />` + `<InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs text-muted select-none">{unit}</InputGroup.Suffix>`，禁止将单位 `<span>` 拆在输入框外部；输入区域随单位宽度自动收缩，长输入绝不覆盖单位。
+- **带前缀搜索图标**：带前置搜索图标的输入框统一使用 `<InputGroup>` + `<InputGroup.Prefix className="border-e-0 pe-0">` + `<InputGroup.Input>`，避免手写 `absolute` + `pl-8` 定位。
 
 ### 6.4 全站弹窗统一居中规范（禁止侧边抽屉弹窗）
 

@@ -131,7 +131,6 @@ function UsersFilterBar({
               setDraftKeyword(e.target.value)
             }}
             placeholder="工号 / 姓名 / 账号 / 邮箱"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -695,11 +694,11 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
               target={{ list_query: apiParams }}
               requiredPermission={USER_PERMISSIONS.read}
               label="AI 摘要"
+              size="md"
               sessionManager={sessionManager}
             />
             <Can permission={USER_PERMISSIONS.export}>
               <Button
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setFeedback(null)
@@ -715,7 +714,6 @@ export function UsersPage({ search, sessionManager = defaultSessionManager, onSe
         primaryActions={
           <Can permission={USER_PERMISSIONS.create}>
             <Button
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)

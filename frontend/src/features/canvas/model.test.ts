@@ -6,28 +6,43 @@ import { catalogue, specFor } from './schema'
 import { applyReviewed, captureBase, difference, isCurrent } from './proposal'
 import {
   address,
+  affectedByRemoveBranch,
   ancestors,
   canConnect,
+  codeLineage,
   connect,
   createWorkspace,
   disconnect,
   draftIssues,
   draftOf,
   fingerprint,
+  formatAnalysisActionError,
+  inspectPlanIntegrity,
+  isDatabaseInput,
+  isDraftDirty,
+  isDraftEqual,
+  isSource,
   issueMessage,
   locate,
   missingInputs,
-  placeNode,
   needsConfirmation,
-  savedPythonPending,
+  nodeDisplayName,
+  placeNode,
   protection,
   removeBranch,
+  removeNodeOnly,
+  runPorts,
+  savedPythonPending,
   structure,
   updateNode,
   validateDraft,
   type Draft,
   type Step,
 } from './model'
+import { databaseInput, iconFor, normalizeCategory } from './schema'
+import { ApiError, StaleSessionResponseError } from '@/lib/api-client'
+import { ErrorCode } from '@/api/generated/model'
+import { Box } from 'lucide-react'
 
 const specs = catalogue(ListAnalysisNodeTypes200Response.parse(responseExamples.listAnalysisNodeTypes['200']).items)
 const dataset: DatasetItem = {
@@ -200,10 +215,10 @@ describe('端口图画布', () => {
     const placed = placeNode(from, spec, { x: 2.3, y: -3.6 })
     expect(placed.plan.edges).toEqual(split.plan.edges)
     expect(locate(placed.plan, placed.selected)).toEqual({ x: 2, y: -4 })
-    expect(validateDraft(placed, specs)).toBe('筛选（step_3）请连接「输入」端口')
+    expect(validateDraft(placed, specs)).toBe('筛选 1：请连接「输入」端口')
     const linked = placeNode(from, spec)
     expect(linked.plan.edges.at(-1)).toMatchObject({ source: 'split', source_port: 'unmatched', target: 'step_3' })
-    expect(validateDraft(linked, specs)).toBe('筛选（step_3）请双击节点完成配置')
+    expect(validateDraft(linked, specs)).toBe('筛选 1：请双击节点完成配置')
     expect(linked.parameters).toEqual(split.parameters)
   })
   it('静态推导跳过待配置上游时保留真实连线，仍阻断正式保存并保留其他诊断', () => {
@@ -223,7 +238,7 @@ describe('端口图画布', () => {
       { node_id: 'union', code: 'pending_upstream' },
       other,
     ])
-    expect(validateDraft({ ...partial, plan }, specs)).toContain('筛选（step_2）请双击节点完成配置')
+    expect(validateDraft({ ...partial, plan }, specs)).toContain('筛选 1：请双击节点完成配置')
     expect(draftIssues(partial.plan, specs, [union]).filter((i) => i.node_id === 'union')).toEqual([union])
   })
   it('追加合并至少两条边，关联须连完左右表再配置，空白入口也不能正式保存', () => {
@@ -425,5 +440,179 @@ describe('端口图画布', () => {
         }),
       ),
     ).toContain('字段名')
+  })
+  it('canonical dirty 比较忽略键序和空 positions，并纳入参数变化', () => {
+    const reorderedPlan = {
+      edges: [...fork.plan.edges],
+      nodes: fork.plan.nodes.map((n) => ({
+        config: { ...n.config },
+        config_version: n.config_version,
+        type: n.type,
+        id: n.id,
+      })),
+      schema_version: 2 as const,
+      positions: {},
+    } as Draft['plan']
+    const savedWithoutPositions: CanvasItem = {
+      ...item,
+      definition: { ...fork.plan, positions: undefined },
+      parameters: [
+        { name: 'minimum', kind: 'number' },
+        { name: 'alpha', kind: 'dimension' },
+      ],
+    }
+    expect(
+      isDraftDirty(
+        {
+          plan: reorderedPlan,
+          parameters: [
+            { name: 'alpha', kind: 'dimension' },
+            { name: 'minimum', kind: 'number' },
+          ],
+        },
+        savedWithoutPositions,
+      ),
+    ).toBe(false)
+    expect(
+      isDraftDirty(
+        {
+          plan: reorderedPlan,
+          parameters: [{ name: 'minimum', kind: 'dimension' }],
+        },
+        savedWithoutPositions,
+      ),
+    ).toBe(true)
+    expect(
+      isDraftEqual(
+        { plan: { ...root.plan, positions: undefined }, parameters: [] },
+        { plan: { ...root.plan, positions: {} }, parameters: [] },
+      ),
+    ).toBe(true)
+  })
+  it('inspectPlanIntegrity 检测未知节点、环路、悬空连线和重复节点', () => {
+    expect(inspectPlanIntegrity(null, specs)[0]?.kind).toBe('invalid_structure')
+    expect(
+      inspectPlanIntegrity(
+        {
+          schema_version: 2,
+          nodes: [{ id: 'x', type: 'mystery_node', config_version: 1, config: {} }],
+          edges: [],
+        },
+        specs,
+      )[0]?.kind,
+    ).toBe('unknown_node')
+    expect(
+      inspectPlanIntegrity(
+        {
+          schema_version: 2,
+          nodes: [root.plan.nodes[0], root.plan.nodes[0]],
+          edges: [],
+        },
+        specs,
+      )[0]?.kind,
+    ).toBe('duplicate_node')
+    expect(
+      inspectPlanIntegrity(
+        {
+          schema_version: 2,
+          nodes: [...root.plan.nodes],
+          edges: [
+            { id: 'e1', source: 'root', target: 'ghost', source_port: 'output', target_port: 'main', ordinal: 0 },
+          ],
+        },
+        specs,
+      )[0]?.kind,
+    ).toBe('dangling_edge')
+    expect(
+      inspectPlanIntegrity(
+        {
+          schema_version: 2,
+          nodes: [
+            { id: 'a', type: 'output', config_version: 1, config: {} },
+            { id: 'b', type: 'output', config_version: 1, config: {} },
+          ],
+          edges: [
+            { id: 'e1', source: 'a', target: 'b', source_port: 'output', target_port: 'main', ordinal: 0 },
+            { id: 'e2', source: 'b', target: 'a', source_port: 'output', target_port: 'main', ordinal: 0 },
+          ],
+        },
+        specs,
+      )[0]?.kind,
+    ).toBe('cycle')
+  })
+  it('codeLineage 纳入 parameters 声明并忽略旁支与坐标变化', () => {
+    const base = codeLineage(fork.plan, [{ name: 'minimum', kind: 'number' }], 'script')
+    const paramChanged = codeLineage(fork.plan, [{ name: 'minimum', kind: 'dimension' }], 'script')
+    const moved = codeLineage(
+      { ...fork.plan, positions: { script: { x: 999, y: 123 } } },
+      [{ name: 'minimum', kind: 'number' }],
+      'script',
+    )
+    expect(paramChanged).not.toBe(base)
+    expect(moved).toBe(base)
+  })
+  it('affectedByRemoveBranch 列出受影响下游，removeNodeOnly 仅删当前节点并保留下游为待连线', () => {
+    const affected = affectedByRemoveBranch(fork.plan, 'split')
+    expect(affected.map((n) => n.id)).toEqual(['split', 'total', 'script'])
+    const only = removeNodeOnly({ ...fork, selected: 'split' })
+    expect(only.plan.nodes.map((n) => n.id)).toEqual(['root', 'total', 'script'])
+    expect(only.plan.edges).toEqual([])
+    expect(missingInputs(only.plan, specs).map((i) => i.node_id)).toEqual(['total', 'script'])
+  })
+  it('formatAnalysisActionError 优先显示本次 ApiError，不被旧问题遮蔽，且不拦截全局处理错误', () => {
+    const busyError = new ApiError(429, { code: ErrorCode.ANALYSIS_USER_BUSY, message: 'busy' })
+    expect(formatAnalysisActionError(busyError, fork.plan, specs)).toContain('并发运行名额已满')
+    const issueError = new ApiError(422, {
+      code: ErrorCode.VALIDATION_FAILED,
+      message: 'failed',
+      detail: { issues: [{ code: 'required_input', node_id: 'split', port: 'main' }] },
+    })
+    expect(formatAnalysisActionError(issueError, fork.plan, specs)).toBe('条件分流 1：请连接「输入」端口')
+    expect(formatAnalysisActionError(new StaleSessionResponseError(1, 2), fork.plan, specs)).toBeUndefined()
+  })
+  it('运行失败或取消只清理本次运行涉及的端口，不污染无关节点结果', () => {
+    const store = createWorkspace()
+    store.getState().edit(fork)
+    const allPorts = runPorts(fork.plan, ctx)
+    const sample = (node_id: string, port = 'output'): NodeResult => ({
+      node_id,
+      port,
+      columns: { score: 'Float64' },
+      dimensions: [],
+      rows: [{ score: 1 }],
+      suppressed: false,
+      schema_only: false,
+      protected_display: null,
+      small_groups: 0,
+      min_group_size: 5,
+    })
+    store.getState().beginRun('r1', allPorts, false)
+    store.getState().finishRun(
+      {
+        run_id: 'r1',
+        state: 'succeeded',
+        nodes: fork.plan.nodes.map((n) => ({ node_id: n.id, state: 'succeeded', duration_ms: 1 })),
+      },
+      [sample('root'), sample('split', 'matched'), sample('split', 'unmatched'), sample('total'), sample('script')],
+    )
+    // 第二次仅预览 total 分支并失败，script 的结果必须保持不变。
+    const branchPorts = runPorts(fork.plan, ctx, 'total', 'output')
+    store.getState().beginRun('r2', branchPorts, true)
+    store.getState().stopRun('r2', 'failed')
+    expect(store.getState().results['total:output']).toBeUndefined()
+    expect(store.getState().results['script:output']?.rows).toEqual([{ score: 1 }])
+    expect(store.getState().results['split:unmatched']?.rows).toEqual([{ score: 1 }])
+  })
+  it('database_input 纳入 source 和校验流程，未知图标回退到安全默认图标', () => {
+    const dbDraft = placeNode(draftOf(), specFor(specs, databaseInput))
+    const dbNode = dbDraft.plan.nodes[0]
+    expect(dbNode && isDatabaseInput(dbNode)).toBe(true)
+    expect(dbNode && isSource(dbNode)).toBe(true)
+    expect(missingInputs(dbDraft.plan, specs)[0]?.code).toBe('pending_database_input')
+    expect(validateDraft(dbDraft, specs)).toContain('数据库外表')
+    expect(nodeDisplayName(dbDraft.plan, 'root', specs)).toBe('数据库外表 1')
+    expect(iconFor('totally_unknown_icon')).toBe(Box)
+    expect(normalizeCategory('整理数据')).toBe('变换')
+    expect(normalizeCategory('展示')).toBe('输出与展示')
   })
 })

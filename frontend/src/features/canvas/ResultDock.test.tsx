@@ -211,4 +211,55 @@ it('键盘调整、最大化与还原不卸载画布', async () => {
   await user.click(screen.getByRole('button', { name: '还原结果区' }))
   expect(screen.getByText('相机')).toBe(camera)
   expect(separator()).toHaveAttribute('aria-valuenow', '40')
+  await user.click(screen.getByRole('button', { name: '折叠结果区' }))
+  expect(screen.getByText('节点结果（已折叠）')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '展开结果区' }))
+  expect(screen.getByText('查看结果')).toBeVisible()
+})
+
+it('运行失败按 runPorts 隔离，不污染无关节点，且支持定位节点', async () => {
+  const user = userEvent.setup()
+  const locateNode = vi.fn()
+  const scope = runPorts(draft.plan, context, 'out', 'output')
+  const { rerender } = render(
+    <ResultDock
+      {...context}
+      draft={{ ...draft, selected: 'side' }}
+      results={{}}
+      inspectInput={vi.fn()}
+      select={vi.fn()}
+      preview={vi.fn()}
+      locateNode={locateNode}
+      progress={[]}
+      stale={new Set()}
+      running={false}
+      runPorts={scope}
+      failure="failed"
+      disabled={false}
+    />,
+  )
+  // side 不在本次 runPorts 内，不应显示运行失败。
+  expect(screen.queryByText(/运行失败/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: /定位/ }))
+  expect(locateNode).toHaveBeenCalledWith('side')
+
+  // 切换到本次运行涉及的 out 节点，显示运行失败。
+  rerender(
+    <ResultDock
+      {...context}
+      draft={{ ...draft, selected: 'out' }}
+      results={{}}
+      inspectInput={vi.fn()}
+      select={vi.fn()}
+      preview={vi.fn()}
+      locateNode={locateNode}
+      progress={[]}
+      stale={new Set()}
+      running={false}
+      runPorts={scope}
+      failure="failed"
+      disabled={false}
+    />,
+  )
+  expect(screen.getByText(/运行失败/)).toBeVisible()
 })

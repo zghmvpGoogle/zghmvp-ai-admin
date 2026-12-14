@@ -22,7 +22,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
   const dialog = page.getByRole('dialog')
   const library = page.getByRole('complementary', { name: '节点库' })
   const graph = page.getByRole('region', { name: '分析计划' })
-  const card = (name: string) => graph.locator('.react-flow__node').filter({ has: button(name) })
+  const card = (name: string) =>
+    graph
+      .locator('.react-flow__node')
+      .filter({ has: page.getByRole('button', { name: new RegExp(`^${name}(?: \\d+)?$`) }) })
   const add = async (name: string) => {
     await library.getByRole('button', { name, exact: true }).click()
     await expect(dialog).toHaveCount(0)
@@ -119,7 +122,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await history.click()
     const option = page.getByRole('option', { name: /解读本次汇总结果/ })
     await option.click()
-    await expect(history).toContainText(/\d{2}:09/)
+    await expect(history).toContainText('解读本次汇总结果')
     // 关闭后立即重开，覆盖上一次退出动画尚未结束时的键盘操作。
     for (let count = 0; count < 2; count++) {
       await history.click()
@@ -130,6 +133,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(history).toBeFocused()
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
+      if (width < 1280) {
+        await button('分析对话').click()
+        await expect(page.getByRole('dialog', { name: '分析对话' })).toBeVisible()
+      }
       await history.click()
       await expect(option).toHaveAttribute('aria-selected', 'true')
       const time = await option.getByText(/\d{2}:09/).boundingBox()
@@ -139,6 +146,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       await shot(`会话历史-${String(width)}`)
       await page.keyboard.press('Escape')
       await expect(option).toBeHidden()
+      if (width < 1280) {
+        await button('收起分析对话').click()
+        await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
+      }
     }
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.unroute(`${conversations}?*`)
@@ -188,7 +199,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('保存画布').click()
     await dialog.getByLabel('画布名称').fill('待配置验证')
     await button('保存').click()
-    await expect(dialog).toContainText('筛选（step_2）请双击节点完成配置')
+    await expect(dialog).toContainText('筛选 1：请双击节点完成配置')
     await dialog.getByText('取消', { exact: true }).click()
     await card('筛选').dblclick()
     await expect(dialog.getByRole('button', { name: /上游节点/ })).toContainText('临时部门')
@@ -231,17 +242,17 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const split = page.locator('.react-flow__node').filter({ hasText: '条件分流' })
     await expect(split.locator('[data-handleid="matched"]')).toHaveCount(1)
     await expect(split.locator('[data-handleid="unmatched"]')).toHaveCount(1)
-    await expect(split.getByText('name · String', { exact: true })).toHaveCount(2)
+    await expect(split.getByText(/\d+ 列 · 待运行/)).toHaveCount(2)
     await expect(page.getByText('个人草稿已保存')).toBeVisible()
     await page.reload()
     await expect(split).toBeVisible({ timeout: 15000 })
-    await split.getByRole('button', { name: '预览条件分流的未匹配端口' }).click()
+    await split.getByRole('button', { name: '预览条件分流 1的未匹配端口' }).click()
     await dialog.getByRole('textbox').fill('测试部门')
     await button('运行').click()
     await expect(page.getByText('候选预览 · 尚未正式保存')).toBeVisible()
     await expect(page.getByRole('region', { name: '节点结果' }).locator('tbody td').first()).toBeVisible()
     await expect(page.locator('.react-flow__node').getByText('已完成')).toHaveCount(2)
-    await expect(page.locator('.react-flow__node').getByText('待运行')).toHaveCount(0)
+    await expect(page.locator('.react-flow__node').getByText('待运行', { exact: true })).toHaveCount(0)
     await shot('个人草稿端口预览')
     await button('未匹配').click()
     await add('输出')
@@ -255,13 +266,10 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(page.locator('.react-flow__edge')).toHaveCount(1)
     await expect(page.getByText('待连线 · 请连接输入端口', { exact: true })).toBeVisible()
     await button('适应画布').click()
-    const input = page
-      .locator('.react-flow__node')
-      .filter({ has: page.getByRole('button', { name: '输出', exact: true }) })
-      .locator('[data-handleid="main"]')
+    const input = card('输出').locator('[data-handleid="main"]')
     await split.locator('[data-handleid="matched"]').dragTo(input)
     await expect(page.locator('.react-flow__edge')).toHaveCount(2)
-    await expect(page.locator('.react-flow__node').filter({ has: button('输出') })).toContainText('name · String')
+    await expect(card('输出')).toContainText(/\d+ 列 · 待运行/)
     await expect(page.getByText('个人草稿已保存')).toBeVisible()
     await page
       .getByTestId('rf__edge-edge_2')
@@ -277,7 +285,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('撤销').click()
     await expect(page.locator('.react-flow__edge')).toHaveCount(2)
     await button('撤销').click()
-    await button('撤销').click()
+    await expect(page.locator('.react-flow__node')).toHaveCount(2)
     await button('匹配').click()
     await add('分组汇总')
     await page.setViewportSize({ width: 320, height: 800 })
@@ -462,7 +470,13 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       if (theme === '暗') await button('切换至暗色模式').click()
       for (const width of [1440, 1280, 1024, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 })
-        await expect(page.getByRole('complementary', { name: '分析对话' })).toBeVisible()
+        if (width >= 1280) {
+          await expect(page.getByRole('complementary', { name: '分析对话' })).toBeVisible()
+          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
+        } else {
+          // <1280px 默认收起不遮挡画布，点击「分析对话」以居中弹窗打开，不挤压画布
+          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
+        }
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
           .toBeLessThanOrEqual(1)
@@ -482,6 +496,16 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
         if (!workspace || !assistant) throw new Error('未找到顶栏按钮')
         expect(workspace.x + workspace.width).toBeLessThanOrEqual(assistant.x)
         await shot(`${theme}-${String(width)}`)
+        if (width < 1280) {
+          await button('分析对话').click()
+          await expect(page.getByRole('dialog', { name: '分析对话' })).toBeVisible()
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+            .toBeLessThanOrEqual(1)
+          await shot(`${theme}-对话弹窗-${String(width)}`)
+          await button('收起分析对话').click()
+          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
+        }
       }
       await page.setViewportSize({ width: 1440, height: 900 })
     }
@@ -506,7 +530,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(page.getByRole('region', { name: '节点结果' })).toContainText('metric_0')
     await chart.getByText('图表展示').click()
     await button('删除分支').click()
-    await dialog.getByRole('button', { name: '删除', exact: true }).click()
+    await dialog.getByRole('button', { name: '删除节点', exact: true }).click()
     await expect(page.getByText('个人草稿已保存')).toBeVisible()
     await page.reload()
     await expect(page).toHaveURL(recipeUrl)
@@ -540,7 +564,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(panel.getByText('查看数据表')).toHaveCount(0)
     await shot('隐藏图表')
     await page.locator('.react-flow__node').getByText('读取数据集').click()
-    await expect(page.getByRole('region', { name: '节点结果' })).toContainText('department_name · String')
+    await expect(page.getByRole('region', { name: '节点结果' })).toContainText('department_name · 文本')
     await expect(panel).not.toContainText('department_key')
     await expect(panel).not.toContainText('person_key')
     await expect(panel.locator('table')).toHaveCount(0)
@@ -636,6 +660,383 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     expect(errors).toEqual([])
   } catch (error) {
     await shot('失败')
+    console.log(errors)
+    throw error
+  } finally {
+    await ctx.close()
+    await env.stop()
+  }
+})
+
+test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草稿直接运行、取消防重跑、分页回退与分支删除', async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(360_000)
+  const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_canvas_p0', startWorker: true })
+  const ctx = await browser.newContext({
+    baseURL: env.baseURL,
+    viewport: { width: 1440, height: 900 },
+    locale: 'zh-CN',
+  })
+  const page = await ctx.newPage()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog')
+  const library = page.getByRole('complementary', { name: '节点库' })
+  const graph = page.getByRole('region', { name: '分析计划' })
+  const panel = page.getByRole('region', { name: '节点结果' })
+  const card = (name: string) =>
+    graph
+      .locator('.react-flow__node')
+      .filter({ has: page.getByRole('button', { name: new RegExp(`^${name}(?: \\d+)?$`) }) })
+  const shot = async (name: string) => {
+    await page.screenshot({ path: testInfo.outputPath(name + '.png'), fullPage: true, animations: 'disabled' })
+  }
+  try {
+    const id = randomBytes(3).toString('hex')
+    const alphaCode = `e2e_p0_a_${id}`
+    const seed = await env.seedOrgAuthGoldenSample({ alphaCode, betaCode: `e2e_p0_b_${id}` })
+    const password = `Test!P0Canvas#${id}`
+    await page.goto('/login')
+    await page.getByPlaceholder('请输入用户名或邮箱').fill(seed.adminUsername)
+    const current = seed.initialPasswords[seed.adminUsername]
+    await page.getByPlaceholder('请输入密码').fill(current)
+    await button('登录').click()
+    await expect(page).toHaveURL(/\/change-password$/, { timeout: 15000 })
+    await page.getByPlaceholder('请输入当前密码').fill(current)
+    await page.getByPlaceholder('请输入新密码').fill(password)
+    await page.getByPlaceholder('请再次输入新密码').fill(password)
+    await button('确认修改密码').click()
+    await page.getByRole('button', { name: new RegExp(alphaCode) }).click()
+    await expect(page.getByTestId('tenant-header-name')).toBeVisible({ timeout: 15000 })
+
+    let ignoreExpectedCancel = false
+    page.on('console', (m) => {
+      if (m.type() === 'error') {
+        if (ignoreExpectedCancel && m.location().url.endsWith('/execute') && m.text().includes('409')) return
+        errors.push(m.text())
+      }
+    })
+
+    const go = async (name: string) => {
+      await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', name)
+    }
+
+    // 准备一个超长名称数据集，顺带验证左栏三列防横向溢出
+    const longDatasetName = '华东大区研发与产品联合年度绩效指标汇总基准数据集超长名称验证'
+    await go('数据集')
+    await button('新建数据集').click()
+    await dialog.getByLabel('数据集名称').fill(longDatasetName)
+    await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '部门')
+    await button('保存').click()
+    await expect(page.locator('tbody')).toContainText(longDatasetName)
+
+    await go('分析画布')
+    await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+
+    // 1. 坏草稿恢复：未知节点类型进入可恢复态且保留页面工具栏，可丢弃损坏草稿自救
+    let injectCorruptedDraft = true
+    await page.route('**/api/v1/tenant/analysis/draft*', async (route) => {
+      if (route.request().method() === 'GET' && injectCorruptedDraft) {
+        await route.fulfill({
+          json: {
+            draft: {
+              dataset_versions: {},
+              definition: {
+                schema_version: 2,
+                nodes: [{ id: 'bad_1', type: 'unknown_legacy_node', config_version: 1, config: {} }],
+                edges: [],
+              },
+            },
+            revision: randomUUID(),
+            conflict: false,
+            unavailable: false,
+          },
+        })
+        return
+      }
+      if (route.request().method() === 'DELETE' && injectCorruptedDraft) {
+        injectCorruptedDraft = false
+        await route.fulfill({ json: { draft: null, revision: null, conflict: false, unavailable: false } })
+        return
+      }
+      await route.continue()
+    })
+    await page.reload()
+    await expect(graph.getByText(/当前画布或草稿无法安全渲染/)).toBeVisible({ timeout: 15000 })
+    await expect(button('新建')).toBeVisible()
+    await expect(button('画布与配方')).toBeVisible()
+    await shot('坏草稿可恢复界面')
+    await graph.getByRole('button', { name: '丢弃损坏草稿' }).click()
+    await dialog.getByRole('button', { name: '丢弃草稿' }).click()
+    await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+    await page.unroute('**/api/v1/tenant/analysis/draft*')
+
+    // 2. 选择超长名称数据集，验证左栏 3 列无横向滚动条；同时保存两张画布用于 URL 切换和草稿直接运行
+    await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), longDatasetName)
+    await expect(card('读取数据集')).toBeVisible()
+    await expect.poll(() => library.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await button('保存画布').click()
+    await dialog.getByLabel('画布名称').fill('画布甲')
+    await button('保存').click()
+    await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
+    const canvasAId = new URL(page.url()).searchParams.get('canvas_id')
+    if (!canvasAId) throw new Error('画布甲保存后缺少 canvas_id')
+
+    // 3. 删除分支确认：3 节点链测试「仅删此节点」保留下游待连线、撤销与「删除整条分支」
+    await library.getByRole('button', { name: '输出', exact: true }).click()
+    await expect(card('输出 1')).toBeVisible()
+    await library.getByRole('button', { name: '输出', exact: true }).click()
+    await expect(card('输出 2')).toBeVisible()
+    await card('输出 1').click()
+    await button('删除分支').click()
+    await expect(dialog).toContainText('将一并删除的下游节点')
+    await expect(dialog).toContainText('输出 2')
+    await shot('删除分支影响范围')
+    await dialog.getByRole('button', { name: '仅删此节点' }).click()
+    await expect(card('输出')).toHaveCount(1)
+    await expect(card('输出')).toContainText('待连线')
+    await button('撤销').click()
+    await expect(card('输出')).toHaveCount(2)
+    await card('输出 1').click()
+    await button('删除分支').click()
+    await dialog.getByRole('button', { name: '删除整条分支' }).click()
+    await expect(card('输出')).toHaveCount(0)
+
+    // 4. AI 填入代码到 Monaco 并继续编辑，不清除提案，点击应用后发送 applied_local
+    await card('读取数据集').click()
+    await library.getByRole('button', { name: 'SQL', exact: true }).click()
+    await card('SQL').dblclick()
+    await expect(dialog.locator('.monaco-editor').first()).toBeVisible({ timeout: 20000 })
+    // 节点配置弹窗不得出现普通业务表单中的坐标字段
+    await expect(dialog.getByLabel(/水平位置|垂直位置/)).toHaveCount(0)
+
+    const convId = randomUUID()
+    const propId = randomUUID()
+    const aiSql = 'SELECT name, COUNT(*) AS cnt FROM input GROUP BY name'
+    const reviewActions: string[] = []
+    await page.route('**/api/v1/tenant/ai/analysis/conversations', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 201,
+          json: { conversation_id: convId, created_at: '2026-12-14T00:00:00Z' },
+        })
+        return
+      }
+      await route.continue()
+    })
+    await page.route(`**/api/v1/tenant/ai/analysis/conversations/${convId}/chat`, async (route) => {
+      const body = route.request().postDataJSON() as { proposal?: { turn_id: string } }
+      const turnId = body.proposal?.turn_id ?? 'turn-1'
+      const chunks = [
+        `data: ${JSON.stringify({ type: 'start', messageId: 'm-ai-1' })}\n\n`,
+        `data: ${JSON.stringify({ type: 'data-analysis-proposal', data: { turn_id: turnId } })}\n\n`,
+        `data: ${JSON.stringify({ type: 'finish' })}\n\n`,
+        'data: [DONE]\n\n',
+      ]
+      await route.fulfill({
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'x-vercel-ai-ui-message-stream': 'v1',
+        },
+        body: chunks.join(''),
+      })
+    })
+    await page.route(`**/api/v1/tenant/analysis/proposals/${convId}`, async (route) => {
+      const body = route.request().postDataJSON() as {
+        action: string
+        base: { draft: { definition: { nodes: Array<{ id: string; type: string; config: Record<string, unknown> }> } } }
+      }
+      reviewActions.push(body.action)
+      const def = structuredClone(body.base.draft.definition)
+      const sqlStep = def.nodes.find((n) => n.type === 'sql')
+      if (sqlStep) {
+        sqlStep.config = { sql: aiSql, code_source: 'ai_draft' }
+      }
+      const stateMap: Record<string, string> = {
+        inspect: 'ready',
+        accept: 'accepted',
+        applied_local: 'applied_local',
+        cancel: 'cancelled',
+      }
+      await route.fulfill({
+        status: 200,
+        json: {
+          proposal_id: propId,
+          state: stateMap[body.action] ?? 'ready',
+          candidate: def,
+          operation_count: 1,
+          output_count: 1,
+          column_count: 2,
+        },
+      })
+    })
+
+    await dialog.getByRole('button', { name: 'AI 起草' }).click()
+    await dialog.getByRole('button', { name: '按维度统计数量' }).click()
+    await expect(dialog.getByRole('button', { name: '填入编辑器' })).toBeVisible({ timeout: 15000 })
+    await dialog.getByRole('button', { name: '填入编辑器' }).click()
+    await expect(dialog.locator('.monaco-editor')).toContainText('SELECT name, COUNT(*) AS cnt')
+    // 填入阶段不得提前发送 applied_local
+    expect(reviewActions).not.toContain('applied_local')
+
+    // 用户在 AI 填入后的 Monaco 编辑器中继续输入
+    await dialog.locator('.monaco-editor .view-lines').click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' LIMIT 10')
+    await expect(dialog.locator('.monaco-editor')).toContainText('SELECT name, COUNT(*) AS cnt')
+    await expect(dialog.locator('.monaco-editor')).toContainText('LIMIT 10')
+    await shot('AI填入并继续编辑')
+
+    await dialog.getByRole('button', { name: '应用' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(reviewActions).toContain('applied_local')
+    await expect(page.getByText('个人草稿已保存')).toBeVisible({ timeout: 15000 })
+
+    await page.unroute('**/api/v1/tenant/ai/analysis/conversations')
+    await page.unroute(`**/api/v1/tenant/ai/analysis/conversations/${convId}/chat`)
+    await page.unroute(`**/api/v1/tenant/analysis/proposals/${convId}`)
+
+    // 5. 画布库直接运行已有个人草稿：正式版运行 + 提示未恢复草稿 + 恢复后继续编辑无 409
+    await button('新建').click()
+    await dialog.getByRole('button', { name: '继续切换' }).click()
+    await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+
+    // 创建第二张画布「画布乙」用于 URL 切换与前进后退
+    await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), longDatasetName)
+    await button('保存画布').click()
+    await dialog.getByLabel('画布名称').fill('画布乙')
+    await button('保存').click()
+    await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
+    const canvasBId = new URL(page.url()).searchParams.get('canvas_id')
+    if (!canvasBId) throw new Error('画布乙保存后缺少 canvas_id')
+
+    // 从画布库直接运行「画布甲」（带有刚保存的 SQL 个人草稿）
+    await button('画布与配方').click()
+    const rowA = dialog.getByRole('row').filter({ hasText: '画布甲' })
+    await rowA.getByRole('button', { name: '运行', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '画布甲' })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(/检测到您有一份未恢复的个人草稿/)).toBeVisible({ timeout: 15000 })
+    await shot('画布库直接运行含个人草稿')
+    await button('恢复个人草稿').click()
+    await expect(card('SQL')).toBeVisible()
+    // 恢复后继续编辑并自动保存，不应触发 409 冲突
+    await library.getByRole('button', { name: '输出', exact: true }).click()
+    await expect(page.getByText('个人草稿已保存')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(/冲突/)).toHaveCount(0)
+    await button('丢弃个人草稿').click()
+    await dialog.getByRole('button', { name: '丢弃草稿' }).click()
+    await expect(card('SQL')).toHaveCount(0)
+
+    // 6. URL canvas_id 切换：含尾斜杠规范化、外部跳转、浏览器后退与清空参数
+    await page.goto(`/analysis/canvas/?canvas_id=${canvasBId}`)
+    await expect(page).toHaveURL(new RegExp(`/analysis/canvas\\?canvas_id=${canvasBId}$`), { timeout: 15000 })
+    await expect(page.getByRole('heading', { name: '画布乙' })).toBeVisible({ timeout: 15000 })
+    await page.goto(`/analysis/canvas?canvas_id=${canvasAId}`)
+    await expect(page.getByRole('heading', { name: '画布甲' })).toBeVisible({ timeout: 15000 })
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: '画布乙' })).toBeVisible({ timeout: 15000 })
+    await page.goto('/analysis/canvas')
+    await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+
+    // 7. 取消后立即重跑防护（cancelling 过渡态）与分页回退（ResultTable 行数变少自动回第 1 页）
+    await page.goto(`/analysis/canvas?canvas_id=${canvasAId}`)
+    await expect(page.getByRole('heading', { name: '画布甲' })).toBeVisible({ timeout: 15000 })
+
+    let releaseCancel!: () => void
+    const cancelGate = new Promise<void>((resolve) => {
+      releaseCancel = resolve
+    })
+    let runCount = 0
+    await page.route('**/api/v1/tenant/analysis/runs/*/cancel', async (route) => {
+      const parts = new URL(route.request().url()).pathname.split('/')
+      const runId = parts.at(-2) ?? randomUUID()
+      await cancelGate
+      await route.fulfill({
+        status: 200,
+        json: { run_id: runId, state: 'cancelled', nodes: [], error_code: null },
+      })
+    })
+    await page.route(`**/api/v1/tenant/analysis/canvases/${canvasAId}/execute`, async (route) => {
+      runCount += 1
+      const body = route.request().postDataJSON() as { run_id: string }
+      const runId = body.run_id
+      if (runCount === 1) {
+        // 首次运行保持挂起，触发取消后验证「正在取消…」禁用过渡态
+        ignoreExpectedCancel = true
+        await cancelGate
+        await route.fulfill({
+          status: 409,
+          json: { code: 'ANALYSIS_CANCELLED', message: '运行已取消', detail: null },
+        })
+        return
+      }
+      const rowTotal = runCount === 2 ? 60 : 5
+      const rows = Array.from({ length: rowTotal }, (_, idx) => ({
+        name: `部门_${String(idx + 1).padStart(2, '0')}`,
+      }))
+      const frames = [
+        {
+          type: 'port',
+          run_id: runId,
+          node: {
+            node_id: 'root',
+            port: 'output',
+            columns: { name: 'String' },
+            rows,
+            row_count: rowTotal,
+            dimensions: ['name'],
+            suppressed: false,
+            small_groups: 0,
+            min_group_size: 5,
+            schema_only: false,
+            protected_display: null,
+          },
+        },
+        {
+          type: 'done',
+          run_id: runId,
+          candidate: false,
+          ports: [{ node_id: 'root', port: 'output', evidence: null }],
+          status: {
+            run_id: runId,
+            state: 'succeeded',
+            nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 8 }],
+          },
+        },
+      ]
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'application/x-ndjson' },
+        body: frames.map((f) => JSON.stringify(f) + '\n').join(''),
+      })
+    })
+
+    await button('运行画布').click()
+    await expect(button('取消运行')).toBeVisible({ timeout: 10000 })
+    await button('取消运行').click()
+    await expect(page.getByRole('button', { name: /正在取消/ })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '运行画布' })).toHaveCount(0)
+    releaseCancel()
+    await expect(button('运行画布')).toBeEnabled({ timeout: 10000 })
+    ignoreExpectedCancel = false
+
+    // 取消完成后立即重跑：返回 60 行（2 页），翻到第 2 页后再重跑返回 5 行，自动回退到第 1 页
+    await button('运行画布').click()
+    await expect(panel.locator('tbody')).toContainText('部门_01', { timeout: 10000 })
+    await panel.getByText('下一页').click()
+    await expect(panel.locator('tbody')).toContainText('部门_51')
+
+    await button('运行画布').click()
+    await expect(panel.locator('tbody')).toContainText('部门_01', { timeout: 10000 })
+    await expect(panel.locator('tbody')).not.toContainText('部门_51')
+    await shot('分页回退验证')
+
+    expect(errors).toEqual([])
+  } catch (error) {
+    await shot('P0P1失败')
     console.log(errors)
     throw error
   } finally {

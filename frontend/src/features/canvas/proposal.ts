@@ -1,6 +1,6 @@
 import type { DatasetItem, Plan, ProposalBase, ProposalReview } from '@/api/generated/model'
 import { contentOf } from './drafts'
-import { canonical, type createWorkspace, type Draft } from './model'
+import { canonical, inspectPlanIntegrity, isDatabaseInput, type createWorkspace, type Draft } from './model'
 import type { Catalogue } from './schema'
 
 export interface ProposalEditor {
@@ -18,11 +18,12 @@ export interface Alternative {
   proposalId: string
 }
 
-function anchorPort(current: Draft, editor: ProposalEditor) {
+function anchorPort(current: Draft, editor: ProposalEditor): ProposalBase['anchor_port'] | undefined {
   const selected = current.plan.nodes.find((n) => n.id === current.selected)
   if (!selected) return undefined
-  const port = current.port ?? editor.specs[selected.type]?.outputs[0]?.name
-  if (port === 'output' || port === 'matched' || port === 'unmatched') return port
+  const outputs = editor.specs[selected.type]?.outputs ?? []
+  const port = current.port ?? outputs[0]?.name
+  if (port && outputs.some((p) => p.name === port)) return port as ProposalBase['anchor_port']
   throw new Error('当前端口不可用')
 }
 
@@ -32,6 +33,13 @@ export async function captureBase(
   turnId: string = crypto.randomUUID(),
 ): Promise<ProposalBase> {
   const { current, saved, workspaceId, revision } = editor.store.getState()
+  if (current.plan.nodes.some(isDatabaseInput)) {
+    throw new Error('请先双击完成数据库外表选表，再发起 AI 改动提案')
+  }
+  const integrity = inspectPlanIntegrity(current.plan, editor.specs)[0]
+  if (integrity) {
+    throw new Error(integrity.message)
+  }
   const draftRevision = await editor.flush()
   if (editor.store.getState().revision !== revision) throw new Error('草稿已变化')
   return {

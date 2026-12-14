@@ -1,6 +1,7 @@
 import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { ProposalBase } from '@/api/generated/model'
 import { contentOf } from '@/features/canvas/drafts'
 import type { Draft } from '@/features/canvas/model'
 import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
@@ -32,13 +33,50 @@ interface Props {
   tenant: string
 }
 
+const PROPOSAL_PATTERNS = [
+  /^(?:起草|生成|写)?sql(?:按(?:部门|维度))?(?:统计(?:人数|数量|记录数)|计数)?$/i,
+  /^(?:起草|生成|写)?sql(?:计算|求)平均值$/i,
+  /^(?:起草|生成|写)?python(?:将度量乘以[二2]|翻倍)?$/i,
+  /^(?:起草|生成|写)?python(?:计算|求)平均值$/i,
+  /^(?:起草|生成|写)?公式(?:将度量乘以[二2]|翻倍)?$/,
+  /^(?:起草|生成|写)?公式将空值填[零0]$/,
+  /^(?:起草|生成|写)?公式计算文本长度$/,
+  /^(?:起草|生成|写)?公式提取年份$/,
+  /^按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)$/,
+  /^按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数),?(?:并|再|然后|并用)?(?:画|绘制|生成|做)?(?:一张|个)?柱状图(?:展示)?$/,
+  /^(?:把(?:当前|选中)(?:的)?图表)?(?:改为|换成|改成)折线图$/,
+  /^从(?:当前|选中)节点(?:的输出)?(?:新建|添加|增加)?(?:一个)?分支(?:添加|接)?输出(?:节点)?$/,
+  /^删除选中节点$/,
+  /^按(?:第一个)?汇总(?:值|指标)(?:从高到低|从大到小|降序)(?:排列|排序)?$/,
+  /^(?:在(?:当前|选中)节点后)?(?:添加|增加|接)(?:一个)?输出节点$/,
+  /^关联已选数据集$/,
+  /^追加合并已选数据集$/,
+  /^查维后按部门统计人数$/,
+]
+
+export function isProposalQuestion(question: string): boolean {
+  const normalized = question
+    .normalize('NFKC')
+    .replace(/\s+/g, '')
+    .replace(/[?。!.！]+$/u, '')
+    .replace(/^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?/, '')
+    .replace(/^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?/, '')
+  return PROPOSAL_PATTERNS.some((pattern) => pattern.test(normalized))
+}
+
 function failureMessage(error: Error | undefined) {
   if (error instanceof ApiError) {
+    const serverMessage = error.response.message.trim()
     if (error.status === 422)
-      return '可询问画布结构、字段、节点类型或汇总结果。暂不支持筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
-    if (error.status === 403 || error.status === 404) return '无法访问这段对话，请检查画布和数据集权限。'
-    if (error.status === 429) return '已达到问答使用上限，请稍后再试或联系管理员。'
-    if (error.status === 409) return '对话仍在处理中，请稍后再试。'
+      return (
+        serverMessage ||
+        '可询问画布结构、字段、节点类型或汇总结果。暂不支持筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
+      )
+    if (error.status === 403 || error.status === 404)
+      return serverMessage || '无法访问这段对话，请检查画布和数据集权限。'
+    if (error.status === 429) return serverMessage || '已达到问答使用上限，请稍后再试或联系管理员。'
+    if (error.status === 409) return serverMessage || '对话仍在处理中，请稍后再试。'
+    if (serverMessage) return serverMessage
   }
   return '分析问答未完成，请稍后重试。若问题持续，请联系管理员检查模型配置。'
 }
@@ -72,12 +110,14 @@ function Conversation({
   evidence,
   context,
   editor,
+  locateNode,
   sessionManager,
 }: Props & {
   canvasId?: string
   context?: AssistantContext
   evidence?: string | null
   editor?: ProposalEditor
+  locateNode?: (nodeId: string) => void
   target?: Target
 }) {
   const answers = useAnalysisAnswers(evidence)
@@ -139,7 +179,9 @@ function Conversation({
       if (!isAbort && !isDisconnect && !isError && answered.current) answers.complete(message)
       const active = sending.current
       sending.current = undefined
-      if (active && (received.current || isDisconnect || (!answered.current && !isError))) {
+      if (isDisconnect && !received.current && !answered.current) {
+        setFailure('分析对话连接已中断，请重试。')
+      } else if (active && (received.current || (isAbort && !answered.current && !isError))) {
         editor?.store.setState({ comparison: undefined })
         setTicket({ ...active, cancelled: isAbort })
       }
@@ -204,6 +246,12 @@ function Conversation({
       }
       return
     }
+    const wantsProposal = Boolean(target) || isProposalQuestion(text)
+    if (wantsProposal && editor?.blocked) {
+      clearError()
+      setFailure('草稿同步未完成或页面正在处理操作，暂不能发起改图提案，但可继续只读问答。')
+      return
+    }
     setPending(true)
     setFailure('')
     clearError()
@@ -220,12 +268,15 @@ function Conversation({
         setId(conversationId)
         if (!target) void history.refetch()
       }
-      const proposal = editor && dataset && !editor.blocked ? await captureBase(editor, dataset) : undefined
+      const proposal =
+        wantsProposal && editor && dataset && !editor.blocked ? await captureBase(editor, dataset) : undefined
       if (controller.current.signal.aborted) return
       if (target && proposal && dataset && editor) {
         const snapshot = target.snapshot()
+        const selectedNode = snapshot.plan.nodes.find((n) => n.id === snapshot.selected)
+        const firstOutput = selectedNode ? editor.specs[selectedNode.type]?.outputs[0]?.name : undefined
         proposal.anchor = snapshot.selected
-        proposal.anchor_port = 'output'
+        proposal.anchor_port = (firstOutput ?? snapshot.port ?? 'output') as ProposalBase['anchor_port']
         proposal.draft = contentOf(snapshot, proposal.draft.dataset_versions, editor.store.getState().saved)
         setTicket(undefined)
       }
@@ -244,8 +295,8 @@ function Conversation({
         : undefined
       setInput('')
       await sendMessage({ text }, { body: { conversationId, evidence, proposal } })
-    } catch {
-      setFailure('未能发送问题，请检查草稿同步状态后重试。')
+    } catch (err) {
+      setFailure(err instanceof ApiError ? failureMessage(err) : '未能发送问题，请检查草稿同步状态后重试。')
     } finally {
       setPending(false)
     }
@@ -312,7 +363,6 @@ function Conversation({
           size="sm"
           aria-label="分析会话历史"
           className="min-w-0 flex-1"
-          triggerClassName="pe-7"
           value={id}
           placeholder="当前新对话"
           disabled={pending || streaming || !items.length}
@@ -376,6 +426,7 @@ function Conversation({
           <AnalysisGuide
             context={context}
             editor={editor}
+            locateNode={locateNode}
             canAsk={!!evidence}
             disabled={pending || streaming}
             choose={setInput}

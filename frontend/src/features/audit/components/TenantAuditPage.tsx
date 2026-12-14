@@ -219,7 +219,6 @@ function TenantAuditFilterBar({
               setDraftTargetType(e.target.value)
             }}
             placeholder="如 employee / role"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -236,7 +235,6 @@ function TenantAuditFilterBar({
               setDraftTargetId(e.target.value)
             }}
             placeholder="精确对象编号"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -253,7 +251,6 @@ function TenantAuditFilterBar({
               setDraftRequestId(e.target.value)
             }}
             placeholder="请求追踪编号"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -557,7 +554,6 @@ export function TenantAuditPage({
         secondaryActions={
           <Can permission={AUDIT_PERMISSIONS.tenantExport}>
             <Button
-              size="sm"
               variant="outline"
               isDisabled={rangeValidationError !== null}
               onPress={() => {

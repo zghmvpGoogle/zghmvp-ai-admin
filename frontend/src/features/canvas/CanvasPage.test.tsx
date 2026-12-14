@@ -5,10 +5,11 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { useState } from 'react'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { SessionType } from '@/api/generated/model'
+import { ErrorCode, SessionType } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppQueryClient } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
+import { clearScopedCanvasOwnership, runWorkspaceSwitchGuards } from '@/lib/workspace-switch-guard'
 import { CanvasPage } from './CanvasPage'
 import * as excel from './ExcelPreflight'
 import * as library from './Library'
@@ -18,6 +19,17 @@ const draftUrl = '*/api/v1/tenant/analysis/draft'
 const revision = '00000000-0000-4000-8000-000000000501'
 const canvas = responseExamples.getAnalysisCanvas['200']
 const unavailable = { draft: null, revision, conflict: false, unavailable: true }
+const sampleDataset = {
+  id: '00000000-0000-4000-8000-000000000301',
+  name: '部门统计表',
+  kind: 'external' as const,
+  version: 1,
+  can_edit: true,
+  columns: { department_name: 'dimension', score: 'measure' } as const,
+  filterable: ['department_name', 'score'],
+  group_by: ['department_name'],
+  person_related: false,
+}
 
 beforeAll(() => {
   server.listen()
@@ -25,10 +37,14 @@ beforeAll(() => {
 afterAll(() => {
   server.close()
 })
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
   vi.restoreAllMocks()
   server.resetHandlers()
+  clearScopedCanvasOwnership(sessionManager)
   sessionManager.store.getState().reset()
 })
 
@@ -69,11 +85,16 @@ function mount(initialCanvasId?: string, execute = false) {
       return HttpResponse.json({ ...responseExamples.saveAnalysisDraft['200'], revision })
     }),
   )
-  function CanvasRoute({ routeId }: { routeId?: string }) {
+  function CanvasRoute({ routeId, routeSeq }: { routeId?: string; routeSeq: number }) {
     const [id, setId] = useState(initialCanvasId)
+    const [lastSeq, setLastSeq] = useState(0)
+    if (routeSeq !== lastSeq) {
+      setLastSeq(routeSeq)
+      setId(routeId)
+    }
     return (
       <CanvasPage
-        initialCanvasId={routeId ?? id}
+        initialCanvasId={id}
         onCanvasChange={(next) => {
           onCanvasChange(next)
           setId(next)
@@ -82,7 +103,8 @@ function mount(initialCanvasId?: string, execute = false) {
     )
   }
   const client = createAppQueryClient()
-  const { rerender } = render(<CanvasRoute />, {
+  let routeSeq = 0
+  const { rerender } = render(<CanvasRoute routeSeq={0} />, {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   return {
@@ -91,7 +113,8 @@ function mount(initialCanvasId?: string, execute = false) {
     onCanvasChange,
     user: userEvent.setup(),
     route: (routeId?: string) => {
-      rerender(<CanvasRoute routeId={routeId} />)
+      routeSeq += 1
+      rerender(<CanvasRoute routeId={routeId} routeSeq={routeSeq} />)
     },
   }
 }
@@ -472,4 +495,437 @@ it.each([true, false])('草稿无法恢复时可按修订号丢弃，正式画�
   else expect(screen.queryByRole('button', { name: '保存画布' })).toBeNull()
   expect(discard).toHaveBeenCalledWith({ revision, canvas_id: canvas.id })
   expect(write).not.toHaveBeenCalled()
+})
+
+it('未知节点损坏草稿保留页面工具栏，提供丢弃损坏草稿与打开其他画布自救入口', async () => {
+  server.use(
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        draft: {
+          dataset_versions: {},
+          definition: {
+            schema_version: 2,
+            nodes: [{ id: 'bad', type: 'unknown_legacy_node', config_version: 1, config: {} }],
+            edges: [],
+          },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      }),
+    ),
+  )
+  const { user, discard } = mount()
+  expect(await screen.findByText(/当前目录不支持的节点类型/)).toBeVisible()
+  // 工具栏必须保持挂载，不得整页提前 return 卸载自救入口。
+  expect(screen.getByRole('button', { name: '新建' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '画布与配方' })).toBeVisible()
+  const discardBtn = screen.getAllByRole('button', { name: '丢弃损坏草稿' })[0]
+  if (!discardBtn) throw new Error('缺少丢弃损坏草稿按钮')
+  await user.click(discardBtn)
+  await user.click(await screen.findByRole('button', { name: '丢弃草稿' }))
+  await waitFor(() => {
+    expect(discard).toHaveBeenCalledWith({ revision })
+  })
+  expect(await screen.findByText('从一个数据集开始分析')).toBeVisible()
+})
+
+it('409 草稿冲突不显示必败的重试同步，draftError 允许确认放弃未同步修改并新建', async () => {
+  const dataset = sampleDataset
+  const { user } = mount()
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.put(draftUrl, () =>
+      HttpResponse.json({ code: 'OBJECT_VERSION_CONFLICT', message: '版本冲突', detail: null }, { status: 409 }),
+    ),
+  )
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /读取数据集/ })).toBeEnabled()
+  })
+  await user.click(screen.getByRole('button', { name: /读取数据集/ }))
+  await user.click(await screen.findByRole('option', { name: dataset.name }))
+  expect(await screen.findByText(/画布、数据集或个人草稿已有更新/)).toBeVisible()
+  // 409 冲突不得提供必败的「重试同步」按钮
+  expect(screen.queryByRole('button', { name: '重试同步' })).toBeNull()
+  expect(screen.getByRole('button', { name: '重新打开' })).toBeVisible()
+  // 点击新建并确认放弃未同步修改，能够脱离 draftError 状态
+  await user.click(screen.getByRole('button', { name: '新建' }))
+  expect(await screen.findByText(/放弃未同步修改并新建/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '放弃修改并继续' }))
+  expect(await screen.findByText('从一个数据集开始分析')).toBeVisible()
+})
+
+it('外部 canvas_id 变化与当前画布同步，清空参数返回空白画布', async () => {
+  const secondId = '00000000-0000-4000-8000-000000000602'
+  server.use(
+    http.get(`*/api/v1/tenant/analysis/canvases/${canvas.id}`, () =>
+      HttpResponse.json({ ...canvas, name: '一号画布', can_edit: true }),
+    ),
+    http.get(`*/api/v1/tenant/analysis/canvases/${secondId}`, () =>
+      HttpResponse.json({ ...canvas, id: secondId, name: '二号画布', can_edit: true }),
+    ),
+  )
+  const { route } = mount(canvas.id)
+  expect(await screen.findByRole('heading', { name: '一号画布' })).toBeVisible()
+  route(secondId)
+  expect(await screen.findByRole('heading', { name: '二号画布' })).toBeVisible()
+  route(undefined)
+  expect(await screen.findByText('从一个数据集开始分析')).toBeVisible()
+})
+
+it('画布库直接运行时保留已有草稿 revision 并提示恢复，保存与运行独立并展示禁用原因', async () => {
+  const dataset = sampleDataset
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: dataset.id } }],
+    edges: [],
+  }
+  const savedItem = { ...canvas, definition: validDefinition, parameters: [], can_edit: true }
+  const editedDefinition = {
+    ...validDefinition,
+    positions: { root: { x: 100, y: 80 } },
+  }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get('*/api/v1/tenant/analysis/canvases', () => HttpResponse.json({ items: [savedItem] })),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.get(draftUrl, ({ request }) => {
+      const hasCanvas = new URL(request.url).searchParams.get('canvas_id') === savedItem.id
+      return HttpResponse.json(
+        hasCanvas
+          ? {
+              draft: {
+                canvas_id: savedItem.id,
+                version: savedItem.version,
+                definition: editedDefinition,
+                parameters: [],
+                dataset_versions: { [dataset.id]: dataset.version },
+              },
+              revision,
+              conflict: false,
+              unavailable: false,
+            }
+          : responseExamples.getAnalysisDraft['200'],
+      )
+    }),
+  )
+  const stream = vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation((_url, init) => {
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}'
+    const body = JSON.parse(rawBody) as { run_id: string }
+    const run_id = body.run_id
+    const frames = [
+      {
+        type: 'port',
+        run_id,
+        node: {
+          node_id: 'root',
+          port: 'output',
+          columns: { department_name: 'String' },
+          rows: [{ department_name: '研发部' }],
+          dimensions: ['department_name'],
+          suppressed: false,
+          small_groups: 0,
+          min_group_size: 5,
+          schema_only: false,
+          protected_display: null,
+        },
+      },
+      {
+        type: 'done',
+        run_id,
+        candidate: false,
+        ports: [{ node_id: 'root', port: 'output', evidence: null }],
+        status: { run_id, state: 'succeeded', nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 5 }] },
+      },
+    ]
+    return Promise.resolve(
+      new Response(frames.map((f) => JSON.stringify(f) + '\n').join(''), {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      }),
+    )
+  })
+
+  const { user } = mount(undefined, true)
+  // 空白画布时，保存与运行独立且各自通过 aria-describedby 关联禁用原因
+  const saveBtn = await screen.findByRole('button', { name: '保存画布' })
+  const runBtn = screen.getByRole('button', { name: '运行画布' })
+  expect(saveBtn).toBeDisabled()
+  expect(runBtn).toBeDisabled()
+  const saveDescId = saveBtn.getAttribute('aria-describedby') ?? ''
+  const runDescId = runBtn.getAttribute('aria-describedby') ?? ''
+  expect(saveDescId).toBeTruthy()
+  expect(runDescId).toBeTruthy()
+  expect(document.getElementById(saveDescId)).toHaveTextContent('请先添加数据来源')
+  expect(document.getElementById(runDescId)).toHaveTextContent('请先保存画布后再运行正式版')
+
+  // 从画布库直接点击「运行」
+  await user.click(screen.getByRole('button', { name: '画布与配方' }))
+  await user.click(await screen.findByRole('button', { name: '运行' }))
+  await waitFor(() => {
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+  expect(await screen.findByText(/检测到您有一份未恢复的个人草稿/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '恢复个人草稿' }))
+  expect(await screen.findByText('已恢复个人草稿')).toBeVisible()
+})
+
+it('删除分支弹窗列出受影响下游节点，支持仅删当前节点并保留下游为待连线', async () => {
+  const dataset = sampleDataset
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        draft: {
+          dataset_versions: { [dataset.id]: dataset.version },
+          definition: {
+            schema_version: 2,
+            nodes: [
+              { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: dataset.id } },
+              { id: 'mid', type: 'output', config_version: 1, config: {} },
+              { id: 'leaf', type: 'output', config_version: 1, config: {} },
+            ],
+            edges: [
+              { id: 'e1', source: 'root', source_port: 'output', target: 'mid', target_port: 'main', ordinal: 0 },
+              { id: 'e2', source: 'mid', source_port: 'output', target: 'leaf', target_port: 'main', ordinal: 0 },
+            ],
+          },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      }),
+    ),
+  )
+  const { user } = mount()
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  await graph.findByText('输出 1')
+  // 选中中间节点 mid（输出 1）
+  fireEvent.click(graph.getByRole('button', { name: '输出 1' }))
+  await user.click(screen.getByRole('button', { name: '删除分支' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(/将一并删除的下游节点/)).toBeVisible()
+  expect(dialog.getByText('输出 2')).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: '仅删此节点' }))
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  // 下游节点保留并提示待连线
+  expect(await graph.findByText(/待连线/)).toBeVisible()
+})
+
+it('租户切换前置守卫落盘 600ms 防抖草稿，且切换后拒绝携带旧租户 canvas_id 向新租户请求', async () => {
+  const dataset = sampleDataset
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+  )
+  const { user, write } = mount()
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /读取数据集/ })).toBeEnabled()
+  })
+  await user.click(screen.getByRole('button', { name: /读取数据集/ }))
+  await user.click(await screen.findByRole('option', { name: dataset.name }))
+  // 防抖尚未到期前触发工作区切换前置守卫，必须立即落盘草稿。
+  expect(write).not.toHaveBeenCalled()
+  const guardResult = await runWorkspaceSwitchGuards()
+  expect(guardResult).toEqual({ ok: true })
+  expect(write).toHaveBeenCalledTimes(1)
+})
+
+it('租户切换期间不闪现节点目录错误，且不携带旧租户 canvas_id 向新租户发请求', async () => {
+  const crossTenantRequests: string[] = []
+  server.use(
+    http.get('*/api/v1/tenant/analysis/canvases/:id', ({ params }) => {
+      crossTenantRequests.push(String(params.id))
+      return HttpResponse.json(canvas)
+    }),
+  )
+  // 1. 先在租户 A 打开 canvas.id
+  mount(canvas.id)
+  expect(await screen.findByRole('heading', { name: canvas.name })).toBeVisible()
+  expect(crossTenantRequests).toEqual([canvas.id])
+  cleanup()
+  crossTenantRequests.length = 0
+
+  // 2. 过渡期 session=null 时只显示加载态，不闪现「节点目录不可用」
+  sessionManager.store.getState().setSession(null)
+  const client = createAppQueryClient()
+  const onCanvasChange = vi.fn()
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <CanvasPage initialCanvasId={canvas.id} onCanvasChange={onCanvasChange} />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByText('正在加载节点库…')).toBeVisible()
+  expect(screen.queryByText(/节点目录不可用/)).toBeNull()
+
+  // 3. 切到租户 B，但 URL 仍残留旧租户的 canvas.id：必须立刻清空且不向新租户发请求
+  const tenantB = { tenant_id: '00000000-0000-4000-8000-000000000202', name: '乙租户', code: 'beta' }
+  sessionManager.store.getState().setSession({
+    ...responseExamples.getCurrentSession['200'],
+    session_type: SessionType.tenant,
+    tenant: tenantB,
+    password_change_required: false,
+    menus: [],
+    permissions: ['analysis:canvas:read', 'analysis:canvas:manage', 'analysis:dataset:read'],
+  })
+  rerender(
+    <QueryClientProvider client={client}>
+      <CanvasPage initialCanvasId={canvas.id} onCanvasChange={onCanvasChange} />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => {
+    expect(onCanvasChange).toHaveBeenCalledWith(undefined)
+  })
+  expect(crossTenantRequests).toEqual([])
+})
+
+it('取消运行期间进入正在取消过渡态并阻止立即重跑，服务端取消与流收尾后才恢复', async () => {
+  const dataset = sampleDataset
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: dataset.id } }],
+    edges: [],
+  }
+  const savedItem = { ...canvas, definition: validDefinition, parameters: [], can_edit: true }
+  let releaseCancel!: () => void
+  const cancelGate = new Promise<void>((resolve) => {
+    releaseCancel = resolve
+  })
+  let releaseStream!: () => void
+  const streamGate = new Promise<void>((resolve) => {
+    releaseStream = resolve
+  })
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.post('*/api/v1/tenant/analysis/runs/:runId/cancel', async () => {
+      await cancelGate
+      return HttpResponse.json({ cancelled: true })
+    }),
+  )
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation((_url, init) => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        init?.signal?.addEventListener('abort', () => {
+          void streamGate.then(() => {
+            controller.error(new DOMException('Aborted', 'AbortError'))
+          })
+        })
+      },
+    })
+    return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } }))
+  })
+
+  const { user } = mount(savedItem.id, true)
+  const runBtn = await screen.findByRole('button', { name: '运行画布' })
+  await waitFor(() => {
+    expect(runBtn).toBeEnabled()
+  })
+  await user.click(runBtn)
+  const cancelBtn = await screen.findByRole('button', { name: '取消运行' })
+  await user.click(cancelBtn)
+
+  const cancellingBtn = await screen.findByRole('button', { name: /正在取消/ })
+  expect(cancellingBtn).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '运行画布' })).toBeNull()
+
+  releaseCancel()
+  releaseStream()
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '运行画布' })).toBeEnabled()
+  })
+})
+
+it('本次操作 ApiError 优先展示当前错误码，不被旧 issues 遮蔽', async () => {
+  const dataset = sampleDataset
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [
+      { id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: dataset.id } },
+      {
+        id: 'step_1',
+        type: 'filter' as const,
+        config_version: 1,
+        config: { column: 'department_name', op: 'eq', value: 'A' },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'root', source_port: 'output', target: 'step_1', target_port: 'main', ordinal: 0 }],
+  }
+  const savedItem = { ...canvas, definition: validDefinition, parameters: [], can_edit: true }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.post(`*/api/v1/tenant/analysis/canvases/${savedItem.id}/schema`, () =>
+      HttpResponse.json({
+        nodes: [],
+        issues: [{ node_id: 'step_1', code: 'old_warning', message: '历史校验提示不应遮蔽本次错误' }],
+        sql_pending: [],
+      }),
+    ),
+    http.post('*/api/v1/tenant/analysis/canvases', () =>
+      HttpResponse.json(
+        { code: ErrorCode.ANALYSIS_USER_BUSY, message: '已有运行中的分析任务', detail: null },
+        { status: 409 },
+      ),
+    ),
+  )
+
+  const { user } = mount(savedItem.id, true)
+  const saveBtn = await screen.findByRole('button', { name: '保存画布' })
+  await waitFor(() => {
+    expect(saveBtn).toBeEnabled()
+  })
+  await user.click(saveBtn)
+  const dialog = within(await screen.findByRole('dialog'))
+  await user.click(dialog.getByRole('button', { name: '保存' }))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('当前并发运行名额已满，请等待其他运行结束后再试。')
+  expect(dialog.queryByText(/历史校验提示不应遮蔽本次错误/)).toBeNull()
+})
+
+it('database_input 纳入来源侧栏、保存与运行阻断，只读 Python 保留复制并禁用其余编辑控件', async () => {
+  const dataset = sampleDataset
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        draft: {
+          dataset_versions: { [dataset.id]: dataset.version },
+          definition: {
+            schema_version: 2,
+            nodes: [
+              { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: dataset.id } },
+              { id: 'db_1', type: 'database_input', config_version: 1, config: {} },
+              {
+                id: 'py_1',
+                type: 'python',
+                config_version: 1,
+                config: { code: 'def run(df, params):\n    return df', code_source: 'manual' },
+              },
+            ],
+            edges: [
+              { id: 'e1', source: 'root', source_port: 'output', target: 'py_1', target_port: 'main', ordinal: 0 },
+            ],
+          },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      }),
+    ),
+  )
+  const { user } = mount(undefined, true)
+  // 侧栏显示数据库外表，保存按钮禁用并说明需先双击选表
+  expect(await screen.findByText('数据库外表 · 待选表')).toBeVisible()
+  const saveBtn = screen.getByRole('button', { name: '保存画布' })
+  expect(saveBtn).toBeDisabled()
+  const saveReason = document.getElementById(saveBtn.getAttribute('aria-describedby') ?? '')
+  expect(saveReason).toHaveTextContent('请先双击数据库外表完成选表')
+
+  // 无 analysis:python:author 权限时，Python 节点以只读打开：允许复制，禁用应用按钮
+  const graph = within(screen.getByRole('region', { name: '分析计划' }))
+  fireEvent.click(graph.getByRole('button', { name: 'Python 1' }))
+  await user.click(screen.getByRole('button', { name: '配置节点' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('button', { name: '复制代码' })).toBeEnabled()
+  expect(dialog.queryByRole('button', { name: '应用' })).toBeNull()
 })

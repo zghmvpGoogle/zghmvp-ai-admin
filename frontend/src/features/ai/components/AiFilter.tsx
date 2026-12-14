@@ -124,7 +124,6 @@ export function AiFilter({
     <>
       <Button
         type="button"
-        size="sm"
         variant="outline"
         data-testid="ai-filter-trigger"
         className="border-ai-user-border bg-ai-user text-accent-soft-foreground"
@@ -183,7 +182,6 @@ export function AiFilter({
                 />
                 <Button
                   type="button"
-                  size="sm"
                   variant="primary"
                   data-testid="ai-filter-generate-btn"
                   isDisabled={queryText.trim().length === 0}

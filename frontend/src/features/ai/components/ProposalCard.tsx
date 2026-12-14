@@ -4,7 +4,7 @@ import { useStore } from 'zustand'
 import type { Plan, ProposalBase, ProposalRequestAction, ProposalReview } from '@/api/generated/model'
 import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
 import { applyReviewed, captureBase, difference, isCurrent, type ProposalEditor } from '@/features/canvas/proposal'
-import { canonical } from '@/features/canvas/model'
+import { canonical, nodeDisplayName } from '@/features/canvas/model'
 import { formatNumber } from '@/lib/format'
 import { analysisBinding } from '@/features/ai/analysis-context'
 
@@ -46,9 +46,11 @@ function display(value: unknown): string {
 function Changes({ editor, base, plan }: { editor: ProposalEditor; base: ProposalBase; plan: Plan }) {
   const before = base.draft.definition as Plan
   const diff = difference(before, plan)
-  const label = (id: string) => {
-    const item = diff.plan.nodes.find((n) => n.id === id)
-    return item && editor.specs[item.type]?.label
+  const label = (id: string) => nodeDisplayName(diff.plan, id, editor.specs)
+  const portLabel = (nodeId: string, portName: string, side: 'outputs' | 'inputs') => {
+    const item = diff.plan.nodes.find((n) => n.id === nodeId)
+    const spec = item ? editor.specs[item.type] : undefined
+    return spec?.[side].find((p) => p.name === portName)?.label ?? display(portName)
   }
   return (
     <ul className="flex flex-col gap-1 break-words">
@@ -104,8 +106,8 @@ function Changes({ editor, base, plan }: { editor: ProposalEditor; base: Proposa
         (e) =>
           diff.edges.has(e.id) && (
             <li key={e.id}>
-              {diff.edges.get(e.id)}连线 · {label(e.source)}（{display(e.source_port)}）→ {label(e.target)}（
-              {display(e.target_port)}）
+              {diff.edges.get(e.id)}连线 · {label(e.source)}（{portLabel(e.source, e.source_port, 'outputs')}）→{' '}
+              {label(e.target)}（{portLabel(e.target, e.target_port, 'inputs')}）
             </li>
           ),
       )}
@@ -128,8 +130,14 @@ async function decide(ticket: Ticket, action: ProposalRequestAction, proposalId?
   return result.data
 }
 
+export interface PendingNodeProposal {
+  proposalId: string
+  confirm: () => Promise<void>
+  cancel: () => Promise<void>
+}
+
 export interface NodeTarget {
-  apply: (node: Plan['nodes'][number], proposal: string) => void
+  apply: (node: Plan['nodes'][number], proposal: string, pending?: PendingNodeProposal) => void
   acknowledged: () => void
 }
 
@@ -148,6 +156,7 @@ export function ProposalCard({
   const [failed, setFailed] = useState(false)
   const [retry, reload] = useState(0)
   const [applied, setApplied] = useState(false)
+  const [staged, setStaged] = useState(false)
   const controller = useRef(new AbortController())
   const { comparison, branch, proposalId } = useStore(editor.store)
   const dataset = editor.datasets.find((d) => d.id === base.dataset_id)
@@ -230,13 +239,35 @@ export function ProposalCard({
             setReview(await decide(ticket, 'cancel', id, signal))
             return
           }
-          nodeTarget.apply(node, id)
-        } else if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
+          // 节点助手仅在用户点击「应用」将修改真正写入草稿后才发送 applied_local；取消时回传 cancel。
+          const pendingProposal: PendingNodeProposal = {
+            proposalId: id,
+            confirm: async () => {
+              const confirmed = await decide(ticket, 'applied_local', id)
+              if (!controller.current.signal.aborted) {
+                setStaged(false)
+                setReview(confirmed)
+              }
+              nodeTarget.acknowledged()
+            },
+            cancel: async () => {
+              const cancelled = await decide(ticket, 'cancel', id)
+              if (!controller.current.signal.aborted) {
+                setStaged(false)
+                setReview(cancelled)
+              }
+            },
+          }
+          nodeTarget.apply(node, id, pendingProposal)
+          setStaged(true)
+          setReview(result)
+          return
+        }
+        if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
           setReview(await decide(ticket, 'cancel', id, signal))
           return
         }
         setApplied(true)
-        // 用户可能已手动关闭编辑器，仍需发送已填入的回执，迟到结果不得关闭新助手。
         result = await decide(ticket, 'applied_local', id)
         signal.throwIfAborted()
       } else if (editor.store.getState().comparison?.proposalId === id) {
@@ -250,10 +281,11 @@ export function ProposalCard({
       setBusy(false)
     }
   }
+  if (staged && nodeTarget) return <p role="status">已填入编辑器，核对后点击下方「应用」写入草稿并提交回执。</p>
   if (applied)
     return (
       <div role="status">
-        {nodeTarget ? '已填入编辑器。' : '已应用到本地草稿。'}
+        已应用到本地草稿。
         {failed && (
           <Button size="sm" onPress={() => void act('applied_local')}>
             补交回执

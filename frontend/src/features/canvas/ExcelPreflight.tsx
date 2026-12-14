@@ -9,51 +9,84 @@ import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { sessionStore } from '@/stores/session-store'
 import { Dialog } from './Dialogs'
-import { ancestors } from './model'
+import { nodeDisplayName, safeAncestors } from './model'
+import { formatDataType, type Catalogue } from './schema'
 
 interface Prepared {
   run_id?: string
   excel_inputs?: Record<string, string>
 }
+interface TicketResult {
+  ticket: string
+  issuedAt: number
+}
+interface RevisionStore {
+  getState: () => { revision: string; saved?: unknown }
+  subscribe: (
+    listener: (state: { revision: string; saved?: unknown }, prev: { revision: string; saved?: unknown }) => void,
+  ) => () => void
+}
 interface Prompt {
   run: string
   node: string
+  nodeLabel: string
   dataset: DatasetItem
   index: number
   total: number
-  finish: (ticket: string | null) => void
+  deadline?: number
+  finish: (result: TicketResult | null) => void
 }
 
+class PreflightError extends Error {}
+
+const TICKET_TTL_MS = 240_000
+
 // 文件、预览和凭据都不进入工作副本、查询缓存或对话。多入口按本次祖先闭包逐个确认。
-export function useExcelPreflight() {
+export function useExcelPreflight(store?: RevisionStore) {
   const [prompt, show] = useState<Prompt>()
   const pending = useRef<Prompt | null>(null)
   useEffect(() => {
     const unsubscribe = sessionStore.subscribe((state, before) => {
       if (state.sessionVersion !== before.sessionVersion) pending.current?.finish(null)
     })
+    const unsubscribeStore = store?.subscribe((state, before) => {
+      if (state.revision !== before.revision || state.saved !== before.saved) pending.current?.finish(null)
+    })
     return () => {
       unsubscribe()
+      unsubscribeStore?.()
       pending.current?.finish(null)
     }
-  }, [])
-  async function prepare(plan: Plan, target: string | undefined, datasets: DatasetItem[]): Promise<Prepared | null> {
-    const nodes = (target ? ancestors(plan, target) : plan.nodes).filter((n) => n.type === 'excel')
+  }, [store])
+  async function prepare(
+    plan: Plan,
+    target: string | undefined,
+    datasets: DatasetItem[],
+    specs?: Catalogue,
+  ): Promise<Prepared | null> {
+    const nodes = (target ? safeAncestors(plan, target) : plan.nodes).filter((n) => n.type === 'excel')
     if (!nodes.length) return {}
     if (pending.current) throw new Error('请先完成或取消当前文件选择')
     const session = sessionStore.getState().sessionVersion
+    const startSnapshot = store?.getState()
     const run = crypto.randomUUID()
     const inputs: Record<string, string> = {}
+    let deadline: number | undefined
     for (const [index, node] of nodes.entries()) {
       const dataset = datasets.find((d) => d.id === node.config.dataset_id && !d.person_related)
       if (!dataset) throw new Error('请重新选择已获授权的非涉人数据集模板')
-      const ticket = await new Promise<string | null>((resolve) => {
+      if (deadline !== undefined && Date.now() >= deadline) {
+        throw new PreflightError('首个 Excel 凭据已过期，请重新发起运行。')
+      }
+      const result = await new Promise<TicketResult | null>((resolve) => {
         const next: Prompt = {
           run,
           node: node.id,
+          nodeLabel: nodeDisplayName(plan, node.id, specs),
           dataset,
           index,
           total: nodes.length,
+          deadline,
           finish(value) {
             if (pending.current !== next) return
             pending.current = null
@@ -64,8 +97,16 @@ export function useExcelPreflight() {
         pending.current = next
         show(next)
       })
-      if (!ticket || sessionStore.getState().sessionVersion !== session) return null
-      inputs[node.id] = ticket
+      if (!result || sessionStore.getState().sessionVersion !== session) return null
+      if (
+        store &&
+        startSnapshot &&
+        (store.getState().revision !== startSnapshot.revision || store.getState().saved !== startSnapshot.saved)
+      )
+        return null
+      if (deadline === undefined) deadline = result.issuedAt + TICKET_TTL_MS
+      else if (Date.now() >= deadline) throw new PreflightError('首个 Excel 凭据已过期，请重新发起运行。')
+      inputs[node.id] = result.ticket
     }
     return { run_id: run, excel_inputs: inputs }
   }
@@ -78,10 +119,10 @@ function encode(file: File, signal: AbortSignal) {
     reader.onload = () => {
       const data = typeof reader.result === 'string' && reader.result.split(',')[1]
       if (data) resolve(data)
-      else reject(new Error('文件为空'))
+      else reject(new PreflightError('文件为空'))
     }
     reader.onabort = reader.onerror = () => {
-      reject(new Error('无法读取文件'))
+      reject(new PreflightError('无法读取文件'))
     }
     signal.addEventListener(
       'abort',
@@ -94,7 +135,7 @@ function encode(file: File, signal: AbortSignal) {
   })
 }
 
-function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
+function WorkbookDialog({ run, node, nodeLabel, dataset, index, total, deadline, finish }: Prompt) {
   const [file, setFile] = useState<File>()
   const [sheets, setSheets] = useState<string[]>([])
   const [sheet, setSheet] = useState('')
@@ -103,21 +144,35 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
   const [department, setDepartment] = useState<number>()
   const [mode, setMode] = useState<InspectAnalysisExcelBody['department_mode']>()
   const [mapping, setMapping] = useState<Record<string, number>>({})
-  const [preview, setPreview] = useState<ExcelPreview>()
+  const [preview, setPreview] = useState<{ data: ExcelPreview; issuedAt: number }>()
+  const [deadlineExpired, setDeadlineExpired] = useState(false)
   const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
-    if (!preview) return
+    if (deadline === undefined) return
+    const remaining = Math.max(0, deadline - Date.now())
     const timer = window.setTimeout(() => {
+      setDeadlineExpired(true)
       setPreview(undefined)
-      fail('本次预览已过期，请重新核对。')
-    }, 240000)
+      fail('首个 Excel 凭据已过期，请取消后重新发起运行。')
+    }, remaining)
     return () => {
       window.clearTimeout(timer)
     }
-  }, [preview])
+  }, [deadline])
+  useEffect(() => {
+    if (!preview) return
+    const ttl = deadline !== undefined ? Math.min(TICKET_TTL_MS, Math.max(0, deadline - Date.now())) : TICKET_TTL_MS
+    const timer = window.setTimeout(() => {
+      setPreview(undefined)
+      fail('本次预览已过期，请重新核对。')
+    }, ttl)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [preview, deadline])
   const fields = Object.keys(dataset.columns)
   const ready = department && mode && fields.every((field) => mapping[field])
   const duplicate = ready && new Set([department, ...Object.values(mapping)]).size !== fields.length + 1
@@ -154,17 +209,25 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
       const data = response.data
       if (!params.sheet) {
         const first = data.sheets[0]
-        if (!first) throw new Error('没有可见的工作表')
+        if (!first) throw new PreflightError('没有可见的工作表')
         setSheets(data.sheets)
         setSheet(first)
       } else if (!params.mapping) {
+        if (!data.columns.length) {
+          throw new PreflightError('当前表头行未读取到有效列，请调整表头行号后重试。')
+        }
         setColumns(data.columns)
         setDepartment(data.department ?? undefined)
         setMapping(data.suggested)
-      } else if (data.ticket) setPreview(data)
-      else throw new Error('缺少本次运行凭据')
+      } else if (data.ticket) setPreview({ data, issuedAt: Date.now() })
+      else throw new PreflightError('缺少本次运行凭据')
     } catch (cause) {
-      if (!signal.aborted) fail(cause instanceof ApiError ? cause.message : '无法核对工作簿，请重新选择文件。')
+      if (!signal.aborted)
+        fail(
+          cause instanceof ApiError || cause instanceof PreflightError
+            ? cause.message
+            : '无法核对工作簿，请重新选择文件。',
+        )
     } finally {
       if (!signal.aborted) setBusy(false)
     }
@@ -185,8 +248,8 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
     void inspect(selected, {})
   }
   const submit = () => {
-    if (busy || !file || !header || !sheet) return
-    if (preview?.ticket) finish(preview.ticket)
+    if (busy || deadlineExpired || !file || !header || !sheet) return
+    if (preview?.data.ticket) finish({ ticket: preview.data.ticket, issuedAt: preview.issuedAt })
     else
       void inspect(file, { sheet, header, ...(columns.length ? { mapping, department, department_mode: mode } : {}) })
   }
@@ -201,13 +264,13 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
       action={
         preview ? (index + 1 === total ? '确认并运行' : '确认并选择下一份') : columns.length ? '核对并预览' : '读取表头'
       }
-      disabled={busy || !sheet || !header || (!!columns.length && (!ready || !!duplicate))}
+      disabled={busy || deadlineExpired || !sheet || !header || (!!columns.length && (!ready || !!duplicate))}
       submit={submit}
       error={error}
     >
       <div className="grid gap-1 text-muted">
         <p>
-          节点 {node} · 第 {formatNumber(index + 1)} 份，共 {formatNumber(total)} 份
+          节点 {nodeLabel} · 第 {formatNumber(index + 1)} 份，共 {formatNumber(total)} 份
         </p>
         <p>仅限非涉人数据，文件仅用于本次运行。请选择不超过 2 MiB 的 .xlsx 文件，不含宏、公式或外部链接。</p>
         <p>请为每行填写部门编号、唯一名称或完整路径，整列使用同一种格式。</p>
@@ -309,7 +372,8 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
       {preview && (
         <>
           <p role="status">
-            已核对 {formatNumber(preview.count)} 行，预览前 {formatNumber(preview.rows?.length)} 行。请在 4 分钟内确认。
+            已核对 {formatNumber(preview.data.count)} 行，预览前 {formatNumber(preview.data.rows?.length)} 行。请在 4
+            分钟内确认。
           </p>
           <div className="overflow-auto rounded-md border border-separator">
             <table className="w-full text-start text-sm tabular-nums" aria-label="授权数据预览">
@@ -317,13 +381,14 @@ function WorkbookDialog({ run, node, dataset, index, total, finish }: Prompt) {
                 <tr>
                   {fields.map((field) => (
                     <th scope="col" key={field} className="p-2 text-start whitespace-nowrap">
-                      {field} · {preview.types?.[field]}
+                      {field}
+                      {preview.data.types?.[field] ? ` · ${formatDataType(preview.data.types[field])}` : ''}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {preview.rows?.map((row, i) => (
+                {preview.data.rows?.map((row, i) => (
                   <tr key={i} className="border-t border-separator">
                     {fields.map((field) => {
                       const value = row[field]

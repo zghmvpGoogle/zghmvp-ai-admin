@@ -7,6 +7,7 @@ import { ProTable } from '@/components/common/ProTable'
 import { formatNumber } from '@/lib/format'
 import { modes, protection, rowSummary, type Display, type Step, type PortResult } from './model'
 import { stateLabels } from './run'
+import { formatDataType } from './schema'
 
 function cell(v: Scalar | null | undefined) {
   return typeof v === 'number'
@@ -19,14 +20,18 @@ function cell(v: Scalar | null | undefined) {
 }
 export function ResultTable({ result }: { result: PortResult }) {
   const [{ page, page_size }, setPage] = useState({ page: 1, page_size: 50 })
-  const start = (page - 1) * page_size
+  const totalPages = Math.max(1, Math.ceil(result.rows.length / page_size))
+  const safePage = Math.max(1, Math.min(page, totalPages))
+  if (page !== safePage) {
+    setPage({ page: safePage, page_size })
+  }
+  const start = (safePage - 1) * page_size
   const rows = result.rows.slice(start, start + page_size).map((row, i) => ({ row, id: String(start + i) }))
   return (
     <ProTable<(typeof rows)[number]>
       title="结果表格"
       ariaLabel="结果表格"
       defaultDensity="compact"
-      maxBodyHeightClassName="max-h-[60dvh]"
       totalLabel={(total) => `已返回 ${formatNumber(total)} 行`}
       minTableWidthClassName="min-w-full"
       columns={Object.keys(result.columns).map((key) => ({
@@ -39,8 +44,8 @@ export function ResultTable({ result }: { result: PortResult }) {
       getRowId={({ id }) => id}
       total={result.rows.length}
       pagination={
-        result.rows.length > 50
-          ? { page, pageSize: page_size, total: result.rows.length, onChange: setPage }
+        result.rows.length > page_size || safePage > 1
+          ? { page: safePage, pageSize: page_size, total: result.rows.length, onChange: setPage }
           : undefined
       }
     />
@@ -60,11 +65,19 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   if (result.schema_only || personal)
     return (
       <div className="flex flex-wrap gap-2">
-        {columns.map((k) => (
-          <span key={k} className="rounded-sm bg-surface-secondary px-2 py-1 font-mono break-all">
-            {k} · {result.columns[k]}
-          </span>
-        ))}
+        {columns.map((k) => {
+          const rawType = result.columns[k]
+          const typeLabel = formatDataType(rawType) || rawType
+          return (
+            <span
+              key={k}
+              title={rawType ? `${k}（${rawType}）` : k}
+              className="rounded-sm bg-surface-secondary px-2 py-1 font-mono break-all"
+            >
+              {k} · {typeLabel}
+            </span>
+          )
+        })}
       </div>
     )
   if (!result.rows.length)
@@ -180,6 +193,7 @@ export function ResultPanel({
   waiting,
   stale,
   failure,
+  hideHeader = false,
 }: {
   node?: Step
   label?: string
@@ -195,6 +209,7 @@ export function ResultPanel({
   disabled: boolean
   candidate?: boolean
   hint?: string
+  hideHeader?: boolean
 }) {
   const [view, setView] = useState('数据')
   const chart = !input && node?.type === 'chart' ? node.config : undefined
@@ -220,13 +235,13 @@ export function ResultPanel({
   const display = requested === 'pivot' && (!result || issue) ? 'table' : requested
   return (
     <Tabs
-      className="min-w-0 gap-2 text-sm"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 text-sm"
       selectedKey={view}
       onSelectionChange={(id) => {
         setView(String(id))
       }}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1">
         <Tabs.ListContainer className="max-w-full">
           <Tabs.List aria-label="结果视图">
             {['数据', '结构', '质量', '日志'].map((tab) => (
@@ -237,11 +252,14 @@ export function ResultPanel({
             ))}
           </Tabs.List>
         </Tabs.ListContainer>
-        <h2 className="me-auto min-w-0 text-xs font-semibold wrap-anywhere">
-          {label ? label + ' · ' : ''}
-          {input ? '输入来源' : '节点结果'}
-        </h2>
-        {visible && !message && view !== '日志' && (visible.row_count != null || visible.truncated) && (
+        {!hideHeader && (
+          <h2 className="me-auto min-w-0 text-xs font-semibold wrap-anywhere">
+            {label ? label + ' · ' : ''}
+            {input ? '输入来源' : '节点结果'}
+          </h2>
+        )}
+        {hideHeader && <span className="me-auto" />}
+        {!hideHeader && visible && !message && view !== '日志' && (visible.row_count != null || visible.truncated) && (
           <span className="text-xs text-muted tabular-nums">{rowSummary(visible)}</span>
         )}
         {view === '数据' &&
@@ -263,7 +281,7 @@ export function ResultPanel({
               {display === 'chart' ? '查看数据表' : '返回图表'}
             </Button>
           )}
-        {candidate && (
+        {!hideHeader && candidate && (
           <span role="status" className="rounded-sm bg-accent-soft px-2 py-1 text-xs text-accent-soft-foreground">
             候选预览 · 尚未正式保存
           </span>
@@ -286,67 +304,69 @@ export function ResultPanel({
             ))}
           </div>
         )}
-        {node && (
+        {!hideHeader && node && (
           <Button size="sm" variant="outline" isDisabled={disabled} onPress={run}>
             {input ? '预览上游端口' : '预览节点'}
           </Button>
         )}
       </div>
-      <Tabs.Panel id="数据" className="min-w-0">
-        {hint && (
-          <p role="status" className="mb-2 text-muted">
-            {hint}
-          </p>
-        )}
-        {personal && <p className="mb-2 text-muted">涉人数据汇总前仅显示列名和类型。</p>}
-        {result?.schema_only && !personal && !hidden && !message && (
-          <p className="mb-2 text-muted">当前仅有列结构，运行后可查看数据。</p>
-        )}
-        {issue && !result?.suppressed && (result?.schema_only || !!result?.rows.length) && (
-          <p role="status" className="mb-2 text-muted">
-            {issue}
-          </p>
-        )}
-        {message ? (
-          <p role="status" className="py-3 text-center text-muted">
-            {message}
-          </p>
-        ) : result ? (
-          <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
-        ) : (
-          <p className="py-5 text-center text-muted">
-            {node ? '结构待确定，请检查节点配置和上游连线。' : '选择一个节点查看列结构和运行结果。'}
-          </p>
-        )}
-      </Tabs.Panel>
-      <Tabs.Panel id="结构" className="min-w-0">
-        {hidden ? (
-          <p>— 当前结果已受保护。</p>
-        ) : result ? (
-          <Preview result={{ ...result, schema_only: true }} display="table" personal={personal} grouped={grouped} />
-        ) : (
-          <p>结构待确定，请检查节点配置和上游连线。</p>
-        )}
-      </Tabs.Panel>
-      <Tabs.Panel id="质量" className="min-w-0">
-        {message ??
-          (visible?.rows.length ? (
-            <Quality result={visible} />
-          ) : hidden || personal ? (
-            '受保护数据不提供质量统计。'
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <Tabs.Panel id="数据" className="min-w-0">
+          {hint && (
+            <p role="status" className="mb-2 text-muted">
+              {hint}
+            </p>
+          )}
+          {personal && <p className="mb-2 text-muted">涉人数据汇总前仅显示列名和类型。</p>}
+          {result?.schema_only && !personal && !hidden && !message && (
+            <p className="mb-2 text-muted">当前仅有列结构，运行后可查看数据。</p>
+          )}
+          {issue && !result?.suppressed && (result?.schema_only || !!result?.rows.length) && (
+            <p role="status" className="mb-2 text-muted">
+              {issue}
+            </p>
+          )}
+          {message ? (
+            <p role="status" className="py-3 text-center text-muted">
+              {message}
+            </p>
+          ) : result ? (
+            <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
           ) : (
-            '暂无可统计的可见行。'
-          ))}
-      </Tabs.Panel>
-      <Tabs.Panel id="日志" className="min-w-0 text-sm tabular-nums">
-        {/* 仅呈现已知状态与耗时，不输出异常原文、配置、标识或数据行。 */}
-        <p>{message ?? state ?? (visible ? '已收到端口结果' : '暂无运行记录')}</p>
-        {status && !stale && (
-          <p>
-            节点状态 · {state} · 耗时 {formatNumber(status.duration_ms)} 毫秒
-          </p>
-        )}
-      </Tabs.Panel>
+            <p className="py-5 text-center text-muted">
+              {node ? '结构待确定，请检查节点配置和上游连线。' : '选择一个节点查看列结构和运行结果。'}
+            </p>
+          )}
+        </Tabs.Panel>
+        <Tabs.Panel id="结构" className="min-w-0">
+          {hidden ? (
+            <p>— 当前结果已受保护。</p>
+          ) : result ? (
+            <Preview result={{ ...result, schema_only: true }} display="table" personal={personal} grouped={grouped} />
+          ) : (
+            <p>结构待确定，请检查节点配置和上游连线。</p>
+          )}
+        </Tabs.Panel>
+        <Tabs.Panel id="质量" className="min-w-0">
+          {message ??
+            (visible?.rows.length ? (
+              <Quality result={visible} />
+            ) : hidden || personal ? (
+              '受保护数据不提供质量统计。'
+            ) : (
+              '暂无可统计的可见行。'
+            ))}
+        </Tabs.Panel>
+        <Tabs.Panel id="日志" className="min-w-0 text-sm tabular-nums">
+          {/* 仅呈现已知状态与耗时，不输出异常原文、配置、标识或数据行。 */}
+          <p>{message ?? state ?? (visible ? '已收到端口结果' : '暂无运行记录')}</p>
+          {status && !stale && (
+            <p>
+              节点状态 · {state} · 耗时 {formatNumber(status.duration_ms)} 毫秒
+            </p>
+          )}
+        </Tabs.Panel>
+      </div>
     </Tabs>
   )
 }

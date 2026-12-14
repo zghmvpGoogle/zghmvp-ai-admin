@@ -809,7 +809,6 @@ export function TenantsPage({
         primaryActions={
           <Can permission={TENANT_PERMISSIONS.create}>
             <Button
-              size="sm"
               variant="primary"
               isDisabled={isAnyWritePending}
               onPress={() => {

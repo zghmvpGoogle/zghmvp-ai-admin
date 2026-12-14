@@ -1,22 +1,23 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AssistantProps } from '@/features/ai/components/AnalysisChatPanel'
+import type { PendingNodeProposal } from '@/features/ai/components/ProposalCard'
 import { Button } from '@heroui/react'
 import { useController, useForm } from 'react-hook-form'
 import { formatNumber } from '@/lib/format'
 import type { DatasetItem, Parameter } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
-import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
 import { DatabaseInput, DatabaseFields } from './DatabaseInput'
 import { Dialog } from './Dialogs'
 import { SchemaForm } from './SchemaForm'
-import { allowed, createNode, databaseInput, specFor, type Catalogue } from './schema'
+import { allowed, createNode, databaseInput, formatDataType, specFor, type Catalogue } from './schema'
 import {
   canConnect,
+  isDraftEqual,
   isSource,
   connect,
   issueMessage,
-  locate,
+  nodeDisplayName,
   address,
   disconnect,
   incoming,
@@ -44,15 +45,16 @@ interface Props {
   schema: Results
   results: Results
   close: () => void
-  apply: (next: Draft, proposal?: string) => void
+  apply: (next: Draft, proposal?: string, options?: { keepOpen?: boolean }) => void
   readOnly: boolean
   pending: boolean
   issues: Issue[]
 }
 export function NodeEditor(props: Props) {
+  const displayName = nodeDisplayName(props.draft.plan, props.initial.id, props.specs)
   if (props.readOnly && unconfigured(props.initial)) {
     return (
-      <Dialog title={`查看${specFor(props.specs, props.initial.type).label}`} close={props.close}>
+      <Dialog title={`查看 ${displayName}`} close={props.close}>
         <p role="status">该节点尚未配置。</p>
       </Dialog>
     )
@@ -78,12 +80,12 @@ function NodeForm({
 }: Props) {
   const original = incoming(draft.plan, initial.id)[0]
   const spec = specFor(specs, initial.type)
+  const displayName = nodeDisplayName(draft.plan, initial.id, specs)
   const [plan, setPlan] = useState(draft.plan)
   const missing = missingPorts(plan, initial.id, spec)
   const edges = incoming(plan, initial.id)
   const first = edges[0]
   const parent = first ? address(first.source, first.source_port) : ''
-  const [point, move] = useState(() => locate(draft.plan, initial.id))
   const upstream = (edge?: typeof first) =>
     edge ? structure(plan, edge.source, datasets, schema, specs, edge.source_port) : structure(plan, '', [], {}, specs)
   const s = upstream(first)
@@ -137,13 +139,62 @@ function NodeForm({
   const [error, fail] = useState('')
   const [assisting, assist] = useState(false)
   const [proposalId, setProposalId] = useState<string>()
+  const [pendingProposal, setPendingProposal] = useState<PendingNodeProposal>()
+  const [receiptFailed, setReceiptFailed] = useState(false)
+  const [confirmingReceipt, setConfirmingReceipt] = useState(false)
+  const pendingProposalRef = useRef<PendingNodeProposal | undefined>(undefined)
+  const committedProposalRef = useRef(false)
+  useLayoutEffect(() => {
+    pendingProposalRef.current = pendingProposal
+  }, [pendingProposal])
+
+  useEffect(
+    () => () => {
+      if (pendingProposalRef.current && !committedProposalRef.current) {
+        void pendingProposalRef.current.cancel().catch(() => undefined)
+      }
+    },
+    [],
+  )
+
+  const handleClose = () => {
+    const active = pendingProposalRef.current
+    if (active && !committedProposalRef.current) {
+      pendingProposalRef.current = undefined
+      setPendingProposal(undefined)
+      void active.cancel().catch(() => undefined)
+    }
+    close()
+  }
+
   const snapshot = (parameter?: Parameter) => {
     const next = updateNode(draft, n, parameter)
     next.plan.edges = plan.edges
-    next.plan.positions = { ...next.plan.positions, [n.id]: point }
     return next
   }
+
+  const sendProposalReceipt = async (proposal: PendingNodeProposal) => {
+    setConfirmingReceipt(true)
+    setReceiptFailed(false)
+    fail('')
+    try {
+      await proposal.confirm()
+      pendingProposalRef.current = undefined
+      setPendingProposal(undefined)
+      close()
+    } catch {
+      setReceiptFailed(true)
+      fail('配置已写入草稿，但确认回执发送失败，请点击「补交回执」重试。')
+    } finally {
+      setConfirmingReceipt(false)
+    }
+  }
+
   const submit = () => {
+    if (receiptFailed && pendingProposal) {
+      void sendProposalReceipt(pendingProposal)
+      return
+    }
     if ('display' in n.config && n.config.display === 'pivot' && pivotWarning) {
       fail('请更改默认展示或调整上游分组。')
       return
@@ -179,19 +230,38 @@ function NodeForm({
       fail('该数据集不符合下游节点的输入要求，请先断开相关连线。')
       return
     }
+    // 无任何配置或连线变更时直接关闭，不写入位置、不产生假脏状态与多余撤销记录。
+    if (!pendingProposal && !proposalId && isDraftEqual(next, draft)) {
+      close()
+      return
+    }
+    if (pendingProposal) {
+      committedProposalRef.current = true
+      apply(next, proposalId, { keepOpen: true })
+      void sendProposalReceipt(pendingProposal)
+      return
+    }
     apply(next, proposalId)
   }
   return (
     <Dialog
-      title={(readOnly ? '查看' : '配置') + spec.label}
-      disabled={isSource(n) ? !selectedDataset : !ready && unconfigured(initial)}
-      close={close}
+      title={`${readOnly ? '查看' : '配置'} ${displayName}`}
+      disabled={confirmingReceipt || (isSource(n) ? !selectedDataset : !ready && unconfigured(initial))}
+      busy={confirmingReceipt}
+      close={handleClose}
       submit={submit}
       error={error}
-      action={readOnly ? undefined : '应用'}
+      action={readOnly ? undefined : receiptFailed ? '补交回执' : '应用'}
       large={code || (n.type === 'dataset' && selectedDataset?.kind === 'external')}
     >
-      {spec.deprecated && <p>{spec.deprecated_message}</p>}
+      {spec.deprecated && (
+        <p
+          role="status"
+          className="rounded-md border border-warning/40 bg-warning-soft/40 p-3 text-warning-soft-foreground"
+        >
+          该节点已弃用。{spec.deprecated_message}
+        </p>
+      )}
       {n.type === 'excel' && (
         <p>
           选择非涉人数据集作为字段模板。每次运行时选择不超过 2 MiB 的 .xlsx 文件，按部门编号、唯一名称或完整路径匹配。
@@ -224,7 +294,13 @@ function NodeForm({
               : '上游节点'
           const options = draft.plan.nodes.flatMap((step) => {
             const from = specFor(specs, step.type)
-            const title = isSource(step) ? datasets.find((d) => d.id === step.config.dataset_id)?.name : from.label
+            const stepName = nodeDisplayName(draft.plan, step.id, specs)
+            const datasetName = isSource(step) ? datasets.find((d) => d.id === step.config.dataset_id)?.name : undefined
+            const displayTitle = isSource(step)
+              ? datasetName
+                ? `${datasetName}（${stepName}）`
+                : `${stepName}（未选数据集）`
+              : stepName
             return from.outputs
               .filter(
                 (p) =>
@@ -238,7 +314,7 @@ function NodeForm({
               )
               .map((p) => ({
                 value: address(step.id, p.name),
-                label: `${title ?? '数据集不可用'} · ${step.id} · ${p.label}`,
+                label: `${displayTitle} · ${p.label}`,
               }))
           })
           if (port.multiple && !edge && linked.length >= 2 && !options.length) return null
@@ -252,8 +328,13 @@ function NodeForm({
               value={edge ? address(edge.source, edge.source_port) : ''}
               options={edge ? [{ value: '', label: '断开连线' }, ...options] : options}
               onChange={(value) => {
+                if (pendingProposal && !receiptFailed) {
+                  setPendingProposal(undefined)
+                  void pendingProposal.cancel().catch(() => undefined)
+                }
                 assist(false)
                 setProposalId(undefined)
+                setReceiptFailed(false)
                 if (!value) {
                   if (edge) setPlan(disconnect(plan, edge.id))
                   return
@@ -281,7 +362,12 @@ function NodeForm({
       {ready && parent && spec.inputs.length === 1 && (
         <p className="text-xs wrap-anywhere text-muted">
           上游字段 ·{' '}
-          {s.columns.map((k) => (s.types?.[k] ? `${k} (${s.types[k]})` : k)).join('、') || '结构待确定，请检查上游配置'}
+          {s.columns
+            .map((k) => {
+              const typeLabel = formatDataType(s.types?.[k])
+              return typeLabel ? `${k}（${typeLabel}）` : k
+            })
+            .join('、') || '结构待确定，请检查上游配置'}
         </p>
       )}
       {ready &&
@@ -297,7 +383,13 @@ function NodeForm({
               target={{
                 kind: n.type,
                 snapshot,
-                apply: (node, id) => {
+                apply: (node, id, staged) => {
+                  if (pendingProposalRef.current && pendingProposalRef.current.proposalId !== id) {
+                    void pendingProposalRef.current.cancel().catch(() => undefined)
+                  }
+                  committedProposalRef.current = false
+                  setReceiptFailed(false)
+                  setPendingProposal(staged)
                   field.onChange(node)
                   setProposalId(id)
                 },
@@ -326,11 +418,11 @@ function NodeForm({
             ? '请在保存后由分析开发人员核对并确认代码。'
             : n.type === 'sql'
               ? '请在保存画布时确认 SQL。'
-              : '核对后应用到草稿。'}
+              : '核对后点击下方「应用」写入草稿。'}
         </p>
       )}
       {ready && (
-        <div className="grid min-w-0 grid-cols-1 gap-4" inert={readOnly && !code}>
+        <div className="grid min-w-0 grid-cols-1 gap-4">
           <SchemaForm
             spec={spec}
             fields={fields}
@@ -342,8 +434,6 @@ function NodeForm({
             kind={kind}
             setKind={setKind}
             change={(config) => {
-              assist(false)
-              setProposalId(undefined)
               field.onChange({ ...n, config })
             }}
             readOnly={readOnly}
@@ -355,23 +445,6 @@ function NodeForm({
         <DatabaseFields key={`${selectedDataset.id}-${String(selectedDataset.version)}`} dataset={selectedDataset} />
       )}
       {ready && pivotWarning && <p className="text-sm text-muted">{pivotWarning}</p>}
-      {!readOnly && (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {(['x', 'y'] as const).map((axis) => (
-            <ProNumberInput
-              key={axis}
-              label={axis === 'x' ? '水平位置' : '垂直位置'}
-              min={-100000}
-              max={100000}
-              step={1}
-              value={point[axis]}
-              onChange={(value) => {
-                if (value !== null) move({ ...point, [axis]: value })
-              }}
-            />
-          ))}
-        </div>
-      )}
     </Dialog>
   )
 }

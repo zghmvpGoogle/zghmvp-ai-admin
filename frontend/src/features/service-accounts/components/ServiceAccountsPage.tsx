@@ -102,7 +102,6 @@ function ServiceAccountsFilterBar({
               setDraftKeyword(event.target.value)
             }}
             placeholder="编码 / 名称"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -115,7 +114,6 @@ function ServiceAccountsFilterBar({
           <ProSelect
             id="filter-sa-status"
             aria-label="筛选状态"
-            size="sm"
             value={draftStatus}
             options={STATUS_FILTER_OPTIONS}
             onChange={setDraftStatus}
@@ -131,7 +129,6 @@ function ServiceAccountsFilterBar({
           <ProSelect
             id="filter-sa-department"
             aria-label="筛选归属部门"
-            size="sm"
             value={draftDepartmentId}
             options={departmentFilterOptions}
             onChange={setDraftDepartmentId}
@@ -483,7 +480,6 @@ export function ServiceAccountsPage({
           <Can permission={SERVICE_ACCOUNT_PERMISSIONS.create}>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)

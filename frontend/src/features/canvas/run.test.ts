@@ -2,9 +2,11 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AnalysisResult, Plan } from '@/api/generated/model'
 import { responseExamples } from '@/api/generated/msw/handlers'
+import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
 import { cancelAnalysisRun, getAnalysisRun } from '@/api/generated/react-query/analysis/analysis'
 import { ApiError } from '@/lib/api-client'
 import { sessionManager } from '@/lib/session-manager'
+import { catalogue } from './schema'
 import { useCanvasRun } from './run'
 
 vi.mock('@/api/generated/react-query/analysis/analysis', async (original) => ({
@@ -417,4 +419,90 @@ it('持续未登记时重试有上限，停止后提示并中止本次执行', a
   expect(signal?.aborted).toBe(true)
   stream.close()
   expect(await work).toBeUndefined()
+})
+
+it('取消过渡态 cancelling 完成前禁止立即重跑，服务端取消与流收尾后恢复可运行', async () => {
+  const { result } = renderHook(() => useCanvasRun(plan))
+  const channel = openStream()
+  let resolveCancel!: () => void
+  vi.mocked(cancelAnalysisRun).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveCancel = () => {
+          resolve({ status: 200, data: { run_id: 'x', state: 'cancelled', nodes: [] }, headers: new Headers() })
+        }
+      }),
+  )
+  let work!: Promise<AnalysisResult | undefined>
+  act(() => {
+    work = result.current.start(plan, undefined, (_id, transport) => transport.execute('canvas', { version: 1 }))
+  })
+  let cancelPromise!: Promise<void>
+  act(() => {
+    cancelPromise = result.current.cancel()
+  })
+  expect(result.current.running).toBe(false)
+  expect(result.current.cancelling).toBe(true)
+  await expect(
+    result.current.start(plan, undefined, (_id, transport) => transport.execute('canvas', { version: 1 })),
+  ).rejects.toThrow('正在取消上一次运行')
+
+  await act(async () => {
+    resolveCancel()
+    channel.close()
+    await cancelPromise
+    await work
+  })
+  expect(result.current.cancelling).toBe(false)
+})
+
+it('运行流从动态节点目录读取自定义输出端口，不硬编码 output/matched/unmatched', async () => {
+  const baseSpecs = catalogue(
+    ListAnalysisNodeTypes200Response.parse(responseExamples.listAnalysisNodeTypes['200']).items,
+  )
+  const datasetSpec = baseSpecs.dataset
+  if (!datasetSpec) throw new Error('缺少 dataset 规格')
+  const customSpecs = {
+    ...baseSpecs,
+    dataset: {
+      ...datasetSpec,
+      primary: 'primary_branch',
+      outputs: [
+        { name: 'primary_branch', label: '主出口', kind: 'table' as const, required: false, multiple: true },
+        { name: 'audit_branch', label: '旁路出口', kind: 'table' as const, required: false, multiple: true },
+      ],
+    },
+  }
+  const { result } = renderHook(() => useCanvasRun(plan, customSpecs))
+  const channel = openStream()
+  const received = vi.fn()
+  await act(async () => {
+    const done = await result.current.start(
+      plan,
+      undefined,
+      (run_id, stream) => {
+        const firstNode = { ...sample, port: 'primary_branch' }
+        const secondNode = { ...sample, port: 'audit_branch' }
+        channel.enqueue(line({ type: 'port', run_id, node: firstNode }))
+        channel.enqueue(line({ type: 'port', run_id, node: secondNode }))
+        channel.enqueue(
+          line({
+            type: 'done',
+            run_id,
+            candidate: false,
+            status: { run_id, state: 'succeeded', nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 5 }] },
+            ports: [
+              { node_id: 'root', port: 'primary_branch', evidence: null },
+              { node_id: 'root', port: 'audit_branch', evidence: null },
+            ],
+          }),
+        )
+        channel.close()
+        return stream.execute('canvas', { version: 1, run_id })
+      },
+      received,
+    )
+    expect(done?.nodes.map((n) => n.port)).toEqual(['primary_branch', 'audit_branch'])
+  })
+  expect(received).toHaveBeenCalledTimes(2)
 })

@@ -455,7 +455,6 @@ export function AnnouncementsListPage({
 
           <Can permission={perms.edit} sessionManager={sessionManager}>
             <Button
-              size="sm"
               variant="primary"
               onPress={() => {
                 void router.navigate({ href: getAnnouncementNewHref(workspace) })

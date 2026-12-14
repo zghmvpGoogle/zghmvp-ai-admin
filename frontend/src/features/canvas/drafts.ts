@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import type { AnalysisResult, CanvasItem, DraftContent, DraftValidation, Plan } from '@/api/generated/model'
+import type { AnalysisResult, CanvasItem, DraftContent, DraftValidation, Parameter, Plan } from '@/api/generated/model'
 import {
   deriveAnalysisSchema,
   discardAnalysisDraft,
@@ -11,7 +11,18 @@ import {
 } from '@/api/generated/react-query/analysis/analysis'
 import { ApiError } from '@/lib/api-client'
 import { sessionStore } from '@/stores/session-store'
-import { address, ancestors, isSource, issueList, type createWorkspace, type Draft, type Results } from './model'
+import {
+  address,
+  canonical,
+  inspectPlanIntegrity,
+  isDatabaseInput,
+  isSource,
+  issueList,
+  type createWorkspace,
+  type Draft,
+  type Results,
+} from './model'
+import type { Catalogue } from './schema'
 
 type Store = ReturnType<typeof createWorkspace>
 
@@ -46,30 +57,86 @@ export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem
   }
 }
 
-function restore(content: DraftContent): Draft {
-  // 编辑器允许必填值留空。完整的节点契约在正式保存和每次受保护预览前另行校验。
+export function draftContentKey(content: DraftContent | null, canvasId?: string): string {
+  if (!content) {
+    return JSON.stringify({ deleted: true, canvas_id: canvasId ?? null })
+  }
+  return JSON.stringify(
+    {
+      deleted: false,
+      canvas_id: content.canvas_id ?? null,
+      version: content.version ?? null,
+      definition: content.definition,
+      parameters: content.parameters ?? [],
+      dataset_versions: content.dataset_versions,
+    },
+    canonical,
+  )
+}
+
+function restore(content: DraftContent, specs?: Catalogue): { draft?: Draft; corrupted?: string } {
   const plan = content.definition as Plan
-  for (const node of plan.nodes) ancestors(plan, node.id)
-  return { plan, parameters: content.parameters ?? [], selected: plan.nodes.at(-1)?.id ?? '' }
+  const integrity = inspectPlanIntegrity(plan, specs)[0]
+  if (integrity) return { corrupted: integrity.message }
+  return {
+    draft: { plan, parameters: content.parameters ?? [], selected: plan.nodes.at(-1)?.id ?? '' },
+  }
+}
+
+function isConflictError(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === 'OBJECT_VERSION_CONFLICT' || error.status === 409)
 }
 
 function message(error: unknown) {
-  if (error instanceof ApiError && error.code === 'OBJECT_VERSION_CONFLICT')
-    return '画布、数据集或个人草稿已有更新，请重新打开。当前修改未覆盖新版本。'
+  if (isConflictError(error)) return '画布、数据集或个人草稿已有更新，请重新打开或丢弃当前草稿。未覆盖新版本。'
   return error instanceof Error ? error.message : '无法同步个人草稿，请重试。'
 }
+
+function createLinkedController(external?: AbortSignal) {
+  const controller = new AbortController()
+  if (external) {
+    if (external.aborted) {
+      controller.abort(external.reason)
+    } else {
+      const forward = () => {
+        controller.abort(external.reason)
+      }
+      external.addEventListener('abort', forward, { once: true })
+      controller.signal.addEventListener(
+        'abort',
+        () => {
+          external.removeEventListener('abort', forward)
+        },
+        { once: true },
+      )
+    }
+  }
+  return controller
+}
+
+export interface OpenOptions {
+  preserveOfficial?: boolean
+  specs?: Catalogue
+  onApplied?: () => void
+}
+
+const UNLOADED = Symbol('unloaded')
 
 // 串行写入并在发送时读取上一份修订号。正式保存或切换画布前等待最后一次写入。
 export function createDraftSession(store: Store) {
   const sessionVersion = sessionStore.getState().sessionVersion
   let revision: string | null = null
-  let queue = Promise.resolve()
-  let lastPlan: Plan | undefined
+  let queue: Promise<void> = Promise.resolve()
+  let lastSavedKey: string | null = null
   let generation = 0
   let timer: number | undefined
   let pending: (() => void) | undefined
+  let writing = 0
+  let activeLoad: AbortController | null = null
+
   function cancelPending() {
     window.clearTimeout(timer)
+    timer = undefined
     pending = undefined
   }
   function sendPending() {
@@ -77,46 +144,88 @@ export function createDraftSession(store: Store) {
     cancelPending()
     send?.()
   }
-  function schedule(content: DraftContent | null, plan: Plan) {
+  function abortActiveLoad() {
+    activeLoad?.abort()
+    activeLoad = null
+  }
+  function schedule(content: DraftContent | null, plan: Plan, parameters?: Parameter[]) {
     cancelPending()
+    const token = generation
+    const key = draftContentKey(content, content?.canvas_id ?? store.getState().saved?.id)
     pending = () => {
-      void enqueue(content, plan).then(() => {
-        if (store.getState().current.plan === plan && !store.getState().draftError)
+      void enqueue(content).then((outcome) => {
+        if (token !== generation) return
+        const latest = store.getState()
+        if (
+          latest.current.plan !== plan ||
+          (parameters !== undefined && latest.current.parameters !== parameters) ||
+          latest.draftError
+        )
+          return
+        if (outcome.written) {
+          store.setState({ draftStatus: outcome.saved ? '个人草稿已保存' : '' })
+        } else if (lastSavedKey === key) {
           store.setState({ draftStatus: content ? '个人草稿已保存' : '' })
+        }
       })
     }
     timer = window.setTimeout(sendPending, 600)
   }
-  function enqueue(content: DraftContent | null, plan: Plan) {
+  function enqueue(content: DraftContent | null): Promise<{ written: boolean; saved: boolean }> {
     const token = generation
+    const key = draftContentKey(content, content?.canvas_id ?? store.getState().saved?.id)
+    let outcome = { written: false, saved: false }
+    writing += 1
     queue = queue
       .then(async () => {
-        if (token !== generation || lastPlan === plan) return
+        if (token !== generation || key === lastSavedKey) return
         if (sessionVersion !== sessionStore.getState().sessionVersion) throw new Error('会话已切换，个人草稿未同步')
         if (content) {
           const response = await saveAnalysisDraft({ ...content, revision })
           if (response.status !== 200 || !response.data.revision) throw new Error('个人草稿保存失败')
           revision = response.data.revision
+          lastSavedKey = key
+          outcome = { written: true, saved: true }
         } else if (revision) {
           await discardAnalysisDraft({ revision, canvas_id: store.getState().saved?.id })
           revision = null
+          lastSavedKey = key
+          outcome = { written: true, saved: false }
+        } else {
+          lastSavedKey = key
         }
-        lastPlan = plan
       })
       .catch((error: unknown) => {
-        if (token === generation) store.setState({ draftError: message(error) })
+        if (token === generation) {
+          store.setState({
+            draftError: message(error),
+            draftConflictError: isConflictError(error),
+            draftStatus: '',
+          })
+        }
       })
-    return queue
+      .finally(() => {
+        writing = Math.max(0, writing - 1)
+      })
+    return queue.then(() => outcome)
   }
-  async function open(item?: CanvasItem, keep = false, readDraft = true) {
-    cancelPending()
-    const token = ++generation
+
+  async function applyOpened(
+    item: CanvasItem | undefined,
+    keep: boolean,
+    readDraft: boolean,
+    token: number,
+    signal: AbortSignal,
+    options?: OpenOptions,
+  ) {
     let content: DraftContent | null = null
     let draftUnavailable = false
     let conflict = false
     let nextRevision: string | null = null
     if (readDraft) {
-      const response = await getAnalysisDraft({ canvas_id: item?.id })
+      const response = await getAnalysisDraft({ canvas_id: item?.id }, { signal })
+      signal.throwIfAborted()
+      if (token !== generation) return
       if (response.status !== 200) throw new Error('无法读取个人草稿')
       content = response.data.draft
       nextRevision = response.data.revision
@@ -124,33 +233,176 @@ export function createDraftSession(store: Store) {
       if (draftUnavailable && (!nextRevision || content)) throw new Error('个人草稿状态异常，请重新打开')
       conflict = response.data.conflict || (!!item && !!content && item.version !== content.version)
     }
-    if (generation !== token) return
-    const restored = content && restore(content)
+    if (generation !== token || signal.aborted) return
+
+    const preserveOfficial = !!options?.preserveOfficial && (!!content || draftUnavailable)
+    const officialIntegrity = item ? inspectPlanIntegrity(item.definition, options?.specs)[0] : undefined
+    const restoredResult = !preserveOfficial && content ? restore(content, options?.specs) : {}
+
+    options?.onApplied?.()
     store.getState().open(item, keep)
     revision = nextRevision
-    lastPlan = restored?.plan ?? store.getState().current.plan
+
+    if (preserveOfficial) {
+      lastSavedKey = null
+      store.setState({
+        draftStatus: '正在查看正式版（检测到未恢复的个人草稿）',
+        draftError: '',
+        draftConflictError: false,
+        draftCorrupted: officialIntegrity?.message ?? '',
+        pendingDraft: {
+          draft: content,
+          revision: nextRevision,
+          conflict,
+          unavailable: draftUnavailable,
+        },
+        conflict: false,
+        draftReady: true,
+        draftUnavailable: false,
+      })
+      return
+    }
+
+    if (restoredResult.corrupted) {
+      lastSavedKey = null
+      store.setState({
+        draftStatus: '',
+        draftError: '',
+        draftConflictError: false,
+        draftCorrupted: restoredResult.corrupted,
+        pendingDraft: undefined,
+        conflict,
+        draftReady: true,
+        draftUnavailable,
+      })
+      return
+    }
+
+    const restored = restoredResult.draft
+    lastSavedKey = restored ? draftContentKey(content, item?.id) : draftContentKey(null, item?.id)
     store.setState({
       ...(restored ? { current: restored } : {}),
       draftStatus: restored ? '已恢复个人草稿' : '',
       draftError: '',
+      draftConflictError: false,
+      draftCorrupted: restored ? '' : (officialIntegrity?.message ?? ''),
+      pendingDraft: undefined,
       conflict,
       draftReady: true,
       draftUnavailable,
     })
   }
-  async function load(id: string, keep = false, readDraft = true, signal?: AbortSignal) {
-    const response = await getAnalysisCanvas(id, { signal })
-    signal?.throwIfAborted()
-    if (response.status !== 200) throw new Error('画布不可用')
-    await open(response.data, keep, readDraft)
-    return response.data
+
+  async function open(item?: CanvasItem, keep = false, readDraft = true, signal?: AbortSignal, options?: OpenOptions) {
+    cancelPending()
+    abortActiveLoad()
+    const token = ++generation
+    const controller = createLinkedController(signal)
+    activeLoad = controller
+    try {
+      await applyOpened(item, keep, readDraft, token, controller.signal, options)
+    } finally {
+      if (activeLoad === controller) activeLoad = null
+    }
   }
+
+  async function load(id: string, keep = false, readDraft = true, signal?: AbortSignal, options?: OpenOptions) {
+    cancelPending()
+    abortActiveLoad()
+    const token = ++generation
+    const controller = createLinkedController(signal)
+    activeLoad = controller
+    try {
+      const response = await getAnalysisCanvas(id, { signal: controller.signal })
+      controller.signal.throwIfAborted()
+      if (generation !== token) return undefined
+      if (response.status !== 200) throw new Error('画布不可用')
+      await applyOpened(response.data, keep, readDraft, token, controller.signal, options)
+      if (generation !== token || controller.signal.aborted) return undefined
+      return response.data
+    } finally {
+      if (activeLoad === controller) activeLoad = null
+    }
+  }
+
+  async function abandonAndOpen(
+    item?: CanvasItem,
+    keep = false,
+    readDraft = true,
+    signal?: AbortSignal,
+    options?: OpenOptions,
+  ) {
+    cancelPending()
+    store.setState({ draftError: '', draftConflictError: false, draftCorrupted: '' })
+    await open(item, keep, readDraft, signal, options)
+  }
+
+  async function abandonAndLoad(
+    id: string,
+    keep = false,
+    readDraft = true,
+    signal?: AbortSignal,
+    options?: OpenOptions,
+  ) {
+    cancelPending()
+    store.setState({ draftError: '', draftConflictError: false, draftCorrupted: '' })
+    return load(id, keep, readDraft, signal, options)
+  }
+
+  function restorePendingDraft(specs?: Catalogue) {
+    const state = store.getState()
+    const pendingInfo = state.pendingDraft
+    if (!pendingInfo) return
+    if (pendingInfo.unavailable) {
+      store.setState({
+        pendingDraft: undefined,
+        draftUnavailable: true,
+        conflict: pendingInfo.conflict,
+        draftStatus: '',
+      })
+      return
+    }
+    if (!pendingInfo.draft) {
+      store.setState({ pendingDraft: undefined, draftStatus: '' })
+      return
+    }
+    const restored = restore(pendingInfo.draft, specs)
+    if (restored.corrupted) {
+      store.setState({
+        pendingDraft: undefined,
+        draftCorrupted: restored.corrupted,
+        conflict: pendingInfo.conflict,
+        draftStatus: '',
+      })
+      return
+    }
+    lastSavedKey = draftContentKey(pendingInfo.draft, state.saved?.id)
+    store.setState({
+      ...(restored.draft ? { current: restored.draft } : {}),
+      pendingDraft: undefined,
+      conflict: pendingInfo.conflict,
+      draftCorrupted: '',
+      draftStatus: '已恢复个人草稿',
+      results: {},
+      schema: {},
+      run: undefined,
+      stale: new Set(),
+      issues: [],
+      validationError: '',
+      revision: crypto.randomUUID(),
+    })
+  }
+
   return {
     open,
     load,
+    abandonAndOpen,
+    abandonAndLoad,
+    restorePendingDraft,
     schedule,
     cancelPending,
     sendPending,
+    hasPendingWork: () => pending !== undefined || writing > 0 || Boolean(store.getState().draftError),
     async flush() {
       sendPending()
       await queue
@@ -161,7 +413,17 @@ export function createDraftSession(store: Store) {
       cancelPending()
       await queue
       const { saved } = store.getState()
-      if (revision) await discardAnalysisDraft({ revision, canvas_id: saved?.id })
+      if (revision) {
+        try {
+          await discardAnalysisDraft({ revision, canvas_id: saved?.id })
+        } catch (error: unknown) {
+          if (isConflictError(error)) {
+            throw new Error('个人草稿已在其他位置更新，请先重新打开画布后再确认是否丢弃。', { cause: error })
+          }
+          throw error
+        }
+      }
+      revision = null
       await open(saved, false, false)
     },
   }
@@ -176,61 +438,166 @@ export function useDraftSession(
   execute: boolean,
   onCanvasChange: (id?: string) => void,
   initialCanvasId?: string,
+  options?: { specs?: Catalogue; onVersionsChanged?: () => void },
 ) {
   const [session] = useState(() => createDraftSession(store))
+  const specsRef = useRef(options?.specs)
+  const versionsRef = useRef(versions)
+  useLayoutEffect(() => {
+    specsRef.current = options?.specs
+    versionsRef.current = versions
+  })
+  const versionsKey = versions ? JSON.stringify(Object.entries(versions).sort(([a], [b]) => a.localeCompare(b))) : ''
+  const onVersionsChanged = useEffectEvent(() => {
+    options?.onVersionsChanged?.()
+  })
   // 403 会触发权限校准和路由刷新，回调引用变化不应重启恢复请求。
   const clearCanvasId = useEffectEvent(() => {
     onCanvasChange()
   })
+  const prevInitialRef = useRef<string | undefined | typeof UNLOADED>(UNLOADED)
   const {
     current: { plan, parameters },
     saved,
     conflict,
     draftReady,
     draftError,
+    draftCorrupted,
+    pendingDraft,
   } = useStore(store)
+
   useEffect(() => {
-    if (canRead && !draftReady && !draftError) {
-      const controller = new AbortController()
-      const restore = initialCanvasId ? session.load(initialCanvasId, false, true, controller.signal) : session.open()
-      void restore.catch((error: unknown) => {
+    if (!canRead) return
+    const previous = prevInitialRef.current
+    const propChanged = previous !== UNLOADED && previous !== initialCanvasId
+    const storeMatches = draftReady && store.getState().saved?.id === initialCanvasId
+    if (propChanged) {
+      prevInitialRef.current = initialCanvasId
+      if (storeMatches) return
+    } else if (draftReady || draftError) {
+      return
+    } else {
+      prevInitialRef.current = initialCanvasId
+    }
+    const controller = new AbortController()
+    let settled = false
+    const targetId = initialCanvasId
+    const loadOptions: OpenOptions = {
+      specs: specsRef.current,
+      onApplied: () => {
+        settled = true
+      },
+    }
+    const restoreTask = propChanged
+      ? targetId
+        ? session.abandonAndLoad(targetId, false, true, controller.signal, loadOptions)
+        : session.abandonAndOpen(undefined, false, true, controller.signal, loadOptions)
+      : targetId
+        ? session.load(targetId, false, true, controller.signal, loadOptions)
+        : session.open(undefined, false, true, controller.signal, loadOptions)
+    void restoreTask
+      .then(() => {
+        settled = true
+      })
+      .catch((error: unknown) => {
+        settled = true
         if (controller.signal.aborted) return
-        if (initialCanvasId && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        if (targetId && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
           // 路由清除失效编号后，由同一恢复流程读取新画布的个人草稿。
           clearCanvasId()
           return
         }
-        store.setState({ draftError: message(error) })
+        store.setState({
+          draftError: message(error),
+          draftConflictError: isConflictError(error),
+          draftStatus: '',
+        })
       })
-      return () => {
+    return () => {
+      if (!settled) {
         controller.abort()
+        // React StrictMode 双重挂载或请求未完成即卸载时回滚追踪值，保证下次挂载重新发起。
+        prevInitialRef.current = previous
       }
     }
   }, [canRead, draftReady, draftError, initialCanvasId, session, store])
+
   // 离开画布页时立即处理最后一次编辑。切换租户或退出时，队列会在发送前检查会话代次。
   useEffect(() => session.sendPending, [session])
+
   useEffect(() => {
-    if (!draftReady || !editable || conflict || draftError || (dirty && !versions)) {
+    const currentVersions = versionsRef.current
+    if (!draftReady || !editable || conflict || draftError || draftCorrupted || (dirty && !currentVersions)) {
       session.cancelPending()
       return
     }
-    const content = dirty && versions ? contentOf(store.getState().current, versions, saved) : null
+    if (!dirty && pendingDraft) {
+      session.cancelPending()
+      return
+    }
+    let content: DraftContent | null = null
+    if (dirty && currentVersions) {
+      try {
+        content = contentOf(store.getState().current, currentVersions, saved)
+      } catch (error: unknown) {
+        session.cancelPending()
+        store.setState({ draftError: message(error), draftConflictError: false, draftStatus: '' })
+        return
+      }
+    }
     if (dirty) store.setState({ draftStatus: '正在保存个人草稿…' })
-    session.schedule(content, plan)
-  }, [draftReady, editable, conflict, draftError, dirty, plan, parameters, versions, saved, session, store])
+    session.schedule(content, plan, parameters)
+  }, [
+    draftReady,
+    editable,
+    conflict,
+    draftError,
+    draftCorrupted,
+    pendingDraft,
+    dirty,
+    plan,
+    parameters,
+    versionsKey,
+    saved,
+    session,
+    store,
+  ])
+
+  const prevVersionsKeyRef = useRef(versionsKey)
+  const prevExecuteRef = useRef(execute)
   useLayoutEffect(() => {
+    const prevKey = prevVersionsKeyRef.current
+    const prevExecute = prevExecuteRef.current
+    prevVersionsKeyRef.current = versionsKey
+    prevExecuteRef.current = execute
+    const versionsChanged = prevKey !== '' && versionsKey !== prevKey
+    const executeChanged = prevExecute !== execute
+    if (!versionsChanged && !executeChanged) return
+    if (versionsChanged) onVersionsChanged()
     store.getState().clearRun()
     store.setState({ schema: {}, sqlPending: undefined })
-  }, [store, versions, execute])
+  }, [store, versionsKey, execute])
+
   useEffect(() => {
-    if (conflict || !versions || !plan.nodes.length) return
+    const currentVersions = versionsRef.current
+    if (
+      conflict ||
+      draftCorrupted ||
+      !currentVersions ||
+      !plan.nodes.length ||
+      plan.nodes.some(isDatabaseInput) ||
+      inspectPlanIntegrity(plan, specsRef.current).length > 0
+    )
+      return
     const controller = new AbortController()
     const { signal } = controller
     const validate = async () => {
       const response =
         saved && !dirty
           ? await deriveAnalysisSchema(saved.id, { version: saved.version }, { signal })
-          : await validateAnalysisDraft(contentOf({ plan, parameters, selected: '' }, versions, saved), { signal })
+          : await validateAnalysisDraft(contentOf({ plan, parameters, selected: '' }, currentVersions, saved), {
+              signal,
+            })
       if (signal.aborted || plan !== store.getState().current.plan) return
       if (response.status !== 200) throw new Error('无法推导列结构')
       const result = response.data
@@ -252,6 +619,7 @@ export function useDraftSession(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [conflict, dirty, plan, parameters, saved, store, versions, execute])
+  }, [conflict, draftCorrupted, dirty, plan, parameters, saved, store, versionsKey, execute])
+
   return session
 }

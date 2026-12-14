@@ -10,7 +10,7 @@ import { formatNumber } from '@/lib/format'
 import { Dialog } from './Dialogs'
 import { placeNode, structure, updateNode, type Draft, type Step } from './model'
 import { ResultTable } from './ResultPanel'
-import { initialValues, specFor, type Catalogue, type Values } from './schema'
+import { formatDataType, initialValues, specFor, type Catalogue, type Values } from './schema'
 import { SchemaForm } from './SchemaForm'
 
 interface Props {
@@ -160,7 +160,7 @@ export function DatabaseFields({
               <span className="break-all">{column}</span>
             )}
             <span className="text-xs break-all text-muted">
-              {dataset.columns[column] === 'measure' ? '度量' : '维度'} {types?.[column]}
+              {dataset.columns[column] === 'measure' ? '度量' : '维度'} {formatDataType(types?.[column])}
             </span>
           </div>
         ))}
@@ -215,7 +215,9 @@ function DatabaseForm({
   const main = structure(draft.plan, '', dataset ? [dataset] : [], {}, specs)
   const condition = specFor(specs, 'filter')
   const inputs = { main: { ...main, columns: main.columns.filter((key) => dataset?.filterable.includes(key)) } }
-  const [values, change] = useState<Values>(() => initialValues(condition, condition.form.properties, dataset, inputs))
+  const [values, change] = useState<Values>(() =>
+    inputs.main.columns.length > 0 ? initialValues(condition, condition.form.properties, dataset, inputs) : {},
+  )
   const [kind, setKind] = useState<Parameter['kind']>(() =>
     main.measures.includes(String(values.column)) ? 'number' : 'dimension',
   )
@@ -228,9 +230,10 @@ function DatabaseForm({
       fail('添加后将超过画布节点或连线数量限制。')
       return
     }
+    const datasetPrimary = specFor(specs, 'dataset').primary
     let next = updateNode(draft, source(initial.id, dataset.id))
     if (!dataset.person_related && filter) {
-      const placed = placeNode({ ...next, port: 'output' }, condition)
+      const placed = placeNode({ ...next, port: datasetPrimary }, condition)
       const parsed = SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.safeParse({
         id: placed.selected,
         type: condition.type,
@@ -253,7 +256,8 @@ function DatabaseForm({
       next = updateNode(placed, parsed.data, name ? { name, kind } : undefined)
     }
     if (project) {
-      const placed = placeNode({ ...next, port: 'output' }, select)
+      const upstreamPrimary = filter ? condition.primary : datasetPrimary
+      const placed = placeNode({ ...next, port: upstreamPrimary }, select)
       next = updateNode(placed, {
         id: placed.selected,
         type: 'select_rename',
@@ -266,7 +270,7 @@ function DatabaseForm({
   return (
     <Dialog
       large
-      title="配置数据库输入"
+      title="配置数据库外表"
       close={close}
       submit={submit}
       action="应用"

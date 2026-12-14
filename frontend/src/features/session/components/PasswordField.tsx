@@ -54,7 +54,7 @@ export function PasswordField({
           placeholder={placeholder}
           autoComplete={autoComplete}
         />
-        <InputGroup.Suffix className="pe-1">
+        <InputGroup.Suffix className="border-s-0 px-1">
           <Button
             type="button"
             isIconOnly

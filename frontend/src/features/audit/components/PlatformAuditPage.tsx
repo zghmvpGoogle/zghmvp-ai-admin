@@ -214,7 +214,6 @@ function PlatformAuditFilterBar({
               setDraftTargetType(e.target.value)
             }}
             placeholder="如 tenant / plan"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -231,7 +230,6 @@ function PlatformAuditFilterBar({
               setDraftTargetId(e.target.value)
             }}
             placeholder="精确对象编号"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -248,7 +246,6 @@ function PlatformAuditFilterBar({
               setDraftRequestId(e.target.value)
             }}
             placeholder="请求追踪编号"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -510,7 +507,6 @@ export function PlatformAuditPage({ search, onSearchChange, triggerDownload }: P
         secondaryActions={
           <Can permission={AUDIT_PERMISSIONS.platformExport}>
             <Button
-              size="sm"
               variant="outline"
               isDisabled={rangeValidationError !== null}
               onPress={() => {

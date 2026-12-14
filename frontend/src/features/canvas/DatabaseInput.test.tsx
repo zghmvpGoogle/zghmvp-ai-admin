@@ -85,7 +85,7 @@ it('数据库输入可搜索和添加，沿用目录权限', async () => {
   const user = userEvent.setup()
   render(<NodeLibrary specs={specs} disabled={false} add={add} />)
   await user.type(screen.getByRole('textbox', { name: '搜索节点' }), '数据库')
-  await user.click(screen.getByRole('button', { name: '数据库输入' }))
+  await user.click(screen.getByRole('button', { name: '数据库外表' }))
   expect(add).toHaveBeenCalledWith(specFor(specs, databaseInput))
 })
 
@@ -95,7 +95,7 @@ it('只显示授权外表，推导结构并把筛选和选列作为独立节点�
   await user.click(screen.getByRole('button', { name: /只读外表/ }))
   expect(screen.queryByText(builtin.name)).toBeNull()
   await user.click(await screen.findByRole('option', { name: /业务月报/ }))
-  expect(await screen.findByText(/Float64/)).toBeVisible()
+  expect(await screen.findByText(/小数/)).toBeVisible()
   expect(screen.queryByText('预览原表样例')).toBeNull()
   expect(api.validateAnalysisDraft).toHaveBeenCalledWith(
     {

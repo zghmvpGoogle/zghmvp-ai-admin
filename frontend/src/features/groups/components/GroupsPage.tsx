@@ -98,7 +98,6 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
               setDraftKeyword(event.target.value)
             }}
             placeholder="编码 / 名称"
-            className="h-8 text-xs"
           />
         ),
       },
@@ -259,7 +258,6 @@ export function GroupsPage({ search, sessionManager = defaultSessionManager, onS
           <Can permission={GROUP_PERMISSIONS.create}>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               onPress={() => {
                 setFeedback(null)
