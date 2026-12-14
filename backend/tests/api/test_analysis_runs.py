@@ -413,3 +413,133 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
 
     with temporary_tenant_database(platform_admin_url) as (_, url):
         asyncio.run(exercise(url))
+
+
+def test_list_canvas_runs_metadata_and_isolation(platform_admin_url: str) -> None:
+    """运行历史元数据接口仅返回本人元数据，且严格不泄露行数、业务数据或他人记录。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
+        try:
+            with local.begin() as c:
+                for permission in (
+                    "analysis:canvas:execute",
+                    "analysis:canvas:read",
+                    "analysis:dataset:read",
+                    "org:department:read",
+                ):
+                    c.execute(
+                        text("INSERT INTO role_permissions(role_id,permission_code) VALUES (:role,:perm)"),
+                        {"role": tenant.roles["dept_manager"], "perm": permission},
+                    )
+            app = create_app(settings=_make_settings(url, secrets.token_hex(32), generate_encryption_key()))
+            with TestClient(app, base_url="https://testserver") as client:
+
+                def login(name: str) -> dict[str, str]:
+                    return _auth(_login_tenant(client, username=name, tenant_id=tenant.tenant_id))
+
+                owner = login(tenant.initial_admin_username)
+                collaborator_emp_id = str(sample.accounts["王芳"].employee_ids_by_tenant["A"])
+                collaborator = login(sample.accounts["王芳"].username)
+
+                dataset_res = client.post(
+                    API + "/datasets",
+                    headers=owner,
+                    json={
+                        "name": "内部部门",
+                        "definition": {"kind": "departments"},
+                        "grants": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": collaborator_emp_id,
+                                "access_level": "read",
+                            }
+                        ],
+                    },
+                )
+                assert dataset_res.status_code == 200, dataset_res.text
+                dataset_id = dataset_res.json()["id"]
+                definition = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "root", "type": "dataset", "config_version": 1, "config": {"dataset_id": dataset_id}},
+                        {"id": "report", "type": "output", "config_version": 1, "config": {}},
+                    ],
+                    "edges": [
+                        {
+                            "id": "edge",
+                            "source": "root",
+                            "source_port": "output",
+                            "target": "report",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        }
+                    ],
+                }
+                created = client.post(
+                    API + "/canvases", headers=owner, json={"name": "历史记录测试", "definition": definition}
+                )
+                assert created.status_code == 200, created.text
+                canvas_id = created.json()["id"]
+
+                # 未授权用户访问返回 404
+                denied = client.get(f"{API}/canvases/{canvas_id}/runs", headers=collaborator)
+                assert denied.status_code == 404, denied.text
+
+                # 不存在的画布返回 404
+                missing = client.get(f"{API}/canvases/{uuid4()}/runs", headers=owner)
+                assert missing.status_code == 404, missing.text
+
+                # 本人执行正式画布一次
+                run_id = str(uuid4())
+                exec_res = client.post(
+                    f"{API}/canvases/{canvas_id}/execute",
+                    headers=owner,
+                    json={"run_id": run_id, "version": 1},
+                )
+                assert exec_res.status_code == 200, exec_res.text
+
+                # 本人读取运行历史，返回严格元数据
+                history_res = client.get(f"{API}/canvases/{canvas_id}/runs?limit=10", headers=owner)
+                assert history_res.status_code == 200, history_res.text
+                items = history_res.json()["items"]
+                assert len(items) == 1
+                record = items[0]
+                assert set(record.keys()) == {
+                    "run_id",
+                    "state",
+                    "error_code",
+                    "duration_ms",
+                    "occurred_at",
+                    "is_recipe",
+                }
+                assert record["run_id"] == run_id
+                assert record["state"] == "succeeded"
+                assert record["error_code"] is None
+                assert isinstance(record["duration_ms"], int)
+                assert record["duration_ms"] >= 0
+                assert record["is_recipe"] is False
+
+                # 授权协作者只读画布后，协作者仅看到本人的运行记录（看不到创建者的运行记录）
+                grant_res = client.put(
+                    f"{API}/canvases/{canvas_id}/grants",
+                    headers=owner,
+                    json={
+                        "version": 1,
+                        "grants": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": collaborator_emp_id,
+                                "access_level": "read",
+                            }
+                        ],
+                    },
+                )
+                assert grant_res.status_code == 200, grant_res.text
+                collab_history = client.get(f"{API}/canvases/{canvas_id}/runs", headers=collaborator)
+                assert collab_history.status_code == 200, collab_history.text
+                assert collab_history.json()["items"] == []
+        finally:
+            local.dispose()
+            asyncio.run(cleanup_golden_sample(sample))

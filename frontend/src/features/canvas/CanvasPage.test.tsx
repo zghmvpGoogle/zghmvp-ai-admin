@@ -1071,3 +1071,141 @@ it('支持从数据集页带 initialDatasetId 预置空白新建画布，并支�
     expect(onBackToHub).toHaveBeenCalledTimes(1)
   })
 })
+
+it('版本冲突横幅提供「另存为新画布」逃生舱，保存新副本时不附带旧画布编号与版本', async () => {
+  const newCanvasId = '00000000-0000-4000-8000-000000000998'
+  const postedPayloads: Array<Record<string, unknown>> = []
+  const canvasDatasetId = canvas.definition.nodes[0].config.dataset_id
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [{ ...sampleDataset, id: canvasDatasetId }], can_manage: true }),
+    ),
+    http.get(draftUrl, ({ request }) => {
+      const cid = new URL(request.url).searchParams.get('canvas_id')
+      if (cid === canvas.id) {
+        return HttpResponse.json({
+          draft: {
+            canvas_id: canvas.id,
+            version: canvas.version,
+            definition: canvas.definition,
+            parameters: [],
+            dataset_versions: { [canvasDatasetId]: 1 },
+          },
+          revision,
+          conflict: true,
+          unavailable: false,
+        })
+      }
+      return HttpResponse.json({ draft: null, revision: null, conflict: false, unavailable: false })
+    }),
+    http.post('*/api/v1/tenant/analysis/canvases', async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      postedPayloads.push(body)
+      return HttpResponse.json({ id: newCanvasId, version: 1 })
+    }),
+    http.get(`*/api/v1/tenant/analysis/canvases/${newCanvasId}`, () =>
+      HttpResponse.json({ ...canvas, id: newCanvasId, name: '部门分析（副本）', version: 1 }),
+    ),
+  )
+
+  const { user, onCanvasChange } = mount(canvas.id, true)
+  const saveAsNewBtn = await screen.findByRole('button', { name: '另存为新画布' })
+  await user.click(saveAsNewBtn)
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('textbox', { name: '画布名称' })).toHaveValue('部门分析（副本）')
+  await user.click(dialog.getByRole('button', { name: '另存为新画布' }))
+
+  await waitFor(() => {
+    expect(postedPayloads).toHaveLength(1)
+    expect(onCanvasChange).toHaveBeenCalledWith(newCanvasId)
+  })
+  expect(postedPayloads[0]?.id).toBeUndefined()
+  expect(postedPayloads[0]?.version).toBeUndefined()
+  expect(postedPayloads[0]?.name).toBe('部门分析（副本）')
+})
+
+it('下游 SQL 节点变更不会错误锁定上游非代码节点的预览', async () => {
+  const canvasDatasetId = canvas.definition.nodes[0].config.dataset_id
+  const sqlDraft = {
+    schema_version: 2 as const,
+    nodes: [
+      { id: 'root', type: 'dataset' as const, config_version: 1 as const, config: { dataset_id: canvasDatasetId } },
+      {
+        id: 'step_sql',
+        type: 'sql' as const,
+        config_version: 1 as const,
+        config: { sql: 'SELECT name FROM dataset', code_source: 'user' as const },
+      },
+    ],
+    edges: [
+      {
+        id: 'e1',
+        source: 'root',
+        source_port: 'output' as const,
+        target: 'step_sql',
+        target_port: 'main' as const,
+        ordinal: 0,
+      },
+    ],
+  }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [{ ...sampleDataset, id: canvasDatasetId }], can_manage: true }),
+    ),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        draft: {
+          canvas_id: canvas.id,
+          version: canvas.version,
+          definition: sqlDraft,
+          parameters: [],
+          dataset_versions: { [canvasDatasetId]: 1 },
+        },
+        revision,
+        conflict: false,
+        unavailable: false,
+      }),
+    ),
+    http.post('*/api/v1/tenant/analysis/draft/validate', () =>
+      HttpResponse.json({
+        issues: [],
+        sql_pending: [],
+        nodes: [
+          {
+            node_id: 'root',
+            port: 'output',
+            columns: { name: 'string' },
+            rows: [],
+            schema_only: true,
+            suppressed: false,
+          },
+          {
+            node_id: 'step_sql',
+            port: 'output',
+            columns: { name: 'string' },
+            rows: [],
+            schema_only: true,
+            suppressed: false,
+          },
+        ],
+      }),
+    ),
+  )
+
+  mount(canvas.id, true)
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  // 选中上游数据源节点：下游 SQL 变更不应锁定其预览按钮（jsdom 中使用 fireEvent.click 避免 d3-zoom mousedown 异常）
+  const rootBtn = await graph.findByRole('button', { name: '读取数据集 1' })
+  fireEvent.click(rootBtn)
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '预览当前节点' })).toBeEnabled()
+  })
+
+  // 选中下游 SQL 节点本身：预览仍受代码未保存确认约束而锁定
+  const sqlBtn = graph.getByRole('button', { name: 'SQL 1' })
+  fireEvent.click(sqlBtn)
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: '预览当前节点' })).toBeNull()
+    expect(screen.getByRole('button', { name: '运行画布' })).toBeDisabled()
+  })
+})

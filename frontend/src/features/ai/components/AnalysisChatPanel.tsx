@@ -26,11 +26,19 @@ import { formatDateTimeMinute } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import type { SessionManager } from '@/lib/session-manager'
 import { analysisBinding } from '@/features/ai/analysis-context'
+import { AiMarkdown } from './AiMarkdown'
 import { AiSender } from './AiSender'
 
 interface Props {
   sessionManager: SessionManager
   tenant: string
+  embedded?: boolean
+}
+
+interface SlashCommandItem {
+  readonly command: string
+  readonly label: string
+  readonly prompt: string
 }
 
 const PROPOSAL_PATTERNS = [
@@ -81,10 +89,18 @@ function failureMessage(error: Error | undefined) {
   return '分析问答未完成，请稍后重试。若问题持续，请联系管理员检查模型配置。'
 }
 
-export default function AnalysisChatPanel({ sessionManager, tenant }: Props) {
+export default function AnalysisChatPanel({ sessionManager, tenant, embedded = false }: Props) {
   const binding = useStore(analysisBinding)
   if (binding.tenant !== tenant) return null
-  return <Conversation key={binding.canvasId ?? 'blank'} {...binding} tenant={tenant} sessionManager={sessionManager} />
+  return (
+    <Conversation
+      key={binding.canvasId ?? 'blank'}
+      {...binding}
+      tenant={tenant}
+      sessionManager={sessionManager}
+      embedded={embedded}
+    />
+  )
 }
 
 const instructions = {
@@ -112,6 +128,7 @@ function Conversation({
   editor,
   locateNode,
   sessionManager,
+  embedded = false,
 }: Props & {
   canvasId?: string
   context?: AssistantContext
@@ -201,9 +218,55 @@ function Conversation({
     const list = log.current
     if (list && (messages.length || ticket)) list.scrollTop = list.scrollHeight
   }, [messages, ticket, status])
-  useEffect(() => {
-    if (log.current && context?.title) log.current.scrollTop = 0
-  }, [context?.title, context?.diagnosis, evidence])
+
+  const hasEditorDataset = Boolean(editor?.dataset)
+  const canAddPython = Boolean(editor?.specs.python?.can_add)
+  const slashCommands = useMemo<SlashCommandItem[]>(() => {
+    const list: SlashCommandItem[] = []
+    if (dataset) {
+      list.push(
+        dataset.person_related
+          ? { command: '/按部门统计人数', label: '按部门统计人数并画柱状图', prompt: '按部门统计人数并画柱状图' }
+          : { command: '/按部门统计数量', label: '按部门统计数量并画柱状图', prompt: '按部门统计数量并画柱状图' },
+      )
+    }
+    if (hasEditorDataset) {
+      list.push(
+        { command: '/改折线图', label: '把当前图表改为折线图', prompt: '把当前图表改为折线图' },
+        { command: '/降序排序', label: '按第一个汇总值从高到低排序', prompt: '按第一个汇总值从高到低排序' },
+        { command: '/添加输出', label: '在当前节点后添加一个输出节点', prompt: '在当前节点后添加一个输出节点' },
+        { command: '/分支输出', label: '从当前节点新建分支添加输出节点', prompt: '从当前节点新建分支添加输出节点' },
+        { command: '/起草SQL', label: '起草 SQL 按维度统计数量', prompt: '起草 SQL 按维度统计数量' },
+        ...(canAddPython
+          ? [{ command: '/起草Python', label: '起草 Python 将度量乘以二', prompt: '起草 Python 将度量乘以二' }]
+          : []),
+        { command: '/起草公式', label: '起草公式将度量乘以二', prompt: '起草公式将度量乘以二' },
+      )
+    }
+    list.push(
+      { command: '/字段', label: '查看有哪些可用字段', prompt: '有哪些可用字段' },
+      { command: '/节点类型', label: '查看支持哪些节点类型', prompt: '支持哪些节点类型' },
+    )
+    if (canvasId) {
+      list.push({ command: '/结构', label: '解释当前画布结构', prompt: '解释当前画布结构' })
+    }
+    if (evidence) {
+      list.push({ command: '/解读结果', label: '解读本次汇总结果', prompt: '解读本次汇总结果' })
+    }
+    return list
+  }, [canvasId, dataset, hasEditorDataset, canAddPython, evidence])
+
+  const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : null
+  const matchingSlashCommands = useMemo(() => {
+    if (slashQuery === null) return []
+    if (!slashQuery) return slashCommands
+    return slashCommands.filter(
+      (item) =>
+        item.command.toLowerCase().includes(slashQuery) ||
+        item.label.toLowerCase().includes(slashQuery) ||
+        item.prompt.toLowerCase().includes(slashQuery),
+    )
+  }, [slashCommands, slashQuery])
 
   async function open(next: string) {
     if (pending || streaming) return
@@ -459,20 +522,27 @@ function Conversation({
             ))}
           </div>
         )}
-        {messages
-          .filter((message) => answers.visible(message))
-          .map((message) => (
-            <p
-              key={message.id}
-              className={
-                message.role === 'user'
-                  ? 'self-end rounded-md bg-accent-soft p-2 break-all text-accent-soft-foreground'
-                  : 'break-words whitespace-pre-wrap text-foreground'
-              }
-            >
-              {message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}
-            </p>
-          ))}
+        {(() => {
+          const visibleMessages = messages.filter((message) => answers.visible(message))
+          return visibleMessages.map((message, index) => {
+            const text = message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')
+            if (message.role === 'user') {
+              return (
+                <div
+                  key={message.id}
+                  className="max-w-[88%] self-end rounded-lg border border-ai-user-border bg-ai-user px-3 py-2 text-xs leading-relaxed break-words whitespace-pre-wrap text-foreground"
+                >
+                  {text}
+                </div>
+              )
+            }
+            return (
+              <div key={message.id} className="min-w-0 text-xs leading-relaxed text-foreground">
+                <AiMarkdown isStreaming={streaming && index === visibleMessages.length - 1}>{text}</AiMarkdown>
+              </div>
+            )
+          })
+        })()}
         {ticket && editor && <ProposalCard key={ticket.base.turn_id} ticket={ticket} editor={editor} />}
         {streaming && (
           <p role="status" className="text-xs text-muted">
@@ -492,10 +562,38 @@ function Conversation({
             : '运行并选中分组汇总节点后，可询问结果。'}
         </p>
       )}
-      <div className="-mx-4 -mb-4">
+      {slashQuery !== null && !streaming && (
+        <div
+          role="listbox"
+          aria-label="快捷分析指令"
+          className="grid max-h-44 gap-0.5 overflow-y-auto overscroll-contain rounded-md border border-separator bg-overlay p-1 shadow-overlay"
+        >
+          {matchingSlashCommands.length > 0 ? (
+            matchingSlashCommands.map((item) => (
+              <button
+                key={item.command}
+                type="button"
+                role="option"
+                aria-selected={false}
+                onClick={() => {
+                  setInput(item.prompt)
+                }}
+                className="flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-surface-secondary"
+              >
+                <span className="shrink-0 font-mono font-medium text-accent">{item.command}</span>
+                <span className="min-w-0 truncate text-muted">{item.label}</span>
+              </button>
+            ))
+          ) : (
+            <p className="px-2 py-1.5 text-xs text-muted">没有匹配的快捷指令，可直接输入受控句式。</p>
+          )}
+        </div>
+      )}
+      <div className={embedded ? '-mx-3 -mb-3' : '-mx-4 -mb-4'}>
         <AiSender
           value={input}
           onChange={setInput}
+          placeholder="输入问题，或输入 / 选择快捷指令…"
           onSubmit={() => {
             void send()
           }}

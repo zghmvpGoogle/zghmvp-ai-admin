@@ -2,11 +2,13 @@ import { Button, Chip, Popover } from '@heroui/react'
 import {
   AlertTriangle,
   ArrowLeft,
+  ChevronDown,
   Command,
   Eye,
   FolderOpen,
   Keyboard,
   LayoutDashboard,
+  Loader2,
   Lock,
   PanelLeftClose,
   PanelLeftOpen,
@@ -45,6 +47,7 @@ interface CanvasHeaderProps {
   problemCount: number
   running: boolean
   cancelling: boolean
+  runProgress?: { completed: number; total: number }
   commands: CanvasCommandMap
   onToggleLibrary: () => void
   onToggleInspector: () => void
@@ -53,6 +56,7 @@ interface CanvasHeaderProps {
   onOpenLibrary: () => void
   onDiscardDraft: () => void
   onLocateFirstProblem: () => void
+  onSaveAndRun?: () => void
   onCancelRun: () => void
 }
 
@@ -92,6 +96,7 @@ export function CanvasHeader({
   problemCount,
   running,
   cancelling,
+  runProgress,
   commands,
   onToggleLibrary,
   onToggleInspector,
@@ -100,6 +105,7 @@ export function CanvasHeader({
   onOpenLibrary,
   onDiscardDraft,
   onLocateFirstProblem,
+  onSaveAndRun,
   onCancelRun,
 }: CanvasHeaderProps) {
   const saveReasonId = useId()
@@ -295,13 +301,11 @@ export function CanvasHeader({
           </>
         )}
 
-        {!running && !cancelling && execute && !catalogFailed && dirty && commands.previewNode.enabled && (
-          <HeaderTooltipButton tooltip={`按当前草稿预览选中节点 (${formatShortcut('⌘↵')})`}>
-            <Button size="sm" variant="secondary" aria-label="预览当前节点" onPress={commands.previewNode.run}>
-              <Eye size={14} aria-hidden />
-              <span className="hidden lg:inline">预览当前节点</span>
-            </Button>
-          </HeaderTooltipButton>
+        {running && runProgress && runProgress.total > 0 && (
+          <Chip size="sm" variant="soft" color="accent" className="gap-1 whitespace-nowrap tabular-nums">
+            <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden />
+            运行中 {formatNumber(runProgress.completed)}/{formatNumber(runProgress.total)}
+          </Chip>
         )}
 
         {running ? (
@@ -318,7 +322,15 @@ export function CanvasHeader({
           </HeaderTooltipButton>
         ) : (
           execute &&
-          !catalogFailed && (
+          !catalogFailed &&
+          (dirty && commands.previewNode.enabled ? (
+            <HeaderTooltipButton tooltip={`按当前草稿预览选中节点 (${formatShortcut('⌘↵')})`}>
+              <Button size="sm" variant="primary" aria-label="预览当前节点" onPress={commands.previewNode.run}>
+                <Eye size={14} aria-hidden />
+                <span>预览当前节点</span>
+              </Button>
+            </HeaderTooltipButton>
+          ) : (
             <HeaderTooltipButton
               tooltip={
                 commands.run.disabledReason
@@ -337,8 +349,32 @@ export function CanvasHeader({
                 运行画布
               </Button>
             </HeaderTooltipButton>
-          )
+          ))
         )}
+
+        {!running &&
+          !cancelling &&
+          execute &&
+          !catalogFailed &&
+          dirty &&
+          editable &&
+          onSaveAndRun &&
+          commands.save.enabled && (
+            <Popover>
+              <Button size="sm" variant="secondary" isIconOnly aria-label="更多运行选项">
+                <ChevronDown size={14} aria-hidden />
+              </Button>
+              <Popover.Content placement="bottom end" className="w-56">
+                <Popover.Dialog className="grid gap-1.5 p-2 text-xs">
+                  <Button size="sm" variant="ghost" className="justify-start" onPress={onSaveAndRun}>
+                    <Play size={13} aria-hidden />
+                    保存并运行正式版
+                  </Button>
+                  <p className="px-2 text-[11px] text-muted">草稿变更仅本人可见，正式运行前需先保存为正式版本。</p>
+                </Popover.Dialog>
+              </Popover.Content>
+            </Popover>
+          )}
 
         <HeaderTooltipButton tooltip={`命令面板 (${formatShortcut('⌘K')})`}>
           <Button

@@ -39,6 +39,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, CanvasDataset
+from app.db.tenant.audit import TenantAuditCategory, TenantAuditEvent
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
@@ -109,6 +110,7 @@ __all__ = [
     "discard_draft",
     "get_canvas",
     "get_draft",
+    "list_canvas_runs",
     "list_datasets",
     "modify_canvas",
     "node_input",
@@ -513,6 +515,80 @@ async def canvases(
 async def get_canvas(ctx: TenantContext, db: AsyncSession, platform: AsyncSession, identifier: UUID) -> dto.CanvasItem:
     result = await canvases(ctx, db, platform, identifier)
     return result.items[0]
+
+
+# 不注册为 AI 工具：画布运行历史元数据仅供前端侧栏展示本人近期运行状态与耗时，不向 AI 暴露执行结果或业务数据。
+async def list_canvas_runs(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    canvas_id: UUID,
+    limit: int = 20,
+) -> dto.CanvasRunHistory:
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    account_id = ctx.require_human_account_id("画布仅供员工使用")
+    row = await db.get(AnalysisCanvas, canvas_id)
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    access = await canvas_access(ctx, db, row)
+    if not access.can_read or not await authorized_dependencies(ctx, db, row.dataset_ids):
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    events = await db.scalars(
+        sa.select(TenantAuditEvent)
+        .where(
+            TenantAuditEvent.category == TenantAuditCategory.DATA_ACCESS,
+            TenantAuditEvent.actor_account_id == account_id,
+            TenantAuditEvent.target_type == "analysis_canvas",
+            TenantAuditEvent.target_id == str(canvas_id),
+            TenantAuditEvent.action.in_(
+                [TenantAuditAction.ANALYSIS_CANVAS_EXECUTE, TenantAuditAction.ANALYSIS_RECIPE_EXECUTE]
+            ),
+            TenantAuditEvent.detail["node_type"].astext == "canvas",
+        )
+        .order_by(TenantAuditEvent.occurred_at.desc())
+        .limit(limit)
+    )
+    items: list[dto.CanvasRunRecord] = []
+    for event in events:
+        detail = event.detail
+        run_id_raw = detail.get("run_id")
+        state_raw = detail.get("status")
+        if not isinstance(run_id_raw, str):
+            continue
+        if state_raw == "succeeded":
+            state = "succeeded"
+        elif state_raw == "failed":
+            state = "failed"
+        elif state_raw == "cancelled":
+            state = "cancelled"
+        else:
+            continue
+        try:
+            run_id = UUID(run_id_raw)
+        except ValueError:
+            continue
+        error_code_raw = detail.get("error_code")
+        error_code: ErrorCode | None = None
+        if isinstance(error_code_raw, str) and error_code_raw:
+            try:
+                error_code = ErrorCode(error_code_raw)
+            except ValueError:
+                error_code = None
+        duration_raw = detail.get("duration_ms")
+        duration_ms = duration_raw if isinstance(duration_raw, int) and duration_raw >= 0 else 0
+        items.append(
+            dto.CanvasRunRecord(
+                run_id=run_id,
+                state=state,
+                error_code=error_code,
+                duration_ms=duration_ms,
+                occurred_at=event.occurred_at,
+                is_recipe=event.action == TenantAuditAction.ANALYSIS_RECIPE_EXECUTE,
+            )
+        )
+    return dto.CanvasRunHistory(items=items)
 
 
 def _lineage(plan: Plan, parameters: list[Parameter], node_id: str) -> str:

@@ -29,6 +29,7 @@ import type {
   CanvasGrantSave,
   CanvasItem,
   CanvasList,
+  CanvasRunHistory,
   CanvasSave,
   Confirmation,
   DatasetChange,
@@ -48,6 +49,7 @@ import type {
   ExcelPreview,
   GetAnalysisDraftParams,
   InspectAnalysisExcelBody,
+  ListAnalysisCanvasRunsParams,
   NodeTypes,
   ProposalRequest,
   ProposalReview,
@@ -1138,7 +1140,141 @@ export const useDeleteAnalysisCanvas = <TError = ErrorResponse,
       > => {
       return useMutation(getDeleteAnalysisCanvasMutationOptions(options), queryClient);
     }
-    export type grantAnalysisCanvasResponse200 = {
+    export type listAnalysisCanvasRunsResponse200 = {
+  data: CanvasRunHistory
+  status: 200
+}
+
+export type listAnalysisCanvasRunsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisCanvasRunsResponseSuccess = (listAnalysisCanvasRunsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisCanvasRunsResponseError = (listAnalysisCanvasRunsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisCanvasRunsResponse = (listAnalysisCanvasRunsResponseSuccess | listAnalysisCanvasRunsResponseError)
+
+export const getListAnalysisCanvasRunsUrl = (canvasId: string,
+    params?: ListAnalysisCanvasRunsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/canvases/${canvasId}/runs?${stringifiedParams}` : `/api/v1/tenant/analysis/canvases/${canvasId}/runs`
+}
+
+/**
+ * @summary 查看本人近期画布运行历史元数据
+ */
+export const listAnalysisCanvasRuns = async (canvasId: string,
+    params?: ListAnalysisCanvasRunsParams, options?: RequestInit): Promise<listAnalysisCanvasRunsResponse> => {
+
+  return apiFetch<listAnalysisCanvasRunsResponse>(getListAnalysisCanvasRunsUrl(canvasId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisCanvasRunsQueryKey = (canvasId: string,
+    params?: ListAnalysisCanvasRunsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/canvases/${canvasId}/runs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisCanvasRunsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError = ErrorResponse>(canvasId: string,
+    params?: ListAnalysisCanvasRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisCanvasRunsQueryKey(canvasId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>> = ({ signal }) => listAnalysisCanvasRuns(canvasId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: canvasId !== null && canvasId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisCanvasRunsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>>
+export type ListAnalysisCanvasRunsQueryError = ErrorResponse
+
+
+/** @summary 查看本人近期画布运行历史元数据 */
+export function useListAnalysisCanvasRuns<TData = Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError = ErrorResponse>(
+ canvasId: string,
+    params: undefined |  ListAnalysisCanvasRunsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisCanvasRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisCanvasRuns>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看本人近期画布运行历史元数据 */
+export function useListAnalysisCanvasRuns<TData = Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisCanvasRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisCanvasRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisCanvasRuns>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看本人近期画布运行历史元数据 */
+export function useListAnalysisCanvasRuns<TData = Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisCanvasRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看本人近期画布运行历史元数据 */
+export function useListAnalysisCanvasRuns<TData = Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisCanvasRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasRuns>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisCanvasRunsQueryOptions(canvasId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type grantAnalysisCanvasResponse200 = {
   data: CanvasChange
   status: 200
 }

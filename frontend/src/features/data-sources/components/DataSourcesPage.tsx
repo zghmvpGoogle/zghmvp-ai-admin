@@ -38,6 +38,7 @@ export interface DataSourcesPageProps {
   search: DataSourcesSearchParams
   sessionManager?: SessionManager
   onSearchChange: (next: DataSourcesSearchParams) => void
+  onCreateDataset?: (sourceId: string) => void
 }
 
 interface DataSourcesFilterBarProps {
@@ -130,10 +131,12 @@ export function DataSourcesPage({
   search,
   sessionManager = defaultSessionManager,
   onSearchChange,
+  onCreateDataset,
 }: DataSourcesPageProps) {
   const queryClient = useQueryClient()
   const permissions = useStore(sessionManager.store, (state) => state.session?.permissions)
   const canManage = hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)
+  const canManageDatasets = hasPermission(permissions, 'analysis:dataset:manage')
 
   const [formState, setFormState] = useState<{ mode: 'create' | 'edit'; target: DataSourceItem | null } | null>(null)
   const [tablesTarget, setTablesTarget] = useState<DataSourceItem | null>(null)
@@ -355,6 +358,15 @@ export function DataSourcesPage({
             },
           ]
           if (canManage) {
+            if (canManageDatasets && onCreateDataset && item.status === DataSourceStatus.enabled) {
+              actions.push({
+                key: 'create-dataset',
+                label: '新建数据集',
+                onPress: () => {
+                  onCreateDataset(item.id)
+                },
+              })
+            }
             actions.push(
               {
                 key: 'test',
@@ -398,7 +410,7 @@ export function DataSourcesPage({
         },
       },
     ],
-    [canManage, handleTestConnection, testingId],
+    [canManage, canManageDatasets, handleTestConnection, onCreateDataset, testingId],
   )
 
   const filterBarKey = `${search.keyword ?? ''}|${search.status ?? ''}`

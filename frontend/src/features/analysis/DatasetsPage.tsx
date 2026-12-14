@@ -1,15 +1,17 @@
 import { Button, Chip, Input, InputGroup, Modal, Tabs } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import { GitBranch, Plus, Search, ShieldAlert, X } from 'lucide-react'
+import { ExternalLink, GitBranch, Plus, Search, ShieldAlert, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
 import type { DatasetGrant, DatasetItem, DatasetSave, ExternalBinding } from '@/api/generated/model'
 import {
   deleteAnalysisDataset,
+  getListAnalysisCanvasesQueryKey,
   getListAnalysisDatasetsQueryKey,
   renameAnalysisDataset,
   saveAnalysisDataset,
+  useListAnalysisCanvases,
   useListAnalysisDatasets,
 } from '@/api/generated/react-query/analysis/analysis'
 import { hasPermission } from '@/components/common/Can'
@@ -32,7 +34,9 @@ const labels = {
   external: '外部只读表',
 }
 const blank: ExternalBinding = { source_id: '', table: '', columns: {}, person_related: true }
-type Dialog = { mode: '新建' | '编辑' | '删除' | '查看结构' | '重命名'; item?: DatasetItem }
+type Dialog =
+  | { mode: '新建'; initialSourceId?: string }
+  | { mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布'; item: DatasetItem }
 
 function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next: ExternalBinding) => void }) {
   const tables = useDataSourceTablesQuery(value.source_id)
@@ -227,12 +231,143 @@ export function Grants({
   )
 }
 
-function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; done: () => void }) {
-  const { mode, item } = dialog
-  const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
-  const [draft, setDraft] = useState<DatasetSave>(
-    item?.management ?? { name: item?.name ?? '', definition: { kind: 'employees' } },
+function ReferencingCanvasesModal({
+  tenant,
+  dataset,
+  canAnalyze,
+  onAnalyzeInCanvas,
+  onOpenCanvas,
+  close,
+}: {
+  tenant: string
+  dataset: DatasetItem
+  canAnalyze: boolean
+  onAnalyzeInCanvas?: (datasetId: string) => void
+  onOpenCanvas?: (canvasId: string) => void
+  close: () => void
+}) {
+  const canvasesQuery = useListAnalysisCanvases({
+    query: {
+      queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant),
+    },
+  })
+  const referencing = useMemo(() => {
+    if (canvasesQuery.data?.status !== 200) return []
+    return canvasesQuery.data.data.items.filter((canvas) =>
+      canvas.definition.nodes.some(
+        (node) => (node.type === 'dataset' || node.type === 'excel') && node.config.dataset_id === dataset.id,
+      ),
+    )
+  }, [canvasesQuery.data, dataset.id])
+
+  return (
+    <Modal.Backdrop
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) close()
+      }}
+    >
+      <Modal.Container placement="center" className="p-4 sm:p-6">
+        <Modal.Dialog className="flex max-h-[min(85dvh,840px)] w-full max-w-[600px] flex-col overflow-hidden rounded-lg">
+          <Modal.Header className="shrink-0">
+            <Modal.Heading>{dataset.name} · 引用画布</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain text-sm">
+            <p className="text-xs text-muted">仅列出您当前获授权可查看且引用了该数据集的分析画布与配方。</p>
+            {canvasesQuery.isLoading ? (
+              <p role="status" className="py-4 text-center text-xs text-muted">
+                正在查询引用画布…
+              </p>
+            ) : canvasesQuery.isError ? (
+              <p role="alert" className="text-xs text-danger">
+                无法加载引用画布列表，请稍后重试。
+              </p>
+            ) : referencing.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-6 text-center">
+                <p className="text-sm font-medium text-foreground">暂无引用该数据集的可见画布</p>
+                {canAnalyze && onAnalyzeInCanvas && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onPress={() => {
+                      close()
+                      onAnalyzeInCanvas(dataset.id)
+                    }}
+                  >
+                    <GitBranch size={14} aria-hidden />
+                    基于此数据集新建画布
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <ul className="grid gap-1.5" aria-label="引用该数据集的画布列表">
+                {referencing.map((canvas) => (
+                  <li
+                    key={canvas.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary/40 px-3 py-2"
+                  >
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{canvas.name}</span>
+                        {canvas.is_recipe && (
+                          <Chip size="sm" variant="soft" color="accent">
+                            配方
+                          </Chip>
+                        )}
+                      </div>
+                      <span className="text-xs text-muted tabular-nums">
+                        版本 {formatNumber(canvas.version)} · {formatNumber(canvas.definition.nodes.length)} 个节点
+                      </span>
+                    </div>
+                    {onOpenCanvas && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => {
+                          close()
+                          onOpenCanvas(canvas.id)
+                        }}
+                      >
+                        <ExternalLink size={13} aria-hidden />
+                        打开画布
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Modal.Body>
+          <Modal.Footer className="shrink-0">
+            <Button variant="ghost" onPress={close}>
+              关闭
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   )
+}
+
+function Editor({
+  dialog,
+  close,
+  done,
+}: {
+  dialog: Exclude<Dialog, { mode: '引用画布' }>
+  close: () => void
+  done: () => void
+}) {
+  const mode = dialog.mode
+  const item = dialog.mode === '新建' ? undefined : dialog.item
+  const initialSourceId = dialog.mode === '新建' ? dialog.initialSourceId : undefined
+  const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
+  const [draft, setDraft] = useState<DatasetSave>(() => {
+    if (item?.management) return item.management
+    if (initialSourceId) {
+      return { name: '', definition: { kind: 'external', external: { ...blank, source_id: initialSourceId } } }
+    }
+    return { name: item?.name ?? '', definition: { kind: 'employees' } }
+  })
   const edit = mode === '新建' || mode === '编辑'
   const mutation = useMutation({
     mutationFn: async () => {
@@ -342,34 +477,72 @@ function Editor({ dialog, close, done }: { dialog: Dialog; close: () => void; do
 }
 
 interface DatasetsPageProps {
+  initialSourceId?: string
+  onConsumeInitialSource?: () => void
   onAnalyzeInCanvas?: (datasetId: string) => void
+  onOpenCanvas?: (canvasId: string) => void
 }
 
 type PrivacyFilter = 'all' | 'personal' | 'non_personal'
 
-export function DatasetsPage({ onAnalyzeInCanvas }: DatasetsPageProps) {
+export function DatasetsPage({
+  initialSourceId,
+  onConsumeInitialSource,
+  onAnalyzeInCanvas,
+  onOpenCanvas,
+}: DatasetsPageProps) {
   const tenant = useStore(sessionManager.store, (s) => s.session?.tenant?.tenant_id ?? null)
-  return tenant ? <TenantDatasets key={tenant} tenant={tenant} onAnalyzeInCanvas={onAnalyzeInCanvas} /> : null
+  return tenant ? (
+    <TenantDatasets
+      key={tenant}
+      tenant={tenant}
+      initialSourceId={initialSourceId}
+      onConsumeInitialSource={onConsumeInitialSource}
+      onAnalyzeInCanvas={onAnalyzeInCanvas}
+      onOpenCanvas={onOpenCanvas}
+    />
+  ) : null
 }
 
 function TenantDatasets({
   tenant,
+  initialSourceId,
+  onConsumeInitialSource,
   onAnalyzeInCanvas,
+  onOpenCanvas,
 }: {
   tenant: string
+  initialSourceId?: string
+  onConsumeInitialSource?: () => void
   onAnalyzeInCanvas?: (datasetId: string) => void
+  onOpenCanvas?: (canvasId: string) => void
 }) {
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
+  const canReadCanvas = hasPermission(permissions, 'analysis:canvas:read')
   const canManageCanvas = hasPermission(permissions, 'analysis:canvas:manage')
+  const canManageDataSource = hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)
   const query = useListAnalysisDatasets({
     query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant) },
   })
   const [dialog, show] = useState<Dialog | null>(null)
+  const [dismissedSourceId, setDismissedSourceId] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [privacyFilter, setPrivacyFilter] = useState<PrivacyFilter>('all')
   const composingRef = useRef(false)
   const data = query.data?.status === 200 ? query.data.data : null
+  const activeDialog: Dialog | null =
+    dialog ??
+    (initialSourceId && dismissedSourceId !== initialSourceId && data?.can_manage && canManageDataSource
+      ? { mode: '新建', initialSourceId }
+      : null)
+  const closeDialog = () => {
+    show(null)
+    if (initialSourceId && dismissedSourceId !== initialSourceId) {
+      setDismissedSourceId(initialSourceId)
+      onConsumeInitialSource?.()
+    }
+  }
 
   const filteredItems = useMemo(() => {
     const items = data?.items ?? []
@@ -539,6 +712,17 @@ function TenantDatasets({
                     在画布中分析
                   </Button>
                 )}
+                {canReadCanvas && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      show({ mode: '引用画布', item })
+                    }}
+                  >
+                    引用画布
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -576,18 +760,27 @@ function TenantDatasets({
           },
         ]}
       />
-      {dialog && (
-        <Editor
-          dialog={dialog}
-          close={() => {
-            show(null)
-          }}
-          done={() => {
-            show(null)
-            void query.refetch()
-          }}
-        />
-      )}
+      {activeDialog &&
+        (activeDialog.mode === '引用画布' ? (
+          <ReferencingCanvasesModal
+            tenant={tenant}
+            dataset={activeDialog.item}
+            canAnalyze={canManageCanvas}
+            onAnalyzeInCanvas={onAnalyzeInCanvas}
+            onOpenCanvas={onOpenCanvas}
+            close={closeDialog}
+          />
+        ) : (
+          <Editor
+            key={activeDialog.mode === '新建' ? `new:${activeDialog.initialSourceId ?? ''}` : activeDialog.item.id}
+            dialog={activeDialog}
+            close={closeDialog}
+            done={() => {
+              closeDialog()
+              void query.refetch()
+            }}
+          />
+        ))}
     </div>
   )
 }

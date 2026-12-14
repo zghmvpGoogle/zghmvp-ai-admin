@@ -8,6 +8,8 @@ interface AnalysisBinding {
   context?: AssistantContext
   editor?: ProposalEditor
   locateNode?: (nodeId: string) => void
+  toggleAiTab?: () => void
+  aiPanelOpen?: boolean
   tenant: string | null
   canvasId?: string
   evidence?: string | null
@@ -23,15 +25,21 @@ export function useAnalysisBinding(
   editor?: ProposalEditor,
   context?: AssistantContext,
   locateNode?: (nodeId: string) => void,
+  aiControls?: { open: boolean; toggle: () => void },
 ) {
   const started = context?.started
   const approved = context?.approved
+  const aiPanelOpen = aiControls?.open
+  const toggleAiTab = aiControls?.toggle
 
   useLayoutEffect(() => {
     const ttl = started ? started + 300_000 - Date.now() : 0
     const token = canvasId && approved && ttl > 0 ? evidence : null
-    analysisBinding.setState({ tenant, canvasId, evidence: token, editor, context, locateNode }, true)
-  }, [tenant, canvasId, evidence, editor, context, locateNode, started, approved])
+    analysisBinding.setState(
+      { tenant, canvasId, evidence: token, editor, context, locateNode, aiPanelOpen, toggleAiTab },
+      true,
+    )
+  }, [tenant, canvasId, evidence, editor, context, locateNode, aiPanelOpen, toggleAiTab, started, approved])
 
   useEffect(() => {
     if (!canvasId || !approved || !evidence || !started) return

@@ -15,6 +15,9 @@ function DataSourcesRoutePage() {
       onSearchChange={(next) => {
         void navigate({ search: () => next })
       }}
+      onCreateDataset={(sourceId) => {
+        void navigate({ to: '/analysis/datasets', search: { source_id: sourceId } })
+      }}
     />
   )
 }

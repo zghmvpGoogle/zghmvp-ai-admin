@@ -2,18 +2,22 @@ import { Button, Chip, Input, InputGroup, Tabs } from '@heroui/react'
 import {
   AlertTriangle,
   Check,
+  Clock,
   Copy,
   Database,
   Maximize2,
   PanelRightClose,
+  RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react'
-import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CanvasItem, DatasetItem, Parameter } from '@/api/generated/model'
+import { createElement, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CanvasItem, CanvasRunRecord, DatasetItem, Parameter } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
-import { formatNumber } from '@/lib/format'
+import { ProStatusDot } from '@/components/common/ProChip'
+import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import {
   address,
   canConnect,
@@ -39,6 +43,8 @@ import {
 import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, formatDataType, iconFor, specFor, type Catalogue } from './schema'
 
+export type InspectorTab = 'props' | 'ai' | 'problems'
+
 export interface NodeInspectorProps {
   saved?: CanvasItem
   specs: Catalogue
@@ -49,6 +55,14 @@ export interface NodeInspectorProps {
   issues: Issue[]
   editable: boolean
   busy: boolean
+  activeTab?: InspectorTab
+  onTabChange?: (tab: InspectorTab) => void
+  hidden?: boolean
+  aiPanel?: ReactNode
+  comparisonActive?: boolean
+  runs?: CanvasRunRecord[]
+  runsLoading?: boolean
+  onRefreshRuns?: () => void
   onCommit: (next: Draft, options?: { mergeHistory?: boolean }) => void
   onOpenModal: (node: Step) => void
   onLocateNode: (nodeId: string) => void
@@ -537,13 +551,26 @@ export function NodeInspector({
   issues,
   editable,
   busy,
+  activeTab,
+  onTabChange,
+  hidden = false,
+  aiPanel,
+  comparisonActive = false,
+  runs,
+  runsLoading = false,
+  onRefreshRuns,
   onCommit,
   onOpenModal,
   onLocateNode,
   onCollapse,
   onToast,
 }: NodeInspectorProps) {
-  const [tab, setTab] = useState<'props' | 'problems'>('props')
+  const [internalTab, setInternalTab] = useState<InspectorTab>('props')
+  const tab = activeTab ?? internalTab
+  const setTab = (next: InspectorTab) => {
+    setInternalTab(next)
+    onTabChange?.(next)
+  }
   const selectedNode = useMemo(
     () => (draft.selected ? draft.plan.nodes.find((n) => n.id === draft.selected) : undefined),
     [draft.plan.nodes, draft.selected],
@@ -554,14 +581,15 @@ export function NodeInspector({
     <aside
       id="canvas-inspector"
       aria-label="节点属性面板"
-      className="flex min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[1024px]:w-[340px] @min-[1024px]:border-s @min-[1024px]:border-t-0"
+      hidden={hidden}
+      className={`${hidden ? 'hidden' : 'flex'} max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[1024px]:max-h-none @min-[1024px]:w-[340px] @min-[1024px]:border-s @min-[1024px]:border-t-0`}
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-separator px-2.5">
         <Tabs
           aria-label="属性面板页签"
           selectedKey={tab}
           onSelectionChange={(key) => {
-            if (key === 'props' || key === 'problems') setTab(key)
+            if (key === 'props' || key === 'ai' || key === 'problems') setTab(key)
           }}
         >
           <Tabs.ListContainer>
@@ -570,6 +598,13 @@ export function NodeInspector({
                 属性
                 <Tabs.Indicator />
               </Tabs.Tab>
+              {aiPanel !== undefined && (
+                <Tabs.Tab id="ai" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
+                  <Sparkles size={12} className="text-link" aria-hidden />
+                  AI
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              )}
               <Tabs.Tab id="problems" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
                 问题
                 {issues.length > 0 && (
@@ -595,115 +630,204 @@ export function NodeInspector({
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-        {tab === 'problems' ? (
-          issues.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">当前画布暂无校验问题。</p>
-          ) : (
-            <ul className="grid gap-1.5" aria-label="画布校验问题列表">
-              {issues.map((issue, idx) => (
-                <li key={`${issue.code}-${issue.node_id ?? ''}-${String(idx)}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (issue.node_id) {
-                        onLocateNode(issue.node_id)
-                        setTab('props')
-                      }
+      {/* AI 页签保持挂载不丢失对话与提案状态，仅通过显示态切换 */}
+      {aiPanel !== undefined && (
+        <section
+          aria-label="分析对话"
+          className={tab === 'ai' ? 'flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden p-3' : 'hidden'}
+        >
+          {aiPanel}
+        </section>
+      )}
+
+      {tab !== 'ai' && (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+          {tab === 'problems' ? (
+            issues.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted">当前画布暂无校验问题。</p>
+            ) : (
+              <ul className="grid gap-1.5" aria-label="画布校验问题列表">
+                {issues.map((issue, idx) => (
+                  <li key={`${issue.code}-${issue.node_id ?? ''}-${String(idx)}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (issue.node_id) {
+                          onLocateNode(issue.node_id)
+                          setTab('props')
+                        }
+                      }}
+                      className="flex w-full items-start gap-2 rounded-md border border-warning/30 bg-warning-soft/20 p-2 text-start text-xs text-foreground transition-colors hover:bg-warning-soft/40 motion-reduce:transition-none"
+                    >
+                      <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warning-soft-foreground" aria-hidden />
+                      <span className="min-w-0 flex-1 break-words">{describeIssue(draft.plan, specs, issue)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : comparisonActive ? (
+            <div className="grid gap-2 py-6 text-center text-xs text-muted">
+              <p>正在预览提案差异，返回草稿后可继续编辑节点属性。</p>
+              {aiPanel !== undefined && (
+                <div className="flex justify-center">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onPress={() => {
+                      setTab('ai')
                     }}
-                    className="flex w-full items-start gap-2 rounded-md border border-warning/30 bg-warning-soft/20 p-2 text-start text-xs text-foreground transition-colors hover:bg-warning-soft/40 motion-reduce:transition-none"
                   >
-                    <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warning-soft-foreground" aria-hidden />
-                    <span className="min-w-0 flex-1 break-words">{describeIssue(draft.plan, specs, issue)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )
-        ) : selectedNode ? (
-          <SelectedNodeBody
-            key={selectedNode.id}
-            node={selectedNode}
-            specs={specs}
-            draft={draft}
-            datasets={datasets}
-            schema={schema}
-            results={results}
-            issues={issues}
-            readOnly={!editable || busy}
-            onCommit={onCommit}
-            onOpenModal={onOpenModal}
-            onToast={onToast}
-          />
-        ) : (
-          <div className="grid gap-3 text-xs">
-            <div className="grid gap-1">
-              <h2 className="text-xs font-semibold text-foreground">{saved?.name ?? '未保存的新画布'}</h2>
-              <p className="text-muted">单击画布上的任意节点即可在此直接编辑配置，无需弹窗打断画布视野。</p>
+                    切至 AI 页签处理提案
+                  </Button>
+                </div>
+              )}
             </div>
+          ) : selectedNode ? (
+            <SelectedNodeBody
+              key={selectedNode.id}
+              node={selectedNode}
+              specs={specs}
+              draft={draft}
+              datasets={datasets}
+              schema={schema}
+              results={results}
+              issues={issues}
+              readOnly={!editable || busy}
+              onCommit={onCommit}
+              onOpenModal={onOpenModal}
+              onToast={onToast}
+            />
+          ) : (
+            <div className="grid gap-3 text-xs">
+              <div className="grid gap-1">
+                <h2 className="text-xs font-semibold text-foreground">{saved?.name ?? '未保存的新画布'}</h2>
+                <p className="text-muted">单击画布上的任意节点即可在此直接编辑配置，无需弹窗打断画布视野。</p>
+              </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-md border border-separator bg-surface-secondary/40 p-2">
-                <div className="text-[11px] text-muted">节点</div>
-                <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
-                  {formatNumber(draft.plan.nodes.length)}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-md border border-separator bg-surface-secondary/40 p-2">
+                  <div className="text-[11px] text-muted">节点</div>
+                  <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
+                    {formatNumber(draft.plan.nodes.length)}
+                  </div>
+                </div>
+                <div className="rounded-md border border-separator bg-surface-secondary/40 p-2">
+                  <div className="text-[11px] text-muted">连线</div>
+                  <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
+                    {formatNumber(draft.plan.edges.length)}
+                  </div>
+                </div>
+                <div className="rounded-md border border-separator bg-surface-secondary/40 p-2">
+                  <div className="text-[11px] text-muted">参数</div>
+                  <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
+                    {formatNumber(draft.parameters.length)}
+                  </div>
                 </div>
               </div>
-              <div className="rounded-md border border-separator bg-surface-secondary/40 p-2">
-                <div className="text-[11px] text-muted">连线</div>
-                <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
-                  {formatNumber(draft.plan.edges.length)}
-                </div>
-              </div>
-              <div className="rounded-md border border-separator bg-surface-secondary/40 p-2">
-                <div className="text-[11px] text-muted">参数</div>
-                <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
-                  {formatNumber(draft.parameters.length)}
-                </div>
-              </div>
-            </div>
 
-            {sources.length > 0 && (
-              <div className="grid gap-1.5">
-                <h3 className="font-medium text-muted">数据来源</h3>
-                <div className="grid gap-1">
-                  {sources.map((entry) => {
-                    const ds = datasets.find((d) => d.id === entry.config.dataset_id)
-                    return (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => {
-                          onLocateNode(entry.id)
-                        }}
-                        className="flex items-center justify-between gap-2 rounded-md border border-separator px-2 py-1.5 text-start hover:bg-surface-secondary"
+              {sources.length > 0 && (
+                <div className="grid gap-1.5">
+                  <h3 className="font-medium text-muted">数据来源</h3>
+                  <div className="grid gap-1">
+                    {sources.map((entry) => {
+                      const ds = datasets.find((d) => d.id === entry.config.dataset_id)
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => {
+                            onLocateNode(entry.id)
+                          }}
+                          className="flex items-center justify-between gap-2 rounded-md border border-separator px-2 py-1.5 text-start hover:bg-surface-secondary"
+                        >
+                          <span className="truncate font-medium text-foreground">
+                            {nodeDisplayName(draft.plan, entry.id, specs)}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted">{ds?.name ?? '待选'}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {draft.parameters.length > 0 && (
+                <div className="grid gap-1.5">
+                  <h3 className="font-medium text-muted">配方参数</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {draft.parameters.map((param) => (
+                      <Chip key={param.name} size="sm" variant="soft" color="default">
+                        {param.name} · {parameterLabels[param.kind]}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {saved && (
+                <section aria-label="本人近期运行记录" className="grid gap-1.5 border-t border-separator pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1 font-medium text-muted">
+                      <Clock size={12} aria-hidden />
+                      本人近期运行记录
+                    </h3>
+                    {onRefreshRuns && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        isIconOnly
+                        className="size-6 min-w-6"
+                        aria-label="刷新运行记录"
+                        isDisabled={runsLoading}
+                        onPress={onRefreshRuns}
                       >
-                        <span className="truncate font-medium text-foreground">
-                          {nodeDisplayName(draft.plan, entry.id, specs)}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-muted">{ds?.name ?? '待选'}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-
-            {draft.parameters.length > 0 && (
-              <div className="grid gap-1.5">
-                <h3 className="font-medium text-muted">配方参数</h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {draft.parameters.map((param) => (
-                    <Chip key={param.name} size="sm" variant="soft" color="default">
-                      {param.name} · {parameterLabels[param.kind]}
-                    </Chip>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+                        <RefreshCw size={12} className={runsLoading ? 'animate-spin' : ''} aria-hidden />
+                      </Button>
+                    )}
+                  </div>
+                  {runsLoading && (!runs || runs.length === 0) ? (
+                    <p className="text-[11px] text-muted">正在加载运行记录…</p>
+                  ) : !runs || runs.length === 0 ? (
+                    <p className="text-[11px] text-muted">暂无本人运行记录。执行正式画布后将在此显示耗时与状态。</p>
+                  ) : (
+                    <ul className="grid gap-1">
+                      {runs.map((item) => {
+                        const tone =
+                          item.state === 'succeeded' ? 'success' : item.state === 'failed' ? 'danger' : 'warning'
+                        const label = item.state === 'succeeded' ? '成功' : item.state === 'failed' ? '失败' : '已取消'
+                        return (
+                          <li
+                            key={item.run_id}
+                            className="flex flex-col gap-0.5 rounded-md border border-separator/80 bg-surface-secondary/30 px-2 py-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <ProStatusDot tone={tone} label={label} />
+                              <span className="font-mono text-[11px] text-muted tabular-nums">
+                                {formatNumber(item.duration_ms)} ms
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                              <span className="tabular-nums">{formatDateTimeMinute(item.occurred_at)}</span>
+                              {item.error_code ? (
+                                <span className="truncate font-mono text-danger" title={item.error_code}>
+                                  {item.error_code}
+                                </span>
+                              ) : item.is_recipe ? (
+                                <span>配方</span>
+                              ) : null}
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </aside>
   )
 }

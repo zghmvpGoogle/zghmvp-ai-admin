@@ -338,7 +338,7 @@ export function ProposalCard({
                 editor.store.setState({ branch: copy, comparison: copy })
               }}
             >
-              {branch?.proposalId === id ? '已保留分支' : '保留为分支'}
+              {branch?.proposalId === id ? '已暂存此方案' : '暂存此方案'}
             </Button>
           </>
         )}
