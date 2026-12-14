@@ -1,6 +1,7 @@
 import { Button, Chip, Popover } from '@heroui/react'
 import {
   AlertTriangle,
+  ArrowLeft,
   Eye,
   FolderOpen,
   Keyboard,
@@ -42,6 +43,7 @@ interface CanvasHeaderProps {
   cancelling: boolean
   commands: CanvasCommandMap
   onToggleLibrary: () => void
+  onBackToHub?: () => void
   onNew: () => void
   onOpenLibrary: () => void
   onDiscardDraft: () => void
@@ -86,6 +88,7 @@ export function CanvasHeader({
   cancelling,
   commands,
   onToggleLibrary,
+  onBackToHub,
   onNew,
   onOpenLibrary,
   onDiscardDraft,
@@ -121,6 +124,21 @@ export function CanvasHeader({
   return (
     <header className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-separator bg-surface px-3">
       <div className="flex min-w-0 shrink-0 items-center gap-2">
+        {onBackToHub && (
+          <HeaderTooltipButton tooltip="返回画布列表">
+            <Button
+              size="sm"
+              variant="ghost"
+              isIconOnly
+              aria-label="返回画布列表"
+              isDisabled={busy}
+              onPress={onBackToHub}
+            >
+              <ArrowLeft size={15} aria-hidden />
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
         {canToggleLibrary && (
           <HeaderTooltipButton
             disabled={catalogFailed}

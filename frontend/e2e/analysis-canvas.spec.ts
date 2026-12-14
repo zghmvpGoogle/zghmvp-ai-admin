@@ -117,6 +117,9 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       route.fulfill({ json: { ...item, messages: [], pending_confirmations: [] } }),
     )
     await go('分析画布')
+    await expect(page).toHaveURL(/\/analysis\/canvas$/, { timeout: 15000 })
+    await button('新建画布').click()
+    await expect(page).toHaveURL(/\/analysis\/canvas\/new$/, { timeout: 15000 })
     await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
     await button('分析对话').click()
     const history = page.getByRole('button', { name: /分析会话历史/ })
@@ -158,7 +161,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const stale = page.waitForResponse((response) => response.url().endsWith(stalePath))
     await page.goto(`/analysis/canvas?canvas_id=${staleId}`)
     expect((await stale).status()).toBe(404)
-    await expect(page).toHaveURL(/\/analysis\/canvas$/, { timeout: 15000 })
+    await expect(page).toHaveURL(/\/analysis\/canvas\/new$/, { timeout: 15000 })
     await expect(graph).toContainText('选择数据集或拖入空白数据源')
     await drop('添加空白数据源')
     await expect(card('读取数据集')).toContainText('待配置')
@@ -212,10 +215,12 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('确认删除').click()
     await expect(temporary).toHaveCount(0)
     await go('分析画布')
-    await expect(page.getByText(/丢弃草稿后可重新创建画布/)).toBeVisible()
-    await shot('个人草稿不可用')
-    await button('丢弃草稿并重新开始').click()
+    await expect(page.getByText(/检测到一份已失效的新建画布个人草稿/)).toBeVisible({ timeout: 15000 })
+    await shot('工作流主页个人草稿不可用')
     await button('丢弃草稿').click()
+    await dialog.getByRole('button', { name: '丢弃草稿' }).click()
+    await expect(page.getByText('已丢弃未保存的新建画布草稿')).toBeVisible({ timeout: 15000 })
+    await button('新建画布').click()
     await expect(library.getByRole('button', { name: /读取数据集/ })).toBeEnabled()
     await expect(page.getByText('从一个数据集开始分析')).toBeVisible()
     const search = library.getByRole('textbox', { name: '搜索节点' })
@@ -384,7 +389,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await dialog.getByLabel('画布名称').fill('部门统计配方')
     await button('保存').click()
     await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
-    await expect(page).toHaveURL(/\/analysis\/canvas\?canvas_id=[a-f0-9-]{36}$/)
+    await expect(page).toHaveURL(/\/analysis\/canvas\/[a-f0-9-]{36}$/)
     const recipeUrl = page.url()
     await button('运行画布').click()
     await dialog.getByRole('textbox').fill('测试部门')
@@ -546,7 +551,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await button('丢弃草稿').click()
     await expect(chart).toBeVisible()
     await button('新建').click()
-    await expect(page).toHaveURL(/\/analysis\/canvas$/)
+    await expect(page).toHaveURL(/\/analysis\/canvas\/new$/)
     await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工分布')
     await expect(dialog).toHaveCount(0)
     await placeWithoutAttachment('条件分流')
@@ -738,6 +743,8 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await expect(page.locator('tbody')).toContainText(longDatasetName)
 
     await go('分析画布')
+    await expect(page).toHaveURL(/\/analysis\/canvas$/, { timeout: 15000 })
+    await button('新建画布').click()
     await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
 
     // 1. 坏草稿恢复：未知节点类型进入可恢复态且保留页面工具栏，可丢弃损坏草稿自救
@@ -786,8 +793,8 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await dialog.getByLabel('画布名称').fill('画布甲')
     await button('保存').click()
     await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
-    const canvasAId = new URL(page.url()).searchParams.get('canvas_id')
-    if (!canvasAId) throw new Error('画布甲保存后缺少 canvas_id')
+    const canvasAId = new URL(page.url()).pathname.split('/').at(-1)
+    if (!canvasAId || canvasAId === 'new') throw new Error('画布甲保存后缺少路径参数 canvasId')
 
     // 3. 删除分支确认：3 节点链测试「仅删此节点」保留下游待连线、撤销与「删除整条分支」
     await library.getByRole('button', { name: '输出', exact: true }).click()
@@ -915,8 +922,8 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await dialog.getByLabel('画布名称').fill('画布乙')
     await button('保存').click()
     await expect(page.getByText('版本 1', { exact: true })).toBeVisible({ timeout: 15000 })
-    const canvasBId = new URL(page.url()).searchParams.get('canvas_id')
-    if (!canvasBId) throw new Error('画布乙保存后缺少 canvas_id')
+    const canvasBId = new URL(page.url()).pathname.split('/').at(-1)
+    if (!canvasBId || canvasBId === 'new') throw new Error('画布乙保存后缺少路径参数 canvasId')
 
     // 从画布库直接运行「画布甲」（带有刚保存的 SQL 个人草稿）
     await button('画布与配方').click()
@@ -936,19 +943,23 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await dialog.getByRole('button', { name: '丢弃草稿' }).click()
     await expect(card('SQL')).toHaveCount(0)
 
-    // 6. URL canvas_id 切换：含尾斜杠规范化、外部跳转、浏览器后退与清空参数
+    // 6. 路径路由、旧 ?canvas_id= 重定向、浏览器后退与工作流主页（Hub）联动
     await page.goto(`/analysis/canvas/?canvas_id=${canvasBId}`)
-    await expect(page).toHaveURL(new RegExp(`/analysis/canvas\\?canvas_id=${canvasBId}$`), { timeout: 15000 })
+    await expect(page).toHaveURL(new RegExp(`/analysis/canvas/${canvasBId}$`), { timeout: 15000 })
     await expect(page.getByRole('heading', { name: '画布乙' })).toBeVisible({ timeout: 15000 })
-    await page.goto(`/analysis/canvas?canvas_id=${canvasAId}`)
+    await page.goto(`/analysis/canvas/${canvasAId}`)
     await expect(page.getByRole('heading', { name: '画布甲' })).toBeVisible({ timeout: 15000 })
     await page.goBack()
     await expect(page.getByRole('heading', { name: '画布乙' })).toBeVisible({ timeout: 15000 })
-    await page.goto('/analysis/canvas')
-    await expect(graph).toContainText('从一个数据集开始分析', { timeout: 15000 })
+    await page.getByRole('button', { name: '返回画布列表' }).click()
+    await expect(page).toHaveURL(/\/analysis\/canvas$/, { timeout: 15000 })
+    await expect(page.getByText('画布甲')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('画布乙')).toBeVisible({ timeout: 15000 })
+    await shot('工作流主页卡片视图')
 
     // 7. 取消后立即重跑防护（cancelling 过渡态）与分页回退（ResultTable 行数变少自动回第 1 页）
-    await page.goto(`/analysis/canvas?canvas_id=${canvasAId}`)
+    await page.getByRole('button', { name: '打开画布：画布甲' }).click()
+    await expect(page).toHaveURL(new RegExp(`/analysis/canvas/${canvasAId}$`), { timeout: 15000 })
     await expect(page.getByRole('heading', { name: '画布甲' })).toBeVisible({ timeout: 15000 })
 
     let releaseCancel!: () => void

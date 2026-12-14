@@ -119,28 +119,29 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
     }
   }, [])
 
+  const normalizedPathname = normalizePath(pathname)
+  const isTenantSessionReady =
+    session !== null && session.session_type === SessionType.tenant && Boolean(session.tenant?.tenant_id)
+  const permissions: readonly string[] = session?.permissions ?? []
+  const isSupportSession = session?.support !== null && session?.support !== undefined
+  const isAuthorized = isTenantSessionReady && isTenantPathAuthorized(pathname, permissions, { isSupportSession })
+  const analysis = isTenantSessionReady && isAuthorized && normalizedPathname.startsWith('/analysis/canvas/')
+
   const menus: readonly SessionMenuItem[] = session?.menus ?? []
   const { navigationToggle, navigationSidebar } = useWorkspaceNavigation({
     workspace: 'tenant',
     menus,
     pathname,
     ariaLabel: '租户工作区导航',
+    focusMode: analysis,
     onNavigate: (path) => {
       void router.navigate({ href: path })
     },
   })
-  const permissions: readonly string[] = session?.permissions ?? []
   const tenantName = session?.tenant?.name ?? '单位工作区'
   const employeeName = session?.employee?.display_name ?? session?.account.display_name ?? '成员'
-  const isSupportSession = session?.support !== null && session?.support !== undefined
   const departmentName = isSupportSession ? '排障模式' : (session?.employee?.primary_department.name ?? '')
   const workspaceInstanceKey = `${session?.tenant?.tenant_id ?? 'none'}:${String(session?.session_version ?? 0)}`
-  const isTenantSessionReady =
-    session !== null && session.session_type === SessionType.tenant && Boolean(session.tenant?.tenant_id)
-  const isAuthorized = isTenantSessionReady && isTenantPathAuthorized(pathname, permissions, { isSupportSession })
-
-  const normalizedPathname = normalizePath(pathname)
-  const analysis = isTenantSessionReady && isAuthorized && normalizedPathname === '/analysis/canvas'
   const compactAnalysis = useMediaQuery('(width < 80rem)')
   const [desktopAnalysisOpen, setDesktopAnalysisOpen] = useState(false)
   const [compactAnalysisOpen, setCompactAnalysisOpen] = useState(false)

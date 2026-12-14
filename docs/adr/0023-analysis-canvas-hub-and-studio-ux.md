@@ -4,11 +4,11 @@
 
 ## 签定变更
 
-1. **两段式入口与路由（Phase 2；已签定；尚未实现）**：
+1. **两段式入口与路由（Phase 2A 已落地；Phase 2B 服务端分页尚未实现）**：
    - `/analysis/canvas` 升级为「画布与配方工作流主页（Hub）」，支持卡片与列表双视图切换、搜索、按「全部 / 我创建的 / 共享给我 / 分析配方」筛选、排序、由 `positions` 渲染的无业务数据 SVG 结构缩略图、未保存新画布草稿恢复提示条，以及打开、运行、协作者、复制为新画布与删除操作。
    - 画布编辑器拆分到专注模式子路由 `/analysis/canvas/new`（支持 `?dataset_id=` 预置数据入口）与 `/analysis/canvas/$canvasId`（路径参数取代 `?canvas_id=`，切换采用正常历史栈 `push`，兼容旧 `?canvas_id=<uuid>` 自动重定向）。新建画布仍以空白画布起步。
    - 左侧「数据分析」菜单顺序调整为 **分析画布 → 数据集 → 数据源**（高频主入口置顶），并为各子项配备专属图标。
-   - 工作流主页先基于现有 `listAnalysisCanvases` 接口落地（Phase 2A），后续再按资产规模扩展服务端分页摘要接口（Phase 2B，必须沿用 `canvas_access` 与 `authorized_dependencies` 逐行授权过滤，不得放宽鉴权）。
+   - 工作流主页已基于现有 `listAnalysisCanvases` 接口落地（Phase 2A），后续再按资产规模扩展服务端分页摘要接口（Phase 2B；已签定；尚未实现；必须沿用 `canvas_access` 与 `authorized_dependencies` 逐行授权过滤，不得放宽鉴权）。
 
 2. **编辑器专注模式与空间预算（Phase 1 / Phase 2）**：
    - 画布编辑器采用全出血布局（取消工作区外边距与外层卡片壳），进入编辑器路由时左侧全局导航自动收起为 `56px` 图标轨，分析对话默认收起。

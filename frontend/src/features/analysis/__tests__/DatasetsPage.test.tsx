@@ -284,3 +284,73 @@ test('拼音组合期间提交保留当前页，上屏后只查询一次中文�
   await dialog.findByText('第 1 / 2 页')
   expect(seen).toEqual(['/1', '/2', '业务/1'])
 })
+
+test('支持按隐私口径与关键词筛选数据集，并展示协作者数与「在画布中分析」直达入口', async () => {
+  const deptDataset: DatasetItem = {
+    id: '00000000-0000-4000-8000-000000000702',
+    name: '部门目录',
+    kind: 'departments',
+    version: 1,
+    columns: { name: 'dimension' },
+    group_by: ['name'],
+    filterable: ['name'],
+    person_related: false,
+    can_edit: true,
+    management: {
+      name: '部门目录',
+      definition: { kind: 'departments' },
+      grants: [
+        {
+          grantee_type: 'department',
+          grantee_id: '00000000-0000-4000-8000-000000000801',
+          access_level: 'read',
+          display_name: '研发部',
+        },
+      ],
+    },
+  }
+  server.use(
+    http.get('/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [dataset, deptDataset], can_manage: true }),
+    ),
+  )
+  const user = userEvent.setup()
+  const onAnalyzeInCanvas = vi.fn()
+  const session = makeSession(['analysis:dataset:read', 'analysis:canvas:manage'])
+  const store = sessionManager.store.getState()
+  store.setAccessToken('test-token', 600, Date.now(), {
+    sessionType: session.session_type,
+    sessionVersion: 2,
+    tenantId: TENANT_ID,
+  })
+  store.setSession(session)
+  store.setInitialized(true)
+  setDefaultApiRuntime(sessionManager.apiRuntime)
+  const client = createAppQueryClient()
+
+  render(
+    <QueryClientProvider client={client}>
+      <DatasetsPage onAnalyzeInCanvas={onAnalyzeInCanvas} />
+    </QueryClientProvider>,
+  )
+
+  const salesRow = await screen.findByRole('row', { name: /销售/ })
+  const deptRowInitial = screen.getByRole('row', { name: /部门目录/ })
+  expect(within(salesRow).getByText('涉人保护')).toBeVisible()
+  expect(within(deptRowInitial).getByText('非涉人')).toBeVisible()
+
+  // 按隐私口径切换至非涉人
+  await user.click(screen.getByRole('tab', { name: '非涉人' }))
+  expect(screen.queryByText('销售')).not.toBeInTheDocument()
+  const deptRow = screen.getByRole('row', { name: /部门目录/ })
+  expect(deptRow).toHaveTextContent('1')
+  await user.click(within(deptRow).getByRole('button', { name: '在画布中分析' }))
+  expect(onAnalyzeInCanvas).toHaveBeenCalledWith(deptDataset.id)
+
+  // 切回全部并用关键词搜索
+  await user.click(screen.getByRole('tab', { name: '全部' }))
+  const search = screen.getByRole('textbox', { name: '搜索数据集' })
+  await user.type(search, '销售')
+  expect(screen.getByText('销售')).toBeVisible()
+  expect(screen.queryByText('部门目录')).not.toBeInTheDocument()
+})

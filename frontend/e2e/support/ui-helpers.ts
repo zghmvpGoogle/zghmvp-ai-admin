@@ -111,7 +111,7 @@ export async function ensureSidebarGroupExpanded(navLocator: Locator, groupName:
 }
 
 /**
- * 在侧栏二级树形菜单中自动展开所属父组后点击目标二级菜单项。
+ * 在侧栏二级树形菜单（含专注模式折叠图标轨 Popover）中自动展开所属父组后点击目标二级菜单项。
  */
 export async function clickSidebarMenuLink(
   page: Page,
@@ -121,10 +121,18 @@ export async function clickSidebarMenuLink(
 ): Promise<void> {
   const nav = page.getByRole('navigation', { name: navName })
   await expect(nav).toBeVisible()
-  const link = nav.getByRole('link', { name: linkName })
-  if (!(await link.isVisible())) {
-    await ensureSidebarGroupExpanded(nav, groupName)
+  const navLink = nav.getByRole('link', { name: linkName })
+  if (await navLink.isVisible()) {
+    await navLink.click()
+    return
   }
-  await expect(link).toBeVisible()
-  await link.click()
+  const groupButton = nav.getByRole('button', { name: groupName })
+  await expect(groupButton).toBeVisible()
+  const popoverLink = page.getByRole('dialog', { name: groupName }).getByRole('link', { name: linkName })
+  if (!(await popoverLink.isVisible())) {
+    await groupButton.click()
+  }
+  const targetLink = navLink.or(popoverLink)
+  await expect(targetLink).toBeVisible()
+  await targetLink.click()
 }

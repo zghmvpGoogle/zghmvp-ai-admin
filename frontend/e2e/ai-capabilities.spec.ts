@@ -181,7 +181,7 @@ async function acceptCodeRecipe(
   // 刷新会恢复上一份正式画布。代码配方需要独立新建，不能覆盖已经采用的提案。
   await expect(page.getByRole('heading', { name: '提案保存验证' })).toBeVisible()
   await button('新建').click()
-  await expect(page).toHaveURL(/\/analysis\/canvas$/)
+  await expect(page).toHaveURL(/\/analysis\/canvas\/new$/)
   await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '代码验收部门')
   await expect(dialog).toHaveCount(0)
   const before = readCaptureLines(requireValue(env.mockAiCapturePath, 'mockAiCapturePath')).length
@@ -290,6 +290,7 @@ async function acceptCodeRecipe(
     })
     await expect(peer.getByTestId('tenant-header-name')).toBeVisible()
     await clickSidebarMenuLink(peer, '租户工作区导航', '数据分析', '分析画布')
+    await peer.getByRole('button', { name: '新建画布', exact: true }).click()
     await expect(
       peer.getByRole('complementary', { name: '节点库' }).getByRole('button', { name: 'Python' }),
     ).toHaveCount(0)
@@ -650,6 +651,7 @@ test.describe
       adminAlphaToken = tokenTracker.getToken()
       expect(adminAlphaToken).toBeTruthy()
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
+      await page.getByRole('button', { name: '新建画布', exact: true }).click()
       const panel = page.getByRole('complementary', { name: '分析对话' })
       if (!(await panel.isVisible())) {
         await page.getByRole('button', { name: '分析对话' }).click()
@@ -774,7 +776,7 @@ test.describe
       await dialog.getByRole('button', { name: '保存', exact: true }).click()
       const canvas = (await (await saved).json()) as { id: string; version: number }
       expect(canvas.version).toBe(1)
-      await expect(page).toHaveURL(new RegExp(`/analysis/canvas\\?canvas_id=${canvas.id}$`))
+      await expect(page).toHaveURL(new RegExp(`/analysis/canvas/${canvas.id}$`))
       const persisted = await fullstack.inspectAiConversationState({
         tenantCode: TENANT_ALPHA_CODE,
         conversationId: requireValue(applied.url().split('/').at(-1), '分析会话编号'),
