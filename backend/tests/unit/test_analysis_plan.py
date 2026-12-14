@@ -351,3 +351,115 @@ def test_forbidden_constants_and_imports() -> None:
     for module in ("os", "socket", "pathlib", "ctypes", "builtins", "importlib", "io", "subprocess"):
         with pytest.raises(ValueError, match="Python"):
             compute(f"import {module}\ndef compute(df): return 1", pl.DataFrame(), [], set(), True, LIMITS)
+
+
+def test_node_custom_label_validation_privacy_and_lineage() -> None:
+    from uuid import uuid4
+
+    from pydantic import ValidationError
+
+    from app.core.errors import AppError
+    from app.engine.analytics.execution import lineage
+    from app.engine.analytics.plan import Edge, Plan
+    from app.modules.analysis.schemas import DraftNode
+    from app.modules.analysis.validation import check_constants
+
+    ds_id = uuid4()
+    # 合法别名自动裁剪首尾空白，空白字符串归一化为 None
+    plan = Plan.model_validate(
+        {
+            "schema_version": 2,
+            "nodes": [
+                {
+                    "id": "root",
+                    "type": "dataset",
+                    "config_version": 1,
+                    "label": "  华东销售数据  ",
+                    "config": {"dataset_id": str(ds_id)},
+                },
+                {"id": "out", "type": "output", "config_version": 1, "label": "   ", "config": {"display": "table"}},
+            ],
+            "edges": [
+                {
+                    "id": "e1",
+                    "source": "root",
+                    "source_port": "output",
+                    "target": "out",
+                    "target_port": "main",
+                    "ordinal": 0,
+                }
+            ],
+        }
+    )
+    assert plan.nodes[0].label == "华东销售数据"
+    assert plan.nodes[1].label is None
+    check_constants(plan, [], "常规分析")
+
+    # 修改别名不影响执行血缘（不触发无关代码重签）
+    renamed = Plan.model_validate(
+        {
+            "schema_version": 2,
+            "nodes": [
+                {
+                    "id": "root",
+                    "type": "dataset",
+                    "config_version": 1,
+                    "label": "已改名入口",
+                    "config": {"dataset_id": str(ds_id)},
+                },
+                {
+                    "id": "out",
+                    "type": "output",
+                    "config_version": 1,
+                    "label": "最终报表",
+                    "config": {"display": "table"},
+                },
+            ],
+            "edges": [
+                Edge(
+                    id="e1", source="root", source_port="output", target="out", target_port="main", ordinal=0
+                ).model_dump()
+            ],
+        }
+    )
+    assert lineage(plan, [], "out") == lineage(renamed, [], "out")
+
+    # 超过 40 字符拒绝（Plan 与 DraftNode 同步约束）
+    with pytest.raises(ValidationError):
+        DraftNode.model_validate({"id": "n1", "type": "output", "config_version": 1, "label": "a" * 41, "config": {}})
+    with pytest.raises(ValidationError):
+        Plan.model_validate(
+            {
+                "schema_version": 2,
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "dataset",
+                        "config_version": 1,
+                        "label": "超" * 41,
+                        "config": {"dataset_id": str(ds_id)},
+                    }
+                ],
+                "edges": [],
+            }
+        )
+
+    # 别名内嵌入手机号或邮箱常量被 check_constants 拦截
+    for bad_label in ("联系 13800138000", "owner@example.com"):
+        bad_plan = Plan.model_validate(
+            {
+                "schema_version": 2,
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "dataset",
+                        "config_version": 1,
+                        "label": bad_label,
+                        "config": {"dataset_id": str(ds_id)},
+                    }
+                ],
+                "edges": [],
+            }
+        )
+        with pytest.raises(AppError, match="个人信息常量"):
+            check_constants(bad_plan, [], "常规分析")

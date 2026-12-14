@@ -1,19 +1,31 @@
-import { Button, Chip } from '@heroui/react'
+import { Button, Chip, InputGroup } from '@heroui/react'
 import {
   AlertCircle,
   AlertTriangle,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
   CheckCircle2,
   Clock,
+  Copy,
   Crosshair,
   Eye,
   Grid2x2,
   LayoutDashboard,
   Loader2,
   Map as MapIcon,
+  Plus,
   Redo2,
   Scan,
+  Search,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Undo2,
   X,
@@ -25,21 +37,29 @@ import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState } f
 import type { CanvasItem, DatasetItem, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
 import { formatShortcut, isEditableShortcutTarget } from './commands'
-import { InsightButton } from './InsightButton'
 import {
   address,
   affectedByRemoveBranch,
+  alignNodes,
   canConnect,
+  canConnectReason,
   connect,
   disconnect,
+  distributeNodes,
+  duplicateNodes,
+  insertNodeOnEdge,
   isDatabaseInput,
   isSource,
   locate,
   needsConfirmation,
   nodeDisplayName,
+  placeNode,
   protection,
+  removeNodes,
   rowSummary,
+  structure,
   unconfigured,
+  type AlignMode,
   type Draft,
   type Issue,
   type Link,
@@ -47,27 +67,31 @@ import {
   type Step,
 } from './model'
 import { stateLabels } from './run'
-import { iconFor, icons, specFor, type Catalogue, type Spec } from './schema'
+import { allowed, iconFor, icons, specFor, type Catalogue, type Spec } from './schema'
 
 export { icons }
 
-export const NODE_CARD_WIDTH = 240
-const BASE_HEADER_HEIGHT = 96
-const INSIGHT_HEIGHT = 44
-const SECTION_CHROME = 13
-const INPUT_ROW_HEIGHT = 28
-const OUTPUT_ROW_HEIGHT = 42
-const ROW_GAP = 4
+export const NODE_CARD_WIDTH = 220
+const BASE_HEADER_HEIGHT = 76
+const SECTION_CHROME = 8
+const INPUT_ROW_HEIGHT = 24
+const OUTPUT_ROW_HEIGHT = 34
+const ROW_GAP = 2
 
-function NodeTypeIcon({ icon, type }: { icon?: string | null; type?: string }) {
-  return createElement(iconFor(icon, type), { size: 15, className: 'shrink-0 text-link', 'aria-hidden': true })
+function nodeRibbonColor(type: string): string {
+  if (type === 'dataset' || type === 'excel' || type === 'database_input') return 'var(--chart-1)'
+  if (type === 'join' || type === 'union' || type === 'lookup') return 'var(--chart-5)'
+  if (type === 'aggregate' || type === 'ratio' || type === 'formula') return 'var(--chart-3)'
+  if (type === 'sql' || type === 'python') return 'var(--chart-4)'
+  if (type === 'chart' || type === 'output') return 'var(--chart-6)'
+  return 'var(--chart-2)'
 }
 
-export function nodeDimensions(
-  node: Step,
-  spec?: Spec,
-  options?: { hasInsight?: boolean },
-): { width: number; height: number } {
+function NodeTypeIcon({ icon, type }: { icon?: string | null; type?: string }) {
+  return createElement(iconFor(icon, type), { size: 14, className: 'shrink-0 text-link', 'aria-hidden': true })
+}
+
+export function nodeDimensions(node: Step, spec?: Spec): { width: number; height: number } {
   const inputCount = spec
     ? spec.inputs.length
     : isSource(node)
@@ -77,7 +101,6 @@ export function nodeDimensions(
         : 1
   const outputCount = spec ? spec.outputs.length : node.type === 'split' ? 2 : 1
   let height = BASE_HEADER_HEIGHT
-  if (options?.hasInsight) height += INSIGHT_HEIGHT
   if (inputCount > 0) {
     height += SECTION_CHROME + inputCount * INPUT_ROW_HEIGHT + Math.max(0, inputCount - 1) * ROW_GAP
   }
@@ -87,7 +110,7 @@ export function nodeDimensions(
   return { width: NODE_CARD_WIDTH, height }
 }
 
-export async function layout(plan: Plan, specs?: Catalogue, results?: Results) {
+export async function layout(plan: Plan, specs?: Catalogue) {
   const { default: ELK } = await import('elkjs/lib/elk.bundled.js')
   const result = await new ELK().layout({
     id: 'canvas',
@@ -99,10 +122,7 @@ export async function layout(plan: Plan, specs?: Catalogue, results?: Results) {
     },
     children: plan.nodes.map((n) => {
       const spec = specs?.[n.type]
-      const primary = spec?.primary ?? 'output'
-      const output = results?.[address(n.id, primary)]
-      const hasInsight = Boolean(!output?.schema_only && !output?.suppressed && output?.insight)
-      return { id: n.id, ...nodeDimensions(n, spec, { hasInsight }) }
+      return { id: n.id, ...nodeDimensions(n, spec) }
     }),
     edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
@@ -145,12 +165,27 @@ interface Props {
   drop: (spec: Spec, point: Position) => void
   specs: Catalogue
   onAnnounce?: (message: string) => void
+  onToast?: (message: string) => void
 }
 
 type ContextMenuState =
   | { kind: 'node'; nodeId: string; x: number; y: number }
   | { kind: 'edge'; edgeId: string; x: number; y: number }
   | { kind: 'pane'; x: number; y: number }
+
+type QuickAddTarget =
+  | {
+      mode: 'from-port'
+      sourceId: string
+      sourcePort: string
+      flowPoint?: Position
+    }
+  | {
+      mode: 'insert-edge'
+      edgeId: string
+    }
+
+type QuickAddState = QuickAddTarget & { x: number; y: number }
 
 function summary(n: Step, name: string, spec: Spec) {
   if (spec.privacy === 'source' || isDatabaseInput(n)) return name
@@ -243,7 +278,11 @@ const Flow = lazy(async () => {
     style?: React.CSSProperties
     label?: React.ReactNode
     selected?: boolean
-    data?: { deletable?: boolean; onDeleteEdge?: (edgeId: string) => void }
+    data?: {
+      deletable?: boolean
+      onDeleteEdge?: (edgeId: string) => void
+      onInsertOnEdge?: (edgeId: string, clientX: number, clientY: number) => void
+    }
   }) {
     const [edgePath, labelX, labelY] = getBezierPath({
       sourceX,
@@ -253,11 +292,11 @@ const Flow = lazy(async () => {
       targetY,
       targetPosition,
     })
-    const showDelete = Boolean(selected && data?.deletable && data.onDeleteEdge)
+    const showControls = Boolean(selected && data?.deletable && (data.onDeleteEdge || data.onInsertOnEdge))
     return (
       <>
         <BaseEdge id={id} path={edgePath} style={style} />
-        {(label !== undefined || showDelete) && (
+        {(label !== undefined || showControls) && (
           <EdgeLabelRenderer>
             <div
               ref={stopFlowEvents}
@@ -279,7 +318,24 @@ const Flow = lazy(async () => {
                   {label}
                 </span>
               )}
-              {showDelete && (
+              {showControls && data?.onInsertOnEdge && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isIconOnly
+                  className="size-5 min-w-5 rounded-full p-0 shadow-surface"
+                  aria-label="在连线中点插入节点"
+                  onPress={() => {
+                    const rect = document.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect()
+                    const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
+                    const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
+                    data.onInsertOnEdge?.(id, cx, cy)
+                  }}
+                >
+                  <Plus size={12} aria-hidden />
+                </Button>
+              )}
+              {showControls && data?.onDeleteEdge && (
                 <Button
                   size="sm"
                   variant="danger"
@@ -287,7 +343,7 @@ const Flow = lazy(async () => {
                   className="size-5 min-w-5 rounded-full p-0"
                   aria-label="删除连线"
                   onPress={() => {
-                    data?.onDeleteEdge?.(id)
+                    data.onDeleteEdge?.(id)
                   }}
                 >
                   <X size={12} aria-hidden />
@@ -324,6 +380,7 @@ const Flow = lazy(async () => {
       insight?: Sentence | null
       portSummary: Record<string, string>
       preview?: (port: string) => void
+      onQuickAddFromPort?: (port: string, clientX: number, clientY: number) => void
       issues: Issue[]
       pendingSource?: { nodeId: string; port: string }
       onHandleKeyConnect: (side: 'source' | 'target', nodeId: string, port: string) => void
@@ -333,6 +390,7 @@ const Flow = lazy(async () => {
     const updateNodeInternals = useUpdateNodeInternals()
     const hasError = data.issues.length > 0 || data.progress?.state === 'failed'
     const isRunning = data.progress?.state === 'running'
+    const ribbonColor = nodeRibbonColor(data.node.type)
 
     useEffect(() => {
       if (typeof updateNodeInternals === 'function' && typeof window.DOMMatrixReadOnly === 'function') {
@@ -357,8 +415,14 @@ const Flow = lazy(async () => {
     return (
       <div
         style={{ width: data.size.width, minHeight: data.size.height }}
-        className={`relative flex flex-col rounded-lg border bg-surface py-2 shadow-surface transition-colors hover:border-accent/70 ${borderClass} ${selectedClass}`}
+        className={`relative flex flex-col rounded-lg border bg-surface py-1.5 shadow-surface transition-colors hover:border-accent/70 motion-reduce:transition-none ${borderClass} ${selectedClass}`}
       >
+        {/* 左侧 3px 语义色带 */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 bottom-0 left-0 w-[3px] rounded-l-lg"
+          style={{ background: ribbonColor }}
+        />
         {data.change && (
           <span
             className={`absolute -top-3 right-2 rounded-md px-2 text-xs font-semibold ${data.change === '删除' ? 'bg-danger-soft text-danger-soft-foreground' : data.change === '新增' ? 'bg-success-soft text-success-soft-foreground' : 'bg-accent-soft text-accent-soft-foreground'}`}
@@ -366,22 +430,45 @@ const Flow = lazy(async () => {
             {data.change}
           </span>
         )}
-        <div className="flex min-w-0 flex-col gap-1 px-3">
-          <div className="flex h-7 min-w-0 items-center justify-between gap-1">
+        <div className="flex min-w-0 flex-col gap-0.5 ps-3 pe-2.5">
+          <div className="flex h-6 min-w-0 items-center justify-between gap-1">
             <Button
               size="sm"
               variant="ghost"
               onPress={() => {
                 data.select()
               }}
-              className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-0 font-semibold"
+              className="h-6 min-w-0 flex-1 justify-start gap-1 px-0 font-semibold"
             >
               <NodeTypeIcon icon={data.spec.icon} type={data.node.type} />
-              <span className="min-w-0 truncate text-sm" title={data.displayName}>
+              <span className="min-w-0 truncate text-xs" title={data.displayName}>
                 {data.displayName}
               </span>
             </Button>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5">
+              {data.insight && data.insight.node_ids[0] && (
+                <span className="inline-flex" title={data.insight.text}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    data-insight
+                    className={`size-5 min-w-5 ${data.warning ? 'text-warning-soft-foreground' : 'text-accent'}`}
+                    aria-label={`定位来源节点，${data.insight.text}`}
+                    onPointerDown={(event) => {
+                      event.stopPropagation()
+                    }}
+                    onPress={() => {
+                      const targetId = data.insight?.node_ids[0]
+                      if (!targetId) return
+                      data.select(targetId)
+                      void fitView({ nodes: [{ id: targetId }], padding: 18, maxZoom: 1 })
+                    }}
+                  >
+                    <Sparkles size={12} aria-hidden />
+                  </Button>
+                </span>
+              )}
               {data.spec.deprecated && (
                 <Chip size="sm" variant="soft" color="warning">
                   已弃用
@@ -402,17 +489,17 @@ const Flow = lazy(async () => {
                   }
                   title={`耗时 ${formatNumber(data.progress.duration_ms)} 毫秒`}
                 >
-                  {data.progress.state === 'failed' && <XCircle size={12} className="me-0.5 inline" aria-hidden />}
+                  {data.progress.state === 'failed' && <XCircle size={11} className="me-0.5 inline" aria-hidden />}
                   {data.progress.error_code === 'ANALYSIS_TIMEOUT' ? '超时' : stateLabels[data.progress.state]}
                 </Chip>
               )}
             </div>
           </div>
-          <span className="h-5 truncate text-xs leading-5 text-foreground" title={data.title}>
+          <span className="h-4 truncate text-[11px] leading-4 text-foreground/90" title={data.title}>
             {data.title}
           </span>
           <div
-            className={`flex h-5 min-w-0 items-center gap-1 text-xs leading-5 tabular-nums ${
+            className={`flex h-4 min-w-0 items-center gap-1 text-[11px] leading-4 tabular-nums ${
               data.statusTone === 'error'
                 ? 'font-medium text-danger'
                 : data.statusTone === 'running'
@@ -426,25 +513,13 @@ const Flow = lazy(async () => {
             <StatusIcon tone={data.statusTone} />
             <span className="min-w-0 truncate">{data.status}</span>
           </div>
-          {data.insight && (
-            <div className="mt-1">
-              <InsightButton
-                insight={data.insight}
-                warning={data.warning}
-                jump={(id) => {
-                  data.select(id)
-                  void fitView({ nodes: [{ id }], padding: 18, maxZoom: 1 })
-                }}
-              />
-            </div>
-          )}
         </div>
         {data.spec.inputs.length > 0 && (
-          <div className="mt-1.5 flex flex-col gap-1 border-t border-separator/70 pt-1.5">
+          <div className="mt-1 flex flex-col gap-0.5 border-t border-separator/70 pt-1">
             {data.spec.inputs.map((p) => {
               const error = data.issues.some((i) => i.port === p.name)
               return (
-                <div key={p.name} className="relative flex h-7 items-center px-3">
+                <div key={p.name} className="relative flex h-6 items-center ps-3 pe-2.5">
                   <Handle
                     id={p.name}
                     type="target"
@@ -459,8 +534,8 @@ const Flow = lazy(async () => {
                       top: '50%',
                       transform: 'translateY(-50%)',
                       background: error ? 'var(--danger)' : 'var(--muted)',
-                      width: 12,
-                      height: 12,
+                      width: 11,
+                      height: 11,
                     }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
@@ -470,7 +545,7 @@ const Flow = lazy(async () => {
                       }
                     }}
                   />
-                  <span className={`truncate text-xs ${error ? 'font-medium text-danger' : 'text-muted'}`}>
+                  <span className={`truncate text-[11px] ${error ? 'font-medium text-danger' : 'text-muted'}`}>
                     {p.label}
                     {p.required ? ' *' : ''}
                   </span>
@@ -480,38 +555,66 @@ const Flow = lazy(async () => {
           </div>
         )}
         {data.spec.outputs.length > 0 && (
-          <div className="mt-1.5 flex flex-col gap-1 border-t border-separator/70 pt-1.5">
+          <div className="mt-1 flex flex-col gap-0.5 border-t border-separator/70 pt-1">
             {data.spec.outputs.map((p) => {
               const error = data.issues.some((i) => i.port === p.name)
               const isPendingSource = data.pendingSource?.nodeId === data.node.id && data.pendingSource.port === p.name
               return (
-                <div key={p.name} className="relative flex h-[42px] min-w-0 items-center justify-between gap-1 px-3">
+                <div
+                  key={p.name}
+                  className="relative flex h-[34px] min-w-0 items-center justify-between gap-1 ps-3 pe-2.5"
+                >
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className={`truncate text-xs ${error ? 'font-medium text-danger' : 'text-foreground'}`}>
+                    <span
+                      className={`truncate text-[11px] leading-tight ${error ? 'font-medium text-danger' : 'text-foreground'}`}
+                    >
                       {p.label}
                     </span>
                     <span
-                      className="truncate text-xs text-muted tabular-nums"
+                      className="truncate text-[11px] leading-tight text-muted tabular-nums"
                       title={data.portSummary[p.name] || '结构待确定'}
                     >
                       {data.portSummary[p.name] || '结构待确定'}
                     </span>
                   </div>
-                  <Button
-                    className="shrink-0"
-                    data-preview
-                    onPointerDown={(event) => {
-                      event.stopPropagation()
-                    }}
-                    size="sm"
-                    variant="ghost"
-                    isIconOnly
-                    aria-label={`预览${data.displayName}的${p.label}端口`}
-                    isDisabled={!data.preview}
-                    onPress={() => data.preview?.(p.name)}
-                  >
-                    <Eye size={14} aria-hidden />
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {!data.readOnly && data.onQuickAddFromPort && (
+                      <Button
+                        className="size-6 min-w-6"
+                        data-quick-add
+                        onPointerDown={(event) => {
+                          event.stopPropagation()
+                        }}
+                        size="sm"
+                        variant="ghost"
+                        isIconOnly
+                        aria-label={`从${data.displayName}的${p.label}端口添加下游节点`}
+                        onPress={(e) => {
+                          const target = e.target instanceof HTMLElement ? e.target.getBoundingClientRect() : null
+                          const cx = target ? target.right + 8 : window.innerWidth / 2
+                          const cy = target ? target.top : window.innerHeight / 2
+                          data.onQuickAddFromPort?.(p.name, cx, cy)
+                        }}
+                      >
+                        <Plus size={13} aria-hidden />
+                      </Button>
+                    )}
+                    <Button
+                      className="size-6 min-w-6"
+                      data-preview
+                      onPointerDown={(event) => {
+                        event.stopPropagation()
+                      }}
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      aria-label={`预览${data.displayName}的${p.label}端口`}
+                      isDisabled={!data.preview}
+                      onPress={() => data.preview?.(p.name)}
+                    >
+                      <Eye size={13} aria-hidden />
+                    </Button>
+                  </div>
                   <Handle
                     id={p.name}
                     type="source"
@@ -527,8 +630,8 @@ const Flow = lazy(async () => {
                       top: '50%',
                       transform: 'translateY(-50%)',
                       background: error ? 'var(--danger)' : isPendingSource ? 'var(--success)' : 'var(--accent)',
-                      width: 12,
-                      height: 12,
+                      width: 11,
+                      height: 11,
                     }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
@@ -701,6 +804,7 @@ const Flow = lazy(async () => {
     issues,
     drop,
     onAnnounce,
+    onToast,
   }: Props) {
     const { plan, selected } = draft
     const containerRef = useRef<HTMLDivElement>(null)
@@ -709,6 +813,12 @@ const Flow = lazy(async () => {
     const [miniMapOverride, setMiniMapOverride] = useState<boolean | null>(null)
     const [pendingSource, setPendingSource] = useState<{ nodeId: string; port: string }>()
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+    const [quickAdd, setQuickAdd] = useState<QuickAddState | null>(null)
+    const [quickAddQuery, setQuickAddQuery] = useState('')
+    const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([])
+    const clipboardRef = useRef<string[]>([])
+    const connectingRef = useRef<{ nodeId: string; handleId: string; handleType: 'source' | 'target' } | null>(null)
+    const connectSucceededRef = useRef(false)
     const draggingRef = useRef<string | null>(null)
     const reconnecting = useRef<string | undefined>(undefined)
     const [focused, focus] = useState<string>()
@@ -716,11 +826,46 @@ const Flow = lazy(async () => {
       screenToFlowPosition: (point: Position) => Position
       fitView: (opts?: { nodes?: { id: string }[]; padding?: number; maxZoom?: number }) => Promise<boolean>
     }>()
+    const notify = (message: string) => {
+      onToast?.(message)
+      onAnnounce?.(message)
+    }
     const valid = (link: Link, id?: string) => !disabled && canConnect(plan, link, { specs, datasets, schema }, id)
     const apply = (link: Link, id?: string) => {
-      if (!valid(link, id)) return false
+      if (disabled) return false
+      const reason = canConnectReason(plan, link, { specs, datasets, schema }, id)
+      if (reason) {
+        notify(`无法连线：${reason}`)
+        return false
+      }
+      connectSucceededRef.current = true
       edit({ ...draft, selected: link.target, port: undefined, plan: connect(plan, link, id) })
       return true
+    }
+
+    const activeMultiIds = useMemo(
+      () => multiSelectedIds.filter((id) => plan.nodes.some((n) => n.id === id)),
+      [multiSelectedIds, plan.nodes],
+    )
+
+    const clampOverlay = (clientX: number, clientY: number, width = 236, height = 280) => {
+      const rect = containerRef.current?.getBoundingClientRect()
+      const rawX = rect ? clientX - rect.left : clientX
+      const rawY = rect ? clientY - rect.top : clientY
+      const maxX = rect ? Math.max(8, rect.width - width) : rawX
+      const maxY = rect ? Math.max(8, rect.height - height) : rawY
+      return {
+        x: Math.max(8, Math.min(rawX, maxX)),
+        y: Math.max(8, Math.min(rawY, maxY)),
+      }
+    }
+
+    const openQuickAdd = (next: QuickAddTarget, clientX: number, clientY: number) => {
+      if (disabled) return
+      setContextMenu(null)
+      setQuickAddQuery('')
+      const pos = clampOverlay(clientX, clientY, 240, 280)
+      setQuickAdd({ ...next, ...pos })
     }
 
     const deleteEdge = (edgeId: string) => {
@@ -731,13 +876,58 @@ const Flow = lazy(async () => {
       onAnnounce?.('已删除连线')
     }
 
+    const runCopy = (ids?: string[]) => {
+      const targets = ids?.length ? ids : activeMultiIds.length > 1 ? activeMultiIds : selected ? [selected] : []
+      if (!targets.length) return
+      clipboardRef.current = targets
+      notify(`已复制 ${formatNumber(targets.length)} 个节点，按 ${formatShortcut('⌘V')} 粘贴`)
+    }
+
+    const runPaste = (explicitIds?: string[]) => {
+      if (disabled) return
+      const sourceIds = explicitIds?.length ? explicitIds : clipboardRef.current
+      if (!sourceIds.length) return
+      const res = duplicateNodes(draft, sourceIds, { specs, datasets, schema })
+      if ('error' in res) {
+        notify(res.error)
+        return
+      }
+      edit(res.draft)
+      setMultiSelectedIds(res.pastedIds.length > 1 ? res.pastedIds : [])
+      notify(`已粘贴 ${formatNumber(res.pastedIds.length)} 个节点`)
+    }
+
+    const runAlign = (mode: AlignMode) => {
+      if (disabled || activeMultiIds.length < 2) return
+      edit(alignNodes(draft, activeMultiIds, mode))
+      onAnnounce?.('已对齐选中节点')
+    }
+
+    const runDistribute = (axis: 'horizontal' | 'vertical') => {
+      if (disabled || activeMultiIds.length < 3) return
+      edit(distributeNodes(draft, activeMultiIds, axis))
+      onAnnounce?.(axis === 'horizontal' ? '已水平等距分布' : '已垂直等距分布')
+    }
+
+    const runBatchDelete = () => {
+      if (disabled || activeMultiIds.length < 2) return
+      const count = activeMultiIds.length
+      edit(removeNodes(draft, activeMultiIds))
+      setMultiSelectedIds([])
+      notify(`已删除 ${formatNumber(count)} 个节点，可按 ${formatShortcut('⌘Z')} 撤销`)
+    }
+
     useEffect(() => {
-      if (!contextMenu) return
+      if (!contextMenu && !quickAdd) return
       const close = () => {
         setContextMenu(null)
+        setQuickAdd(null)
       }
       const onKey = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') setContextMenu(null)
+        if (event.key === 'Escape') {
+          setContextMenu(null)
+          setQuickAdd(null)
+        }
       }
       window.addEventListener('pointerdown', close)
       window.addEventListener('keydown', onKey)
@@ -745,7 +935,7 @@ const Flow = lazy(async () => {
         window.removeEventListener('pointerdown', close)
         window.removeEventListener('keydown', onKey)
       }
-    }, [contextMenu])
+    }, [contextMenu, quickAdd])
 
     const openContextMenu = (
       event: MouseEvent | React.MouseEvent,
@@ -753,16 +943,9 @@ const Flow = lazy(async () => {
     ) => {
       event.preventDefault()
       event.stopPropagation()
-      const rect = containerRef.current?.getBoundingClientRect()
-      const rawX = rect ? event.clientX - rect.left : event.clientX
-      const rawY = rect ? event.clientY - rect.top : event.clientY
-      const maxX = rect ? Math.max(8, rect.width - 196) : rawX
-      const maxY = rect ? Math.max(8, rect.height - 220) : rawY
-      setContextMenu({
-        ...menu,
-        x: Math.max(8, Math.min(rawX, maxX)),
-        y: Math.max(8, Math.min(rawY, maxY)),
-      })
+      setQuickAdd(null)
+      const pos = clampOverlay(event.clientX, event.clientY, 196, 220)
+      setContextMenu({ ...menu, ...pos })
     }
 
     const handleKeyConnect = (side: 'source' | 'target', nodeId: string, port: string) => {
@@ -873,11 +1056,11 @@ const Flow = lazy(async () => {
         : unconfigured(node)
           ? spec.description
           : summary(node, source?.name ?? '数据集不可用', spec)
-      const size = nodeDimensions(node, spec, { hasInsight: Boolean(insight) })
+      const size = nodeDimensions(node, spec)
 
       return {
         id: node.id,
-        selected: selected === node.id,
+        selected: selected === node.id || activeMultiIds.includes(node.id),
         className: [
           'rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
           diff?.nodes.has(node.id)
@@ -930,6 +1113,11 @@ const Flow = lazy(async () => {
                 preview(node.id, port)
               }
             : undefined,
+          onQuickAddFromPort: !disabled
+            ? (port: string, clientX: number, clientY: number) => {
+                openQuickAdd({ mode: 'from-port', sourceId: node.id, sourcePort: port }, clientX, clientY)
+              }
+            : undefined,
           configure: () => {
             configure(node)
           },
@@ -959,6 +1147,11 @@ const Flow = lazy(async () => {
       }
     })
 
+    const openQuickAddRef = useRef(openQuickAdd)
+    useEffect(() => {
+      openQuickAddRef.current = openQuickAdd
+    })
+
     // 结构或自动保存状态更新不应在拖动途中替换连线锚点。
     const edges = useMemo(
       () =>
@@ -982,6 +1175,9 @@ const Flow = lazy(async () => {
                 focus(undefined)
                 onAnnounce?.('已删除连线')
               },
+              onInsertOnEdge: (edgeId: string, clientX: number, clientY: number) => {
+                openQuickAddRef.current({ mode: 'insert-edge', edgeId }, clientX, clientY)
+              },
             },
             style: {
               strokeDasharray: change === '删除' ? '5 4' : undefined,
@@ -1003,24 +1199,103 @@ const Flow = lazy(async () => {
       [plan, specs, issues, focused, diff, disabled, draft, edit, onAnnounce],
     )
 
-    const commitPosition = (id: string, point: Position) => {
-      const nextPos = snapToGrid
-        ? { x: Math.round(point.x / 20) * 20, y: Math.round(point.y / 20) * 20 }
-        : { x: Math.round(point.x), y: Math.round(point.y) }
-      const prev = locate(plan, id)
-      if (prev.x === nextPos.x && prev.y === nextPos.y) return
+    const commitPositions = (movedNodes: ReadonlyArray<{ id: string; position: Position }>) => {
+      if (!movedNodes.length) return
+      const nextPositions: Record<string, unknown> = { ...(plan.positions ?? {}) }
+      let changed = false
+      for (const item of movedNodes) {
+        const nextPos = snapToGrid
+          ? { x: Math.round(item.position.x / 20) * 20, y: Math.round(item.position.y / 20) * 20 }
+          : { x: Math.round(item.position.x), y: Math.round(item.position.y) }
+        const prev = locate(plan, item.id)
+        if (prev.x !== nextPos.x || prev.y !== nextPos.y) {
+          nextPositions[item.id] = nextPos
+          changed = true
+        }
+      }
+      if (!changed) return
+      const primaryId = movedNodes[0]?.id ?? draft.selected
       edit({
         ...draft,
-        selected: id,
-        port: id === draft.selected ? draft.port : undefined,
+        selected: activeMultiIds.length > 1 ? draft.selected : primaryId,
+        port: primaryId === draft.selected ? draft.port : undefined,
         plan: {
           ...plan,
-          positions: { ...plan.positions, [id]: nextPos },
+          positions: nextPositions,
         },
       })
     }
 
-    const showMiniMap = miniMapOverride ?? nodes.length > 4
+    const commitPosition = (id: string, point: Position) => {
+      commitPositions([{ id, position: point }])
+    }
+
+    const quickAddOptions = useMemo(() => {
+      if (!quickAdd) return []
+      const candidates = Object.values(specs).filter((spec) => {
+        if (!spec.can_add || !spec.inputs.length) return false
+        if (quickAdd.mode === 'insert-edge') {
+          if (!spec.outputs.length) return false
+          const res = insertNodeOnEdge(draft, quickAdd.edgeId, spec, { specs, datasets, schema })
+          return !('error' in res)
+        }
+        const upstream = structure(plan, quickAdd.sourceId, datasets, schema, specs, quickAdd.sourcePort)
+        return allowed(spec, upstream, spec.inputs[0]?.name)
+      })
+      const needle = quickAddQuery.trim().toLowerCase()
+      if (!needle) return candidates
+      return candidates.filter((spec) =>
+        `${spec.label} ${spec.type} ${spec.category} ${spec.description}`.toLowerCase().includes(needle),
+      )
+    }, [quickAdd, specs, draft, datasets, schema, plan, quickAddQuery])
+
+    const applyQuickAdd = (spec: Spec) => {
+      if (!quickAdd || disabled) return
+      if (quickAdd.mode === 'insert-edge') {
+        const res = insertNodeOnEdge(draft, quickAdd.edgeId, spec, { specs, datasets, schema })
+        setQuickAdd(null)
+        if ('error' in res) {
+          notify(res.error)
+          return
+        }
+        edit(res.draft)
+        notify(`已在连线中点插入「${spec.label}」`)
+        return
+      }
+      const sourcePos = locate(plan, quickAdd.sourceId)
+      const point = quickAdd.flowPoint ?? { x: sourcePos.x + 280, y: sourcePos.y }
+      const placed = placeNode({ ...draft, selected: quickAdd.sourceId, port: quickAdd.sourcePort }, spec, point)
+      const firstInput = spec.inputs[0]
+      let nextPlan = placed.plan
+      if (firstInput) {
+        const reason = canConnectReason(
+          nextPlan,
+          {
+            source: quickAdd.sourceId,
+            sourceHandle: quickAdd.sourcePort,
+            target: placed.selected,
+            targetHandle: firstInput.name,
+          },
+          { specs, datasets, schema },
+        )
+        if (reason) {
+          setQuickAdd(null)
+          notify(reason)
+          return
+        }
+        nextPlan = connect(nextPlan, {
+          source: quickAdd.sourceId,
+          sourceHandle: quickAdd.sourcePort,
+          target: placed.selected,
+          targetHandle: firstInput.name,
+        })
+      }
+      setQuickAdd(null)
+      edit({ ...placed, plan: nextPlan })
+      notify(`已添加并连接「${spec.label}」`)
+    }
+
+    const showMiniMap = miniMapOverride ?? nodes.length > 8
     const activeNode = !diff && selected ? plan.nodes.find((n) => n.id === selected) : undefined
     const activeNodeSpec = activeNode ? specs[activeNode.type] : undefined
     const activeNodeName = activeNode ? nodeDisplayName(plan, activeNode.id, specs) : ''
@@ -1036,10 +1311,30 @@ const Flow = lazy(async () => {
         className="relative h-full w-full min-w-0"
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || isEditableShortcutTarget(event.target)) return
+          const mod = event.metaKey || event.ctrlKey
+          const keyLower = event.key.toLowerCase()
+          if (mod && keyLower === 'c') {
+            if (activeMultiIds.length > 0 || selected) {
+              event.preventDefault()
+              runCopy()
+            }
+            return
+          }
+          if (mod && keyLower === 'v') {
+            if (!disabled && clipboardRef.current.length > 0) {
+              event.preventDefault()
+              runPaste()
+            }
+            return
+          }
           if (event.key === 'Escape') {
             if (pendingSource) {
               setPendingSource(undefined)
               onAnnounce?.('已取消端口连线')
+              return
+            }
+            if (quickAdd) {
+              setQuickAdd(null)
               return
             }
             if (contextMenu) {
@@ -1049,6 +1344,9 @@ const Flow = lazy(async () => {
             if (focused) {
               focus(undefined)
               return
+            }
+            if (activeMultiIds.length > 0) {
+              setMultiSelectedIds([])
             }
             if (selected && onClearSelection) {
               onClearSelection()
@@ -1060,6 +1358,11 @@ const Flow = lazy(async () => {
             if (focused && plan.edges.some((e) => e.id === focused)) {
               event.preventDefault()
               deleteEdge(focused)
+              return
+            }
+            if (activeMultiIds.length > 1) {
+              event.preventDefault()
+              runBatchDelete()
               return
             }
             if (selected && onDeleteNode && plan.nodes.some((n) => n.id === selected)) {
@@ -1115,10 +1418,22 @@ const Flow = lazy(async () => {
           }}
           onPaneClick={() => {
             setContextMenu(null)
+            setQuickAdd(null)
+            setMultiSelectedIds([])
             focus(undefined)
             setPendingSource(undefined)
             onClearSelection?.()
           }}
+          onSelectionChange={({ nodes: selectedNodes }) => {
+            const ids = selectedNodes.map((n) => n.id)
+            if (ids.length > 1) {
+              setMultiSelectedIds(ids)
+            } else if (multiSelectedIds.length > 0) {
+              setMultiSelectedIds([])
+            }
+          }}
+          selectionKeyCode="Shift"
+          multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
           onNodeContextMenu={(event, n) => {
             focus(undefined)
             if (n.id !== selected) select(n.id)
@@ -1158,33 +1473,109 @@ const Flow = lazy(async () => {
           fitView
           onNodeClick={(event, n) => {
             setContextMenu(null)
+            setQuickAdd(null)
             focus(undefined)
-            if (event.target instanceof Element && event.target.closest('[data-insight], [data-preview]')) return
+            if (
+              event.target instanceof Element &&
+              event.target.closest('[data-insight], [data-preview], [data-quick-add]')
+            )
+              return
+            if (event.shiftKey || event.metaKey || event.ctrlKey) {
+              setMultiSelectedIds((prev) => {
+                const base = prev.length ? prev : selected ? [selected] : []
+                return base.includes(n.id) ? base.filter((id) => id !== n.id) : [...base, n.id]
+              })
+              return
+            }
+            setMultiSelectedIds([])
             select(n.id, n.id === selected ? draft.port : undefined)
           }}
           onNodeDoubleClick={(event, n) => {
             if (
               event.target instanceof Element &&
-              event.target.closest('[data-insight], [data-preview], .react-flow__handle')
+              event.target.closest('[data-insight], [data-preview], [data-quick-add], .react-flow__handle')
             )
               return
             configure(n.data.node)
           }}
           onNodeDragStart={(_, n) => {
             setContextMenu(null)
+            setQuickAdd(null)
             draggingRef.current = n.id
           }}
           onNodeDrag={(_, n) => {
             move({ id: n.id, point: n.position })
           }}
-          onNodeDragStop={(_, n) => {
+          onNodeDragStop={(_, n, draggedNodes) => {
             draggingRef.current = null
             move(null)
-            commitPosition(n.id, n.position)
+            if (Array.isArray(draggedNodes) && draggedNodes.length > 1) {
+              commitPositions(draggedNodes.map((item) => ({ id: item.id, position: item.position })))
+            } else {
+              commitPosition(n.id, n.position)
+            }
           }}
           isValidConnection={(e) => valid(e, reconnecting.current)}
+          onConnectStart={(_, params) => {
+            connectSucceededRef.current = false
+            if (
+              params.nodeId &&
+              params.handleId &&
+              (params.handleType === 'source' || params.handleType === 'target')
+            ) {
+              connectingRef.current = {
+                nodeId: params.nodeId,
+                handleId: params.handleId,
+                handleType: params.handleType,
+              }
+            }
+          }}
           onConnect={(e) => {
             apply(e)
+          }}
+          onConnectEnd={(event) => {
+            const started = connectingRef.current
+            connectingRef.current = null
+            if (connectSucceededRef.current || !started || disabled) return
+            const targetEl = event.target instanceof Element ? event.target : null
+            // 若拖线松手在目标节点句柄上但未接通，提示中文非法连线原因
+            const handleEl = targetEl?.closest('.react-flow__handle')
+            const nodeEl = targetEl?.closest('.react-flow__node')
+            if (handleEl && nodeEl) {
+              const targetNodeId = nodeEl.getAttribute('data-id')
+              const targetHandleId = handleEl.getAttribute('data-handleid')
+              if (targetNodeId && targetHandleId) {
+                const link: Link =
+                  started.handleType === 'source'
+                    ? {
+                        source: started.nodeId,
+                        sourceHandle: started.handleId,
+                        target: targetNodeId,
+                        targetHandle: targetHandleId,
+                      }
+                    : {
+                        source: targetNodeId,
+                        sourceHandle: targetHandleId,
+                        target: started.nodeId,
+                        targetHandle: started.handleId,
+                      }
+                const reason = canConnectReason(plan, link, { specs, datasets, schema }, reconnecting.current)
+                if (reason) notify(`无法连线：${reason}`)
+              }
+              return
+            }
+            // 从输出端口拖线至空白画布松手：弹出兼容节点快速添加面板
+            if (started.handleType === 'source' && flow && targetEl?.closest('.react-flow__pane')) {
+              const point = 'clientX' in event ? { x: event.clientX, y: event.clientY } : null
+              if (point) {
+                const flowPoint = flow.screenToFlowPosition(point)
+                openQuickAdd(
+                  { mode: 'from-port', sourceId: started.nodeId, sourcePort: started.handleId, flowPoint },
+                  point.x,
+                  point.y,
+                )
+              }
+            }
           }}
           onReconnectStart={(_, e) => {
             reconnecting.current = e.id
@@ -1203,7 +1594,7 @@ const Flow = lazy(async () => {
             snapToGrid={snapToGrid}
             showMiniMap={showMiniMap}
             onToggleMiniMap={() => {
-              setMiniMapOverride((prev) => !(prev ?? nodes.length > 4))
+              setMiniMapOverride((prev) => !(prev ?? nodes.length > 8))
             }}
             onToggleSnap={() => {
               setSnapToGrid((prev) => {
@@ -1232,12 +1623,12 @@ const Flow = lazy(async () => {
           )}
         </ReactFlow>
 
-        {activeNode && activeNodeSpec && (
+        {!diff && activeMultiIds.length > 1 ? (
           <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center px-3">
             <div
               ref={stopFlowEvents}
               role="toolbar"
-              aria-label={`${activeNodeName} 快捷操作`}
+              aria-label="多选节点快捷操作"
               onPointerDown={(e) => {
                 e.stopPropagation()
               }}
@@ -1246,73 +1637,224 @@ const Flow = lazy(async () => {
               }}
               className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-separator bg-overlay/95 px-1.5 py-0.5 shadow-overlay backdrop-blur-xs"
             >
-              <span className="max-w-36 truncate px-1 text-xs font-medium text-foreground" title={activeNodeName}>
-                {activeNodeName}
+              <span className="px-1.5 text-xs font-medium text-foreground tabular-nums">
+                已选 {formatNumber(activeMultiIds.length)} 个节点
               </span>
-              {activeNodeSpec.outputs.length > 1 && (
+              {!disabled && (
                 <>
                   <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
-                  {activeNodeSpec.outputs.map((p) => {
-                    const isCurrent = (draft.port ?? activeNodeSpec.primary) === p.name
-                    return (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6"
+                    aria-label="左对齐"
+                    onPress={() => {
+                      runAlign('left')
+                    }}
+                  >
+                    <AlignStartVertical size={13} aria-hidden />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6"
+                    aria-label="水平居中对齐"
+                    onPress={() => {
+                      runAlign('center')
+                    }}
+                  >
+                    <AlignCenterVertical size={13} aria-hidden />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6"
+                    aria-label="右对齐"
+                    onPress={() => {
+                      runAlign('right')
+                    }}
+                  >
+                    <AlignEndVertical size={13} aria-hidden />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6"
+                    aria-label="顶对齐"
+                    onPress={() => {
+                      runAlign('top')
+                    }}
+                  >
+                    <AlignStartHorizontal size={13} aria-hidden />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6"
+                    aria-label="垂直居中对齐"
+                    onPress={() => {
+                      runAlign('middle')
+                    }}
+                  >
+                    <AlignCenterHorizontal size={13} aria-hidden />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6"
+                    aria-label="底对齐"
+                    onPress={() => {
+                      runAlign('bottom')
+                    }}
+                  >
+                    <AlignEndHorizontal size={13} aria-hidden />
+                  </Button>
+                  {activeMultiIds.length >= 3 && (
+                    <>
+                      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
                       <Button
-                        key={p.name}
                         size="sm"
-                        variant={isCurrent ? 'secondary' : 'ghost'}
-                        className="h-6 shrink-0 px-1.5 text-xs"
-                        aria-pressed={isCurrent}
+                        variant="ghost"
+                        isIconOnly
+                        className="size-6 min-w-6"
+                        aria-label="水平等距分布"
                         onPress={() => {
-                          select(activeNode.id, p.name)
+                          runDistribute('horizontal')
                         }}
                       >
-                        {p.label}
+                        <AlignHorizontalSpaceAround size={13} aria-hidden />
                       </Button>
-                    )
-                  })}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        isIconOnly
+                        className="size-6 min-w-6"
+                        aria-label="垂直等距分布"
+                        onPress={() => {
+                          runDistribute('vertical')
+                        }}
+                      >
+                        <AlignVerticalSpaceAround size={13} aria-hidden />
+                      </Button>
+                    </>
+                  )}
+                  <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 gap-1 px-1.5 text-xs"
+                    aria-label="复制选中节点"
+                    onPress={() => {
+                      runPaste(activeMultiIds)
+                    }}
+                  >
+                    <Copy size={12} aria-hidden />
+                    <span>复制</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 gap-1 px-1.5 text-xs text-danger"
+                    aria-label="批量删除节点"
+                    onPress={runBatchDelete}
+                  >
+                    <Trash2 size={12} aria-hidden />
+                    <span>删除</span>
+                  </Button>
                 </>
               )}
-              <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
-              <Button
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                className="size-6 min-w-6 shrink-0"
-                aria-label={`预览${activeNodeName}`}
-                isDisabled={!preview}
-                onPress={() => {
-                  preview?.(activeNode.id, draft.port ?? activeNodeSpec.primary)
+            </div>
+          </div>
+        ) : (
+          activeNode &&
+          activeNodeSpec && (
+            <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center px-3">
+              <div
+                ref={stopFlowEvents}
+                role="toolbar"
+                aria-label={`${activeNodeName} 快捷操作`}
+                onPointerDown={(e) => {
+                  e.stopPropagation()
                 }}
-              >
-                <Eye size={13} aria-hidden />
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 shrink-0 gap-1 px-1.5 text-xs"
-                aria-label={disabled ? '查看节点' : '配置节点'}
-                onPress={() => {
-                  configure(activeNode)
+                onMouseDown={(e) => {
+                  e.stopPropagation()
                 }}
+                className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-separator bg-overlay/95 px-1.5 py-0.5 shadow-overlay backdrop-blur-xs"
               >
-                <SlidersHorizontal size={12} aria-hidden />
-                <span>{disabled ? '查看' : '配置'}</span>
-              </Button>
-              {!disabled && onDeleteNode && (
+                <span className="max-w-36 truncate px-1 text-xs font-medium text-foreground" title={activeNodeName}>
+                  {activeNodeName}
+                </span>
+                {activeNodeSpec.outputs.length > 1 && (
+                  <>
+                    <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
+                    {activeNodeSpec.outputs.map((p) => {
+                      const isCurrent = (draft.port ?? activeNodeSpec.primary) === p.name
+                      return (
+                        <Button
+                          key={p.name}
+                          size="sm"
+                          variant={isCurrent ? 'secondary' : 'ghost'}
+                          className="h-6 shrink-0 px-1.5 text-xs"
+                          aria-pressed={isCurrent}
+                          onPress={() => {
+                            select(activeNode.id, p.name)
+                          }}
+                        >
+                          {p.label}
+                        </Button>
+                      )
+                    })}
+                  </>
+                )}
+                <span className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" aria-hidden />
                 <Button
                   size="sm"
                   variant="ghost"
                   isIconOnly
-                  className="size-6 min-w-6 shrink-0 text-danger"
-                  aria-label="删除节点"
+                  className="size-6 min-w-6 shrink-0"
+                  aria-label={`预览${activeNodeName}`}
+                  isDisabled={!preview}
                   onPress={() => {
-                    onDeleteNode(activeNode.id)
+                    preview?.(activeNode.id, draft.port ?? activeNodeSpec.primary)
                   }}
                 >
-                  <Trash2 size={13} aria-hidden />
+                  <Eye size={13} aria-hidden />
                 </Button>
-              )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                  aria-label={disabled ? '查看节点' : '配置节点'}
+                  onPress={() => {
+                    configure(activeNode)
+                  }}
+                >
+                  <SlidersHorizontal size={12} aria-hidden />
+                  <span>{disabled ? '查看' : '配置'}</span>
+                </Button>
+                {!disabled && onDeleteNode && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    className="size-6 min-w-6 shrink-0 text-danger"
+                    aria-label="删除节点"
+                    onPress={() => {
+                      onDeleteNode(activeNode.id)
+                    }}
+                  >
+                    <Trash2 size={13} aria-hidden />
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          )
         )}
 
         {contextMenu && (
@@ -1366,6 +1908,21 @@ const Flow = lazy(async () => {
                   <Crosshair size={13} className="shrink-0 text-muted" aria-hidden />
                   <span className="flex-1">居中定位</span>
                 </button>
+                {!disabled && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                    onClick={() => {
+                      setContextMenu(null)
+                      runPaste([menuNode.id])
+                    }}
+                  >
+                    <Copy size={13} className="shrink-0 text-muted" aria-hidden />
+                    <span className="flex-1">创建副本</span>
+                    <span className="text-[11px] text-muted">{formatShortcut('⌘C/V')}</span>
+                  </button>
+                )}
                 {!disabled && onDeleteNode && (
                   <>
                     <div role="separator" className="my-1 h-px bg-separator" />
@@ -1403,19 +1960,36 @@ const Flow = lazy(async () => {
             )}
 
             {contextMenu.kind === 'edge' && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={disabled}
-                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-danger hover:bg-danger-soft/40 disabled:cursor-not-allowed disabled:opacity-45"
-                onClick={() => {
-                  deleteEdge(contextMenu.edgeId)
-                }}
-              >
-                <Trash2 size={13} className="shrink-0" aria-hidden />
-                <span className="flex-1">删除连线</span>
-                <span className="text-[11px] opacity-75">Del</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={disabled}
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={(e) => {
+                    const edgeId = contextMenu.edgeId
+                    setContextMenu(null)
+                    openQuickAdd({ mode: 'insert-edge', edgeId }, e.clientX, e.clientY)
+                  }}
+                >
+                  <Plus size={13} className="shrink-0 text-muted" aria-hidden />
+                  <span className="flex-1">在连线中点插入节点…</span>
+                </button>
+                <div role="separator" className="my-1 h-px bg-separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={disabled}
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-danger hover:bg-danger-soft/40 disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={() => {
+                    deleteEdge(contextMenu.edgeId)
+                  }}
+                >
+                  <Trash2 size={13} className="shrink-0" aria-hidden />
+                  <span className="flex-1">删除连线</span>
+                  <span className="text-[11px] opacity-75">Del</span>
+                </button>
+              </>
             )}
 
             {contextMenu.kind === 'pane' && (
@@ -1482,6 +2056,62 @@ const Flow = lazy(async () => {
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {quickAdd && (
+          <div
+            ref={stopFlowEvents}
+            role="dialog"
+            aria-label={quickAdd.mode === 'insert-edge' ? '选择插入节点' : '选择下游节点'}
+            style={{ left: quickAdd.x, top: quickAdd.y }}
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            onMouseDown={(event) => {
+              event.stopPropagation()
+            }}
+            className="absolute z-30 flex max-h-72 w-60 flex-col overflow-hidden rounded-lg border border-separator bg-overlay shadow-overlay"
+          >
+            <div className="border-b border-separator p-1.5">
+              <InputGroup className="h-7">
+                <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
+                  <Search size={13} aria-hidden />
+                </InputGroup.Prefix>
+                <InputGroup.Input
+                  autoFocus
+                  aria-label="筛选兼容节点"
+                  placeholder={quickAdd.mode === 'insert-edge' ? '搜索要插入的节点…' : '搜索兼容的下游节点…'}
+                  className="min-w-0 flex-1 text-xs"
+                  value={quickAddQuery}
+                  onChange={(e) => {
+                    setQuickAddQuery(e.target.value)
+                  }}
+                />
+              </InputGroup>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+              {quickAddOptions.length === 0 ? (
+                <p className="px-2 py-4 text-center text-xs text-muted">当前上游口径暂无兼容节点</p>
+              ) : (
+                quickAddOptions.map((spec) => (
+                  <button
+                    key={spec.type}
+                    type="button"
+                    onClick={() => {
+                      applyQuickAdd(spec)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs text-foreground hover:bg-surface-secondary"
+                  >
+                    <NodeTypeIcon icon={spec.icon} type={spec.type} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{spec.label}</div>
+                      <div className="truncate text-[11px] text-muted">{spec.description}</div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
           </div>
         )}
       </div>

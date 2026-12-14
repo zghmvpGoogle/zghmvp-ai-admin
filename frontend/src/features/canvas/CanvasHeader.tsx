@@ -2,6 +2,7 @@ import { Button, Chip, Popover } from '@heroui/react'
 import {
   AlertTriangle,
   ArrowLeft,
+  Command,
   Eye,
   FolderOpen,
   Keyboard,
@@ -9,6 +10,8 @@ import {
   Lock,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   Plus,
   Redo2,
@@ -24,6 +27,7 @@ import { Dialog } from './Dialogs'
 interface CanvasHeaderProps {
   saved?: CanvasItem
   collapsed: boolean
+  inspectorOpen: boolean
   canToggleLibrary: boolean
   catalogFailed: boolean
   manage: boolean
@@ -43,6 +47,7 @@ interface CanvasHeaderProps {
   cancelling: boolean
   commands: CanvasCommandMap
   onToggleLibrary: () => void
+  onToggleInspector: () => void
   onBackToHub?: () => void
   onNew: () => void
   onOpenLibrary: () => void
@@ -69,6 +74,7 @@ function HeaderTooltipButton({
 export function CanvasHeader({
   saved,
   collapsed,
+  inspectorOpen,
   canToggleLibrary,
   catalogFailed,
   manage,
@@ -88,6 +94,7 @@ export function CanvasHeader({
   cancelling,
   commands,
   onToggleLibrary,
+  onToggleInspector,
   onBackToHub,
   onNew,
   onOpenLibrary,
@@ -332,6 +339,34 @@ export function CanvasHeader({
             </HeaderTooltipButton>
           )
         )}
+
+        <HeaderTooltipButton tooltip={`命令面板 (${formatShortcut('⌘K')})`}>
+          <Button
+            size="sm"
+            variant="ghost"
+            isIconOnly
+            aria-label="打开命令面板"
+            isDisabled={!commands.openCommandPalette.enabled}
+            onPress={commands.openCommandPalette.run}
+          >
+            <Command size={15} aria-hidden />
+          </Button>
+        </HeaderTooltipButton>
+
+        <HeaderTooltipButton tooltip={`${inspectorOpen ? '收起属性面板' : '展开属性面板'} (${formatShortcut('⌘I')})`}>
+          <Button
+            size="sm"
+            variant={inspectorOpen ? 'secondary' : 'ghost'}
+            isIconOnly
+            aria-controls="canvas-inspector"
+            aria-expanded={inspectorOpen}
+            aria-label={inspectorOpen ? '收起属性面板' : '展开属性面板'}
+            isDisabled={!commands.toggleInspector.enabled}
+            onPress={onToggleInspector}
+          >
+            {inspectorOpen ? <PanelRightClose size={15} aria-hidden /> : <PanelRightOpen size={15} aria-hidden />}
+          </Button>
+        </HeaderTooltipButton>
 
         <HeaderTooltipButton tooltip="快捷键说明 (?)">
           <Button size="sm" variant="ghost" isIconOnly aria-label="快捷键说明" onPress={commands.openShortcuts.run}>

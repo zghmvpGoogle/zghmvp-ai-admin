@@ -11,6 +11,7 @@ export interface AggregateNode {
   config_version: number;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
+  label?: string | null;
   type: 'aggregate';
   config: AggregateConfig;
 }

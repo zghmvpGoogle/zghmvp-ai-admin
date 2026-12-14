@@ -13,5 +13,6 @@ export interface DraftNode {
   type: string;
   /** @minimum 1 */
   config_version: number;
+  label?: string | null;
   config: DraftNodeConfig;
 }

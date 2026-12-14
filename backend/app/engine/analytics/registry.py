@@ -4,10 +4,15 @@ from copy import deepcopy
 from functools import cache
 from typing import Annotated, Any, ClassVar, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
+NodeLabel = Annotated[str, Field(min_length=1, max_length=40)]
 type Privacy = Literal["source", "row_filter", "protect", "post", "display", "combine", "lookup"]
+
+
+def _is_none(value: object) -> bool:
+    return value is None
 
 
 class Strict(BaseModel):
@@ -70,7 +75,16 @@ class NodeSpec(NodeInfo):
 class BaseNode(Strict):
     config_version: int = Field(ge=1, strict=True)
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    label: NodeLabel | None = Field(default=None, exclude_if=_is_none)
     info: ClassVar[NodeInfo]
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def normalize_label(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
     @model_validator(mode="before")
     @classmethod

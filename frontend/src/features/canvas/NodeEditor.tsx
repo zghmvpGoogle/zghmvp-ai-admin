@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AssistantProps } from '@/features/ai/components/AnalysisChatPanel'
 import type { PendingNodeProposal } from '@/features/ai/components/ProposalCard'
-import { Button } from '@heroui/react'
+import { Button, Input } from '@heroui/react'
 import { useController, useForm } from 'react-hook-form'
 import { formatNumber } from '@/lib/format'
 import type { DatasetItem, Parameter } from '@/api/generated/model'
@@ -262,6 +262,20 @@ function NodeForm({
           该节点已弃用。{spec.deprecated_message}
         </p>
       )}
+      <label className="grid gap-1 text-xs">
+        <span className="font-medium text-muted">节点别名（可选，最多 40 字）</span>
+        <Input
+          aria-label="节点别名"
+          placeholder={`默认：${spec.label}`}
+          maxLength={40}
+          disabled={readOnly}
+          value={typeof n.label === 'string' ? n.label : ''}
+          onChange={(e) => {
+            const raw = e.target.value
+            field.onChange({ ...n, label: raw || null })
+          }}
+        />
+      </label>
       {n.type === 'excel' && (
         <p>
           选择非涉人数据集作为字段模板。每次运行时选择不超过 2 MiB 的 .xlsx 文件，按部门编号、唯一名称或完整路径匹配。

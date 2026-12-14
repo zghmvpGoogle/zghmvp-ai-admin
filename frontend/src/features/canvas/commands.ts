@@ -7,11 +7,14 @@ export type CanvasCommandId =
   | 'run'
   | 'previewNode'
   | 'configureNode'
+  | 'duplicateNode'
   | 'deleteNode'
   | 'deleteBranch'
   | 'locateNode'
   | 'toggleLibrary'
+  | 'toggleInspector'
   | 'toggleDock'
+  | 'openCommandPalette'
   | 'openShortcuts'
 
 export interface CanvasCommand {
@@ -63,6 +66,8 @@ export const CANVAS_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: '画布编辑',
     items: [
+      { keys: '⌘K', label: '打开命令面板（快速搜索操作与添加节点）' },
+      { keys: '⌘C / ⌘V', label: '复制 / 粘贴选中节点' },
       { keys: 'Delete / Backspace', label: '删除选中节点或连线' },
       { keys: '⇧Delete', label: '删除选中节点及其分支' },
       { keys: '⌘Z', label: '撤销上一步操作' },
@@ -82,6 +87,7 @@ export const CANVAS_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     items: [
       { keys: '⇧1', label: '适应全部节点' },
       { keys: '⌘B', label: '展开 / 收起左侧节点库' },
+      { keys: '⌘I', label: '展开 / 收起右侧属性面板' },
       { keys: '⌘J', label: '展开 / 收起底部结果区' },
       { keys: '?', label: '查看快捷键说明' },
     ],
