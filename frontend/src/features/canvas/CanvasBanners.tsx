@@ -1,0 +1,189 @@
+import { Button } from '@heroui/react'
+import type { CanvasItem, NodeStatus, Plan } from '@/api/generated/model'
+import { nodeDisplayName, type Step } from './model'
+import type { Catalogue } from './schema'
+
+interface CanvasBannersProps {
+  executionWarning?: string
+  conflict: boolean
+  draftError: string
+  draftConflictError: boolean
+  validationError: string
+  draftReady: boolean
+  draftUnavailable: boolean
+  corruptedMessage: string
+  pendingDraft?: { unavailable?: boolean }
+  saved?: CanvasItem
+  dirty: boolean
+  busy: boolean
+  error?: string
+  hasModal: boolean
+  failed?: NodeStatus
+  pending: Step[]
+  author: boolean
+  plan: Plan
+  specs: Catalogue
+  onRetrySync: () => void
+  onReopen: () => void
+  onDiscard: () => void
+  onRestorePendingDraft: () => void
+  onLocateNode: (nodeId: string) => void
+  onInspectPendingPython: (node: Step) => void
+}
+
+export function CanvasBanners({
+  executionWarning,
+  conflict,
+  draftError,
+  draftConflictError,
+  validationError,
+  draftReady,
+  draftUnavailable,
+  corruptedMessage,
+  pendingDraft,
+  saved,
+  dirty,
+  busy,
+  error,
+  hasModal,
+  failed,
+  pending,
+  author,
+  plan,
+  specs,
+  onRetrySync,
+  onReopen,
+  onDiscard,
+  onRestorePendingDraft,
+  onLocateNode,
+  onInspectPendingPython,
+}: CanvasBannersProps) {
+  const showDraftUnavailable = draftUnavailable && draftReady && !corruptedMessage
+  const hasAlerts = Boolean(
+    executionWarning ||
+    conflict ||
+    draftError ||
+    validationError ||
+    (pendingDraft && !corruptedMessage) ||
+    showDraftUnavailable ||
+    (error && !hasModal) ||
+    pending.length > 0,
+  )
+
+  if (!hasAlerts) return null
+
+  return (
+    <div
+      role="region"
+      aria-label="画布状态"
+      className="grid max-h-28 shrink-0 gap-1 overflow-y-auto overscroll-contain border-b border-separator bg-surface-secondary/50 px-3 py-1.5 text-xs"
+    >
+      {executionWarning && (
+        <p role="alert" className="rounded-sm bg-warning-soft px-2.5 py-1 text-warning-soft-foreground">
+          {executionWarning}
+        </p>
+      )}
+      {(conflict || draftError || validationError) && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-sm bg-warning-soft px-2.5 py-1 text-warning-soft-foreground"
+        >
+          <span>
+            {conflict ? '正式画布或数据集已更新。已保留原草稿，不能覆盖新版本。' : draftError || validationError}
+          </span>
+          {draftError && !draftConflictError && (
+            <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onRetrySync}>
+              重试同步
+            </Button>
+          )}
+          <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onReopen}>
+            重新打开
+          </Button>
+          {draftConflictError && draftReady && (
+            <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onDiscard}>
+              丢弃个人草稿
+            </Button>
+          )}
+        </div>
+      )}
+      {pendingDraft && !corruptedMessage && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-sm bg-accent-soft px-2.5 py-1 text-accent-soft-foreground"
+        >
+          <span>
+            {pendingDraft.unavailable
+              ? '当前查看正式版本。检测到一份已失效的个人草稿，丢弃不会影响正式版本。'
+              : '当前运行并查看正式版本。检测到您有一份未恢复的个人草稿。'}
+          </span>
+          {!pendingDraft.unavailable && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              isDisabled={busy}
+              onPress={onRestorePendingDraft}
+            >
+              恢复个人草稿
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onDiscard}>
+            丢弃个人草稿
+          </Button>
+        </div>
+      )}
+      {showDraftUnavailable && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-sm bg-warning-soft px-2.5 py-1 text-warning-soft-foreground"
+        >
+          <span>
+            个人草稿依赖的数据集或权限已不可用。
+            {saved ? '当前显示正式版本。丢弃草稿不会修改正式版本。' : '丢弃草稿后可重新创建画布。'}
+          </span>
+          <Button size="sm" variant="outline" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onDiscard}>
+            {!saved ? '丢弃草稿并重新开始' : '丢弃个人草稿'}
+          </Button>
+        </div>
+      )}
+      {error && !hasModal && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-sm bg-danger-soft px-2.5 py-1 text-danger-soft-foreground"
+        >
+          <span>{error}</span>
+          {failed && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-xs"
+              onPress={() => {
+                onLocateNode(failed.node_id)
+              }}
+            >
+              查看失败节点 · {nodeDisplayName(plan, failed.node_id, specs)}
+            </Button>
+          )}
+        </div>
+      )}
+      {pending.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-sm bg-warning-soft px-2.5 py-1 text-warning-soft-foreground">
+          <span>Python 代码待确认，画布暂不能运行。</span>
+          {pending.map((n) => (
+            <Button
+              key={n.id}
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              onPress={() => {
+                onInspectPendingPython(n)
+              }}
+            >
+              {author && saved?.can_edit && !dirty ? '核对并确认' : '查看代码'} · {nodeDisplayName(plan, n.id, specs)}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

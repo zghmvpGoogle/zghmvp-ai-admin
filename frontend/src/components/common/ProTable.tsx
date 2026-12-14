@@ -90,6 +90,8 @@ export interface ProTableProps<TRow extends RowData> {
   activeRowId?: string | null
   onRowClick?: (row: TRow) => void
   maxBodyHeightClassName?: string
+  /** 外观形态：'card'（默认带卡片框与工具栏）或 'embedded'（无外框与卡片标题栏，适用于结果区等内嵌场景） */
+  chrome?: 'card' | 'embedded'
 }
 
 const proTableFeatures = tableFeatures({
@@ -192,6 +194,7 @@ export function ProTable<TRow extends RowData>({
   activeRowId = null,
   onRowClick,
   maxBodyHeightClassName,
+  chrome = 'card',
 }: ProTableProps<TRow>) {
   const tableInstanceId = useId()
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -332,114 +335,118 @@ export function ProTable<TRow extends RowData>({
       ? [...baseSizeOptions, pagination.pageSize].sort((a, b) => a - b)
       : [...baseSizeOptions]
 
-  return (
-    <Card className="min-w-0 overflow-hidden rounded-lg border border-separator bg-surface p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-base font-semibold text-foreground">{title}</h2>
-            {formattedTotalText !== null && !isLoading && errorMessage === null ? (
-              <span className="text-xs text-muted tabular-nums">{formattedTotalText}</span>
-            ) : null}
+  const embedded = chrome === 'embedded'
+  const content = (
+    <>
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator px-4 py-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-base font-semibold text-foreground">{title}</h2>
+              {formattedTotalText !== null && !isLoading && errorMessage === null ? (
+                <span className="text-xs text-muted tabular-nums">{formattedTotalText}</span>
+              ) : null}
+            </div>
+            {description ? <p className="text-xs text-muted">{description}</p> : null}
           </div>
-          {description ? <p className="text-xs text-muted">{description}</p> : null}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {secondaryActions}
-          {primaryActions}
+          <div className="flex flex-wrap items-center gap-2">
+            {secondaryActions}
+            {primaryActions}
 
-          {onRefresh ? (
-            <Button
-              variant="outline"
-              isDisabled={isFetching || isRefreshDisabled}
-              onPress={() => {
-                onRefresh()
-              }}
-            >
-              <RefreshCw className={`size-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
-              刷新
-            </Button>
-          ) : null}
-
-          <Dropdown>
-            <Button isIconOnly variant="outline" aria-label="表格密度">
-              <Rows3 className="size-3.5" aria-hidden="true" />
-            </Button>
-            <Dropdown.Popover className="min-w-[132px]">
-              <Dropdown.Menu
-                aria-label="选择表格密度"
-                selectionMode="single"
-                selectedKeys={new Set([density])}
-                onSelectionChange={(keys) => {
-                  const selected = Array.from(keys)[0]
-                  if (selected === 'comfortable' || selected === 'default' || selected === 'compact') {
-                    setDensity(selected)
-                  }
+            {onRefresh ? (
+              <Button
+                variant="outline"
+                isDisabled={isFetching || isRefreshDisabled}
+                onPress={() => {
+                  onRefresh()
                 }}
               >
-                <Dropdown.Section>
-                  <Header>表格密度</Header>
-                  {DENSITY_OPTIONS.map((opt) => (
-                    <Dropdown.Item key={opt.key} id={opt.key} textValue={opt.label}>
-                      <Dropdown.ItemIndicator />
-                      <Label>{opt.label}</Label>
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Section>
-              </Dropdown.Menu>
-            </Dropdown.Popover>
-          </Dropdown>
-
-          {hideableColumns.length > 0 ? (
-            <Popover>
-              <Button isIconOnly variant="outline" aria-label="列设置">
-                <Columns3 className="size-3.5" aria-hidden="true" />
+                <RefreshCw className={`size-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+                刷新
               </Button>
-              <Popover.Content placement="bottom end" className="w-56">
-                <Popover.Dialog className="p-3">
-                  <div className="mb-2 flex items-center justify-between border-b border-separator pb-2">
-                    <Popover.Heading className="text-xs font-semibold text-foreground">列展示设置</Popover.Heading>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setColumnVisibility({})
-                      }}
-                      className="rounded-sm px-1.5 py-0.5 text-xs text-link transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
-                    >
-                      重置列
-                    </button>
-                  </div>
-                  <div className="flex max-h-64 flex-col gap-2 overflow-y-auto overscroll-contain">
-                    {hideableColumns.map((column) => {
-                      const meta = column.columnDef.meta as ProTableCellMeta<TRow> | undefined
-                      const labelText =
-                        meta?.spec.headerLabel ?? (typeof meta?.spec.header === 'string' ? meta.spec.header : column.id)
-                      const isVisible = columnVisibility[column.id] !== false
-                      return (
-                        <Checkbox
-                          key={column.id}
-                          isSelected={isVisible}
-                          onChange={(checked) => {
-                            column.toggleVisibility(checked)
-                          }}
-                        >
-                          <Checkbox.Content className="text-xs text-foreground">
-                            <Checkbox.Control>
-                              <Checkbox.Indicator />
-                            </Checkbox.Control>
-                            {labelText}
-                          </Checkbox.Content>
-                        </Checkbox>
-                      )
-                    })}
-                  </div>
-                </Popover.Dialog>
-              </Popover.Content>
-            </Popover>
-          ) : null}
+            ) : null}
+
+            <Dropdown>
+              <Button isIconOnly variant="outline" aria-label="表格密度">
+                <Rows3 className="size-3.5" aria-hidden="true" />
+              </Button>
+              <Dropdown.Popover className="min-w-[132px]">
+                <Dropdown.Menu
+                  aria-label="选择表格密度"
+                  selectionMode="single"
+                  selectedKeys={new Set([density])}
+                  onSelectionChange={(keys) => {
+                    const selected = Array.from(keys)[0]
+                    if (selected === 'comfortable' || selected === 'default' || selected === 'compact') {
+                      setDensity(selected)
+                    }
+                  }}
+                >
+                  <Dropdown.Section>
+                    <Header>表格密度</Header>
+                    {DENSITY_OPTIONS.map((opt) => (
+                      <Dropdown.Item key={opt.key} id={opt.key} textValue={opt.label}>
+                        <Dropdown.ItemIndicator />
+                        <Label>{opt.label}</Label>
+                      </Dropdown.Item>
+                    ))}
+                  </Dropdown.Section>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+
+            {hideableColumns.length > 0 ? (
+              <Popover>
+                <Button isIconOnly variant="outline" aria-label="列设置">
+                  <Columns3 className="size-3.5" aria-hidden="true" />
+                </Button>
+                <Popover.Content placement="bottom end" className="w-56">
+                  <Popover.Dialog className="p-3">
+                    <div className="mb-2 flex items-center justify-between border-b border-separator pb-2">
+                      <Popover.Heading className="text-xs font-semibold text-foreground">列展示设置</Popover.Heading>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setColumnVisibility({})
+                        }}
+                        className="rounded-sm px-1.5 py-0.5 text-xs text-link transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
+                      >
+                        重置列
+                      </button>
+                    </div>
+                    <div className="flex max-h-64 flex-col gap-2 overflow-y-auto overscroll-contain">
+                      {hideableColumns.map((column) => {
+                        const meta = column.columnDef.meta as ProTableCellMeta<TRow> | undefined
+                        const labelText =
+                          meta?.spec.headerLabel ??
+                          (typeof meta?.spec.header === 'string' ? meta.spec.header : column.id)
+                        const isVisible = columnVisibility[column.id] !== false
+                        return (
+                          <Checkbox
+                            key={column.id}
+                            isSelected={isVisible}
+                            onChange={(checked) => {
+                              column.toggleVisibility(checked)
+                            }}
+                          >
+                            <Checkbox.Content className="text-xs text-foreground">
+                              <Checkbox.Control>
+                                <Checkbox.Indicator />
+                              </Checkbox.Control>
+                              {labelText}
+                            </Checkbox.Content>
+                          </Checkbox>
+                        )
+                      })}
+                    </div>
+                  </Popover.Dialog>
+                </Popover.Content>
+              </Popover>
+            ) : null}
+          </div>
         </div>
-      </div>
+      )}
 
       {selectable && selectedIdsList.length > 0 ? (
         <div
@@ -490,7 +497,7 @@ export function ProTable<TRow extends RowData>({
             data-table-scroll="true"
             data-ping-left={pingLeft ? 'true' : 'false'}
             data-ping-right={pingRight ? 'true' : 'false'}
-            className={`@container relative w-full overflow-x-auto ${maxBodyHeightClassName ?? ''}`.trim()}
+            className={`@container relative w-full ${embedded ? 'min-h-0 flex-1 overflow-auto overscroll-contain' : 'overflow-x-auto'} ${maxBodyHeightClassName ?? ''}`.trim()}
           >
             <table
               role="grid"
@@ -498,7 +505,7 @@ export function ProTable<TRow extends RowData>({
               data-density={density}
               className={`w-full border-separate border-spacing-0 text-left text-[13px] ${minTableWidthClassName}`}
             >
-              <thead>
+              <thead className={embedded ? 'sticky top-0 z-10' : undefined}>
                 {table.getHeaderGroups().map((headerGroup) => {
                   const visibleHeaders = headerGroup.headers
                   const firstFixedRightIndex = visibleHeaders.findIndex((h) => {
@@ -513,7 +520,7 @@ export function ProTable<TRow extends RowData>({
                     }
                   }
                   return (
-                    <tr key={headerGroup.id} role="row" className="h-10 bg-surface-secondary">
+                    <tr key={headerGroup.id} role="row" className={`${embedded ? 'h-9' : 'h-10'} bg-surface-secondary`}>
                       {selectable ? (
                         <th
                           role="columnheader"
@@ -759,7 +766,9 @@ export function ProTable<TRow extends RowData>({
           </div>
 
           {pagination ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator px-4 py-3">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 border-t border-separator ${embedded ? 'shrink-0 px-3 py-1.5' : 'px-4 py-3'}`}
+            >
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-muted tabular-nums">
                   共 {formatNumber(pagination.total)} 条，第 {formatNumber(pagination.page)} /{' '}
@@ -845,6 +854,12 @@ export function ProTable<TRow extends RowData>({
           ) : null}
         </>
       )}
-    </Card>
+    </>
   )
+
+  if (embedded) {
+    return <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">{content}</div>
+  }
+
+  return <Card className="min-w-0 overflow-hidden rounded-lg border border-separator bg-surface p-0">{content}</Card>
 }

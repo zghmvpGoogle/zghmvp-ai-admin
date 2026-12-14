@@ -1,0 +1,361 @@
+import { Button, Chip, Popover } from '@heroui/react'
+import {
+  AlertTriangle,
+  Eye,
+  FolderOpen,
+  Keyboard,
+  LayoutDashboard,
+  Lock,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
+  Plus,
+  Redo2,
+  Save,
+  Undo2,
+} from 'lucide-react'
+import { useId } from 'react'
+import type { CanvasItem } from '@/api/generated/model'
+import { formatNumber } from '@/lib/format'
+import { CANVAS_SHORTCUT_GROUPS, formatShortcut, type CanvasCommandMap } from './commands'
+import { Dialog } from './Dialogs'
+
+interface CanvasHeaderProps {
+  saved?: CanvasItem
+  collapsed: boolean
+  canToggleLibrary: boolean
+  catalogFailed: boolean
+  manage: boolean
+  editable: boolean
+  execute: boolean
+  busy: boolean
+  dirty: boolean
+  corruptedMessage: string
+  draftError: string
+  draftStatus: string
+  draftReady: boolean
+  draftUnavailable: boolean
+  conflict: boolean
+  pendingDraft: boolean
+  problemCount: number
+  running: boolean
+  cancelling: boolean
+  commands: CanvasCommandMap
+  onToggleLibrary: () => void
+  onNew: () => void
+  onOpenLibrary: () => void
+  onDiscardDraft: () => void
+  onLocateFirstProblem: () => void
+  onCancelRun: () => void
+}
+
+function HeaderTooltipButton({
+  tooltip,
+  children,
+}: {
+  tooltip?: string
+  disabled?: boolean
+  children: React.ReactElement
+}) {
+  return (
+    <span className="inline-flex" title={tooltip}>
+      {children}
+    </span>
+  )
+}
+
+export function CanvasHeader({
+  saved,
+  collapsed,
+  canToggleLibrary,
+  catalogFailed,
+  manage,
+  editable,
+  execute,
+  busy,
+  dirty,
+  corruptedMessage,
+  draftError,
+  draftStatus,
+  draftReady,
+  draftUnavailable,
+  conflict,
+  pendingDraft,
+  problemCount,
+  running,
+  cancelling,
+  commands,
+  onToggleLibrary,
+  onNew,
+  onOpenLibrary,
+  onDiscardDraft,
+  onLocateFirstProblem,
+  onCancelRun,
+}: CanvasHeaderProps) {
+  const saveReasonId = useId()
+  const runReasonId = useId()
+
+  const statusLabel = corruptedMessage
+    ? '定义异常'
+    : dirty
+      ? draftError
+        ? '未同步'
+        : draftStatus || '未保存'
+      : pendingDraft
+        ? '正式版（含未恢复草稿）'
+        : saved
+          ? `版本 ${formatNumber(saved.version)}`
+          : '新建'
+
+  const statusColor: 'danger' | 'warning' | 'accent' | 'default' = corruptedMessage
+    ? 'danger'
+    : draftError || conflict || draftUnavailable
+      ? 'warning'
+      : dirty
+        ? 'accent'
+        : 'default'
+
+  const showDraftPopover = (dirty || conflict || draftUnavailable || pendingDraft) && draftReady && !corruptedMessage
+  const showReadOnlyBadge = !editable && !catalogFailed && !corruptedMessage && Boolean(saved)
+
+  return (
+    <header className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-separator bg-surface px-3">
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
+        {canToggleLibrary && (
+          <HeaderTooltipButton
+            disabled={catalogFailed}
+            tooltip={`${collapsed ? '展开节点库' : '收起节点库'} (${formatShortcut('⌘B')})`}
+          >
+            <Button
+              size="sm"
+              variant="ghost"
+              isIconOnly
+              aria-controls="canvas-library"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? '展开节点库' : '收起节点库'}
+              isDisabled={catalogFailed}
+              onPress={onToggleLibrary}
+            >
+              {collapsed ? <PanelLeftOpen size={15} aria-hidden /> : <PanelLeftClose size={15} aria-hidden />}
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        <h1 className="min-w-0 truncate text-sm font-semibold text-foreground" title={saved?.name ?? '分析画布'}>
+          {saved?.name ?? '分析画布'}
+        </h1>
+
+        {showDraftPopover ? (
+          <Popover>
+            <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5" aria-label={`画布状态：${statusLabel}`}>
+              <Chip size="sm" variant="soft" color={statusColor}>
+                {statusLabel}
+              </Chip>
+            </Button>
+            <Popover.Content placement="bottom start" className="w-72">
+              <Popover.Dialog className="grid gap-2 p-3 text-xs">
+                <Popover.Heading className="text-xs font-semibold text-foreground">
+                  {draftUnavailable ? '个人草稿已不可用' : '个人草稿状态'}
+                </Popover.Heading>
+                <p className="text-muted">
+                  {draftUnavailable
+                    ? saved
+                      ? '个人草稿依赖的数据集或权限已不可用。当前显示正式版本，丢弃草稿不会修改正式版本。'
+                      : '个人草稿依赖的数据集或权限已不可用，丢弃草稿后可重新创建画布。'
+                    : '个人草稿仅本人可见，正式保存后协作者才能查看更新。'}
+                </p>
+                <div className="flex justify-end gap-1.5 pt-1">
+                  <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={onDiscardDraft}>
+                    {draftUnavailable && !saved ? '丢弃草稿并重新开始' : '丢弃个人草稿'}
+                  </Button>
+                </div>
+              </Popover.Dialog>
+            </Popover.Content>
+          </Popover>
+        ) : (
+          <Chip size="sm" variant="soft" color={statusColor} className="shrink-0 whitespace-nowrap">
+            {statusLabel}
+          </Chip>
+        )}
+
+        {showReadOnlyBadge && (
+          <Chip size="sm" variant="soft" color="default" className="shrink-0 whitespace-nowrap">
+            <Lock size={11} className="me-1 inline" aria-hidden />
+            只读
+          </Chip>
+        )}
+
+        {problemCount > 0 && !corruptedMessage && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 shrink-0 gap-1 px-1.5 text-xs text-warning-soft-foreground"
+            onPress={onLocateFirstProblem}
+          >
+            <AlertTriangle size={13} aria-hidden />
+            <span className="tabular-nums">{formatNumber(problemCount)} 个问题</span>
+          </Button>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {manage && (
+          <Button size="sm" variant="ghost" isDisabled={busy} onPress={onNew}>
+            <Plus size={14} aria-hidden />
+            <span className="hidden sm:inline">新建</span>
+          </Button>
+        )}
+        <Button size="sm" variant="outline" isDisabled={busy} onPress={onOpenLibrary}>
+          <FolderOpen size={14} aria-hidden />
+          画布与配方
+        </Button>
+
+        {editable && !catalogFailed && (
+          <>
+            <span className="mx-0.5 h-4 w-px bg-separator" aria-hidden />
+            <HeaderTooltipButton disabled={!commands.undo.enabled} tooltip={`撤销 (${formatShortcut('⌘Z')})`}>
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                aria-label="撤销"
+                isDisabled={!commands.undo.enabled}
+                onPress={commands.undo.run}
+              >
+                <Undo2 size={15} aria-hidden />
+              </Button>
+            </HeaderTooltipButton>
+            <HeaderTooltipButton disabled={!commands.redo.enabled} tooltip={`重做 (${formatShortcut('⇧⌘Z')})`}>
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                aria-label="重做"
+                isDisabled={!commands.redo.enabled}
+                onPress={commands.redo.run}
+              >
+                <Redo2 size={15} aria-hidden />
+              </Button>
+            </HeaderTooltipButton>
+            <HeaderTooltipButton disabled={!commands.autoLayout.enabled} tooltip="一键自动整理节点布局">
+              <Button
+                size="sm"
+                variant="ghost"
+                isDisabled={!commands.autoLayout.enabled}
+                onPress={commands.autoLayout.run}
+              >
+                <LayoutDashboard size={14} aria-hidden />
+                <span className="hidden md:inline">自动布局</span>
+              </Button>
+            </HeaderTooltipButton>
+            <HeaderTooltipButton
+              disabled={!commands.save.enabled}
+              tooltip={
+                commands.save.disabledReason
+                  ? `保存不可用：${commands.save.disabledReason}`
+                  : `保存画布 (${formatShortcut('⌘S')})`
+              }
+            >
+              <Button
+                size="sm"
+                variant={dirty ? 'secondary' : 'outline'}
+                isDisabled={!commands.save.enabled}
+                aria-describedby={commands.save.disabledReason ? saveReasonId : undefined}
+                onPress={commands.save.run}
+              >
+                <Save size={14} aria-hidden />
+                保存画布
+              </Button>
+            </HeaderTooltipButton>
+          </>
+        )}
+
+        {!running && !cancelling && execute && !catalogFailed && dirty && commands.previewNode.enabled && (
+          <HeaderTooltipButton tooltip={`按当前草稿预览选中节点 (${formatShortcut('⌘↵')})`}>
+            <Button size="sm" variant="secondary" aria-label="预览当前节点" onPress={commands.previewNode.run}>
+              <Eye size={14} aria-hidden />
+              <span className="hidden lg:inline">预览当前节点</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {running ? (
+          <HeaderTooltipButton tooltip="取消本次运行">
+            <Button size="sm" variant="outline" onPress={onCancelRun}>
+              取消运行
+            </Button>
+          </HeaderTooltipButton>
+        ) : cancelling ? (
+          <HeaderTooltipButton tooltip="正在取消上一次运行，请稍候">
+            <Button size="sm" variant="outline" isDisabled isPending aria-describedby={runReasonId}>
+              正在取消…
+            </Button>
+          </HeaderTooltipButton>
+        ) : (
+          execute &&
+          !catalogFailed && (
+            <HeaderTooltipButton
+              tooltip={
+                commands.run.disabledReason
+                  ? `运行不可用：${commands.run.disabledReason}`
+                  : `运行已保存正式画布 (${formatShortcut('⌘↵')})`
+              }
+            >
+              <Button
+                size="sm"
+                variant="primary"
+                isDisabled={!commands.run.enabled}
+                aria-describedby={commands.run.disabledReason ? runReasonId : undefined}
+                onPress={commands.run.run}
+              >
+                <Play size={14} aria-hidden />
+                运行画布
+              </Button>
+            </HeaderTooltipButton>
+          )
+        )}
+
+        <HeaderTooltipButton tooltip="快捷键说明 (?)">
+          <Button size="sm" variant="ghost" isIconOnly aria-label="快捷键说明" onPress={commands.openShortcuts.run}>
+            <Keyboard size={15} aria-hidden />
+          </Button>
+        </HeaderTooltipButton>
+      </div>
+
+      {!catalogFailed && commands.save.disabledReason && (
+        <span id={saveReasonId} className="sr-only">
+          保存不可用：{commands.save.disabledReason}
+        </span>
+      )}
+      {!catalogFailed && commands.run.disabledReason && (
+        <span id={runReasonId} className="sr-only">
+          运行不可用：{commands.run.disabledReason}
+        </span>
+      )}
+    </header>
+  )
+}
+
+export function ShortcutsDialog({ close }: { close: () => void }) {
+  return (
+    <Dialog title="画布快捷键" close={close}>
+      <div className="grid gap-4 text-sm">
+        {CANVAS_SHORTCUT_GROUPS.map((group) => (
+          <section key={group.title} className="grid gap-1.5">
+            <h3 className="text-xs font-semibold text-muted">{group.title}</h3>
+            <div className="grid gap-1 rounded-md border border-separator bg-surface-secondary/40 p-2">
+              {group.items.map((item) => (
+                <div key={item.keys} className="flex items-center justify-between gap-3 py-1">
+                  <span className="text-foreground">{item.label}</span>
+                  <kbd className="rounded-sm border border-separator bg-surface px-1.5 py-0.5 font-mono text-xs text-muted">
+                    {formatShortcut(item.keys)}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </Dialog>
+  )
+}

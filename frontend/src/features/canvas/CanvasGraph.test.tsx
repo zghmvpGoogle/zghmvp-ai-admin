@@ -15,9 +15,9 @@ vi.mock('@xyflow/react', async (original) => {
     ...(await original<typeof import('@xyflow/react')>()),
     ReactFlow: ({ children }: { children: ReactNode }) => children,
     Background: () => null,
-    useReactFlow: () => ({ fitView, getNodesBounds: bounds }),
+    useReactFlow: () => ({ fitView, getNodesBounds: bounds, zoomIn: vi.fn(), zoomOut: vi.fn(), zoomTo: vi.fn() }),
     useReactFlowStoreApi: () => ({ viewportStore }),
-    useViewportStore: () => viewport.width,
+    useViewportStore: (selector?: (s: typeof viewport) => unknown) => (selector ? selector(viewport) : viewport.width),
   }
 })
 
@@ -66,4 +66,37 @@ it('展开节点库后按新高度核对一次，仅调整被裁切的选中节�
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('侧栏展开或收起导致容器宽度变化时，不误触发 fitView 重置视角', async () => {
+  fitView.mockClear()
+  viewport.width = 640
+  const props = {
+    draft: { ...draftOf(), selected: 'total' },
+    specs: {},
+    fitRequest: 0,
+    results: {},
+    progress: [],
+    disabled: false,
+    edit: vi.fn(),
+    select: vi.fn(),
+    datasets: [],
+    schema: {},
+    issues: [],
+    drop: vi.fn(),
+    configure: vi.fn(),
+  }
+  const { rerender } = render(<CanvasGraph {...props} />)
+  await waitFor(() => {
+    expect(fitView).toHaveBeenCalledTimes(1)
+  })
+  fitView.mockClear()
+  viewport.width = 960
+  rerender(<CanvasGraph {...props} />)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(fitView).not.toHaveBeenCalled()
+  rerender(<CanvasGraph {...props} fitRequest={1} />)
+  await waitFor(() => {
+    expect(fitView).toHaveBeenCalledTimes(1)
+  })
 })

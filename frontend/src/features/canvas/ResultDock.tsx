@@ -1,11 +1,38 @@
 import { Button, Tabs } from '@heroui/react'
-import { ChevronDown, ChevronUp, Crosshair, Maximize2, Minimize2, PanelBottom } from 'lucide-react'
-import { createContext, useContext, useId, useLayoutEffect, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, Crosshair, Eye, Maximize2, Minimize2, PanelBottom } from 'lucide-react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { DatasetItem, NodeStatus } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
-import { address, incoming, nodeDisplayName, rowSummary, structure, type Draft, type Results } from './model'
+import {
+  address,
+  incoming,
+  modes,
+  nodeDisplayName,
+  rowSummary,
+  structure,
+  type Display,
+  type Draft,
+  type Results,
+} from './model'
+import {
+  defaultDisplayForNode,
+  resolveDisplayControls,
+  RESULT_VIEWS,
+  ResultPanel,
+  RunProgressList,
+  type ResultView,
+} from './ResultPanel'
 import { specFor, type Catalogue } from './schema'
-import { ResultPanel } from './ResultPanel'
 
 const minimum = 25
 const maximum = 70
@@ -24,12 +51,46 @@ interface WorkbenchControlState {
 const WorkbenchContext = createContext<WorkbenchControlState | null>(null)
 
 // 最大化只覆盖工作区，保留画布实例、相机、面板高度与键盘焦点。
-export function Workbench({ children, dock }: { children: ReactNode; dock: ReactNode }) {
+export function Workbench({
+  children,
+  dock,
+  defaultCollapsed = false,
+  autoExpandSignal = 0,
+  toggleSignal = 0,
+  collapsedSummary,
+}: {
+  children: ReactNode
+  dock: ReactNode
+  defaultCollapsed?: boolean
+  autoExpandSignal?: number
+  toggleSignal?: number
+  collapsedSummary?: string
+}) {
   const [size, resize] = useState(40)
   const [maximized, maximize] = useState(false)
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(defaultCollapsed)
   const [hosted, setHosted] = useState(false)
+  const lastAutoExpand = useRef(autoExpandSignal)
+  const lastToggle = useRef(toggleSignal)
   const id = useId()
+
+  useEffect(() => {
+    if (autoExpandSignal > lastAutoExpand.current) {
+      lastAutoExpand.current = autoExpandSignal
+      setCollapsed(false)
+    }
+  }, [autoExpandSignal])
+
+  useEffect(() => {
+    if (toggleSignal > lastToggle.current) {
+      lastToggle.current = toggleSignal
+      setCollapsed((prev) => {
+        if (!prev && maximized) maximize(false)
+        return !prev
+      })
+    }
+  }, [toggleSignal, maximized])
+
   const controls: WorkbenchControlState = {
     collapsed,
     maximized,
@@ -49,7 +110,7 @@ export function Workbench({ children, dock }: { children: ReactNode; dock: React
   }
   return (
     <WorkbenchContext.Provider value={controls}>
-      <div className="relative flex min-h-[460px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-separator bg-surface shadow-surface">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
         <div inert={maximized} className="flex min-h-0 min-w-0 flex-1">
           {children}
         </div>
@@ -71,7 +132,7 @@ export function Workbench({ children, dock }: { children: ReactNode; dock: React
               aria-valuemax={maximum}
               aria-valuetext={`结果区占 ${formatNumber(size)}%`}
               title="拖动或按上下方向键调整高度，双击还原"
-              className="group absolute inset-x-0 -top-3 z-10 flex h-6 cursor-row-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+              className="group absolute inset-x-0 -top-2.5 z-10 flex h-5 cursor-row-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
               onPointerDown={(e) => {
                 if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId)
               }}
@@ -101,14 +162,15 @@ export function Workbench({ children, dock }: { children: ReactNode; dock: React
             </div>
           )}
           {collapsed ? (
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
-              <span className="flex items-center gap-1.5 font-semibold">
-                <PanelBottom size={15} aria-hidden />
-                节点结果（已折叠）
-              </span>
-              <div className="flex items-center gap-1">
+            <div className="flex h-9 items-center justify-between gap-2 px-3 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <PanelBottom size={14} className="shrink-0 text-muted" aria-hidden />
+                <span className="shrink-0 font-semibold text-foreground">节点结果（已折叠）</span>
+                {collapsedSummary && <span className="truncate text-muted tabular-nums">{collapsedSummary}</span>}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <Button size="sm" variant="ghost" isIconOnly aria-label="展开结果区" onPress={controls.toggleCollapsed}>
-                  <ChevronUp size={16} aria-hidden />
+                  <ChevronUp size={15} aria-hidden />
                 </Button>
                 <Button
                   size="sm"
@@ -117,14 +179,14 @@ export function Workbench({ children, dock }: { children: ReactNode; dock: React
                   aria-label="最大化结果区"
                   onPress={controls.toggleMaximized}
                 >
-                  <Maximize2 size={16} aria-hidden />
+                  <Maximize2 size={15} aria-hidden />
                 </Button>
               </div>
             </div>
           ) : (
             <>
               {!hosted && (
-                <div className="flex shrink-0 items-center justify-end gap-1 px-2 pt-2">
+                <div className="flex shrink-0 items-center justify-end gap-1 px-2 pt-1.5">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -132,7 +194,7 @@ export function Workbench({ children, dock }: { children: ReactNode; dock: React
                     aria-label="折叠结果区"
                     onPress={controls.toggleCollapsed}
                   >
-                    <ChevronDown size={16} aria-hidden />
+                    <ChevronDown size={15} aria-hidden />
                   </Button>
                   <Button
                     size="sm"
@@ -141,7 +203,7 @@ export function Workbench({ children, dock }: { children: ReactNode; dock: React
                     aria-label={maximized ? '还原结果区' : '最大化结果区'}
                     onPress={controls.toggleMaximized}
                   >
-                    {maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+                    {maximized ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
                   </Button>
                 </div>
               )}
@@ -166,24 +228,26 @@ function DockWindowActions() {
   }, [setHosted])
   if (!controls) return null
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex shrink-0 items-center gap-0.5">
       <Button
         size="sm"
         variant="ghost"
         isIconOnly
+        className="size-7 min-w-7"
         aria-label={controls.collapsed ? '展开结果区' : '折叠结果区'}
         onPress={controls.toggleCollapsed}
       >
-        {controls.collapsed ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+        {controls.collapsed ? <ChevronUp size={15} aria-hidden /> : <ChevronDown size={15} aria-hidden />}
       </Button>
       <Button
         size="sm"
         variant="ghost"
         isIconOnly
+        className="size-7 min-w-7"
         aria-label={controls.maximized ? '还原结果区' : '最大化结果区'}
         onPress={controls.toggleMaximized}
       >
-        {controls.maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+        {controls.maximized ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
       </Button>
     </div>
   )
@@ -231,20 +295,40 @@ export function ResultDock({
   hint,
 }: Props) {
   const { plan, selected } = draft
+  const [view, setView] = useState<ResultView>('数据')
+  const [displayOverrides, setDisplayOverrides] = useState<Record<string, Display>>({})
+
+  const nodeNames = useMemo(
+    () => new Map(plan.nodes.map((n) => [n.id, nodeDisplayName(plan, n.id, specs)])),
+    [plan, specs],
+  )
+
   const node = plan.nodes.find((n) => n.id === selected)
   if (!node)
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-separator px-3 py-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <PanelBottom size={16} aria-hidden />
-            节点结果
-          </h2>
+        <div className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <PanelBottom size={14} className="shrink-0 text-muted" aria-hidden />
+            <h2 className="shrink-0 text-xs font-semibold text-foreground">节点结果</h2>
+            {progress.length > 0 && (
+              <span className="truncate text-xs text-muted tabular-nums">
+                最近运行 {formatNumber(progress.length)} 个节点
+              </span>
+            )}
+          </div>
           <DockWindowActions />
         </div>
-        <p className="m-auto px-3 pb-6 text-center text-sm text-muted">选择一个节点查看输入、输出和运行结果。</p>
+        {progress.length > 0 ? (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
+            <RunProgressList progress={progress} nodeNames={nodeNames} locateNode={locateNode} />
+          </div>
+        ) : (
+          <p className="m-auto px-3 pb-4 text-center text-xs text-muted">选择一个节点查看输入、输出和运行结果。</p>
+        )}
       </div>
     )
+
   const spec = specFor(specs, node.type)
   const nodeName = nodeDisplayName(plan, node.id, specs)
   const edges = incoming(plan, selected)
@@ -276,6 +360,19 @@ export function ResultDock({
       : 'display' in source.config
         ? `display:${source.config.display ?? 'table'}`
         : 'default'
+  const displayKey = `${active}:${key}:${panelKey}`
+  const requestedDisplay = displayOverrides[displayKey] ?? defaultDisplayForNode(source, !!edge)
+  const { switchable, issue, display, canToggleChartTable } = resolveDisplayControls({
+    node: source,
+    input: !!edge,
+    personal: info.personal,
+    grouped: info.grouped,
+    result: activeResult,
+    requested: requestedDisplay,
+  })
+  const setDisplay = (next: Display) => {
+    setDisplayOverrides((prev) => ({ ...prev, [displayKey]: next }))
+  }
 
   const ports = [
     ...spec.outputs.map((p) => ({
@@ -293,98 +390,167 @@ export function ResultDock({
       }
     }),
   ]
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* 层级 1：标题行（固定不滚动） */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-2">
-        <h2 className="min-w-0 text-sm font-semibold wrap-anywhere">
+      {/* 唯一单行 Header（38px）：左侧端口 + 视图切换，中部状态与摘要，右侧展示模式 + 定位/预览/窗口控制 */}
+      <div className="flex h-[38px] shrink-0 items-center gap-2 overflow-x-auto border-b border-separator bg-surface px-2.5">
+        <h2 className="sr-only">
           {label} · {edge ? '输入来源' : '节点结果'}
         </h2>
-        {summaryText && <span className="text-xs text-muted tabular-nums">{summaryText}</span>}
-        {!!candidate && !!result && (
-          <span role="status" className="rounded-sm bg-accent-soft px-2 py-0.5 text-xs text-accent-soft-foreground">
-            候选预览 · 尚未正式保存
-          </span>
-        )}
-        <div className="ms-auto flex flex-wrap items-center gap-1">
-          {locateNode && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`定位${sourceName}`}
-              onPress={() => {
-                locateNode(source.id)
-              }}
-            >
-              <Crosshair size={14} aria-hidden />
-              定位节点
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            isDisabled={disabled}
-            onPress={() => {
-              preview(source.id, output)
-            }}
-          >
-            {edge ? '预览上游端口' : '预览节点'}
-          </Button>
-          <DockWindowActions />
-        </div>
-      </div>
-
-      {/* 层级 2：端口选择 + 层级 3 & 4：视图 Tabs 与单一滚动内容区 */}
-      <Tabs
-        key={selected}
-        aria-label="节点端口"
-        selectedKey={active}
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
-        onSelectionChange={(id) => {
-          const value = String(id)
-          if (value.startsWith('in:')) inspectInput(value.slice(3))
-          else select(selected, value.slice(4))
-        }}
-      >
-        <div className="shrink-0 border-b border-separator/60 px-3 py-1.5">
-          <Tabs.ListContainer className="w-fit max-w-full">
-            <Tabs.List aria-label="选择输入或输出端口">
+        <Tabs
+          key={selected}
+          aria-label="节点端口"
+          selectedKey={active}
+          className="shrink-0"
+          onSelectionChange={(id) => {
+            const value = String(id)
+            setView('数据')
+            if (value.startsWith('in:')) inspectInput(value.slice(3))
+            else select(selected, value.slice(4))
+          }}
+        >
+          <Tabs.ListContainer>
+            <Tabs.List aria-label="选择输入或输出端口" className="h-7 p-0.5">
               {ports.map((p) => (
-                <Tabs.Tab key={p.id} id={p.id} className="text-xs whitespace-nowrap">
+                <Tabs.Tab key={p.id} id={p.id} className="h-6 px-2 text-xs whitespace-nowrap">
                   {p.label}
                   <Tabs.Indicator />
                 </Tabs.Tab>
               ))}
             </Tabs.List>
           </Tabs.ListContainer>
-        </div>
-        <Tabs.Panel
-          key={`${active}:${key}`}
-          id={active}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-3 pt-2 pb-3"
+        </Tabs>
+
+        <span className="h-4 w-px shrink-0 bg-separator" aria-hidden />
+
+        <Tabs
+          aria-label="结果视图"
+          selectedKey={view}
+          className="shrink-0"
+          onSelectionChange={(id) => {
+            setView(String(id) as ResultView)
+          }}
         >
-          <ResultPanel
-            key={panelKey}
-            hideHeader
-            node={source}
-            label={label}
-            input={!!edge}
-            personal={info.personal}
-            grouped={info.grouped}
-            result={activeResult}
-            candidate={!!candidate && !!result}
-            status={status}
-            stale={stale.has(source.id)}
-            waiting={scopedWaiting}
-            failure={scopedFailure}
-            run={() => {
+          <Tabs.ListContainer>
+            <Tabs.List aria-label="结果视图" className="h-7 p-0.5">
+              {RESULT_VIEWS.map((tab) => (
+                <Tabs.Tab key={tab} id={tab} className="h-6 px-2 text-xs whitespace-nowrap">
+                  {tab}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs.ListContainer>
+        </Tabs>
+
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          {summaryText && (
+            <span className="truncate text-xs text-muted tabular-nums" title={summaryText}>
+              {summaryText}
+            </span>
+          )}
+          {!!candidate && !!result && (
+            <span
+              role="status"
+              className="shrink-0 rounded-sm bg-accent-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-accent-soft-foreground"
+            >
+              候选预览 · 尚未正式保存
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {view === '数据' && canToggleChartTable && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-xs"
+              onPress={() => {
+                setDisplay(display === 'chart' ? 'table' : 'chart')
+              }}
+            >
+              {display === 'chart' ? '查看数据表' : '返回图表'}
+            </Button>
+          )}
+          {view === '数据' && switchable && (
+            <div className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5">
+              {(['table', 'chart', 'pivot'] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  size="sm"
+                  variant={display === mode ? 'secondary' : 'ghost'}
+                  className="h-5 px-1.5 text-xs"
+                  aria-pressed={display === mode}
+                  isDisabled={mode === 'pivot' && (!activeResult || !!issue)}
+                  onPress={() => {
+                    setDisplay(mode)
+                  }}
+                >
+                  {modes[mode]}
+                </Button>
+              ))}
+            </div>
+          )}
+          {locateNode && (
+            <Button
+              size="sm"
+              variant="ghost"
+              isIconOnly
+              className="size-7 min-w-7"
+              aria-label={`定位${sourceName}`}
+              onPress={() => {
+                locateNode(source.id)
+              }}
+            >
+              <Crosshair size={14} aria-hidden />
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-xs"
+            isDisabled={disabled}
+            onPress={() => {
               preview(source.id, output)
             }}
-            disabled={disabled}
-            hint={hint}
-          />
-        </Tabs.Panel>
-      </Tabs>
+          >
+            <Eye size={13} aria-hidden />
+            {edge ? '预览上游' : '预览节点'}
+          </Button>
+          <DockWindowActions />
+        </div>
+      </div>
+
+      {/* 内容区：直接紧贴单行 Header，最大化数据行数 */}
+      <ResultPanel
+        key={`${active}:${key}:${panelKey}`}
+        embeddedHeader
+        hideHeader
+        view={view}
+        onViewChange={setView}
+        display={display}
+        onDisplayChange={setDisplay}
+        node={source}
+        label={label}
+        input={!!edge}
+        personal={info.personal}
+        grouped={info.grouped}
+        result={activeResult}
+        candidate={!!candidate && !!result}
+        status={status}
+        allProgress={progress}
+        nodeNames={nodeNames}
+        locateNode={locateNode}
+        stale={stale.has(source.id)}
+        waiting={scopedWaiting}
+        failure={scopedFailure}
+        run={() => {
+          preview(source.id, output)
+        }}
+        disabled={disabled}
+        hint={hint}
+      />
     </div>
   )
 }

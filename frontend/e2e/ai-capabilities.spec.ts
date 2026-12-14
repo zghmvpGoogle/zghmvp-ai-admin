@@ -651,6 +651,9 @@ test.describe
       expect(adminAlphaToken).toBeTruthy()
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
       const panel = page.getByRole('complementary', { name: '分析对话' })
+      if (!(await panel.isVisible())) {
+        await page.getByRole('button', { name: '分析对话' }).click()
+      }
       // 仅记录本页实际发送过消息的会话，供后续清理时逐条核对归属。
       page.on('request', (request) => {
         const match = request.url().match(/\/tenant\/ai\/analysis\/conversations\/([a-f0-9-]+)\/chat$/)
