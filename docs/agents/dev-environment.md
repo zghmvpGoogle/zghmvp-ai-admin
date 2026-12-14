@@ -101,6 +101,8 @@
 3. **切片实现与验证**：按依赖顺序在同一会话中用 `/implement` + `/tdd` 红-绿-重构推进（排查疑难缺陷用 `/diagnosing-bugs`；不并行开写代码子代理）。
 4. **审查、交付与复盘**：`/code-review`（高风险改动另按 `docs/agents/review-prompt.md` 独立审核）→ `/pr` 撰写 PR 正文；架构深化用 `/improve-codebase-architecture`，`/retro` 仅在主人要求时执行。
 
+- **安全审阅结论**：27 个入库技能主体为 Markdown 指令规范；其中 `retro` 会检索本机历史会话日志（session logs），但已配置 `disable-model-invocation: true`（仅允许手动触发）并由根目录 `AGENTS.md` 限定仅在主人明确要求时执行，不会像 `upskill` / `read-memories` 那样由模型静默读取跨项目会话；`wizard/template.sh` 与 `diagnosing-bugs/scripts/hitl-loop.template.sh` 为无执行权限的参考 Shell 模板（仅用于人工复制或参考，不会被自动执行）。
+
 本仓库对这套技能的配置（工单放 GitHub Issues、五个默认分拣标签、单上下文领域文档）写在 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md` 和根目录 `AGENTS.md` 的 `## Agent skills` 一节。
 
 ## 其他 AI 资源
