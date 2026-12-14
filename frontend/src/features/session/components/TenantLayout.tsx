@@ -1,12 +1,12 @@
-import { Alert, Button, Card, CloseButton, Modal } from '@heroui/react'
+import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Building2, Lock, LogOut, Moon, Sun, Sparkles, X } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Building2, Lock, LogOut, Moon, Sun, Sparkles } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { SessionType, type SessionMenuItem } from '@/api/generated/model'
 import { useWorkspaceNavigation } from '@/components/common/useWorkspaceNavigation'
+import { analysisBinding } from '@/features/ai/analysis-context'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
 import { AiAssistantToggleButton } from '@/features/ai/components/AiAssistantToggleButton'
 import { AnnouncementGateBootHold } from '@/features/notifications/components/AnnouncementGateBootHold'
@@ -18,11 +18,9 @@ import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitch
 import { PageWatermark } from '@/features/settings/components/PageWatermark'
 import { SupportSessionBanner } from '@/features/support/components/SupportSessionBanner'
 import { TaskIndicator } from '@/features/tasks/components/TaskIndicator'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
-const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
 const BRAND_LIGHT = 'brand-light'
 const BRAND_DARK = 'brand-dark'
 type BrandTheme = typeof BRAND_LIGHT | typeof BRAND_DARK
@@ -142,14 +140,8 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const employeeName = session?.employee?.display_name ?? session?.account.display_name ?? '成员'
   const departmentName = isSupportSession ? '排障模式' : (session?.employee?.primary_department.name ?? '')
   const workspaceInstanceKey = `${session?.tenant?.tenant_id ?? 'none'}:${String(session?.session_version ?? 0)}`
-  const compactAnalysis = useMediaQuery('(width < 80rem)')
-  const [desktopAnalysisOpen, setDesktopAnalysisOpen] = useState(false)
-  const [compactAnalysisOpen, setCompactAnalysisOpen] = useState(false)
-  const analysisOpen = compactAnalysis ? compactAnalysisOpen : desktopAnalysisOpen
-  const setAnalysisOpen = (next: boolean) => {
-    if (compactAnalysis) setCompactAnalysisOpen(next)
-    else setDesktopAnalysisOpen(next)
-  }
+  const analysisAiPanelOpen = useStore(analysisBinding, (state) => Boolean(state.aiPanelOpen))
+  const toggleAnalysisAiTab = useStore(analysisBinding, (state) => state.toggleAiTab)
   const handleToggleTheme = () => {
     const nextTheme: BrandTheme = theme === BRAND_DARK ? BRAND_LIGHT : BRAND_DARK
     if (typeof document !== 'undefined') {
@@ -234,12 +226,13 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           {analysis ? (
             <Button
               size="sm"
-              variant="outline"
+              variant={analysisAiPanelOpen ? 'secondary' : 'outline'}
               aria-label="分析对话"
               className="min-w-8 px-1.5 sm:px-2.5"
-              aria-expanded={analysisOpen}
+              aria-expanded={analysisAiPanelOpen}
+              isDisabled={!toggleAnalysisAiTab}
               onPress={() => {
-                setAnalysisOpen(!analysisOpen)
+                toggleAnalysisAiTab?.()
               }}
             >
               <Sparkles size={15} />
@@ -379,103 +372,9 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
           )}
         </main>
 
-        {analysis ? (
-          <AnalysisConversationSlot
-            key={`analysis:${workspaceInstanceKey}`}
-            open={analysisOpen}
-            compact={compactAnalysis}
-            close={() => {
-              setAnalysisOpen(false)
-            }}
-          >
-            {!isSupportSession &&
-            session.tenant &&
-            permissions.includes('ai:assistant:use') &&
-            permissions.includes('analysis:canvas:read') &&
-            permissions.includes('analysis:dataset:read') ? (
-              <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
-                <AnalysisChatPanel sessionManager={sessionManager} tenant={session.tenant.tenant_id} />
-              </Suspense>
-            ) : (
-              <p className="text-sm text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
-            )}
-          </AnalysisConversationSlot>
-        ) : (
-          <AiAssistantSidebar sessionManager={sessionManager} />
-        )}
+        {!analysis && <AiAssistantSidebar sessionManager={sessionManager} />}
       </div>
     </div>
-  )
-}
-
-// 分析场景占用全局助手槽位，遵循全站 1280px 断点，不向通用助手传递画布、代码或运行结果。
-function AnalysisConversationSlot({
-  open,
-  compact,
-  close,
-  children,
-}: {
-  open: boolean
-  compact: boolean
-  close: () => void
-  children: ReactNode
-}) {
-  const [host] = useState(() => {
-    const element = document.createElement('div')
-    element.className = 'flex min-h-0 flex-1 flex-col gap-3 p-4'
-    return element
-  })
-  const attach = useCallback(
-    (element: HTMLElement | null) => {
-      element?.append(host)
-    },
-    [host],
-  )
-  const panel = (
-    <aside
-      ref={attach}
-      aria-label="分析对话"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface xl:sticky xl:top-[52px] xl:h-[calc(100dvh-52px)] xl:w-[328px] xl:flex-none xl:border-l xl:border-separator"
-    />
-  )
-  return (
-    <>
-      {open &&
-        (compact ? (
-          <Modal.Backdrop
-            isOpen
-            onOpenChange={(next) => {
-              if (!next) close()
-            }}
-          >
-            <Modal.Container placement="center" scroll="inside" className="p-4 sm:p-6">
-              <Modal.Dialog
-                aria-label="分析对话"
-                className="flex h-[min(85dvh,840px)] w-full max-w-[600px] flex-col overflow-hidden rounded-lg bg-surface p-0"
-              >
-                {panel}
-              </Modal.Dialog>
-            </Modal.Container>
-          </Modal.Backdrop>
-        ) : (
-          panel
-        ))}
-      {createPortal(
-        <>
-          <div className="flex shrink-0 items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <Sparkles className="text-link" size={16} aria-hidden />
-              分析对话
-            </h2>
-            <Button size="sm" variant="ghost" isIconOnly aria-label="收起分析对话" onPress={close}>
-              <X size={16} aria-hidden />
-            </Button>
-          </div>
-          {children}
-        </>,
-        host,
-      )}
-    </>
   )
 }
 

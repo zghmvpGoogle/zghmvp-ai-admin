@@ -10,6 +10,7 @@ export interface AiSenderProps {
   readonly isStreaming: boolean
   readonly disabledReason?: string | null
   readonly isDisabled?: boolean
+  readonly placeholder?: string
 }
 
 /**
@@ -26,6 +27,7 @@ export function AiSender({
   isStreaming,
   disabledReason = null,
   isDisabled = false,
+  placeholder = '输入问题，Enter 发送，Shift+Enter 换行…',
 }: AiSenderProps) {
   const isComposingRef = useRef(false)
   const disabledHintId = useId()
@@ -65,7 +67,7 @@ export function AiSender({
         rows={2}
         disabled={effectiveDisabled}
         value={value}
-        placeholder={disabledReason ?? '输入问题，Enter 发送，Shift+Enter 换行…'}
+        placeholder={disabledReason ?? placeholder}
         onChange={(event) => {
           onChange(event.target.value)
         }}

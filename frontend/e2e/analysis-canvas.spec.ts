@@ -137,10 +137,14 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(history).toBeFocused()
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
-      if (width < 1280) {
+      const aiRegion = page.getByRole('region', { name: '分析对话' })
+      if (width < 1024) {
+        // 视口缩窄至 <1024px 时由 ResizeObserver 自动收起右栏，再点顶栏「分析对话」手动展开。
+        await expect(aiRegion).toBeHidden()
         await button('分析对话').click()
-        await expect(page.getByRole('dialog', { name: '分析对话' })).toBeVisible()
       }
+      await expect(aiRegion).toBeVisible()
+      await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
       await history.click()
       await expect(option).toHaveAttribute('aria-selected', 'true')
       const time = await option.getByText(/\d{2}:09/).boundingBox()
@@ -150,9 +154,9 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       await shot(`会话历史-${String(width)}`)
       await page.keyboard.press('Escape')
       await expect(option).toBeHidden()
-      if (width < 1280) {
-        await button('收起分析对话').click()
-        await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
+      if (width < 1024) {
+        await button('分析对话').click()
+        await expect(aiRegion).toBeHidden()
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -232,7 +236,7 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '部门概况')
     await expect(dialog).toHaveCount(0)
     await expect(page.locator('.react-flow__node')).toHaveCount(1, { timeout: 15000 })
-    const chat = page.getByRole('complementary', { name: '分析对话' })
+    const chat = page.getByRole('region', { name: '分析对话' })
     if (!(await chat.isVisible())) {
       await button('分析对话').click()
     }
@@ -480,13 +484,8 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
       for (const width of [1440, 1280, 1024, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 })
         await button('适应画布').click()
-        if (width >= 1280) {
-          // 桌面端默认收起分析对话把画布让出来，点击顶栏「分析对话」可展开侧栏
-          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
-        } else {
-          // <1280px 默认收起不遮挡画布，点击「分析对话」以居中弹窗打开，不挤压画布
-          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
-        }
+        // 分析对话已融入右侧属性面板 AI 页签，任何断点均不弹出全屏遮挡弹窗
+        await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
           .toBeLessThanOrEqual(1)
@@ -506,15 +505,18 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
         if (!workspace || !assistant) throw new Error('未找到顶栏按钮')
         expect(workspace.x + workspace.width).toBeLessThanOrEqual(assistant.x)
         await shot(`${theme}-${String(width)}`)
-        if (width < 1280) {
+        if (width < 1024) {
+          const aiRegion = page.getByRole('region', { name: '分析对话' })
+          await expect(aiRegion).toBeHidden()
           await button('分析对话').click()
-          await expect(page.getByRole('dialog', { name: '分析对话' })).toBeVisible()
+          await expect(aiRegion).toBeVisible()
+          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
           await expect
             .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
             .toBeLessThanOrEqual(1)
-          await shot(`${theme}-对话弹窗-${String(width)}`)
-          await button('收起分析对话').click()
-          await expect(page.getByRole('dialog', { name: '分析对话' })).toHaveCount(0)
+          await shot(`${theme}-对话面板-${String(width)}`)
+          await button('分析对话').click()
+          await expect(aiRegion).toBeHidden()
         }
       }
       await page.setViewportSize({ width: 1440, height: 900 })

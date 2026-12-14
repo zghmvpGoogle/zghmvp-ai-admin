@@ -1153,51 +1153,56 @@ const Flow = lazy(async () => {
     })
 
     // 结构或自动保存状态更新不应在拖动途中替换连线锚点。
-    const edges = useMemo(
-      () =>
-        plan.edges.map((e) => {
-          const change = diff?.edges.get(e.id)
-          const target = plan.nodes.find((n) => n.id === e.target)
-          const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
-          const sourceLabel = nodeDisplayName(plan, e.source, specs)
-          const targetLabel = nodeDisplayName(plan, e.target, specs)
-          return {
-            ...e,
-            sourceHandle: e.source_port,
-            targetHandle: e.target_port,
-            selected: focused === e.id,
-            ariaLabel: `从 ${sourceLabel} 连接到 ${targetLabel}`,
-            label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
-            data: {
-              deletable: !disabled,
-              onDeleteEdge: (edgeId: string) => {
-                edit({ ...draft, plan: disconnect(plan, edgeId) })
-                focus(undefined)
-                onAnnounce?.('已删除连线')
-              },
-              onInsertOnEdge: (edgeId: string, clientX: number, clientY: number) => {
-                openQuickAddRef.current({ mode: 'insert-edge', edgeId }, clientX, clientY)
-              },
+    const edges = useMemo(() => {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const runningNodeIds = new Set(progress.filter((item) => item.state === 'running').map((item) => item.node_id))
+      return plan.edges.map((e) => {
+        const change = diff?.edges.get(e.id)
+        const target = plan.nodes.find((n) => n.id === e.target)
+        const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
+        const sourceLabel = nodeDisplayName(plan, e.source, specs)
+        const targetLabel = nodeDisplayName(plan, e.target, specs)
+        const flowing = !change && runningNodeIds.has(e.target)
+        return {
+          ...e,
+          sourceHandle: e.source_port,
+          targetHandle: e.target_port,
+          selected: focused === e.id,
+          animated: flowing && !reducedMotion,
+          ariaLabel: `从 ${sourceLabel} 连接到 ${targetLabel}`,
+          label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
+          data: {
+            deletable: !disabled,
+            onDeleteEdge: (edgeId: string) => {
+              edit({ ...draft, plan: disconnect(plan, edgeId) })
+              focus(undefined)
+              onAnnounce?.('已删除连线')
             },
-            style: {
-              strokeDasharray: change === '删除' ? '5 4' : undefined,
-              stroke: change
-                ? change === '新增'
-                  ? 'var(--success)'
-                  : change === '删除'
-                    ? 'var(--danger)'
-                    : 'var(--accent)'
-                : issues.some((i) => i.edge_id === e.id)
+            onInsertOnEdge: (edgeId: string, clientX: number, clientY: number) => {
+              openQuickAddRef.current({ mode: 'insert-edge', edgeId }, clientX, clientY)
+            },
+          },
+          style: {
+            strokeDasharray: change === '删除' ? '5 4' : undefined,
+            stroke: change
+              ? change === '新增'
+                ? 'var(--success)'
+                : change === '删除'
                   ? 'var(--danger)'
-                  : focused === e.id
-                    ? 'var(--accent)'
-                    : 'var(--muted)',
-              strokeWidth: change || focused === e.id ? 2.5 : 1.6,
-            },
-          }
-        }),
-      [plan, specs, issues, focused, diff, disabled, draft, edit, onAnnounce],
-    )
+                  : 'var(--accent)'
+              : issues.some((i) => i.edge_id === e.id)
+                ? 'var(--danger)'
+                : flowing || focused === e.id
+                  ? 'var(--accent)'
+                  : 'var(--muted)',
+            strokeWidth: change || focused === e.id ? 2.5 : flowing ? 2.2 : 1.6,
+          },
+        }
+      })
+    }, [plan, specs, issues, focused, diff, disabled, draft, edit, onAnnounce, progress])
 
     const commitPositions = (movedNodes: ReadonlyArray<{ id: string; position: Position }>) => {
       if (!movedNodes.length) return

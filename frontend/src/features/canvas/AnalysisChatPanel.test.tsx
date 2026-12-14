@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ErrorCode, type DatasetItem } from '@/api/generated/model'
@@ -158,5 +158,18 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     })
     mountPanel(false)
     expect(screen.getByRole('alert')).toHaveTextContent('分析对话不支持筛选条件或执行指令')
+  })
+
+  it('输入 / 展示快捷分析指令菜单并支持点击填入精确指令', async () => {
+    const user = userEvent.setup()
+    mountPanel(false)
+    const input = screen.getByRole('textbox')
+    await user.type(input, '/字段')
+    const menu = screen.getByRole('listbox', { name: '快捷分析指令' })
+    const item = within(menu).getByRole('option', { name: /\/字段/ })
+    expect(item).toBeVisible()
+    await user.click(item)
+    expect(input).toHaveValue('有哪些可用字段')
+    expect(screen.queryByRole('listbox', { name: '快捷分析指令' })).toBeNull()
   })
 })

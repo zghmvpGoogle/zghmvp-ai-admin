@@ -1,16 +1,18 @@
 import { Button } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
 import { Crosshair, Database, FileSpreadsheet, GitBranch, RotateCcw, TableProperties, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { CanvasItem, DatasetItem, Position, RunParameters } from '@/api/generated/model'
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
+  getListAnalysisCanvasRunsQueryKey,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
   grantAnalysisCanvas,
   saveAnalysisCanvas,
+  useListAnalysisCanvasRuns,
   useListAnalysisDatasets,
   useListAnalysisNodeTypes,
 } from '@/api/generated/react-query/analysis/analysis'
@@ -65,7 +67,7 @@ import {
   type Step,
 } from './model'
 import { NodeEditor } from './NodeEditor'
-import { NodeInspector } from './NodeInspector'
+import { NodeInspector, type InspectorTab } from './NodeInspector'
 import { NodeLibrary } from './NodeLibrary'
 import { difference } from './proposal'
 import { codeDigest, PythonConfirmation } from './PythonConfirmation'
@@ -73,8 +75,11 @@ import { ResultDock, Workbench } from './ResultDock'
 import { useCanvasRun } from './run'
 import { allowed, catalogue, type Spec } from './schema'
 
+const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
+
 type ModalState =
-  | { type: 'library' | 'save' | 'confirm' | 'discard' | 'shortcuts' | 'palette' }
+  | { type: 'library' | 'confirm' | 'discard' | 'shortcuts' | 'palette' }
+  | { type: 'save'; saveAsNew?: boolean; runAfterSave?: boolean }
   | { type: 'remove'; nodeId: string }
   | { type: 'edit'; node: Step }
   | { type: 'run'; target?: string; port?: string }
@@ -159,6 +164,7 @@ export function CanvasPage({
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('props')
   const [dockAutoExpand, setDockAutoExpand] = useState(0)
   const [dockToggleSignal, setDockToggleSignal] = useState(0)
   const [revealRequest, requestReveal] = useState<{ id: string }>()
@@ -361,15 +367,24 @@ export function CanvasPage({
   )
 
   const pending = planSafe ? plan.nodes.filter((n) => needsConfirmation(n, saved)) : []
+  const isCodeChanged = (n: Step) =>
+    (n.type === 'sql' || n.type === 'python') &&
+    (!saved?.definition.nodes.some((old) => old.id === n.id) ||
+      codeLineage(plan, parameters, n.id) !== codeLineage(saved.definition, saved.parameters ?? [], n.id))
+  const anyChangedCode = dirty && planSafe && plan.nodes.some(isCodeChanged)
+  // 预览锁定仅覆盖当前选中节点及其上游祖先链，避免下游代码改动误锁上游普通节点预览。
   const changedCode =
-    dirty &&
-    planSafe &&
-    plan.nodes.some(
-      (n) =>
-        (n.type === 'sql' || n.type === 'python') &&
-        (!saved?.definition.nodes.some((old) => old.id === n.id) ||
-          codeLineage(plan, parameters, n.id) !== codeLineage(saved.definition, saved.parameters ?? [], n.id)),
-    )
+    dirty && planSafe && (selected ? safeAncestors(plan, selected).some(isCodeChanged) : anyChangedCode)
+
+  const runsParams = useMemo(() => ({ limit: 10 }), [])
+  const runsQuery = useListAnalysisCanvasRuns(saved?.id ?? '', runsParams, {
+    query: {
+      queryKey: withTenantQueryKey(getListAnalysisCanvasRunsQueryKey(saved?.id ?? '', runsParams), tenant),
+      enabled: !!tenant && canRead && Boolean(saved?.id),
+    },
+  })
+  const recentRuns = runsQuery.data?.status === 200 ? runsQuery.data.data.items : undefined
+  const refetchRuns = runsQuery.refetch
 
   const outputs = node && catalog ? specs[node.type]?.outputs : undefined
   const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
@@ -455,7 +470,24 @@ export function CanvasPage({
     ],
   )
 
-  useAnalysisBinding(tenant, saved?.id, bindingEvidence, bindingEditor, bindingContext, locateNode)
+  const toggleAiTab = useCallback(() => {
+    if (inspectorOpen && inspectorTab === 'ai') {
+      setInspectorOpen(false)
+    } else {
+      setInspectorTab('ai')
+      setInspectorOpen(true)
+    }
+  }, [inspectorOpen, inspectorTab])
+
+  const aiControls = useMemo(
+    () => ({
+      open: inspectorOpen && inspectorTab === 'ai',
+      toggle: toggleAiTab,
+    }),
+    [inspectorOpen, inspectorTab, toggleAiTab],
+  )
+
+  useAnalysisBinding(tenant, saved?.id, bindingEvidence, bindingEditor, bindingContext, locateNode, aiControls)
 
   const error = formatAnalysisActionError(action.error, planSafe ? plan : undefined, catalog)
 
@@ -540,10 +572,12 @@ export function CanvasPage({
       if (result.status?.run_id !== id) throw new Error('运行编号不一致')
       snapshot.finishRun(result.status, result.nodes)
       announce('分析运行已完成')
+      if (!candidate && item) void refetchRuns()
     } catch (err) {
       const status = GetAnalysisRun200Response.safeParse(err instanceof ApiError && err.detail?.status)
       if (id) snapshot.stopRun(id, 'failed', status.success && status.data.run_id === id ? status.data.nodes : [])
       announce('分析运行失败')
+      if (!candidate && item) void refetchRuns()
       if (err instanceof ApiError) throw err
       throw new Error('运行失败，请检查配置后重试。', { cause: err })
     }
@@ -711,7 +745,7 @@ export function CanvasPage({
                     ? '请先双击数据库外表完成选表'
                     : ready && problems[0]
                       ? describeIssue(plan, specs, problems[0])
-                      : changedCode
+                      : anyChangedCode
                         ? '代码或上游已变更，请先保存并确认'
                         : !versions || !dataset
                           ? '依赖的数据集尚未就绪'
@@ -1149,6 +1183,14 @@ export function CanvasPage({
         problemCount={problems.length}
         running={execution.running}
         cancelling={execution.cancelling}
+        runProgress={
+          execution.running && progress.length > 0
+            ? {
+                completed: progress.filter((item) => item.state === 'succeeded').length,
+                total: progress.length,
+              }
+            : undefined
+        }
         commands={commands}
         onToggleLibrary={commands.toggleLibrary.run}
         onToggleInspector={commands.toggleInspector.run}
@@ -1164,7 +1206,17 @@ export function CanvasPage({
         }}
         onLocateFirstProblem={() => {
           const first = problems[0]
-          if (first?.node_id) locateNode(first.node_id)
+          if (first?.node_id) {
+            locateNode(first.node_id)
+            setInspectorTab('props')
+            setInspectorOpen(true)
+          } else {
+            setInspectorTab('problems')
+            setInspectorOpen(true)
+          }
+        }}
+        onSaveAndRun={() => {
+          show({ type: 'save', runAfterSave: true })
         }}
         onCancelRun={() => {
           action.reset()
@@ -1213,6 +1265,13 @@ export function CanvasPage({
             else await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
           })
         }}
+        onSaveAsNew={
+          manage && planSafe && !corruptedMessage && Boolean(root) && !hasDatabaseInput
+            ? () => {
+                show({ type: 'save', saveAsNew: true })
+              }
+            : undefined
+        }
         onDiscard={() => {
           show({ type: 'discard' })
         }}
@@ -1355,7 +1414,7 @@ export function CanvasPage({
                 <>
                   {branch && !comparison && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator px-3 py-1.5 text-xs">
-                      <span>已保留提案分支（仅本次编辑）</span>
+                      <span>已暂存候选方案（仅本次编辑）</span>
                       <div className="flex items-center gap-1">
                         <Button
                           size="sm"
@@ -1364,7 +1423,7 @@ export function CanvasPage({
                             store.setState({ comparison: branch })
                           }}
                         >
-                          对比分支
+                          对比暂存方案
                         </Button>
                         <Button
                           size="sm"
@@ -1373,7 +1432,7 @@ export function CanvasPage({
                             store.setState({ branch: undefined })
                           }}
                         >
-                          移除分支
+                          移除暂存方案
                         </Button>
                       </div>
                     </div>
@@ -1381,7 +1440,7 @@ export function CanvasPage({
                   {comparison && diff ? (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator px-3 py-1.5 text-xs">
-                        <strong>{comparison === branch ? '分支对比' : '提案差异'}</strong>
+                        <strong>{comparison === branch ? '暂存方案对比' : '提案差异'}</strong>
                         <span className="text-muted">仅预览，当前草稿未改变</span>
                         <Button
                           size="sm"
@@ -1536,8 +1595,9 @@ export function CanvasPage({
               )}
             </section>
 
-            {inspectorOpen && !corruptedMessage && !comparison && planSafe && (
+            {!corruptedMessage && planSafe && (
               <NodeInspector
+                hidden={!inspectorOpen}
                 saved={saved}
                 specs={specs}
                 draft={current}
@@ -1547,6 +1607,27 @@ export function CanvasPage({
                 issues={problems}
                 editable={editable && (node?.type !== 'python' || author)}
                 busy={busy}
+                activeTab={inspectorTab}
+                onTabChange={setInspectorTab}
+                comparisonActive={Boolean(comparison)}
+                runs={recentRuns}
+                runsLoading={runsQuery.isFetching}
+                onRefreshRuns={
+                  saved
+                    ? () => {
+                        void refetchRuns()
+                      }
+                    : undefined
+                }
+                aiPanel={
+                  !session?.support && tenant && can('ai:assistant:use') && can('analysis:dataset:read') ? (
+                    <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
+                      <AnalysisChatPanel sessionManager={sessionManager} tenant={tenant} embedded />
+                    </Suspense>
+                  ) : (
+                    <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
+                  )
+                }
                 onCommit={(next, options) => {
                   edit(next, undefined, options)
                 }}
@@ -1712,7 +1793,10 @@ export function CanvasPage({
       {modal?.type === 'save' && (
         <SaveDialog
           {...common}
-          item={saved}
+          item={modal.saveAsNew ? undefined : saved}
+          title={modal.saveAsNew ? '另存为新画布' : modal.runAfterSave ? '保存并运行正式版' : '保存画布'}
+          actionLabel={modal.saveAsNew ? '另存为新画布' : modal.runAfterSave ? '保存并运行' : '保存'}
+          initialName={modal.saveAsNew ? (saved?.name ? `${saved.name.slice(0, 74)}（副本）` : '画布副本') : undefined}
           plan={plan}
           specs={specs}
           parameters={parameters}
@@ -1721,23 +1805,23 @@ export function CanvasPage({
             action.mutate(async () => {
               const issue = validateDraft(current, specs)
               if (issue) throw new Error(issue)
-              const draft_revision = await drafts.flush()
+              const draft_revision = modal.saveAsNew ? undefined : await drafts.flush()
               const response = await saveAnalysisCanvas({
                 sql_confirmations: Object.fromEntries(
                   await Promise.all(confirmed.map(async (n) => [n.id, await codeDigest(n.config.sql)] as const)),
                 ),
-                proposal_id: proposalId,
+                proposal_id: modal.saveAsNew ? undefined : proposalId,
                 draft_revision,
-                id: saved?.id,
-                version: saved?.version,
+                id: modal.saveAsNew ? undefined : saved?.id,
+                version: modal.saveAsNew ? undefined : saved?.version,
                 name,
                 is_recipe,
                 parameters,
                 definition: plan,
               })
               if (response.status !== 200) throw new Error('保存失败')
-              await load(response.data.id, true, false, { readDraft: false })
-              announce('画布已正式保存')
+              await load(response.data.id, true, Boolean(modal.runAfterSave), { readDraft: false })
+              announce(modal.saveAsNew ? '已另存为新画布' : '画布已正式保存')
             })
           }}
         />

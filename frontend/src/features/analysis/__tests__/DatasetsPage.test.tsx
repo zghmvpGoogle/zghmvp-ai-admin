@@ -354,3 +354,86 @@ test('支持按隐私口径与关键词筛选数据集，并展示协作者数�
   expect(screen.getByText('销售')).toBeVisible()
   expect(screen.queryByText('部门目录')).not.toBeInTheDocument()
 })
+
+test('支持带 source_id 预填外部表新建弹窗，以及查看可见引用画布并一键打开', async () => {
+  const user = userEvent.setup()
+  const onOpenCanvas = vi.fn()
+  const onConsumeInitialSource = vi.fn()
+  const canvasId = '00000000-0000-4000-8000-000000000991'
+  server.use(
+    http.get(sources, () =>
+      HttpResponse.json({
+        items: [rows[0]],
+        total: 1,
+        page: 1,
+        page_size: 100,
+      }),
+    ),
+    http.get('/api/v1/tenant/analysis/canvases', () =>
+      HttpResponse.json({
+        items: [
+          {
+            id: canvasId,
+            name: '销售月度看板',
+            version: 2,
+            is_recipe: false,
+            updated_at: '2026-12-14T08:00:00Z',
+            can_edit: true,
+            is_owner: true,
+            parameters: [],
+            confirmations: {},
+            python_provenance: {},
+            grants: [],
+            definition: {
+              schema_version: 2,
+              nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: dataset.id } }],
+              edges: [],
+            },
+          },
+        ],
+      }),
+    ),
+  )
+
+  const session = makeSession([
+    'data_source:read',
+    'data_source:manage',
+    'analysis:canvas:read',
+    'analysis:canvas:manage',
+  ])
+  const store = sessionManager.store.getState()
+  store.setAccessToken('test-token', 600, Date.now(), {
+    sessionType: session.session_type,
+    sessionVersion: 2,
+    tenantId: TENANT_ID,
+  })
+  store.setSession(session)
+  store.setInitialized(true)
+  setDefaultApiRuntime(sessionManager.apiRuntime)
+  const client = createAppQueryClient()
+
+  render(
+    <QueryClientProvider client={client}>
+      <DatasetsPage
+        initialSourceId={rows[0]?.id}
+        onConsumeInitialSource={onConsumeInitialSource}
+        onOpenCanvas={onOpenCanvas}
+      />
+    </QueryClientProvider>,
+  )
+
+  // 自动弹出预填了外部数据源的新建数据集弹窗
+  const createDialog = within(await screen.findByRole('dialog'))
+  expect(createDialog.getByText('新建数据集')).toBeVisible()
+  expect(createDialog.getByRole('button', { name: /只读数据源/ })).toHaveAttribute('data-value', rows[0]?.id)
+  await user.click(createDialog.getByRole('button', { name: '取消' }))
+  expect(onConsumeInitialSource).toHaveBeenCalledTimes(1)
+
+  // 点击「引用画布」查看并跳转
+  const salesRow = await screen.findByRole('row', { name: /销售/ })
+  await user.click(within(salesRow).getByRole('button', { name: '引用画布' }))
+  const refDialog = within(await screen.findByRole('dialog'))
+  expect(await refDialog.findByText('销售月度看板')).toBeVisible()
+  await user.click(refDialog.getByRole('button', { name: '打开画布' }))
+  expect(onOpenCanvas).toHaveBeenCalledWith(canvasId)
+})

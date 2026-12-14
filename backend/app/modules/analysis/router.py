@@ -178,6 +178,23 @@ async def get_canvas(
     return await service.get_canvas(ctx, db, platform, canvas_id)
 
 
+@router.get(
+    "/canvases/{canvas_id}/runs",
+    operation_id="listAnalysisCanvasRuns",
+    summary="查看本人近期画布运行历史元数据",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(dto.CanvasRunHistory(items=[])),
+)
+async def list_canvas_runs(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dto.CanvasRunHistory:
+    return await service.list_canvas_runs(ctx, db, platform, canvas_id, limit=limit)
+
+
 @router.post(
     "/canvases",
     operation_id="saveAnalysisCanvas",

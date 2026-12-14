@@ -31013,6 +31013,71 @@
         "x-permission": "analysis:canvas:manage"
       }
     },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/runs": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看本人近期画布运行历史元数据",
+        "operationId": "listAnalysisCanvasRuns",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasRunHistory"
+                },
+                "example": {
+                  "items": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/grants": {
       "put": {
         "tags": [
@@ -40070,6 +40135,77 @@
           "items"
         ],
         "title": "CanvasList"
+      },
+      "CanvasRunHistory": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRunRecord"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "CanvasRunHistory",
+        "description": "画布最近运行历史元数据列表。"
+      },
+      "CanvasRunRecord": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "is_recipe": {
+            "type": "boolean",
+            "title": "Is Recipe",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "duration_ms",
+          "occurred_at"
+        ],
+        "title": "CanvasRunRecord",
+        "description": "画布单次运行历史元数据（严格不含行数、业务数据或共享结果缓存）。"
       },
       "CanvasSave": {
         "properties": {

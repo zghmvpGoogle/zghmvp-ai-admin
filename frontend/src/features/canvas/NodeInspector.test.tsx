@@ -146,4 +146,81 @@ describe('NodeInspector 非模态右侧属性面板', () => {
       vi.useRealTimers()
     }
   })
+
+  it('支持切换 AI 页签、提案对比态保持 AI 面板可用，并在画布概览展示本人近期运行记录元数据', async () => {
+    const user = userEvent.setup()
+    const onRefreshRuns = vi.fn()
+    const draft: Draft = {
+      selected: '',
+      parameters: [],
+      plan: {
+        schema_version: 2,
+        nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: wideDataset.id } }],
+        edges: [],
+      },
+    }
+
+    render(
+      <NodeInspector
+        saved={{
+          id: '00000000-0000-4000-8000-000000000901',
+          name: '年度经营分析',
+          version: 3,
+          definition: draft.plan,
+          updated_at: '2026-12-14T10:00:00Z',
+          can_edit: true,
+          is_owner: true,
+          is_recipe: false,
+          parameters: [],
+          confirmations: {},
+          python_provenance: {},
+          grants: [],
+        }}
+        specs={specs}
+        draft={draft}
+        datasets={[wideDataset]}
+        schema={{}}
+        results={{}}
+        issues={[]}
+        editable
+        busy={false}
+        aiPanel={<div>嵌入式 AI 对话区</div>}
+        runs={[
+          {
+            run_id: '00000000-0000-4000-8000-000000000902',
+            state: 'succeeded',
+            error_code: null,
+            duration_ms: 420,
+            occurred_at: '2026-12-14T09:30:00Z',
+            is_recipe: false,
+          },
+          {
+            run_id: '00000000-0000-4000-8000-000000000903',
+            state: 'failed',
+            error_code: 'ANALYSIS_TIMEOUT',
+            duration_ms: 5000,
+            occurred_at: '2026-12-14T09:15:00Z',
+            is_recipe: true,
+          },
+        ]}
+        onRefreshRuns={onRefreshRuns}
+        onCommit={vi.fn()}
+        onOpenModal={vi.fn()}
+        onLocateNode={vi.fn()}
+        onCollapse={vi.fn()}
+      />,
+    )
+
+    // 画布概览中可见本人近期运行记录元数据
+    const historyRegion = screen.getByRole('region', { name: '本人近期运行记录' })
+    expect(within(historyRegion).getByText('420 ms')).toBeVisible()
+    expect(within(historyRegion).getByText('ANALYSIS_TIMEOUT')).toBeVisible()
+    await user.click(within(historyRegion).getByRole('button', { name: '刷新运行记录' }))
+    expect(onRefreshRuns).toHaveBeenCalledTimes(1)
+
+    // 切到 AI 页签，嵌入式对话区可见
+    await user.click(screen.getByRole('tab', { name: /AI/ }))
+    const aiRegion = screen.getByRole('region', { name: '分析对话' })
+    expect(within(aiRegion).getByText('嵌入式 AI 对话区')).toBeVisible()
+  })
 })

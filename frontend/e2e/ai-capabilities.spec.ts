@@ -652,7 +652,7 @@ test.describe
       expect(adminAlphaToken).toBeTruthy()
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
       await page.getByRole('button', { name: '新建画布', exact: true }).click()
-      const panel = page.getByRole('complementary', { name: '分析对话' })
+      const panel = page.getByRole('region', { name: '分析对话' })
       if (!(await panel.isVisible())) {
         await page.getByRole('button', { name: '分析对话' }).click()
       }
@@ -695,6 +695,9 @@ test.describe
       })
       expect(created.status()).toBe(200)
       await page.reload()
+      if (!(await panel.isVisible())) {
+        await page.getByRole('button', { name: '分析对话' }).click()
+      }
       await panel.getByRole('button', { name: /分析会话历史/ }).click()
       await page.getByRole('option', { name: /支持哪些节点类型/ }).click()
       await expect(panel.getByRole('log')).toContainText('分组汇总')
@@ -732,13 +735,13 @@ test.describe
       }
       await page.getByRole('button', { name: '切换至亮色模式' }).click()
       await page.setViewportSize({ width: 1440, height: 900 })
-      await card.getByRole('button', { name: '保留为分支' }).click()
-      await expect(graph).toContainText('分支对比')
+      await card.getByRole('button', { name: '暂存此方案' }).click()
+      await expect(graph).toContainText('暂存方案对比')
       await card.getByRole('button', { name: '应用到草稿' }).click()
       await expect(panel).toContainText('已应用到草稿')
       await page.getByRole('button', { name: '撤销', exact: true }).click()
       await expect(graph).toContainText('从一个数据集开始分析')
-      await graph.getByRole('button', { name: '对比分支' }).click()
+      await graph.getByRole('button', { name: '对比暂存方案' }).click()
       await expect(graph.locator('.react-flow__node')).toHaveCount(3)
       await graph.getByRole('button', { name: '返回草稿' }).click()
       await panel.getByTestId('ai-sender-input').fill(question)

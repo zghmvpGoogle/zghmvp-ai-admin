@@ -132,6 +132,9 @@ export function SaveDialog({
   parameters,
   sql,
   submit,
+  title = '保存画布',
+  actionLabel = '保存',
+  initialName,
   ...common
 }: Common & {
   item?: CanvasItem
@@ -139,17 +142,20 @@ export function SaveDialog({
   specs?: Catalogue
   parameters: Parameter[]
   sql: SqlNode[]
+  title?: string
+  actionLabel?: string
+  initialName?: string
   submit: (name: string, recipe: boolean, confirmed: SqlNode[]) => void
 }) {
   const [confirmed, confirm] = useState(false)
   const requiresCheck = sql.length > 0
-  const [name, setName] = useState(item?.name ?? '')
+  const [name, setName] = useState(initialName ?? item?.name ?? '')
   const [recipe, setRecipe] = useState(!!item?.is_recipe || parameters.length > 0)
   return (
     <Dialog
-      title="保存画布"
+      title={title}
       {...common}
-      action="保存"
+      action={actionLabel}
       disabled={!name.trim() || (requiresCheck && !confirmed)}
       submit={() => {
         submit(name.trim(), recipe, confirmed ? sql : [])

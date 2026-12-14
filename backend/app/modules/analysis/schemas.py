@@ -441,3 +441,20 @@ class DraftValidation(AnalysisResult):
 
 class DraftResult(AnalysisResult):
     candidate: Literal[True] = True
+
+
+class CanvasRunRecord(Strict):
+    """画布单次运行历史元数据（严格不含行数、业务数据或共享结果缓存）。"""
+
+    run_id: UUID
+    state: Literal["succeeded", "failed", "cancelled"]
+    error_code: ErrorCode | None = None
+    duration_ms: int = Field(ge=0)
+    occurred_at: datetime
+    is_recipe: bool = False
+
+
+class CanvasRunHistory(Strict):
+    """画布最近运行历史元数据列表。"""
+
+    items: list[CanvasRunRecord]

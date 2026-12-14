@@ -25,6 +25,7 @@ interface CanvasBannersProps {
   specs: Catalogue
   onRetrySync: () => void
   onReopen: () => void
+  onSaveAsNew?: () => void
   onDiscard: () => void
   onRestorePendingDraft: () => void
   onLocateNode: (nodeId: string) => void
@@ -53,6 +54,7 @@ export function CanvasBanners({
   specs,
   onRetrySync,
   onReopen,
+  onSaveAsNew,
   onDiscard,
   onRestorePendingDraft,
   onLocateNode,
@@ -99,6 +101,11 @@ export function CanvasBanners({
           <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onReopen}>
             重新打开
           </Button>
+          {(conflict || draftConflictError) && onSaveAsNew && (
+            <Button size="sm" variant="secondary" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onSaveAsNew}>
+              另存为新画布
+            </Button>
+          )}
           {draftConflictError && draftReady && (
             <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onDiscard}>
               丢弃个人草稿
