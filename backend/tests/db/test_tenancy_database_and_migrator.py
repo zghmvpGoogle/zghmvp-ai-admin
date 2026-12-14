@@ -3422,3 +3422,151 @@ def test_lock_release_failure_preserves_intermediate_state() -> None:
     assert result.error_message is not None
     assert "已置为迁移中但释放锁连接失败" in result.error_message
     assert "internal_marker" not in result.error_message
+
+
+@pytest.mark.parametrize(
+    "fault", ["writeback", "catalog_cancel", "platform_unavailable", "after_commit", "caller_cancel"]
+)
+def test_migration_finalization_releases_pool_and_resumes_once(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    """核对数据库预检、目录、平台回写和提交后退出各阶段的资源归还、实际状态与单租户续跑。"""
+    from unittest.mock import DEFAULT, AsyncMock
+
+    import psycopg.errors as pg_errors
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import app.tenancy.migrator as migrator
+
+    tenant_id = uuid4()
+    code = _random_code("final")
+    with temporary_platform_database(platform_admin_url, use_template=False) as (_, platform_url):
+
+        async def scenario() -> None:
+            pool = TenantEnginePool()
+            engine = create_platform_engine(platform_url)
+            factory = create_platform_session_factory(engine)
+            try:
+                await create_tenant_database(platform_url, tenant_id=tenant_id, tenant_code=code)
+                async with factory() as session:
+                    await _seed_tenant(
+                        session, tenant_id=tenant_id, code=code, lifecycle_status=TenantLifecycleStatus.READY
+                    )
+                original_lock = migrator._lock_tenant_row
+                lock_calls = 0
+                sync = AsyncMock(wraps=migrator.sync_permission_catalog)
+
+                async def lock_row(session: AsyncSession, tid: UUID) -> Tenant:
+                    nonlocal lock_calls
+                    lock_calls += 1
+                    if lock_calls == 2 and fault == "writeback":
+                        assert pool.get_engine(tid) is not None
+                        raise pg_errors.LockNotAvailable("模拟平台终态回写超时")
+                    if lock_calls == 2 and fault == "after_commit":
+                        original_close = session.close
+
+                        async def fail_close() -> None:
+                            await original_close()
+                            raise RuntimeError("模拟终态提交后会话退出失败")
+
+                        monkeypatch.setattr(session, "close", fail_close)
+                    return await original_lock(session, tid)
+
+                if fault == "catalog_cancel":
+                    sync.side_effect = [asyncio.CancelledError("目录任务自行取消"), DEFAULT]
+
+                if fault == "caller_cancel":
+                    caller = asyncio.current_task()
+
+                    async def cancel_caller(*args: object, **kwargs: object) -> object:
+                        assert caller is not None
+                        caller.cancel("外层取消")
+                        await asyncio.sleep(0)
+                        caller.cancel("外层重复取消")
+                        return DEFAULT
+
+                    sync.side_effect = cancel_caller
+
+                check = migrator._precheck_tenant_database_connection
+
+                async def precheck(
+                    *,
+                    tenant_id: UUID,
+                    expected_database_name: str,
+                    session_factory: async_sessionmaker[AsyncSession],
+                    engine_pool: TenantEnginePool | None,
+                ) -> None:
+                    await check(
+                        tenant_id=tenant_id,
+                        expected_database_name=expected_database_name,
+                        session_factory=session_factory,
+                        engine_pool=engine_pool,
+                    )
+                    if fault == "platform_unavailable":
+                        assert pool.get_engine(tenant_id) is not None
+                        raise pg_errors.TooManyConnections("模拟平台不可用")
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(migrator, "_lock_tenant_row", lock_row)
+                    patch.setattr(migrator, "sync_permission_catalog", sync)
+                    patch.setattr(migrator, "_precheck_tenant_database_connection", precheck)
+                    if fault == "writeback":
+                        summary = await migrate_all_tenants(platform_engine=engine, engine_pool=pool)
+                        assert len(summary.failed) == 1
+                        assert summary.failed[0].status_persisted is None
+                        assert summary.failed[0].migration_status is TenantMigrationStatus.MIGRATING
+                        assert "55P03" in (summary.failed[0].error_message or "")
+                    elif fault == "after_commit":
+                        summary = await migrate_all_tenants(platform_engine=engine, engine_pool=pool)
+                        assert len(summary.failed) == 1
+                        assert summary.failed[0].status_persisted is True
+                        assert summary.failed[0].migration_status is TenantMigrationStatus.COMPLETED
+                        assert summary.failed[0].schema_revision == get_tenant_schema_head()
+                    elif fault == "caller_cancel":
+                        with pytest.raises(asyncio.CancelledError, match="外层取消"):
+                            await migrate_tenant(tenant_id, platform_engine=engine, engine_pool=pool)
+                    elif fault == "platform_unavailable":
+                        with pytest.raises(pg_errors.TooManyConnections):
+                            await migrate_all_tenants(platform_engine=engine, engine_pool=pool)
+                    else:
+                        with pytest.raises(asyncio.CancelledError, match="目录任务自行取消"):
+                            await migrate_tenant(tenant_id, platform_engine=engine, engine_pool=pool)
+                assert sync.await_count == (0 if fault == "platform_unavailable" else 1)
+                assert _count_advisory_lock_sync(platform_url, tenant_migration_lock_key(tenant_id)) == 0
+                assert pool.active_tenant_ids() == ()
+                async with factory() as session:
+                    row = await session.get(Tenant, tenant_id)
+                    assert row is not None
+                    committed = fault in {"after_commit", "caller_cancel"}
+                    assert row.schema_revision == (get_tenant_schema_head() if committed else None)
+                    if committed:
+                        assert row.lifecycle_status is TenantLifecycleStatus.READY
+                        assert row.migration_status is TenantMigrationStatus.COMPLETED
+                    elif fault == "catalog_cancel":
+                        assert row.lifecycle_status is TenantLifecycleStatus.MAINTENANCE
+                        assert row.migration_status is TenantMigrationStatus.FAILED
+                    else:
+                        assert row.lifecycle_status is TenantLifecycleStatus.READY
+                        assert row.migration_status is TenantMigrationStatus.MIGRATING
+                resumed = await migrate_tenant(tenant_id, platform_engine=engine, engine_pool=pool)
+                assert resumed.outcome is TenantMigrationOutcome.SUCCEEDED
+                assert resumed.recovered_from_maintenance is (fault == "catalog_cancel")
+                assert resumed.schema_revision == get_tenant_schema_head()
+                assert resumed.lifecycle_status is TenantLifecycleStatus.READY
+                assert pool.active_tenant_ids() == ()
+                async with factory() as session:
+                    expected = [AuditAction.TENANT_MIGRATION_FAILED.value, AuditAction.TENANT_MIGRATION_RECOVERED.value]
+                    actions = await session.scalars(
+                        select(PlatformAuditLog.action).where(PlatformAuditLog.action.in_(expected))
+                    )
+                    assert sorted(actions) == (sorted(expected) if fault == "catalog_cancel" else [])
+            finally:
+                await pool.dispose_all()
+                await engine.dispose()
+
+        try:
+            _run_async(scenario())
+        finally:
+            _force_drop_database_if_exists(platform_admin_url, tenant_database_name(code))
