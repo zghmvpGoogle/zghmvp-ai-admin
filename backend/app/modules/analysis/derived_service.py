@@ -17,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -642,6 +642,7 @@ async def refresh_derived_dataset(
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
+    before_commit_in_tx: Callable[[AsyncSession, p2.DerivedDatasetChange], Awaitable[None]] | None = None,
 ) -> p2.DerivedDatasetChange:
     """按最新源数据与来源画布重算并追加新 snapshot_version（保留历史快照与完整血缘）。"""
     if ctx.is_support_session or ctx.is_service_account:
@@ -848,6 +849,22 @@ async def refresh_derived_dataset(
             actor_employee_id=ctx.employee_id,
             clock=clock,
         )
+        change_result = p2.DerivedDatasetChange(
+            id=dataset_id,
+            version=next_dataset_version,
+            snapshot_id=snapshot_id,
+            snapshot_version=next_snapshot_version,
+            source_canvas_id=prepared.canvas_id,
+            source_canvas_version=prepared.canvas_version,
+            source_node_id=prepared.node_id,
+            source_port=prepared.port,
+            row_count=prepared.row_count,
+            source_sha256=prepared.source_sha256,
+            columns=prepared.columns,
+            refresh_mode=refresh_mode,
+        )
+        if before_commit_in_tx is not None:
+            await before_commit_in_tx(db, change_result)
         await db.commit()
     except BaseException:
         if final_path is not None:
@@ -855,20 +872,7 @@ async def refresh_derived_dataset(
                 final_path.unlink()
         raise
 
-    return p2.DerivedDatasetChange(
-        id=dataset_id,
-        version=next_dataset_version,
-        snapshot_id=snapshot_id,
-        snapshot_version=next_snapshot_version,
-        source_canvas_id=prepared.canvas_id,
-        source_canvas_version=prepared.canvas_version,
-        source_node_id=prepared.node_id,
-        source_port=prepared.port,
-        row_count=prepared.row_count,
-        source_sha256=prepared.source_sha256,
-        columns=prepared.columns,
-        refresh_mode=refresh_mode,
-    )
+    return change_result
 
 
 async def get_lineage_and_impact(

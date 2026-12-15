@@ -714,7 +714,11 @@ class ConfigStore:
         ).scalar_one_or_none()
         if version is None:
             raise ConfigLoadError(f"租户 {tenant_id} 缺少 tenant_config_state 初始版本行，请先执行租户库迁移")
-        rows = list((await tenant_session.execute(select(TenantConfigOverride))).scalars().all())
+        rows = list(
+            (await tenant_session.execute(select(TenantConfigOverride).execution_options(populate_existing=True)))
+            .scalars()
+            .all()
+        )
 
         plain_overrides: dict[str, StoredPlainEntry] = {}
         for row in rows:
@@ -1431,7 +1435,12 @@ class ConfigStore:
             )
 
         existing_overrides = {
-            row.key: row for row in (await tenant_session.execute(select(TenantConfigOverride))).scalars().all()
+            row.key: row
+            for row in (
+                await tenant_session.execute(select(TenantConfigOverride).execution_options(populate_existing=True))
+            )
+            .scalars()
+            .all()
         }
 
         # 单向收紧校验

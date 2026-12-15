@@ -28,7 +28,7 @@ import ssl
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx2 as httpx
 import polars as pl
@@ -57,6 +57,7 @@ from app.auth.tenant_audit import TENANT_AUDIT_DETAIL_WHITELIST, TenantAuditActi
 from app.core.config_registry import (
     ANALYSIS_AUTONOMOUS_MAX_STEPS_KEY,
     ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY,
+    ANALYSIS_MODEL_TIER_GRANTS_KEY,
     ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY,
 )
 from app.core.config_store import (
@@ -68,6 +69,8 @@ from app.core.config_store import (
 )
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
+from app.db.ai_enums import AiProviderCode, AiScene
+from app.db.platform.ai import AiModel, AiPlatformSceneRoute
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.analysis import (
     AnalysisAutonomousStatus,
@@ -981,6 +984,88 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                             assert not_ready_exc.value.code is ErrorCode.AI_UNAVAILABLE
                         await ts.rollback()
 
+                        # A2. 未配置 analysis_chat 路由时（即便有随机模型 UUID 授权）也必须 Fail-Closed 503。
+                        unrouted_cfg_ver = await read_tenant_config_version(ts)
+                        await config_store.save_tenant_configs(
+                            ps,
+                            ts,
+                            tenant_id=tenant_a.tenant_id,
+                            actor_account_id=alice.account_id,
+                            actor_employee_id=alice_emp,
+                            expected_version=unrouted_cfg_ver,
+                            changes=[
+                                ConfigChangeInput(
+                                    key=ANALYSIS_MODEL_TIER_GRANTS_KEY,
+                                    action=ConfigChangeAction.SET,
+                                    value=json.dumps({str(uuid4()): "detail"}),
+                                )
+                            ],
+                        )
+                        await ts.commit()
+                        await ps.commit()
+
+                        with pytest.raises(AppError) as no_route_exc:
+                            await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=canvas_id, goal="无场景路由应 Fail-Closed"),
+                            )
+                        assert no_route_exc.value.code is ErrorCode.AI_UNAVAILABLE
+                        assert (no_route_exc.value.detail or {}).get("reason") == "route_not_configured"
+                        await ts.rollback()
+
+                        # A3. 配置真实 analysis_chat 平台路由：主模型未获授权时 Fail-Closed 403，授权该真实模型后放行。
+                        route_model = AiModel(
+                            id=uuid4(),
+                            provider_code=AiProviderCode.DEEPSEEK,
+                            model_name="deepseek-auto-e2e",
+                            display_name="自主探索主模型",
+                            enabled=True,
+                        )
+                        ps.add(route_model)
+                        await ps.flush()
+                        real_model_id = route_model.id
+                        ps.add(
+                            AiPlatformSceneRoute(
+                                scene=AiScene.ANALYSIS_CHAT,
+                                primary_model_id=real_model_id,
+                                backup_model_id=None,
+                                prompt_version="v3",
+                            )
+                        )
+                        await ps.commit()
+
+                        with pytest.raises(AppError) as no_grant_exc:
+                            await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=canvas_id, goal="未授权主模型应 Fail-Closed"),
+                            )
+                        assert no_grant_exc.value.code is ErrorCode.PERMISSION_DENIED
+                        assert (no_grant_exc.value.detail or {}).get("reason") == "model_not_authorized"
+                        await ts.rollback()
+
+                        grant_cfg_ver = await read_tenant_config_version(ts)
+                        await config_store.save_tenant_configs(
+                            ps,
+                            ts,
+                            tenant_id=tenant_a.tenant_id,
+                            actor_account_id=alice.account_id,
+                            actor_employee_id=alice_emp,
+                            expected_version=grant_cfg_ver,
+                            changes=[
+                                ConfigChangeInput(
+                                    key=ANALYSIS_MODEL_TIER_GRANTS_KEY,
+                                    action=ConfigChangeAction.SET,
+                                    value=json.dumps({str(real_model_id): "summary"}),
+                                )
+                            ],
+                        )
+                        await ts.commit()
+                        await ps.commit()
+
                         # B. 策略为 none 的画布被 403 阻断；涉人画布上限锁定 schema。
                         with pytest.raises(AppError) as none_exc:
                             await autonomous_service.start_autonomous_task(
@@ -1001,15 +1086,33 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                             ),
                         )
                         assert emp_task.model_access_level_ceiling is DatasetModelAccessLevel.SCHEMA
+                        with pytest.raises(AppError) as emp_clarify_exc:
+                            await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                emp_task.id,
+                                p3.StepAutonomousTaskRequest(action_kind="add_summary"),
+                            )
+                        assert emp_clarify_exc.value.code is ErrorCode.VALIDATION_FAILED
+                        assert (emp_clarify_exc.value.detail or {}).get("reason") == (
+                            "autonomous_field_clarification_required"
+                        )
+                        await ts.rollback()
+
                         emp_step = await autonomous_service.step_autonomous_task(
                             alice_ctx,
                             ts,
                             ps,
                             emp_task.id,
-                            p3.StepAutonomousTaskRequest(action_kind="add_summary"),
+                            p3.StepAutonomousTaskRequest(
+                                action_kind="add_summary",
+                                instruction="按 department_name 统计人数",
+                            ),
                         )
                         added_agg = [n for n in emp_step.working_plan_json["nodes"] if n["type"] == "aggregate"]
                         assert added_agg
+                        assert added_agg[0]["config"]["groups"] == ["department_name"]
                         assert added_agg[0]["config"]["measures"][0]["op"] == "distinct_person"
 
                         # C. 非项目成员启动或读取返回 404。
@@ -1053,12 +1156,12 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         await ts.rollback()
 
                         # 执行全部 5 类探索动作，校验发现项覆盖全部 5 类认识论标签。
-                        for action_kind in (
-                            "profile_schema",
-                            "add_summary",
-                            "add_anomaly_check",
-                            "add_forecast",
-                            "synthesize_findings",
+                        for action_kind, step_inst in (
+                            ("profile_schema", "盘点画布结构"),
+                            ("add_summary", "按 city 求 price 总和"),
+                            ("add_anomaly_check", "对 price_sum 做异常检测"),
+                            ("add_forecast", "对 price_sum 做趋势预测"),
+                            ("synthesize_findings", "综合归纳探索结论"),
                         ):
                             task = await autonomous_service.step_autonomous_task(
                                 alice_ctx,
@@ -1067,7 +1170,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                                 task.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind=action_kind,
-                                    instruction=f"执行 {action_kind}",
+                                    instruction=step_inst,
                                 ),
                             )
                         assert task.used_steps == 5
@@ -1178,7 +1281,10 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                                 ts,
                                 ps,
                                 token_cap_task.id,
-                                p3.StepAutonomousTaskRequest(action_kind="add_summary"),
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_summary",
+                                    instruction="按 city 求 price 总和",
+                                ),
                             )
                         assert tok_exhaust_exc.value.code is ErrorCode.ANALYSIS_LIMIT
                         ts.expire_all()
@@ -1342,5 +1448,917 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                 allowed_keys = TENANT_AUDIT_DETAIL_WHITELIST[TenantAuditAction.ANALYSIS_AUTONOMOUS_TASK]
                 for (detail_dict,) in audit_rows:
                     assert set(detail_dict.keys()).issubset(allowed_keys)
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard(
+    platform_admin_url: str,
+) -> None:
+    """Astra R1 阻塞项 3 & 4 回归：真实主备模型四档交集、显式字段/多来源/分流端口精准绑定、
+    过期画布与已有草稿防误覆写。"""
+    with temporary_platform_database(platform_admin_url) as (_, platform_url):
+        sample = asyncio.run(build_golden_sample(platform_url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = (
+            make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        )
+        settings = _make_settings(platform_url, secrets.token_hex(32), generate_encryption_key())
+
+        alice = sample.accounts["赵磊"]
+        alice_emp = alice.employee_ids_by_tenant["A"]
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=alice_emp,
+            department_id=tenant_a.departments["sales_1"],
+            permission_codes=[
+                AI_ASSISTANT_USE,
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+                USER_EMPLOYEE_READ,
+                ORG_DEPARTMENT_READ,
+            ],
+        )
+
+        # 构造两组完全相反列序的非涉人市场数据与中文近义列数据集，验证字段绑定与列顺序彻底无关且绝不猜测
+        csv_order_a = "month,brand,ad_spend,revenue\n2026-01,BrandA,100,300\n2026-02,BrandB,140,420\n"
+        csv_order_b = "brand,month,revenue,ad_spend\nBrandA,2026-01,300,100\nBrandB,2026-02,420,140\n"
+        csv_second_src = "channel,cost\n线上,80\n线下,120\n"
+        csv_cn_synonym = "渠道,月度收入,累计收入\n线上,300,1200\n线下,420,1620\n"
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                alice_headers = _auth(_login_tenant(client, username=alice.username, tenant_id=tenant_a.tenant_id))
+
+                proj_resp = client.post(
+                    f"{ANALYSIS}/projects",
+                    headers=alice_headers,
+                    json={"name": "R1自主探索精准绑定项目"},
+                )
+                assert proj_resp.status_code == 200, proj_resp.text
+                project_id = UUID(proj_resp.json()["id"])
+
+                policy = [
+                    {
+                        "project_id": str(project_id),
+                        "grantee_type": "employee",
+                        "grantee_id": str(alice_emp),
+                        "effect": "allow",
+                        "row_scope_mode": "all_rows",
+                        "allowed_operations": ["read", "run", "edit"],
+                        "model_access_level": "detail",
+                    }
+                ]
+
+                def _mk_ds(name: str, csv_body: str, cols: list[dict[str, object]]) -> str:
+                    r = client.post(
+                        f"{ANALYSIS}/datasets/file",
+                        headers=alice_headers,
+                        json={
+                            "name": name,
+                            "project_id": str(project_id),
+                            "original_filename": f"{name}.csv",
+                            "batch_label": "首批",
+                            "xlsx": _b64(csv_body),
+                            "sheet": "CSV",
+                            "file_format": "csv",
+                            "selected_columns": cols,
+                            "policies": policy,
+                        },
+                    )
+                    assert r.status_code == 200, r.text
+                    return str(r.json()["id"])
+
+                ds_order_a = _mk_ds(
+                    "市场列序A",
+                    csv_order_a,
+                    [
+                        {"index": 1, "name": "month", "kind": "dimension"},
+                        {"index": 2, "name": "brand", "kind": "dimension"},
+                        {"index": 3, "name": "ad_spend", "kind": "measure"},
+                        {"index": 4, "name": "revenue", "kind": "measure"},
+                    ],
+                )
+                ds_order_b = _mk_ds(
+                    "市场列序B",
+                    csv_order_b,
+                    [
+                        {"index": 1, "name": "brand", "kind": "dimension"},
+                        {"index": 2, "name": "month", "kind": "dimension"},
+                        {"index": 3, "name": "revenue", "kind": "measure"},
+                        {"index": 4, "name": "ad_spend", "kind": "measure"},
+                    ],
+                )
+                ds_second = _mk_ds(
+                    "渠道成本表",
+                    csv_second_src,
+                    [
+                        {"index": 1, "name": "channel", "kind": "dimension"},
+                        {"index": 2, "name": "cost", "kind": "measure"},
+                    ],
+                )
+                ds_cn_synonym = _mk_ds(
+                    "中文近义营收表",
+                    csv_cn_synonym,
+                    [
+                        {"index": 1, "name": "渠道", "kind": "dimension"},
+                        {"index": 2, "name": "月度收入", "kind": "measure"},
+                        {"index": 3, "name": "累计收入", "kind": "measure"},
+                    ],
+                )
+
+                def _mk_canvas(name: str, definition: dict[str, object]) -> UUID:
+                    r = client.post(
+                        f"{ANALYSIS}/canvases",
+                        headers=alice_headers,
+                        json={"name": name, "project_id": str(project_id), "definition": definition},
+                    )
+                    assert r.status_code == 200, r.text
+                    return UUID(r.json()["id"])
+
+                canvas_a_id = _mk_canvas(
+                    "单来源列序A画布",
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_order_a}}
+                        ],
+                        "edges": [],
+                    },
+                )
+                canvas_b_id = _mk_canvas(
+                    "单来源列序B画布",
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_order_b}}
+                        ],
+                        "edges": [],
+                    },
+                )
+                multi_canvas_id = _mk_canvas(
+                    "多来源消歧画布",
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            {
+                                "id": "src_mkt",
+                                "type": "dataset",
+                                "config_version": 1,
+                                "config": {"dataset_id": ds_order_a},
+                            },
+                            {
+                                "id": "src_ch",
+                                "type": "dataset",
+                                "config_version": 1,
+                                "config": {"dataset_id": ds_second},
+                            },
+                        ],
+                        "edges": [],
+                    },
+                )
+                cn_synonym_canvas_id = _mk_canvas(
+                    "中文近义字段消歧画布",
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            {
+                                "id": "src_cn",
+                                "type": "dataset",
+                                "config_version": 1,
+                                "config": {"dataset_id": ds_cn_synonym},
+                            }
+                        ],
+                        "edges": [],
+                    },
+                )
+                split_canvas_id = _mk_canvas(
+                    "分流端口消歧画布",
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_order_a}},
+                            {
+                                "id": "sp1",
+                                "type": "split",
+                                "config_version": 1,
+                                "config": {"column": "revenue", "op": "gt", "value": 350},
+                            },
+                        ],
+                        "edges": [
+                            {
+                                "id": "e1",
+                                "source": "src",
+                                "source_port": "output",
+                                "target": "sp1",
+                                "target_port": "main",
+                                "ordinal": 0,
+                            }
+                        ],
+                    },
+                )
+
+                config_store: ConfigStore = app.state.config_store
+
+                async def _run_r1_checks() -> None:
+                    async with _open_sessions(platform_url, tenant_a.tenant_id, config_store) as (ps, ts):
+                        alice_ctx = await _ctx_for(ps, ts, tenant_id=tenant_a.tenant_id, account_id=alice.account_id)
+
+                        async def _set_grants(mapping: dict[UUID, str]) -> None:
+                            await ts.rollback()
+                            await ps.rollback()
+                            ver = await read_tenant_config_version(ts)
+                            await config_store.save_tenant_configs(
+                                ps,
+                                ts,
+                                tenant_id=tenant_a.tenant_id,
+                                actor_account_id=alice.account_id,
+                                actor_employee_id=alice_emp,
+                                expected_version=ver,
+                                changes=[
+                                    ConfigChangeInput(
+                                        key=ANALYSIS_MODEL_TIER_GRANTS_KEY,
+                                        action=ConfigChangeAction.SET,
+                                        value=json.dumps({str(k): v for k, v in mapping.items()}),
+                                    )
+                                ],
+                            )
+                            await ts.commit()
+                            await ps.commit()
+
+                        # --- Blocker 3a: 真实主备模型路由四档交集验证 ---
+                        # 场景 0：无 analysis_chat 主备路由时，即使租户写入任意随机模型 UUID 授权也必须 Fail-Closed 503
+                        await _set_grants({uuid4(): "detail"})
+                        with pytest.raises(AppError) as no_route_exc:
+                            await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="无路由阻断验证"),
+                            )
+                        assert no_route_exc.value.code is ErrorCode.AI_UNAVAILABLE
+                        assert (no_route_exc.value.detail or {}).get("reason") == "route_not_configured"
+                        await ts.rollback()
+                        await _set_grants({})
+
+                        primary_model = AiModel(
+                            id=uuid4(),
+                            provider_code=AiProviderCode.DEEPSEEK,
+                            model_name="deepseek-primary-r1",
+                            display_name="主模型",
+                            enabled=True,
+                        )
+                        backup_model = AiModel(
+                            id=uuid4(),
+                            provider_code=AiProviderCode.DEEPSEEK,
+                            model_name="deepseek-backup-r1",
+                            display_name="备选模型",
+                            enabled=True,
+                        )
+                        unrelated_model = AiModel(
+                            id=uuid4(),
+                            provider_code=AiProviderCode.DEEPSEEK,
+                            model_name="deepseek-unrelated-r1",
+                            display_name="无关模型",
+                            enabled=True,
+                        )
+                        ps.add_all([primary_model, backup_model, unrelated_model])
+                        await ps.flush()
+                        primary_id = primary_model.id
+                        backup_id = backup_model.id
+                        unrelated_id = unrelated_model.id
+                        ps.add(
+                            AiPlatformSceneRoute(
+                                scene=AiScene.ANALYSIS_CHAT,
+                                primary_model_id=primary_id,
+                                backup_model_id=backup_id,
+                                prompt_version="v1",
+                            )
+                        )
+                        await ps.commit()
+
+                        # 场景 1：空授权 -> Fail-Closed 403
+                        with pytest.raises(AppError) as empty_exc:
+                            await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="空授权测试"),
+                            )
+                        assert empty_exc.value.code is ErrorCode.PERMISSION_DENIED
+                        await ts.rollback()
+
+                        # 场景 2：主模型 schema、无关第三模型 detail -> 上限严格锁定主模型 schema
+                        # （绝不被无关模型 max 提权到 detail）
+                        await _set_grants({primary_id: "schema", unrelated_id: "detail"})
+                        t_schema = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主模型上限锁定验证"),
+                        )
+                        assert t_schema.model_access_level_ceiling is DatasetModelAccessLevel.SCHEMA
+
+                        # 场景 3：主模型 none、备选模型 summary -> 自动重验并回退到备选模型，记录 used_model_id
+                        await _set_grants({primary_id: "none", backup_id: "summary"})
+                        t_backup = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主模型禁用切备选验证"),
+                        )
+                        assert t_backup.model_access_level_ceiling is DatasetModelAccessLevel.SUMMARY
+                        step_bk = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            t_backup.id,
+                            p3.StepAutonomousTaskRequest(action_kind="profile_schema"),
+                        )
+                        assert step_bk.steps[-1].evidence_json["used_model_id"] == str(backup_id)
+                        assert step_bk.steps[-1].evidence_json["used_model_name"] == "deepseek-backup-r1"
+
+                        # 场景 3b：主模型被停用（enabled=False）、备选模型可用且获 summary 授权
+                        # -> 切至备选并记录 used_model_id
+                        await _set_grants({primary_id: "summary", backup_id: "summary"})
+                        primary_row = await ps.get(AiModel, primary_id)
+                        assert primary_row is not None
+                        primary_row.enabled = False
+                        await ps.commit()
+                        t_disabled_primary = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主模型停用切备选验证"),
+                        )
+                        assert t_disabled_primary.model_access_level_ceiling is DatasetModelAccessLevel.SUMMARY
+                        step_dp = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            t_disabled_primary.id,
+                            p3.StepAutonomousTaskRequest(action_kind="profile_schema"),
+                        )
+                        assert step_dp.steps[-1].evidence_json["used_model_id"] == str(backup_id)
+                        primary_row = await ps.get(AiModel, primary_id)
+                        assert primary_row is not None
+                        primary_row.enabled = True
+                        await ps.commit()
+
+                        # 场景 4：主备模型均为 none（即便无关第三模型为 detail）-> 严格 Fail-Closed 403
+                        await _set_grants({primary_id: "none", backup_id: "none", unrelated_id: "detail"})
+                        with pytest.raises(AppError) as both_none_exc:
+                            await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主备均禁绝不借用无关模型"),
+                            )
+                        assert both_none_exc.value.code is ErrorCode.PERMISSION_DENIED
+                        await ts.rollback()
+
+                        # 恢复主模型 summary 授权用于字段绑定与草稿回归
+                        await _set_grants({primary_id: "summary", backup_id: "summary"})
+
+                        # --- Blocker 3b: 显式字段绑定与列顺序彻底无关 ---
+                        for cid in (canvas_a_id, canvas_b_id):
+                            tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=cid, goal="按指令精确字段绑定", max_steps=6),
+                            )
+                            s1 = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_summary",
+                                    instruction="按 brand 求 revenue 总和",
+                                ),
+                            )
+                            agg1 = s1.working_plan_json["nodes"][-1]
+                            assert agg1["type"] == "aggregate"
+                            assert agg1["config"]["groups"] == ["brand"]
+                            assert agg1["config"]["measures"] == [
+                                {"op": "sum", "column": "revenue", "alias": "revenue_sum"}
+                            ]
+
+                            s2 = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_summary",
+                                    instruction="按 month 求 ad_spend 平均",
+                                ),
+                            )
+                            agg2 = s2.working_plan_json["nodes"][-1]
+                            assert agg2["config"]["groups"] == ["month"]
+                            assert agg2["config"]["measures"] == [
+                                {"op": "avg", "column": "ad_spend", "alias": "ad_spend_avg"}
+                            ]
+
+                            # 显式指定未在前置汇总中的数值列做异常检测：
+                            # 直连 src 并绑定 revenue，绝不静默错用 ad_spend_avg
+                            s3 = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_anomaly_check",
+                                    instruction="对 revenue 做异常检测",
+                                ),
+                            )
+                            anom_node = s3.working_plan_json["nodes"][-1]
+                            assert anom_node["type"] == "window_stats"
+                            assert anom_node["config"]["value_column"] == "revenue"
+                            assert s3.working_plan_json["edges"][-1]["source"] == "src"
+
+                            # 不存在字段（region / profit / 按部门统计）必须 422 autonomous_field_not_found
+                            for bad_inst in ("按 region 求 profit 总和", "按部门统计"):
+                                with pytest.raises(AppError) as nf_exc:
+                                    await autonomous_service.step_autonomous_task(
+                                        alice_ctx,
+                                        ts,
+                                        ps,
+                                        tk.id,
+                                        p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction=bad_inst),
+                                    )
+                                assert nf_exc.value.code is ErrorCode.VALIDATION_FAILED
+                                assert (nf_exc.value.detail or {}).get("reason") == "autonomous_field_not_found"
+                                await ts.rollback()
+
+                            # 反例 1（中文业务词，覆盖有无引导动词的全部自然中文写法）：
+                            # 即使上游已存在单一汇总节点（ad_spend_avg）或局部命中了维度 month，
+                            # 只要指令残余未匹配的中文业务词（如“广告花费/月份/品牌/营收/收入”），
+                            # 绝不得错绑上游指标或静默退化为 count，必须 422 要求澄清。
+                            for cn_action, cn_inst in (
+                                ("add_summary", "按月份求广告花费平均"),
+                                ("add_summary", "按 brand 求广告花费平均"),
+                                ("add_summary", "按月份求 revenue 平均"),
+                                ("add_summary", "按品牌求营收总和"),
+                                ("add_summary", "month 维度下的广告花费"),
+                                ("add_summary", "广告花费按 month 加总"),
+                                ("add_summary", "按 month 看广告花费"),
+                                ("add_summary", "按 month 和分类汇总 revenue"),
+                                ("add_summary", "按来源统计 revenue"),
+                                ("add_anomaly_check", "聚焦收入列"),
+                                ("add_anomaly_check", "广告花费有没有异常"),
+                                ("add_anomaly_check", "看下广告花费的离群点"),
+                                ("add_anomaly_check", "数量有没有异常"),
+                                ("add_anomaly_check", "人数有没有异常"),
+                                ("add_forecast", "对广告花费做趋势预测"),
+                                ("add_forecast", "广告花费接下来走势如何"),
+                            ):
+                                with pytest.raises(AppError) as clarify_exc:
+                                    await autonomous_service.step_autonomous_task(
+                                        alice_ctx,
+                                        ts,
+                                        ps,
+                                        tk.id,
+                                        p3.StepAutonomousTaskRequest(action_kind=cn_action, instruction=cn_inst),
+                                    )
+                                assert clarify_exc.value.code is ErrorCode.VALIDATION_FAILED
+                                detail = clarify_exc.value.detail or {}
+                                assert detail.get("reason") == "autonomous_field_clarification_required", (
+                                    cn_inst,
+                                    detail,
+                                )
+                                assert detail.get("available_dimensions")
+                                assert detail.get("available_measures")
+                                assert detail.get("unmatched_terms")
+                                await ts.rollback()
+
+                            # 反例 1b（仅传 goal 含中文业务词、instruction 为空）：绝不退化为 count 或错绑上游指标
+                            goal_cn_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(
+                                    canvas_id=cid,
+                                    goal="按 month 汇总广告花费",
+                                    max_steps=4,
+                                ),
+                            )
+                            with pytest.raises(AppError) as goal_cn_exc:
+                                await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    goal_cn_tk.id,
+                                    p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction=None),
+                                )
+                            assert goal_cn_exc.value.code is ErrorCode.VALIDATION_FAILED
+                            assert (goal_cn_exc.value.detail or {}).get("reason") == (
+                                "autonomous_field_clarification_required"
+                            )
+                            unmatched_goal_terms = (goal_cn_exc.value.detail or {}).get("unmatched_terms")
+                            assert isinstance(unmatched_goal_terms, list)
+                            assert "广告花费" in unmatched_goal_terms
+                            await ts.rollback()
+
+                            # 反例 1c（步骤指令非空但仅写动作词时必须回退读取 goal，
+                            # 既不丢弃 goal 精确列与聚合算子，也不放过 goal 中文业务词或缺失度量）
+                            for g_text, g_action, g_inst, expect_col, expect_op in (
+                                ("检测 ad_spend 异常", "add_anomaly_check", "做异常检测", "ad_spend", None),
+                                ("预测 ad_spend 走势", "add_forecast", "做趋势预测", "ad_spend", None),
+                                ("按 month 汇总 ad_spend", "add_summary", "做汇总", "ad_spend", "sum"),
+                                ("按 month 求 ad_spend 平均", "add_summary", "做汇总", "ad_spend", "avg"),
+                                ("按 month 求 ad_spend 平均", "add_summary", "求总和", "ad_spend", "sum"),
+                            ):
+                                g_tk = await autonomous_service.start_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    p3.StartAutonomousTaskRequest(canvas_id=cid, goal=g_text, max_steps=4),
+                                )
+                                # 先制造一个上游 avg(revenue) 汇总节点，确保不会错绑 revenue_avg
+                                g_tk = await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_tk.id,
+                                    p3.StepAutonomousTaskRequest(
+                                        action_kind="add_summary",
+                                        instruction="按 month 求 revenue 平均",
+                                    ),
+                                )
+                                g_step = await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_tk.id,
+                                    p3.StepAutonomousTaskRequest(action_kind=g_action, instruction=g_inst),
+                                )
+                                last_node = g_step.working_plan_json["nodes"][-1]
+                                if g_action == "add_summary":
+                                    assert last_node["config"]["groups"] == ["month"]
+                                    assert last_node["config"]["measures"][0]["column"] == expect_col
+                                    assert last_node["config"]["measures"][0]["op"] == expect_op
+                                else:
+                                    assert last_node["config"]["value_column"] == expect_col
+
+                            # goal 指定数值聚合“按 month 求平均”（缺度量）+ instruction 仅写“做汇总” -> 必须 422 澄清
+                            g_miss_measure_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=cid, goal="按 month 求平均", max_steps=4),
+                            )
+                            with pytest.raises(AppError) as g_mm_exc:
+                                await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_miss_measure_tk.id,
+                                    p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction="做汇总"),
+                                )
+                            assert g_mm_exc.value.code is ErrorCode.VALIDATION_FAILED
+                            assert (g_mm_exc.value.detail or {}).get("reason") == (
+                                "autonomous_field_clarification_required"
+                            )
+                            await ts.rollback()
+
+                            # goal 含中文业务词 + instruction 仅写“做异常检测” -> 即使上游有 revenue_avg 也必须 422 澄清
+                            g_cn_anom_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=cid, goal="检测广告花费异常", max_steps=4),
+                            )
+                            g_cn_anom_tk = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                g_cn_anom_tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_summary",
+                                    instruction="按 month 求 revenue 平均",
+                                ),
+                            )
+                            with pytest.raises(AppError) as g_cn_anom_exc:
+                                await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_cn_anom_tk.id,
+                                    p3.StepAutonomousTaskRequest(
+                                        action_kind="add_anomaly_check",
+                                        instruction="做异常检测",
+                                    ),
+                                )
+                            assert g_cn_anom_exc.value.code is ErrorCode.VALIDATION_FAILED
+                            assert (g_cn_anom_exc.value.detail or {}).get("reason") == (
+                                "autonomous_field_clarification_required"
+                            )
+                            unmatched_g_anom = (g_cn_anom_exc.value.detail or {}).get("unmatched_terms")
+                            assert isinstance(unmatched_g_anom, list)
+                            assert "广告花费" in unmatched_g_anom
+                            await ts.rollback()
+
+                            # 对照正例：上游已有唯一汇总指标（ad_spend_avg）且指令无残余中文业务词时，允许确定性承接
+                            s_chain_ok = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_forecast",
+                                    instruction="对汇总结果做趋势预测",
+                                ),
+                            )
+                            fcst_chain = s_chain_ok.working_plan_json["nodes"][-1]
+                            assert fcst_chain["type"] == "window_stats"
+                            assert fcst_chain["config"]["value_column"] == "ad_spend_avg"
+
+                            # 反例 2（不提字段名 / 缺度量）：add_summary 缺字段、缺度量求平均，
+                            # 以及原始来源（无汇总前置）直接跑异常检测/趋势预测，均必须 422 要求澄清
+                            fresh_raw_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=cid, goal="不提字段名反例验证", max_steps=4),
+                            )
+                            for omit_action, omit_inst in (
+                                ("add_summary", None),
+                                ("add_summary", "请执行汇总"),
+                                ("add_summary", "按 brand 求平均"),
+                                ("add_anomaly_check", None),
+                                ("add_forecast", None),
+                            ):
+                                with pytest.raises(AppError) as omit_exc:
+                                    await autonomous_service.step_autonomous_task(
+                                        alice_ctx,
+                                        ts,
+                                        ps,
+                                        fresh_raw_tk.id,
+                                        p3.StepAutonomousTaskRequest(action_kind=omit_action, instruction=omit_inst),
+                                    )
+                                assert omit_exc.value.code is ErrorCode.VALIDATION_FAILED
+                                assert (omit_exc.value.detail or {}).get("reason") == (
+                                    "autonomous_field_clarification_required"
+                                )
+                                await ts.rollback()
+
+                            # 反例 3（单指标步骤多字段歧义）-> 422 autonomous_field_ambiguous
+                            for amb_action, amb_inst in (
+                                ("add_anomaly_check", "对 revenue 和 ad_spend 做异常检测"),
+                                ("add_forecast", "对 revenue 和 ad_spend 做趋势预测"),
+                            ):
+                                with pytest.raises(AppError) as amb_col_exc:
+                                    await autonomous_service.step_autonomous_task(
+                                        alice_ctx,
+                                        ts,
+                                        ps,
+                                        tk.id,
+                                        p3.StepAutonomousTaskRequest(action_kind=amb_action, instruction=amb_inst),
+                                    )
+                                assert amb_col_exc.value.code is ErrorCode.VALIDATION_FAILED
+                                assert (amb_col_exc.value.detail or {}).get("reason") == "autonomous_field_ambiguous"
+                                await ts.rollback()
+
+                        # 反例 4（中文多字段近义歧义）：表含「渠道、月度收入、累计收入」时，“按渠道求收入总和”
+                        # 命中多个近义候选列必须 422 autonomous_field_ambiguous；精确指明“月度收入”才成功
+                        tk_cn = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=cn_synonym_canvas_id, goal="中文近义列测试"),
+                        )
+                        with pytest.raises(AppError) as cn_amb_exc:
+                            await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk_cn.id,
+                                p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction="按渠道求收入总和"),
+                            )
+                        assert cn_amb_exc.value.code is ErrorCode.VALIDATION_FAILED
+                        assert (cn_amb_exc.value.detail or {}).get("reason") == "autonomous_field_ambiguous"
+                        assert (cn_amb_exc.value.detail or {}).get("candidate_fields") == ["月度收入", "累计收入"]
+                        await ts.rollback()
+
+                        s_cn_exact = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            tk_cn.id,
+                            p3.StepAutonomousTaskRequest(
+                                action_kind="add_summary",
+                                instruction="按渠道求月度收入总和",
+                            ),
+                        )
+                        cn_agg = s_cn_exact.working_plan_json["nodes"][-1]
+                        assert cn_agg["config"]["groups"] == ["渠道"]
+                        assert cn_agg["config"]["measures"] == [
+                            {"op": "sum", "column": "月度收入", "alias": "月度收入_sum"}
+                        ]
+
+                        # 多来源画布消歧：未指定来源且无唯一列 -> 422 autonomous_source_ambiguous；
+                        # 显式指定来源/唯一列成功
+                        tk_multi = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=multi_canvas_id, goal="多来源分析"),
+                        )
+                        with pytest.raises(AppError) as amb_src_exc:
+                            await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk_multi.id,
+                                p3.StepAutonomousTaskRequest(action_kind="add_summary"),
+                            )
+                        assert amb_src_exc.value.code is ErrorCode.VALIDATION_FAILED
+                        assert (amb_src_exc.value.detail or {}).get("reason") == "autonomous_source_ambiguous"
+                        await ts.rollback()
+
+                        s_multi_ok = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            tk_multi.id,
+                            p3.StepAutonomousTaskRequest(
+                                action_kind="add_summary",
+                                source_node_id="src_ch",
+                                instruction="按 channel 求 cost 总和",
+                            ),
+                        )
+                        assert s_multi_ok.working_plan_json["edges"][-1]["source"] == "src_ch"
+                        assert s_multi_ok.working_plan_json["nodes"][-1]["config"]["groups"] == ["channel"]
+
+                        # 分流节点端口消歧：src -> sp1 未指定端口 -> 422 autonomous_port_ambiguous；
+                        # 显式指定 unmatched 成功
+                        tk_split = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=split_canvas_id, goal="分流分支分析"),
+                        )
+                        with pytest.raises(AppError) as amb_port_exc:
+                            await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk_split.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_summary",
+                                    instruction="按 brand 求 revenue 总和",
+                                ),
+                            )
+                        assert amb_port_exc.value.code is ErrorCode.VALIDATION_FAILED
+                        assert (amb_port_exc.value.detail or {}).get("reason") == "autonomous_port_ambiguous"
+                        await ts.rollback()
+
+                        s_split_ok = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            tk_split.id,
+                            p3.StepAutonomousTaskRequest(
+                                action_kind="add_summary",
+                                source_node_id="sp1",
+                                source_port="unmatched",
+                                instruction="按 brand 求 revenue 总和",
+                            ),
+                        )
+                        assert s_split_ok.working_plan_json["edges"][-1]["source"] == "sp1"
+                        assert s_split_ok.working_plan_json["edges"][-1]["source_port"] == "unmatched"
+
+                        # --- Blocker 4: 过期画布版本与已有个人草稿防静默覆写门禁 ---
+                        stale_task = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="基于 v1 的探索任务"),
+                        )
+                        stale_task = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            stale_task.id,
+                            p3.StepAutonomousTaskRequest(
+                                action_kind="add_summary", instruction="按 brand 求 revenue 总和"
+                            ),
+                        )
+                        assert stale_task.base_canvas_version == 1
+
+                        # 先为 Alice 写入一条已有个人草稿，再将正式画布从 v1 升级到 v2
+                        seeded_rev = uuid4()
+                        seeded_draft_content = {
+                            "canvas_id": str(canvas_a_id),
+                            "version": 2,
+                            "project_id": str(project_id),
+                            "dataset_versions": {},
+                            "definition": {"schema_version": 2, "nodes": [], "edges": []},
+                            "parameters": [],
+                        }
+                        ts.add(
+                            AnalysisDraft(
+                                revision=seeded_rev,
+                                account_id=alice.account_id,
+                                employee_id=alice_emp,
+                                canvas_id=canvas_a_id,
+                                content=seeded_draft_content,
+                            )
+                        )
+                        live_c = await ts.get(AnalysisCanvas, canvas_a_id)
+                        assert live_c is not None
+                        live_c.version = 2
+                        await ts.commit()
+
+                        # 1) 过期任务（base_canvas_version=1 != live=2）调用 apply_task_to_draft
+                        # -> 409 autonomous_canvas_version_stale，原草稿零改动
+                        with pytest.raises(AppError) as stale_exc:
+                            await autonomous_service.apply_task_to_draft(alice_ctx, ts, ps, stale_task.id)
+                        assert stale_exc.value.code is ErrorCode.OBJECT_VERSION_CONFLICT
+                        assert (stale_exc.value.detail or {}).get("reason") == "autonomous_canvas_version_stale"
+                        await ts.rollback()
+
+                        untouched_draft = await ts.scalar(
+                            select(AnalysisDraft).where(
+                                AnalysisDraft.account_id == alice.account_id,
+                                AnalysisDraft.employee_id == alice_emp,
+                                AnalysisDraft.canvas_id == canvas_a_id,
+                            )
+                        )
+                        assert untouched_draft is not None
+                        assert untouched_draft.revision == seeded_rev
+                        await ts.rollback()
+
+                        # 2) 基于最新 v2 发起新任务：未携带 expected_draft_revision 时
+                        # -> 409 existing_draft_confirmation_required，原草稿零改动
+                        fresh_task = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="基于 v2 的最新探索"),
+                        )
+                        fresh_task = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            fresh_task.id,
+                            p3.StepAutonomousTaskRequest(
+                                action_kind="add_summary", instruction="按 month 求 ad_spend 总和"
+                            ),
+                        )
+                        with pytest.raises(AppError) as confirm_exc:
+                            await autonomous_service.apply_task_to_draft(alice_ctx, ts, ps, fresh_task.id)
+                        assert confirm_exc.value.code is ErrorCode.OBJECT_VERSION_CONFLICT
+                        assert (confirm_exc.value.detail or {}).get("reason") == "existing_draft_confirmation_required"
+                        assert (confirm_exc.value.detail or {}).get("current_draft_revision") == str(seeded_rev)
+                        await ts.rollback()
+
+                        # 3) 传入过期 expected_draft_revision -> 409 draft_revision_conflict，原草稿零改动
+                        with pytest.raises(AppError) as bad_rev_exc:
+                            await autonomous_service.apply_task_to_draft(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                fresh_task.id,
+                                payload=p3.ApplyAutonomousDraftRequest(
+                                    expected_canvas_version=2,
+                                    expected_draft_revision=uuid4(),
+                                ),
+                            )
+                        assert bad_rev_exc.value.code is ErrorCode.OBJECT_VERSION_CONFLICT
+                        assert (bad_rev_exc.value.detail or {}).get("reason") == "draft_revision_conflict"
+                        await ts.rollback()
+
+                        # 4) 传入精确匹配的 expected_draft_revision -> 200 成功覆写个人草稿，正式画布仍保持 v2 不变
+                        applied_ok = await autonomous_service.apply_task_to_draft(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            fresh_task.id,
+                            payload=p3.ApplyAutonomousDraftRequest(
+                                expected_canvas_version=2,
+                                expected_draft_revision=seeded_rev,
+                            ),
+                        )
+                        assert applied_ok.applied_to_draft is True
+                        assert applied_ok.draft_revision != seeded_rev
+                        updated_draft = await ts.scalar(
+                            select(AnalysisDraft).where(
+                                AnalysisDraft.account_id == alice.account_id,
+                                AnalysisDraft.employee_id == alice_emp,
+                                AnalysisDraft.canvas_id == canvas_a_id,
+                            )
+                        )
+                        assert updated_draft is not None
+                        assert updated_draft.revision == applied_ok.draft_revision
+                        assert updated_draft.content["definition"]["nodes"][-1]["config"]["groups"] == ["month"]
+
+                asyncio.run(_run_r1_checks())
         finally:
             asyncio.run(cleanup_golden_sample(sample))

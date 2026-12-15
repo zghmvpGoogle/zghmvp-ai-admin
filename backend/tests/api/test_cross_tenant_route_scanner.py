@@ -30,6 +30,8 @@ from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.main import create_app
 from app.tenancy import dispose_all_tenant_engines
+from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
+from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.conftest import BACKEND_DIR, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -474,15 +476,17 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
     with temporary_platform_database(platform_admin_url) as (_db_name, platform_url):
         sample = asyncio.run(build_golden_sample(platform_url))
         try:
+            enc_key = generate_encryption_key()
             settings = Settings(
                 app_env=AppEnv.TEST,
                 platform_database_url=SecretStr(platform_url),
                 migration_database_url=SecretStr(platform_url),
                 token_signing_key=SecretStr(secrets.token_hex(32)),
-                config_encryption_key=SecretStr(generate_encryption_key()),
+                config_encryption_key=SecretStr(enc_key),
                 file_storage_root=storage_root,
                 file_delivery_mode=FileDeliveryMode.DIRECT,
             )
+            real_analysis_model_id = asyncio.run(_seed_ai_chat_route(platform_url, enc_key=enc_key))
             app_instance = create_app(settings=settings)
             tenant_routes = _collect_openapi_tenant_routes(app_instance)
 
@@ -853,6 +857,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert sched_resp.status_code == 200, sched_resp.text
                 tb_schedule_id = sched_resp.json()["id"]
 
+                set_tenant_model_tier_grants(client, tb_headers, {real_analysis_model_id: "summary"})
                 canary_auto_goal = f"CANARY_TB_AUTO_{uuid4().hex[:8]}"
                 auto_resp = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",

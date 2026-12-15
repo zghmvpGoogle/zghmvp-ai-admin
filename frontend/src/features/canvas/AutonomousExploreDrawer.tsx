@@ -183,16 +183,59 @@ export function formatMicroUsd(microUsd: number | null | undefined): string {
 function resolveAutonomousError(error: unknown): string | null {
   if (isGloballyHandledClientError(error)) return null
   if (error instanceof ApiError) {
+    const detail = error.detail && typeof error.detail === 'object' ? (error.detail as Record<string, unknown>) : null
+    const reason = typeof detail?.reason === 'string' ? detail.reason : null
     switch (error.code) {
       case ErrorCode.PERMISSION_DENIED:
+        if (reason === 'model_not_authorized' || reason === 'model_access_denied') {
+          return '当前租户尚未为分析模型授予所需数据访问档位（默认禁止外发），请先在权限与模型配置中完成逐模型授权。'
+        }
         return '当前账号无权执行该操作，或当前租户已关闭主动洞察功能。'
       case ErrorCode.VALIDATION_FAILED:
+        if (reason === 'autonomous_field_clarification_required') {
+          const dims = Array.isArray(detail?.available_dimensions)
+            ? (detail.available_dimensions as unknown[]).filter((x): x is string => typeof x === 'string')
+            : []
+          const measures = Array.isArray(detail?.available_measures)
+            ? (detail.available_measures as unknown[]).filter((x): x is string => typeof x === 'string')
+            : []
+          const hints: string[] = []
+          if (dims.length > 0) hints.push(`可选维度：${dims.join('、')}`)
+          if (measures.length > 0) hints.push(`可选度量：${measures.join('、')}`)
+          return hints.length > 0
+            ? `请明确指定要分析的列名（${hints.join('；')}），系统不会自动代选首个字段。`
+            : '请明确指定要分析的维度列或度量列名称，系统不会自动代选首个字段。'
+        }
+        if (reason === 'autonomous_field_not_found') {
+          return '步骤指令中指定的字段不在当前画布可见列中，请核对列名后重新输入。'
+        }
+        if (reason === 'autonomous_field_ambiguous') {
+          return '步骤指令命中了多个候选字段，请仅明确指定目标字段后重试。'
+        }
+        if (reason === 'autonomous_source_ambiguous') {
+          return '当前画布包含多个数据来源，请在指令中指明目标来源或唯一字段后重试。'
+        }
+        if (reason === 'autonomous_port_ambiguous' || reason === 'autonomous_port_invalid') {
+          return '上游分流节点包含 matched / unmatched 两个输出分支，请在指令中明确目标分支后重试。'
+        }
         return '请求参数或当前任务状态不支持此操作，请核对预算上限与任务状态后重试。'
       case ErrorCode.AI_UNAVAILABLE:
+        if (reason === 'route_not_configured') {
+          return '当前分析对话场景尚未配置主备模型路由，请先在 AI 路由配置中完成设置。'
+        }
+        if (reason === 'primary_model_unavailable') {
+          return '当前分析场景主模型不可用，已按安全策略暂停执行。'
+        }
         return '租户自主探索预算策略暂未就绪，已安全暂停执行。'
       case ErrorCode.ANALYSIS_LIMIT:
         return '已达到任务步数或 Token 预算上限，无法继续推进。'
       case ErrorCode.OBJECT_VERSION_CONFLICT:
+        if (reason === 'autonomous_canvas_version_stale') {
+          return '正式画布已升级新版本，当前探索任务基于旧版创建，已阻止过期工作副本覆盖个人草稿；请基于最新画布重新启动探索。'
+        }
+        if (reason === 'draft_revision_conflict') {
+          return '个人草稿已在其他窗口更新，请刷新最新状态后再确认覆写。'
+        }
         return '任务状态或画布草稿已发生并发更新，请刷新后重试。'
       case ErrorCode.NOT_FOUND:
         return '目标画布或自主探索任务不存在或无权访问。'
@@ -330,6 +373,10 @@ function AutonomousExploreContent({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [localTaskOverride, setLocalTaskOverride] = useState<AutonomousTaskItem | null>(null)
+  const [pendingDraftOverwrite, setPendingDraftOverwrite] = useState<{
+    currentDraftRevision: string
+    currentCanvasVersion: number
+  } | null>(null)
 
   const tasksParams = useMemo(() => ({ canvas_id: canvasId, mode: 'autonomous' as const, limit: 20 }), [canvasId])
   const budgetParams = useMemo(
@@ -528,17 +575,51 @@ function AutonomousExploreContent({
     }
   }
 
-  const handleApplyDraft = async () => {
+  const handleApplyDraft = async (overwriteConfirm?: {
+    expectedDraftRevision: string
+    expectedCanvasVersion: number
+  }) => {
     if (!activeTask || !canApplyDraft) return
     setErrorMessage(null)
     setSuccessMessage(null)
     try {
-      const res = await applyDraftMutation.mutateAsync({ taskId: activeTask.id })
+      const res = await applyDraftMutation.mutateAsync({
+        taskId: activeTask.id,
+        data: overwriteConfirm
+          ? {
+              expected_canvas_version: overwriteConfirm.expectedCanvasVersion,
+              expected_draft_revision: overwriteConfirm.expectedDraftRevision,
+              force_overwrite_draft: false,
+            }
+          : {
+              expected_canvas_version: activeTask.base_canvas_version,
+              force_overwrite_draft: false,
+            },
+      })
       if (res.status !== 200) throw new Error('应用到个人草稿失败')
+      setPendingDraftOverwrite(null)
       await syncTaskQueries(res.data.task)
       await onAppliedDraft?.(res.data)
       setSuccessMessage('已将工作副本写入个人草稿（正式画布未被修改），可关闭弹窗在画布中继续审阅保存。')
     } catch (error) {
+      if (error instanceof ApiError && error.code === ErrorCode.OBJECT_VERSION_CONFLICT) {
+        const detail =
+          error.detail && typeof error.detail === 'object' ? (error.detail as Record<string, unknown>) : null
+        const reason = typeof detail?.reason === 'string' ? detail.reason : null
+        const currentRev = typeof detail?.current_draft_revision === 'string' ? detail.current_draft_revision : null
+        const currentVer =
+          typeof detail?.current_canvas_version === 'number'
+            ? detail.current_canvas_version
+            : activeTask.base_canvas_version
+        if ((reason === 'existing_draft_confirmation_required' || reason === 'draft_revision_conflict') && currentRev) {
+          setPendingDraftOverwrite({
+            currentDraftRevision: currentRev,
+            currentCanvasVersion: currentVer,
+          })
+          return
+        }
+      }
+      setPendingDraftOverwrite(null)
       const msg = resolveAutonomousError(error)
       if (msg) setErrorMessage(msg)
     }
@@ -1020,6 +1101,44 @@ function AutonomousExploreContent({
                             应用到个人草稿
                           </Button>
                         </div>
+
+                        {pendingDraftOverwrite && (
+                          <div
+                            data-testid="confirm-overwrite-draft-banner"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-soft/40 p-2.5 text-xs"
+                          >
+                            <span className="text-foreground">
+                              当前画布已存在未保存的个人草稿，确认使用本探索工作副本覆盖现有草稿吗？
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                isDisabled={mutating}
+                                onPress={() => {
+                                  setPendingDraftOverwrite(null)
+                                }}
+                              >
+                                取消
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                data-testid="confirm-overwrite-draft-btn"
+                                isDisabled={mutating}
+                                isPending={applyDraftMutation.isPending}
+                                onPress={() => {
+                                  void handleApplyDraft({
+                                    expectedDraftRevision: pendingDraftOverwrite.currentDraftRevision,
+                                    expectedCanvasVersion: pendingDraftOverwrite.currentCanvasVersion,
+                                  })
+                                }}
+                              >
+                                确认覆盖个人草稿
+                              </Button>
+                            </div>
+                          </div>
+                        )}
 
                         <p
                           className="flex items-center gap-1.5 text-[11px] text-muted"

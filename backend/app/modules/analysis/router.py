@@ -2576,7 +2576,7 @@ async def undo_autonomous_step(
 @router.post(
     "/autonomous/tasks/{task_id}/apply-draft",
     operation_id="applyAnalysisAutonomousDraft",
-    summary="将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）",
+    summary="将自主探索工作副本写入调用者个人草稿（强校验基线画布版本与草稿修订号，绝不覆写正式画布）",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
     responses=contract_examples(_SAMPLE_APPLY_DRAFT),
 )
@@ -2586,8 +2586,9 @@ async def apply_autonomous_draft(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    payload: p3a.ApplyAutonomousDraftRequest | None = None,
 ) -> p3a.ApplyAutonomousDraftResponse:
-    return await service.apply_task_to_draft(ctx, db, platform, task_id, clock)
+    return await service.apply_task_to_draft(ctx, db, platform, task_id, clock, payload=payload)
 
 
 @router.get(

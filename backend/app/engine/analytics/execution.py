@@ -39,20 +39,24 @@ def node_upstream_plan_sha256(
     plan: Plan,
     parameters: list[Parameter],
     node_id: str,
-    port: str = "output",
+    port: str | None = None,
     *,
     values: dict[str, Scalar] | None = None,
 ) -> str:
-    """计算目标节点指定端口上游子图的规范 SHA-256（供增量节点缓存键使用，忽略画布坐标、分组与无关旁支）。"""
+    """计算目标节点指定端口上游子图的规范 SHA-256（供增量节点缓存键使用，支持多端口节点如 split）。"""
     graph = PlanGraph(plan, node_id)
     if graph.issues:
         raise ValueError("无法计算上游子图摘要：计划结构无效")
     target_node = next((n for n in graph.order if n.id == node_id), None)
-    if target_node is None or port not in {p.name for p in target_node.info.outputs}:
+    if target_node is None or not target_node.info.outputs:
+        raise ValueError("目标节点或输出端口无效")
+    available_ports = [p.name for p in target_node.info.outputs]
+    resolved_port = port if port is not None else ("output" if "output" in available_ports else available_ports[0])
+    if resolved_port not in available_ports:
         raise ValueError("目标节点或输出端口无效")
     return _hash(
         [
-            port,
+            resolved_port,
             sorted((p.name, p.kind) for p in parameters),
             sorted((k, v) for k, v in (values or {}).items()),
             sorted(

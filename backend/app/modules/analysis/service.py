@@ -4,8 +4,10 @@ from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import replace
 from time import monotonic
+from typing import Any
 from uuid import UUID, uuid4
 
+import polars as pl
 import sqlalchemy as sa
 from pydantic import JsonValue
 from sqlalchemy.dialects.postgresql import insert
@@ -44,6 +46,8 @@ from app.db.tenant.analysis import (
     AnalysisCanvas,
     AnalysisDataset,
     AnalysisDraft,
+    AnalysisRuleSet,
+    AnalysisSubflow,
     CanvasDataset,
     DatasetModelAccessLevel,
     DatasetScopeMigrationStatus,
@@ -54,8 +58,17 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, lineage, node_upstream_plan_sha256
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
-from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SqlNode, SubflowNode, registry
-from app.engine.analytics.plan import Parameter, Plan, digest, result_rows
+from app.engine.analytics.nodes import (
+    DatasetNode,
+    ExcelNode,
+    Node,
+    PythonNode,
+    SqlNode,
+    StandardizeNode,
+    SubflowNode,
+    registry,
+)
+from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.autonomous_service import (
@@ -1837,13 +1850,45 @@ async def _run(
         and identifier is not None
         and platform is not None
         and not request.excel_inputs
-        and not request.parameters
         and not plan_has_temp_excel(plan)
         and not ctx.is_support_session
         and not ctx.is_service_account
     )
     cache_scope_sig: str | None = None
+    live_rule_versions: dict[UUID, int] = {}
+    live_subflow_versions: dict[UUID, int] = {}
     if cache_eligible:
+        rule_ids = {
+            node.config.rule_set_id
+            for node in graph.order
+            if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None
+        }
+        if rule_ids:
+            rule_rows = (
+                await db.execute(
+                    sa.select(AnalysisRuleSet.id, AnalysisRuleSet.latest_version).where(
+                        AnalysisRuleSet.id.in_(rule_ids)
+                    )
+                )
+            ).all()
+            db_rule_vers = {rid: int(ver) for rid, ver in rule_rows}
+            for node in graph.order:
+                if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
+                    rid = node.config.rule_set_id
+                    live_rule_versions[rid] = db_rule_vers.get(rid, int(node.config.rule_version or 1))
+        subflow_ids = {node.config.subflow_id for node in graph.order if isinstance(node, SubflowNode)}
+        if subflow_ids:
+            sf_rows = (
+                await db.execute(
+                    sa.select(AnalysisSubflow.id, AnalysisSubflow.version).where(AnalysisSubflow.id.in_(subflow_ids))
+                )
+            ).all()
+            db_sf_vers = {sfid: int(ver) for sfid, ver in sf_rows}
+            for node in graph.order:
+                if isinstance(node, SubflowNode):
+                    sfid = node.config.subflow_id
+                    live_subflow_versions[sfid] = db_sf_vers.get(sfid, int(node.config.subflow_version))
+
         source_digests: dict[str, object] = {
             str(view_key): [
                 compute_frame_sha256(src_view.frame),
@@ -1870,54 +1915,53 @@ async def _run(
     await db.rollback()
     if tracker:
         tracker.prepare(graph, recipe)
-        if cache_eligible and cache_scope_sig is not None and identifier is not None and request.node_id is not None:
-            target_port = request.port or "output"
-            upstream_sha = node_upstream_plan_sha256(plan, parameters, node_id=request.node_id)
-            cached = await lookup_node_cache(
-                ctx,
-                db,
-                canvas_id=identifier,
-                node_id=request.node_id,
-                port=target_port,
-                scope_signature_sha256=cache_scope_sig,
-                upstream_plan_sha256=upstream_sha,
-                dataset_versions=live_dataset_versions,
-                min_group_size=limits.threshold,
-                storage_root=settings.file_storage_root,
-                plan=plan,
-                has_temp_excel=False,
-                clock=clock,
-                record_hit=True,
-            )
-            if cached is not None and isinstance(cached.metadata.get("node_result_meta"), dict):
+        preloaded_cache: dict[tuple[str, str], tuple[pl.DataFrame, dict[str, Any]]] = {}
+        if cache_eligible and cache_scope_sig is not None and identifier is not None:
+            cache_hit_recorded = False
+            for node in graph.order:
+                if isinstance(node, DatasetNode | ExcelNode):
+                    continue
+                ports_to_check = [
+                    p.name
+                    for p in node.info.outputs
+                    if not (graph.target == node.id and request.port is not None and p.name != request.port)
+                ]
+                for pname in ports_to_check:
+                    upstream_sha = node_upstream_plan_sha256(
+                        plan,
+                        parameters,
+                        node_id=node.id,
+                        port=pname,
+                        values=request.parameters,
+                    )
+                    cached = await lookup_node_cache(
+                        ctx,
+                        db,
+                        canvas_id=identifier,
+                        node_id=node.id,
+                        port=pname,
+                        scope_signature_sha256=cache_scope_sig,
+                        upstream_plan_sha256=upstream_sha,
+                        dataset_versions=live_dataset_versions,
+                        rule_versions=live_rule_versions or None,
+                        subflow_versions=live_subflow_versions or None,
+                        min_group_size=limits.threshold,
+                        storage_root=settings.file_storage_root,
+                        plan=plan,
+                        has_temp_excel=False,
+                        clock=clock,
+                        record_hit=True,
+                    )
+                    if cached is not None and isinstance(cached.metadata.get("node_result_meta"), dict):
+                        preloaded_cache[(node.id, pname)] = (
+                            cached.frame,
+                            dict(cached.metadata["node_result_meta"]),
+                        )
+                        cache_hit_recorded = True
+            if cache_hit_recorded:
                 await db.commit()
-                meta = cached.metadata["node_result_meta"]
-                raw_ev = meta.get("node_evidence")
-                node_ev = dto.NodeEvidence.model_validate(raw_ev) if isinstance(raw_ev, dict) else None
-                cached_node_result = dto.NodeResult(
-                    node_evidence=node_ev,
-                    node_id=request.node_id,
-                    port=target_port,
-                    columns={k: str(v) for k, v in cached.frame.schema.items()},
-                    rows=result_rows(cached.frame),
-                    row_count=meta.get("row_count"),
-                    truncated=meta.get("truncated"),
-                    suppressed=cached.suppressed,
-                    small_groups=int(meta.get("small_groups") or 0),
-                    min_group_size=limits.threshold,
-                    dimensions=list(meta.get("dimensions") or []),
-                    schema_only=False,
-                    protected_display="—" if cached.suppressed else None,
-                    evaluation=meta.get("evaluation"),
-                    cache_hit=True,
-                )
-                cached_result = dto.AnalysisResult(nodes=[cached_node_result])
-                if binding is not None:
-                    evidence.attach_evidence(cached_result, plan, box, binding, clock)
-                if tracker.stream:
-                    tracker.stream.prepare(cached_result, tracker.status, candidate, limits.output_bytes)
-                return cached_result
-            await db.rollback()
+            else:
+                await db.rollback()
         result = await evaluate(
             graph,
             parameters,
@@ -1931,11 +1975,18 @@ async def _run(
             other_sources=other_sources,
             org_lookups=org_lookups,
             evidence_context=evidence_context,
+            preloaded_cache=preloaded_cache or None,
         )
         if cache_eligible and cache_scope_sig is not None and identifier is not None and platform is not None:
             stored_any = False
             states_map = result._states or {}
+            nodes_by_id = {n.id: n for n in graph.order}
             for nr in result.nodes:
+                if nr.cache_hit:
+                    continue
+                node_obj = nodes_by_id.get(nr.node_id)
+                if isinstance(node_obj, DatasetNode | ExcelNode):
+                    continue
                 st = states_map.get((nr.node_id, nr.port))
                 if (
                     st is None
@@ -1954,8 +2005,16 @@ async def _run(
                     node_id=nr.node_id,
                     port=nr.port,
                     scope_signature_sha256=cache_scope_sig,
-                    upstream_plan_sha256=node_upstream_plan_sha256(plan, parameters, node_id=nr.node_id),
+                    upstream_plan_sha256=node_upstream_plan_sha256(
+                        plan,
+                        parameters,
+                        node_id=nr.node_id,
+                        port=nr.port,
+                        values=request.parameters,
+                    ),
                     dataset_versions=live_dataset_versions,
+                    rule_versions=live_rule_versions or None,
+                    subflow_versions=live_subflow_versions or None,
                     min_group_size=limits.threshold,
                     storage_root=settings.file_storage_root,
                     state=st,
@@ -1965,8 +2024,10 @@ async def _run(
                         "node_result_meta": {
                             "row_count": nr.row_count,
                             "truncated": nr.truncated,
+                            "complete_frame": not bool(nr.truncated),
                             "small_groups": nr.small_groups,
                             "dimensions": nr.dimensions,
+                            "notes": list(st.notes),
                             "evaluation": nr.evaluation,
                             "node_evidence": nr.node_evidence.model_dump(mode="json") if nr.node_evidence else None,
                         }

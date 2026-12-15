@@ -39371,7 +39371,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）",
+        "summary": "将自主探索工作副本写入调用者个人草稿（强校验基线画布版本与草稿修订号，绝不覆写正式画布）",
         "operationId": "applyAnalysisAutonomousDraft",
         "security": [
           {
@@ -39390,6 +39390,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ApplyAutonomousDraftRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -48464,6 +48481,46 @@
           "config"
         ],
         "title": "AnomalyDetectNode"
+      },
+      "ApplyAutonomousDraftRequest": {
+        "properties": {
+          "expected_canvas_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Canvas Version",
+            "description": "可选预期正式画布版本（必须与任务基线版本及当前正式画布版本一致）"
+          },
+          "expected_draft_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Draft Revision",
+            "description": "当调用者在该画布下已有个人草稿时，传入预期草稿修订号以显式确认覆盖"
+          },
+          "force_overwrite_draft": {
+            "type": "boolean",
+            "title": "Force Overwrite Draft",
+            "description": "显式确认覆盖同一画布下已存在的个人草稿（默认 False，避免静默丢失未保存改动）",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ApplyAutonomousDraftRequest",
+        "description": "将自主探索工作副本写入个人草稿请求（防过期工作副本覆盖并发画布或已有个人草稿）。"
       },
       "ApplyAutonomousDraftResponse": {
         "properties": {
@@ -72201,7 +72258,7 @@
               }
             ],
             "title": "Instruction",
-            "description": "可选补充指令（引导当前探索步骤侧重点）"
+            "description": "可选补充指令（引导当前探索步骤侧重点与显式字段绑定）"
           },
           "action_kind": {
             "anyOf": [
@@ -72221,6 +72278,34 @@
             ],
             "title": "Action Kind",
             "description": "可选显式指定探索动作类型；留空时按任务进度确定性选择下一步"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id",
+            "description": "可选显式指定多来源画布中的目标来源或上游节点标识（消除多来源歧义）"
+          },
+          "source_port": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Port",
+            "description": "可选显式指定多端口上游节点的输出端口名（如 split 节点的 matched / unmatched）"
           }
         },
         "additionalProperties": false,

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import secrets
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -17,6 +18,8 @@ from app.core.settings import AppEnv, Settings
 from app.main import create_app
 from app.modules.data_sources.connector import InspectedColumn, InspectedTable, ProbeConnectionResult
 from app.tenancy import dispose_all_tenant_engines
+from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
+from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -205,7 +208,9 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                     json={"version": 1, "node_id": "fcst", "use_cache": True},
                 )
                 assert exec2.status_code == 200, exec2.text
-                fcst_cached = exec2.json()["nodes"][0]
+                exec2_nodes = {n["node_id"]: n for n in exec2.json()["nodes"]}
+                assert "fcst" in exec2_nodes
+                fcst_cached = exec2_nodes["fcst"]
                 assert fcst_cached["cache_hit"] is True
                 assert fcst_cached["rows"] == nodes_by_id["fcst"]["rows"]
                 assert fcst_cached["evaluation"] == nodes_by_id["fcst"]["evaluation"]
@@ -321,6 +326,27 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert snap_resp.status_code == 200, snap_resp.text
 
                 # 5. 有界自主探索、工作副本隔离、单步 Undo、应用到个人草稿、预算看板与主动洞察开关
+                # 5a. 未配置 analysis_chat 主备模型路由时严格 Fail-Closed 503（即使写入随机 UUID 授权也绝不放行）
+                set_tenant_model_tier_grants(client, hdr, {uuid4(): "detail"})
+                unrouted_start = client.post(
+                    "/api/v1/tenant/analysis/autonomous/tasks",
+                    headers=hdr,
+                    json={"canvas_id": canvas_id, "goal": "无路由时即便随机模型授权也应 Fail-Closed", "max_steps": 2},
+                )
+                assert unrouted_start.status_code == 503, unrouted_start.text
+                assert (unrouted_start.json().get("detail") or {}).get("reason") == "route_not_configured"
+
+                # 5b. 写入真实 analysis_chat 平台路由：主模型未获授权（仅有无关随机 UUID 授权）仍 Fail-Closed 403
+                real_model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
+                denied_start = client.post(
+                    "/api/v1/tenant/analysis/autonomous/tasks",
+                    headers=hdr,
+                    json={"canvas_id": canvas_id, "goal": "未授权真实主模型尝试启动", "max_steps": 2},
+                )
+                assert denied_start.status_code == 403, denied_start.text
+                assert (denied_start.json().get("detail") or {}).get("reason") == "model_not_authorized"
+
+                set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
                 before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
                 t_start = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -330,13 +356,26 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert t_start.status_code == 200, t_start.text
                 task_id = t_start.json()["id"]
 
-                t_step = client.post(
+                # 中文业务词“聚焦收入列”未精确匹配到列名 revenue 时必须 422 要求澄清，绝不静默代选首个度量
+                clarify_step = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
                     headers=hdr,
                     json={"action_kind": "add_anomaly_check", "instruction": "聚焦收入列"},
                 )
+                assert clarify_step.status_code == 422, clarify_step.text
+                assert (clarify_step.json().get("detail") or {}).get("reason") == (
+                    "autonomous_field_clarification_required"
+                )
+                assert "revenue" in (clarify_step.json().get("detail") or {}).get("available_measures", [])
+
+                t_step = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
+                    headers=hdr,
+                    json={"action_kind": "add_anomaly_check", "instruction": "对 revenue 做异常检测"},
+                )
                 assert t_step.status_code == 200, t_step.text
                 assert t_step.json()["used_steps"] == 1
+                assert t_step.json()["working_plan_json"]["nodes"][-1]["config"]["value_column"] == "revenue"
                 assert len(t_step.json()["findings"]) >= 1
                 assert all(
                     f["category"] in {"fact", "statistical_finding", "hypothesis", "recommendation", "limitation"}
@@ -498,6 +537,442 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                     assert t_tbls.status_code == 200, t_tbls.text
                     assert t_tbls.json()["tables"][0]["table_name"] == "v1/monthly_sales"
                     assert [c["column_name"] for c in t_tbls.json()["tables"][0]["columns"]] == ["brand", "revenue"]
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_p3_astra_r1_cache_summary_split_upstream_reuse_and_invalidation(
+    platform_admin_url: str,
+) -> None:
+    """Astra R1 阻塞项 2 回归：SummaryNode/AggregateNode 缓存命中零 500、
+    SplitNode 双端口缓存、整图上游缓存复用与规则/子流程升版失效。"""
+    enc_key = generate_encryption_key()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(enc_key),
+            app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
+        )
+        app = create_app(settings=settings)
+        tenant_a = sample.tenants["A"]
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                tok = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                hdr = _headers(tok)
+
+                csv_text = (
+                    "month,brand,ad_spend,revenue\n"
+                    "2026-01,BrandA,100,150\n"
+                    "2026-02,BrandA,120,80\n"
+                    "2026-01,BrandB,90,260\n"
+                    "2026-02,BrandB,110,50\n"
+                )
+                ds_resp = client.post(
+                    "/api/v1/tenant/analysis/datasets/file",
+                    headers=hdr,
+                    json={
+                        "name": "R1缓存回归底表",
+                        "original_filename": "cache_r1.csv",
+                        "batch_label": "第一批",
+                        "xlsx": base64.b64encode(csv_text.encode("utf-8")).decode("ascii"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "month", "kind": "dimension"},
+                            {"index": 2, "name": "brand", "kind": "dimension"},
+                            {"index": 3, "name": "ad_spend", "kind": "measure"},
+                            {"index": 4, "name": "revenue", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert ds_resp.status_code == 200, ds_resp.text
+                dataset_id = ds_resp.json()["id"]
+
+                # 1. AggregateNode（含 AI 问答证据回执）+ SplitNode（matched / unmatched 双端口）缓存命中与零 500 回归
+                summary_split_def = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": dataset_id}},
+                        {
+                            "id": "agg",
+                            "type": "aggregate",
+                            "config_version": 1,
+                            "config": {
+                                "groups": ["brand"],
+                                "measures": [{"op": "sum", "column": "revenue", "alias": "rev_sum"}],
+                                "display": "table",
+                            },
+                        },
+                        {
+                            "id": "sp",
+                            "type": "split",
+                            "config_version": 1,
+                            "config": {"column": "revenue", "op": "gt", "value": 100},
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "agg",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e2",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "sp",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                c_resp = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=hdr,
+                    json={"name": "R1汇总与分流缓存画布", "definition": summary_split_def},
+                )
+                assert c_resp.status_code == 200, c_resp.text
+                c_id = c_resp.json()["id"]
+
+                # 基线：use_cache=False
+                base_exec = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": False},
+                )
+                assert base_exec.status_code == 200, base_exec.text
+                base_by_port = {(n["node_id"], n["port"]): n for n in base_exec.json()["nodes"]}
+                assert ("agg", "output") in base_by_port
+                assert ("sp", "matched") in base_by_port
+                assert ("sp", "unmatched") in base_by_port
+
+                # 首次 use_cache=True：写缓存（含 agg + sp:matched + sp:unmatched），不得 500
+                run1 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert run1.status_code == 200, run1.text
+                r1_by_port = {(n["node_id"], n["port"]): n for n in run1.json()["nodes"]}
+                assert r1_by_port[("agg", "output")]["cache_hit"] is False
+                assert r1_by_port[("sp", "matched")]["cache_hit"] is False
+                assert r1_by_port[("sp", "unmatched")]["cache_hit"] is False
+
+                def _sorted_rows(rows: list[dict[str, object]]) -> list[str]:
+                    return sorted(json.dumps(r, sort_keys=True, ensure_ascii=False) for r in rows)
+
+                # 定点预览 agg（use_cache=True）：必须 200（绝不 500 evidence.py:74）
+                # 且 cache_hit=True，行与证据与基线一致
+                prev_agg = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "node_id": "agg", "use_cache": True},
+                )
+                assert prev_agg.status_code == 200, prev_agg.text
+                prev_body = prev_agg.json()
+                prev_nodes = {(n["node_id"], n["port"]): n for n in prev_body["nodes"]}
+                assert prev_nodes[("agg", "output")]["cache_hit"] is True
+                assert prev_nodes[("agg", "output")].get("evidence"), "缓存命中仍须签发完整 AI 证据回执"
+                assert prev_nodes[("agg", "output")].get("node_evidence") is not None
+                assert _sorted_rows(prev_nodes[("agg", "output")]["rows"]) == _sorted_rows(
+                    base_by_port[("agg", "output")]["rows"]
+                )
+
+                # 二次整图 use_cache=True：agg 与 SplitNode matched/unmatched 双端口全部命中且与基线逐行一致
+                run2 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert run2.status_code == 200, run2.text
+                r2_by_port = {(n["node_id"], n["port"]): n for n in run2.json()["nodes"]}
+                for key in (("agg", "output"), ("sp", "matched"), ("sp", "unmatched")):
+                    assert r2_by_port[key]["cache_hit"] is True
+                    assert _sorted_rows(r2_by_port[key]["rows"]) == _sorted_rows(base_by_port[key]["rows"])
+
+                # 2. 整图上游增量复用：src -> flt -> agg1 写入缓存后改下游为 agg2 -> flt 命中缓存而 agg2 未命中
+                reuse_v1 = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": dataset_id}},
+                        {
+                            "id": "flt",
+                            "type": "filter",
+                            "config_version": 1,
+                            "config": {"column": "revenue", "op": "gt", "value": 60},
+                        },
+                        {
+                            "id": "agg1",
+                            "type": "aggregate",
+                            "config_version": 1,
+                            "config": {
+                                "groups": ["brand"],
+                                "measures": [{"op": "sum", "column": "revenue", "alias": "rev_sum"}],
+                                "display": "table",
+                            },
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "flt",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e2",
+                            "source": "flt",
+                            "source_port": "output",
+                            "target": "agg1",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                c2_resp = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=hdr,
+                    json={"name": "R1上游缓存复用画布", "definition": reuse_v1},
+                )
+                assert c2_resp.status_code == 200, c2_resp.text
+                c2_id = c2_resp.json()["id"]
+
+                first_c2 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c2_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert first_c2.status_code == 200, first_c2.text
+
+                reuse_v2 = {
+                    "schema_version": 2,
+                    "nodes": [
+                        reuse_v1["nodes"][0],
+                        reuse_v1["nodes"][1],
+                        {
+                            "id": "agg2",
+                            "type": "aggregate",
+                            "config_version": 1,
+                            "config": {
+                                "groups": ["month"],
+                                "measures": [{"op": "sum", "column": "ad_spend", "alias": "spend_sum"}],
+                                "display": "table",
+                            },
+                        },
+                    ],
+                    "edges": [
+                        reuse_v1["edges"][0],
+                        {
+                            "id": "e2_new",
+                            "source": "flt",
+                            "source_port": "output",
+                            "target": "agg2",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                upd_c2 = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=hdr,
+                    json={"id": c2_id, "version": 1, "name": "R1上游缓存复用画布", "definition": reuse_v2},
+                )
+                assert upd_c2.status_code == 200, upd_c2.text
+
+                second_c2 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c2_id}/execute",
+                    headers=hdr,
+                    json={"version": 2, "use_cache": True},
+                )
+                assert second_c2.status_code == 200, second_c2.text
+                s2_map = {n["node_id"]: n for n in second_c2.json()["nodes"]}
+                assert s2_map["flt"]["cache_hit"] is True
+                assert s2_map["agg2"]["cache_hit"] is False
+
+                # 3. 规则集与子流程升版必须自动失效节点缓存（cache_hit=False）
+                rule_resp = client.post(
+                    "/api/v1/tenant/analysis/rules",
+                    headers=hdr,
+                    json={
+                        "name": "R1品牌归一规则",
+                        "description": "测试缓存升版失效",
+                        "rules": [{"source": "BrandA", "target": "品牌甲"}],
+                    },
+                )
+                assert rule_resp.status_code == 200, rule_resp.text
+                rule_set_id = rule_resp.json()["id"]
+
+                sub_resp = client.post(
+                    "/api/v1/tenant/analysis/subflows",
+                    headers=hdr,
+                    json={
+                        "name": "R1子流程",
+                        "description": "测试子流程缓存失效",
+                        "input_ports": [{"name": "in", "label": "输入", "node_id": "sub_flt", "port": "main"}],
+                        "output_ports": [{"name": "out", "label": "输出", "node_id": "sub_flt", "port": "output"}],
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "sub_flt",
+                                    "type": "filter",
+                                    "config_version": 1,
+                                    "config": {"column": "revenue", "op": "gt", "value": 40},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert sub_resp.status_code == 200, sub_resp.text
+                subflow_id = sub_resp.json()["id"]
+
+                rs_canvas_def = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": dataset_id}},
+                        {
+                            "id": "std",
+                            "type": "standardize",
+                            "config_version": 1,
+                            "config": {
+                                "column": "brand",
+                                "rule_set_id": rule_set_id,
+                                "rule_version": 1,
+                                "rule_set_name": "R1品牌归一规则",
+                                "rules": [{"kind": "exact_map", "mapping": {"BrandA": "品牌甲"}}],
+                            },
+                        },
+                        {
+                            "id": "sub",
+                            "type": "subflow",
+                            "config_version": 1,
+                            "config": {
+                                "subflow_id": subflow_id,
+                                "subflow_version": 1,
+                                "subflow_name": "R1子流程",
+                                "steps": [
+                                    {
+                                        "id": "sub_flt",
+                                        "type": "filter",
+                                        "config_version": 1,
+                                        "config": {"column": "revenue", "op": "gt", "value": 40},
+                                    }
+                                ],
+                            },
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "std",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e2",
+                            "source": "std",
+                            "source_port": "output",
+                            "target": "sub",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                c3_resp = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=hdr,
+                    json={"name": "R1规则与子流程缓存画布", "definition": rs_canvas_def},
+                )
+                assert c3_resp.status_code == 200, c3_resp.text
+                c3_id = c3_resp.json()["id"]
+
+                rs_run1 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c3_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert rs_run1.status_code == 200, rs_run1.text
+                rs_run2 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c3_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert rs_run2.status_code == 200, rs_run2.text
+                rs2_map = {n["node_id"]: n for n in rs_run2.json()["nodes"]}
+                assert rs2_map["std"]["cache_hit"] is True
+                assert rs2_map["sub"]["cache_hit"] is True
+
+                # 规则集发布 v2 -> std 与下游 sub 缓存立即失效
+                pub_rule = client.post(
+                    f"/api/v1/tenant/analysis/rules/{rule_set_id}/versions",
+                    headers=hdr,
+                    json={
+                        "expected_version": 1,
+                        "rules": [{"source": "BrandA", "target": "品牌甲V2"}],
+                    },
+                )
+                assert pub_rule.status_code == 200, pub_rule.text
+
+                rs_run3 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c3_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert rs_run3.status_code == 200, rs_run3.text
+                rs3_map = {n["node_id"]: n for n in rs_run3.json()["nodes"]}
+                assert rs3_map["std"]["cache_hit"] is False
+                assert rs3_map["sub"]["cache_hit"] is False
+
+                # 子流程升级 v2 -> sub 缓存立即失效
+                upd_sub = client.put(
+                    f"/api/v1/tenant/analysis/subflows/{subflow_id}",
+                    headers=hdr,
+                    json={
+                        "expected_version": 1,
+                        "name": "R1子流程",
+                        "description": "v2阈值调整",
+                        "input_ports": [{"name": "in", "label": "输入", "node_id": "sub_flt", "port": "main"}],
+                        "output_ports": [{"name": "out", "label": "输出", "node_id": "sub_flt", "port": "output"}],
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "sub_flt",
+                                    "type": "filter",
+                                    "config_version": 1,
+                                    "config": {"column": "revenue", "op": "gt", "value": 100},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert upd_sub.status_code == 200, upd_sub.text
+
+                rs_run4 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c3_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert rs_run4.status_code == 200, rs_run4.text
+                rs4_map = {n["node_id"]: n for n in rs_run4.json()["nodes"]}
+                assert rs4_map["sub"]["cache_hit"] is False
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

@@ -4,7 +4,9 @@ import asyncio
 import contextlib
 import re
 from collections.abc import Mapping
+from dataclasses import replace as _dc_replace
 from time import monotonic
+from typing import Any
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -63,6 +65,7 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.execution import Execution
+from app.engine.analytics.graph import Address as _Address
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
@@ -1316,6 +1319,7 @@ async def evaluate(
     other_sources: dict[UUID, bool] | None = None,
     org_lookups: dict[str, pl.DataFrame] | None = None,
     evidence_context: EvidenceContext | None = None,
+    preloaded_cache: dict[_Address, tuple[pl.DataFrame, dict[str, Any]]] | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
@@ -1338,12 +1342,59 @@ async def evaluate(
             run_id=str(request.run_id) if request is not None else str(uuid4()),
             execution_mode="schema_only" if schema_only else "full",
         )
+        # 结合已校验的图形状重构可安全复用的预加载缓存状态（严格过滤涉人/查维/多部门行级归属/非完整截断帧）。
+        reconstructed_cache: dict[_Address, State] = {}
+        if preloaded_cache and not schema_only:
+            for addr, (c_frame, c_meta) in preloaded_cache.items():
+                checked_port = graph.states.get(addr)
+                if checked_port is None:
+                    continue
+                shape = checked_port.shape
+                if (
+                    shape.hidden
+                    or shape.view.person_key is not None
+                    or shape.view.lookup is not None
+                    or shape.person_aggregate
+                    or checked_port.lookup_node is not None
+                ):
+                    continue
+                if c_frame.schema != shape.visible(True).schema:
+                    continue
+                if not bool(c_meta.get("complete_frame", False)):
+                    continue
+                restored_frame = c_frame
+                if ROW_DEPARTMENT in shape.view.frame.columns:
+                    # 仅当全部行共享单一常量范围标签（如非涉人文件/外表的 business_scope）时安全还原隐含范围列；
+                    # 逐行按多部门隔离的明细帧不从缓存还原，确保行级归属不丢失。
+                    auth_depts = shape.view.authorized_departments
+                    if auth_depts is None or len(auth_depts) != 1:
+                        continue
+                    (single_scope_tag,) = auth_depts
+                    restored_frame = c_frame.with_columns(
+                        pl.lit(single_scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT)
+                    )
+                raw_notes = c_meta.get("notes")
+                notes = tuple(str(x) for x in raw_notes) if isinstance(raw_notes, list) else shape.notes
+                raw_eval = c_meta.get("evaluation")
+                evaluation = raw_eval if isinstance(raw_eval, dict) else shape.evaluation
+                raw_rc = c_meta.get("row_count")
+                row_count = raw_rc if type(raw_rc) is int else (c_frame.height if not shape.grouped else None)
+                reconstructed_cache[addr] = _dc_replace(
+                    shape,
+                    view=_dc_replace(shape.view, frame=restored_frame),
+                    small_groups=int(c_meta.get("small_groups") or 0),
+                    row_count=row_count,
+                    notes=notes,
+                    evaluation=evaluation,
+                )
+
         results = PortResults(
             graph,
             limits,
             schema_only=schema_only,
             stream=tracker.stream if tracker else None,
             evidence_context=active_evidence,
+            cached_addresses=frozenset(reconstructed_cache),
         )
         outputs: dict[tuple[str, str], State] = {}
         if inference:
@@ -1373,7 +1424,7 @@ async def evaluate(
             job = Job(limits, deadline=deadline)
 
             def work(progress: Progress) -> None:
-                if org_lookups:
+                if org_lookups and reconstructed_cache:
                     run(
                         job,
                         graph,
@@ -1383,6 +1434,29 @@ async def evaluate(
                         progress,
                         on_port=results.capture,
                         org_lookups=org_lookups,
+                        cached_states=reconstructed_cache,
+                    )
+                elif org_lookups:
+                    run(
+                        job,
+                        graph,
+                        views,
+                        execution.scope,
+                        request.port,
+                        progress,
+                        on_port=results.capture,
+                        org_lookups=org_lookups,
+                    )
+                elif reconstructed_cache:
+                    run(
+                        job,
+                        graph,
+                        views,
+                        execution.scope,
+                        request.port,
+                        progress,
+                        on_port=results.capture,
+                        cached_states=reconstructed_cache,
                     )
                 else:
                     run(

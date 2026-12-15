@@ -10160,11 +10160,19 @@ export const StepAnalysisAutonomousTaskParams = zod.object({
 
 export const stepAnalysisAutonomousTaskBodyInstructionOneMax = 500;
 
+export const stepAnalysisAutonomousTaskBodySourceNodeIdOneMin = 1;
+export const stepAnalysisAutonomousTaskBodySourceNodeIdOneMax = 64;
+
+export const stepAnalysisAutonomousTaskBodySourcePortOneMin = 1;
+export const stepAnalysisAutonomousTaskBodySourcePortOneMax = 64;
+
 
 
 export const StepAnalysisAutonomousTaskBody = zod.object({
-  "instruction": zod.union([zod.string().max(stepAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选补充指令（引导当前探索步骤侧重点）'),
-  "action_kind": zod.union([zod.enum(['profile_schema', 'add_summary', 'add_anomaly_check', 'add_forecast', 'synthesize_findings']),zod.null()]).optional().describe('可选显式指定探索动作类型；留空时按任务进度确定性选择下一步')
+  "instruction": zod.union([zod.string().max(stepAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选补充指令（引导当前探索步骤侧重点与显式字段绑定）'),
+  "action_kind": zod.union([zod.enum(['profile_schema', 'add_summary', 'add_anomaly_check', 'add_forecast', 'synthesize_findings']),zod.null()]).optional().describe('可选显式指定探索动作类型；留空时按任务进度确定性选择下一步'),
+  "source_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTaskBodySourceNodeIdOneMin).max(stepAnalysisAutonomousTaskBodySourceNodeIdOneMax),zod.null()]).optional().describe('可选显式指定多来源画布中的目标来源或上游节点标识（消除多来源歧义）'),
+  "source_port": zod.union([zod.string().min(stepAnalysisAutonomousTaskBodySourcePortOneMin).max(stepAnalysisAutonomousTaskBodySourcePortOneMax),zod.null()]).optional().describe('可选显式指定多端口上游节点的输出端口名（如 split 节点的 matched / unmatched）')
 }).describe('推进单步自主探索工作副本请求。')
 
 export const stepAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
@@ -10621,11 +10629,21 @@ export const UndoAnalysisAutonomousStepDefaultResponse = zod.object({
 })
 
 /**
- * @summary 将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）
+ * @summary 将自主探索工作副本写入调用者个人草稿（强校验基线画布版本与草稿修订号，绝不覆写正式画布）
  */
 export const ApplyAnalysisAutonomousDraftParams = zod.object({
   "task_id": zod.uuid()
 })
+
+export const applyAnalysisAutonomousDraftBodyOneExpectedCanvasVersionOneMin = 1;
+
+export const applyAnalysisAutonomousDraftBodyOneForceOverwriteDraftDefault = false;
+
+export const ApplyAnalysisAutonomousDraftBody = zod.union([zod.object({
+  "expected_canvas_version": zod.union([zod.int().min(applyAnalysisAutonomousDraftBodyOneExpectedCanvasVersionOneMin),zod.null()]).optional().describe('可选预期正式画布版本（必须与任务基线版本及当前正式画布版本一致）'),
+  "expected_draft_revision": zod.union([zod.uuid(),zod.null()]).optional().describe('当调用者在该画布下已有个人草稿时，传入预期草稿修订号以显式确认覆盖'),
+  "force_overwrite_draft": zod.boolean().default(applyAnalysisAutonomousDraftBodyOneForceOverwriteDraftDefault).describe('显式确认覆盖同一画布下已存在的个人草稿（默认 False，避免静默丢失未保存改动）')
+}).describe('将自主探索工作副本写入个人草稿请求（防过期工作副本覆盖并发画布或已有个人草稿）。'),zod.null()])
 
 export const applyAnalysisAutonomousDraft200ResponseAppliedToDraftDefault = true;
 export const applyAnalysisAutonomousDraft200ResponseTaskMaxStepsMin = 1;
