@@ -81,10 +81,33 @@ class AnalysisFileBatchStatus(StrEnum):
 
 
 class AnalysisExportFormat(StrEnum):
-    """分析结果可复核导出格式枚举（ADR 0024 第六节）。"""
+    """分析结果可复核导出格式枚举（ADR 0024 第六节；二期扩展格式由 P2-04 开放）。"""
 
     XLSX = "xlsx"
     CSV = "csv"
+
+
+class AnalysisRuleKind(StrEnum):
+    """版本化业务标准化规则类型枚举（Q28）。"""
+
+    VALUE_MAPPING = "value_mapping"
+    REGEX_REPLACE = "regex_replace"
+    NORMALIZE = "normalize"
+    COMPOSITE = "composite"
+
+
+class AnalysisDerivedRefreshMode(StrEnum):
+    """显式派生数据集更新方式枚举（Q14）。"""
+
+    MANUAL = "manual"
+    ON_DEMAND = "on_demand"
+
+
+class AnalysisReportMode(StrEnum):
+    """分析报告模式枚举（Q42 / Q48：动态随来源刷新，静态冻结发布）。"""
+
+    DYNAMIC = "dynamic"
+    STATIC = "static"
 
 
 class AnalysisProject(TenantBase):
@@ -462,7 +485,10 @@ class AnalysisExport(TenantBase):
         CheckConstraint("canvas_version >= 1", name="canvas_version_positive"),
         CheckConstraint("btrim(node_id) <> '' AND char_length(node_id) <= 64", name="node_id_not_blank"),
         CheckConstraint("btrim(port) <> '' AND char_length(port) <= 64", name="port_not_blank"),
-        CheckConstraint("export_format IN ('xlsx', 'csv')", name="export_format"),
+        CheckConstraint(
+            "export_format IN ('xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json')",
+            name="export_format",
+        ),
         CheckConstraint("row_count >= 0", name="row_count_non_negative"),
         CheckConstraint("char_length(result_sha256) = 64 AND result_sha256 ~ '^[0-9a-f]{64}$'", name="result_sha256"),
         Index("ix_analysis_exports_canvas_created", "canvas_id", "created_at"),
@@ -507,3 +533,404 @@ class AnalysisExport(TenantBase):
         server_default=text("'{}'::jsonb"),
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisCanvasVersion(TenantBase):
+    """画布不可变历史版本快照（Q24：支持查看历史、节点/连线/规则差异对比与安全回滚）。"""
+
+    __tablename__ = "analysis_canvas_versions"
+    __table_args__ = (
+        UniqueConstraint("canvas_id", "version", name="uq_analysis_canvas_versions_canvas_version"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
+        CheckConstraint("char_length(plan_sha256) = 64 AND plan_sha256 ~ '^[0-9a-f]{64}$'", name="plan_sha256"),
+        CheckConstraint(
+            "restored_from_version IS NULL OR restored_from_version >= 1",
+            name="restored_from_version_positive",
+        ),
+        Index("ix_analysis_canvas_versions_canvas_created", "canvas_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    parameters: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    is_recipe: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    dataset_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    rule_versions: Mapped[dict[str, int]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    plan_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    restored_from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisRuleSet(TenantBase):
+    """可跨画布复用的版本化业务字典与标准化规则集（Q28）。"""
+
+    __tablename__ = "analysis_rule_sets"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
+        CheckConstraint(
+            "rule_kind IN ('value_mapping', 'regex_replace', 'normalize', 'composite')",
+            name="rule_kind",
+        ),
+        CheckConstraint("latest_version >= 1", name="latest_version_positive"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_rule_sets_project_id", "project_id"),
+        Index("ix_analysis_rule_sets_owner", "owner_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    rule_kind: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=AnalysisRuleKind.VALUE_MAPPING.value,
+        server_default=text("'value_mapping'"),
+    )
+    latest_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisRuleVersion(TenantBase):
+    """标准化规则集的不可变版本条目：用于追溯变更前后规则差异并解释新旧数字变化（Q28）。"""
+
+    __tablename__ = "analysis_rule_versions"
+    __table_args__ = (
+        UniqueConstraint("rule_set_id", "version_no", name="uq_analysis_rule_versions_set_ver"),
+        CheckConstraint("version_no >= 1", name="version_no_positive"),
+        CheckConstraint("char_length(rules_sha256) = 64 AND rules_sha256 ~ '^[0-9a-f]{64}$'", name="rules_sha256"),
+        Index("ix_analysis_rule_versions_set_created", "rule_set_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    rule_set_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_rule_sets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    change_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    rules_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    rules_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    published_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisSubflow(TenantBase):
+    """可复用参数化分析子流程：作为画布步骤嵌入并支持展开核查内部计算（Q23）。"""
+
+    __tablename__ = "analysis_subflows"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_subflows_project_id", "project_id"),
+        Index("ix_analysis_subflows_owner", "owner_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    input_ports: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    output_ports: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    parameters: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    rule_versions: Mapped[dict[str, int]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisDerivedSnapshot(TenantBase):
+    """显式派生数据集的版本化快照与血缘记录（Q14 / Q15；临时 Excel 禁止写入，读取前重验上游撤权）。"""
+
+    __tablename__ = "analysis_derived_snapshots"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "snapshot_version", name="uq_analysis_derived_snapshots_ds_ver"),
+        CheckConstraint("snapshot_version >= 1", name="snapshot_version_positive"),
+        CheckConstraint("source_canvas_version >= 1", name="source_canvas_version_positive"),
+        CheckConstraint("btrim(source_node_id) <> '' AND char_length(source_node_id) <= 64", name="source_node_id"),
+        CheckConstraint("btrim(source_port) <> '' AND char_length(source_port) <= 64", name="source_port"),
+        CheckConstraint("char_length(source_sha256) = 64 AND source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256"),
+        CheckConstraint("row_count >= 0", name="row_count_non_negative"),
+        CheckConstraint("refresh_mode IN ('manual', 'on_demand')", name="refresh_mode"),
+        Index("ix_analysis_derived_snapshots_ds_created", "dataset_id", "created_at"),
+        Index("ix_analysis_derived_snapshots_canvas", "source_canvas_id"),
+        Index("ix_analysis_derived_snapshots_stored_file", "stored_file_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    dataset_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    snapshot_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_canvas_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_canvas_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_port: Mapped[str] = mapped_column(String(64), nullable=False)
+    stored_file_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    column_schema: Mapped[dict[str, str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    lineage_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    refresh_mode: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AnalysisDerivedRefreshMode.MANUAL.value,
+        server_default=text("'manual'"),
+    )
+    created_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisDashboard(TenantBase):
+    """独立多画布交互式仪表盘（Q40 / Q41：支持全局筛选、组件联动与追溯画布节点，每次按查看者实时权限执行）。"""
+
+    __tablename__ = "analysis_dashboards"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_dashboards_project_id", "project_id"),
+        Index("ix_analysis_dashboards_owner", "owner_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    layout_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    global_filters_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    canvas_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisReport(TenantBase):
+    """动态/静态协作式分析报告定义（Q42 / Q43 / Q48）。"""
+
+    __tablename__ = "analysis_reports"
+    __table_args__ = (
+        CheckConstraint("btrim(title) <> '' AND char_length(title) <= 120", name="title_not_blank"),
+        CheckConstraint("mode IN ('dynamic', 'static')", name="mode"),
+        CheckConstraint("latest_published_version >= 0", name="latest_published_version_non_negative"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_reports_project_id", "project_id"),
+        Index("ix_analysis_reports_owner", "owner_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    mode: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AnalysisReportMode.DYNAMIC.value,
+        server_default=text("'dynamic'"),
+    )
+    blocks_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    canvas_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    latest_published_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisReportSnapshot(TenantBase):
+    """静态报告不可变发布快照：冻结内容、指标口径、输入/规则与画布版本，来源更新不漂移，访问仍核验当前权限（Q48）。"""
+
+    __tablename__ = "analysis_report_snapshots"
+    __table_args__ = (
+        UniqueConstraint("report_id", "publish_version", name="uq_analysis_report_snapshots_report_ver"),
+        CheckConstraint("publish_version >= 1", name="publish_version_positive"),
+        CheckConstraint("btrim(title) <> '' AND char_length(title) <= 120", name="title_not_blank"),
+        CheckConstraint(
+            "char_length(snapshot_sha256) = 64 AND snapshot_sha256 ~ '^[0-9a-f]{64}$'",
+            name="snapshot_sha256",
+        ),
+        Index("ix_analysis_report_snapshots_report_published", "report_id", "published_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    report_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_reports.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    publish_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    publish_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    frozen_blocks_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    published_by_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    published_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

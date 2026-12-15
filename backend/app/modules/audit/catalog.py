@@ -237,6 +237,13 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_EXPORT_CREATE: "生成可复核分析导出",
         TenantAuditAction.ANALYSIS_EXPORT_DOWNLOAD: "复核并下载分析导出文件",
         TenantAuditAction.ANALYSIS_EXPORT_VERIFY: "从源数据重算复核分析导出",
+        TenantAuditAction.ANALYSIS_CANVAS_ROLLBACK: "回滚分析画布历史版本",
+        TenantAuditAction.ANALYSIS_RULE_SET_WRITE: "维护版本化业务标准化规则集",
+        TenantAuditAction.ANALYSIS_SUBFLOW_WRITE: "维护可复用分析子流程",
+        TenantAuditAction.ANALYSIS_DERIVED_DATASET_CREATE: "保存显式派生数据集快照",
+        TenantAuditAction.ANALYSIS_DASHBOARD_WRITE: "维护多画布分析仪表盘",
+        TenantAuditAction.ANALYSIS_REPORT_WRITE: "维护动态/静态分析报告",
+        TenantAuditAction.ANALYSIS_REPORT_PUBLISH: "发布不可变静态分析报告快照",
     }
 )
 
@@ -642,6 +649,17 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "export_format": "导出格式",
         "result_sha256": "导出结果摘要哈希",
         "verified": "重算复核是否一致",
+        "restored_from_version": "回滚来源版本号",
+        "rule_set_id": "规则集编号",
+        "rule_version": "规则版本号",
+        "subflow_id": "子流程编号",
+        "snapshot_version": "派生快照版本号",
+        "dashboard_id": "仪表盘编号",
+        "report_id": "分析报告编号",
+        "publish_version": "静态发布版本号",
+        "snapshot_sha256": "静态快照校验摘要",
+        "dataset_id": "数据集编号",
+        "operation": "操作类型",
     }
 )
 
