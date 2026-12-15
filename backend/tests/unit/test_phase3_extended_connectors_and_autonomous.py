@@ -1869,15 +1869,23 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 assert (nf_exc.value.detail or {}).get("reason") == "autonomous_field_not_found"
                                 await ts.rollback()
 
-                            # 反例 1（中文业务词）：如“按月份求广告花费平均”、“按 brand 求广告花费平均”、
-                            # “按月份求 revenue 平均”、“聚焦收入列”绝不得静默回落为首个维度/度量，必须 422 要求澄清
+                            # 反例 1（中文业务词，覆盖有无引导动词的全部自然中文写法）：
+                            # 即使上游已存在单一汇总节点（ad_spend_avg）或局部命中了维度 month，
+                            # 只要指令残余未匹配的中文业务词（如“广告花费/月份/品牌/营收/收入”），
+                            # 绝不得错绑上游指标或静默退化为 count，必须 422 要求澄清。
                             for cn_action, cn_inst in (
                                 ("add_summary", "按月份求广告花费平均"),
                                 ("add_summary", "按 brand 求广告花费平均"),
                                 ("add_summary", "按月份求 revenue 平均"),
                                 ("add_summary", "按品牌求营收总和"),
+                                ("add_summary", "month 维度下的广告花费"),
+                                ("add_summary", "广告花费按 month 加总"),
+                                ("add_summary", "按 month 看广告花费"),
                                 ("add_anomaly_check", "聚焦收入列"),
+                                ("add_anomaly_check", "广告花费有没有异常"),
+                                ("add_anomaly_check", "看下广告花费的离群点"),
                                 ("add_forecast", "对广告花费做趋势预测"),
+                                ("add_forecast", "广告花费接下来走势如何"),
                             ):
                                 with pytest.raises(AppError) as clarify_exc:
                                     await autonomous_service.step_autonomous_task(
@@ -1895,7 +1903,51 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 )
                                 assert detail.get("available_dimensions")
                                 assert detail.get("available_measures")
+                                assert detail.get("unmatched_terms")
                                 await ts.rollback()
+
+                            # 反例 1b（仅传 goal 含中文业务词、instruction 为空）：绝不退化为 count 或错绑上游指标
+                            goal_cn_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(
+                                    canvas_id=cid,
+                                    goal="按 month 汇总广告花费",
+                                    max_steps=4,
+                                ),
+                            )
+                            with pytest.raises(AppError) as goal_cn_exc:
+                                await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    goal_cn_tk.id,
+                                    p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction=None),
+                                )
+                            assert goal_cn_exc.value.code is ErrorCode.VALIDATION_FAILED
+                            assert (goal_cn_exc.value.detail or {}).get("reason") == (
+                                "autonomous_field_clarification_required"
+                            )
+                            unmatched_goal_terms = (goal_cn_exc.value.detail or {}).get("unmatched_terms")
+                            assert isinstance(unmatched_goal_terms, list)
+                            assert "广告花费" in unmatched_goal_terms
+                            await ts.rollback()
+
+                            # 对照正例：上游已有唯一汇总指标（ad_spend_avg）且指令无残余中文业务词时，允许确定性承接
+                            s_chain_ok = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_forecast",
+                                    instruction="对汇总结果做趋势预测",
+                                ),
+                            )
+                            fcst_chain = s_chain_ok.working_plan_json["nodes"][-1]
+                            assert fcst_chain["type"] == "window_stats"
+                            assert fcst_chain["config"]["value_column"] == "ad_spend_avg"
 
                             # 反例 2（不提字段名 / 缺度量）：add_summary 缺字段、缺度量求平均，
                             # 以及原始来源（无汇总前置）直接跑异常检测/趋势预测，均必须 422 要求澄清

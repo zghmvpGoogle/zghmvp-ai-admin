@@ -237,22 +237,20 @@ async def _resolve_sources_model_access(
     primary_cand = await _load_model_candidate(
         platform, model_id=primary_model_id, tenant_id=tenant_id, is_backup=False
     )
-    if primary_cand is None:
-        return (
-            DatasetModelAccessLevel.NONE,
-            None,
-            None,
-            "primary_model_unavailable",
-            "当前分析场景主模型不可用，已按 Fail-Closed 停止执行",
-        )
     backup_cand: ModelAccessCandidate | None = None
     if backup_model_id is not None:
         backup_cand = await _load_model_candidate(
             platform, model_id=backup_model_id, tenant_id=tenant_id, is_backup=True
         )
-    candidates: list[ModelAccessCandidate] = [primary_cand]
-    if backup_cand is not None:
-        candidates.append(backup_cand)
+    candidates: list[ModelAccessCandidate] = [c for c in (primary_cand, backup_cand) if c is not None]
+    if not candidates:
+        return (
+            DatasetModelAccessLevel.NONE,
+            None,
+            None,
+            "primary_model_unavailable",
+            "当前分析场景主备模型均不可用，已按 Fail-Closed 停止执行",
+        )
     selected_cand, decision = select_qualified_model_candidate(
         candidates,
         sources=sources,
@@ -749,88 +747,237 @@ _FIELD_CUE_ASCII_RE: Final[re.Pattern[str]] = re.compile(
 _CN_EXPLICIT_FIELD_CUE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:字段|列|维度|度量|指标)\s*[「『\"'`]+([^\s「」『』\"'`,，。；;、：:]+)[」』\"'`]+"
 )
-_CN_CUE_STOP_WORDS: Final[str] = (
-    r"(?:按|以|分|各|对|求|做|进行|执行|计算|统计|汇总|分组|预测|监测|检测|聚焦|查看|筛选|排序|分析|核查|对比|展示|生成|输出|并|(?<![总求])和|与|及|的)"
+# 白名单放行词表：仅剥离纯语法虚词、分析动作词与聚合/端口/统计操作词；
+# 经列名/来源名遮蔽与白名单剥离后，凡残余任何中文业务片段一律要求用户澄清，彻底消除黑名单引导动词绕过。
+_ALLOWED_CN_WHITELIST_TERMS: Final[tuple[str, ...]] = tuple(
+    sorted(
+        {
+            # 复合动作、问句与统计术语（按长度降序优先匹配）
+            "是否有异常",
+            "有没有异常",
+            "异常检测",
+            "异常监测",
+            "异常分位",
+            "异常排查",
+            "异常核查",
+            "异常筛查",
+            "异常波动",
+            "异常记录",
+            "异常值",
+            "异常点",
+            "趋势预测",
+            "走势预测",
+            "移动平均",
+            "去重人数",
+            "分组汇总",
+            "保护汇总",
+            "前置汇总",
+            "上游汇总",
+            "当前汇总",
+            "汇总结果",
+            "上游结果",
+            "当前结果",
+            "输出结果",
+            "输出端口",
+            "维度下",
+            "离群点",
+            "离群值",
+            "百分位",
+            "平均值",
+            "最大值",
+            "最小值",
+            "记录数",
+            "总人数",
+            "总行数",
+            "接下来",
+            "是否有",
+            "有没有",
+            "能不能",
+            "帮我",
+            "帮忙",
+            "请帮",
+            "看下",
+            "看一下",
+            "查一下",
+            "做一下",
+            "一下",
+            "一个",
+            "进行",
+            "执行",
+            "运行",
+            "开始",
+            "继续",
+            "后续",
+            "追加",
+            "新增",
+            "创建",
+            "生成",
+            "构建",
+            "构造",
+            "建立",
+            "配置",
+            "设置",
+            "查看",
+            "检查",
+            "核查",
+            "排查",
+            "筛查",
+            "检验",
+            "验证",
+            "分析",
+            "探索",
+            "巡检",
+            "聚焦",
+            "对比",
+            "比较",
+            "展示",
+            "输出",
+            "计算",
+            "统计",
+            "汇总",
+            "聚合",
+            "分组",
+            "分类",
+            "切片",
+            "求和",
+            "加总",
+            "总和",
+            "合计",
+            "总额",
+            "总计",
+            "平均",
+            "均值",
+            "最大",
+            "最高",
+            "峰值",
+            "最小",
+            "最低",
+            "人数",
+            "行数",
+            "条数",
+            "笔数",
+            "次数",
+            "计数",
+            "数量",
+            "异常",
+            "离群",
+            "高位",
+            "低位",
+            "高值",
+            "低值",
+            "趋势",
+            "走势",
+            "预测",
+            "基线",
+            "平滑",
+            "分位",
+            "排名",
+            "排序",
+            "升序",
+            "降序",
+            "未命中",
+            "不命中",
+            "命中",
+            "未匹配",
+            "不匹配",
+            "匹配",
+            "分流",
+            "分支",
+            "端口",
+            "结果",
+            "上游",
+            "前置",
+            "当前",
+            "全局",
+            "全表",
+            "全量",
+            "全部",
+            "所有",
+            "数据",
+            "明细",
+            "结构",
+            "分布",
+            "维度",
+            "度量",
+            "指标",
+            "字段",
+            "表格",
+            "图表",
+            "节点",
+            "来源",
+            "步骤",
+            "任务",
+            "画布",
+            "按照",
+            "依据",
+            "根据",
+            "针对",
+            "基于",
+            "围绕",
+            "通过",
+            "使用",
+            "采用",
+            "关于",
+            "分别",
+            "以及",
+            "并且",
+            "或者",
+            "还有",
+            "同时",
+            "另外",
+            "是否",
+            "如何",
+            "怎么",
+            "怎样",
+            "情况",
+            "表现",
+            "变化",
+            "波动",
+            # 单字纯介词、动词与语气助词（严禁纳入易吞没业务词根的单字）
+            "按",
+            "以",
+            "各",
+            "对",
+            "求",
+            "做",
+            "看",
+            "在",
+            "从",
+            "到",
+            "为",
+            "与",
+            "和",
+            "及",
+            "并",
+            "或",
+            "的",
+            "了",
+            "呢",
+            "吗",
+            "吧",
+            "列",
+            "请",
+            "把",
+            "将",
+            "给",
+            "只",
+            "仅",
+            "再",
+            "先",
+            "后",
+            "有",
+            "无",
+        },
+        key=len,
+        reverse=True,
+    )
 )
-_CN_FIELD_CUE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:按|以|分|各|对|求|计算|统计|汇总|分组|预测|监测|检测|聚焦|查看|筛选|排序)"
-    rf"\s*((?:(?!{_CN_CUE_STOP_WORDS})[\u4e00-\u9fff]){{1,12}})"
+_ALLOWED_CN_WHITELIST_RE: Final[re.Pattern[str]] = re.compile(
+    "|".join(re.escape(term) for term in _ALLOWED_CN_WHITELIST_TERMS)
 )
-_CN_FIELD_OP_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:异常检测|异常监测|趋势预测|去重人数|平均值|最大值|最小值|记录数|汇总结果|平均|均值|总和|求和|合计|总额|最大|最高|峰值|最小|最低|计数|条数|笔数|次数|人数|分布|汇总|统计|异常|离群|趋势|预测|检测|监测|分析|核查|筛查|排序|分组|对比|结果|明细|字段|维度|度量|指标|列)+$"
-)
-_GENERIC_CN_ANALYSIS_TERMS: Final[frozenset[str]] = frozenset(
-    {
-        "",
-        "人数",
-        "总人数",
-        "去重人数",
-        "行数",
-        "总行数",
-        "条数",
-        "笔数",
-        "次数",
-        "计数",
-        "记录数",
-        "数量",
-        "分布",
-        "汇总",
-        "汇总结果",
-        "当前汇总",
-        "前置汇总",
-        "上游汇总",
-        "结果",
-        "上游结果",
-        "当前结果",
-        "数据",
-        "全表",
-        "全局",
-        "全部",
-        "全量",
-        "所有",
-        "当前",
-        "上游",
-        "明细",
-        "异常",
-        "离群",
-        "峰值",
-        "高值",
-        "低值",
-        "高位",
-        "趋势",
-        "走势",
-        "基线",
-        "预测",
-        "分位",
-        "排名",
-        "均值",
-        "平均",
-        "总和",
-        "合计",
-        "总额",
-        "最大",
-        "最小",
-        "命中",
-        "未命中",
-        "不命中",
-        "匹配",
-        "未匹配",
-        "不匹配",
-        "分支",
-        "输出",
-        "图表",
-        "表格",
-        "节点",
-        "来源",
-        "字段",
-        "维度",
-        "度量",
-        "指标",
-        "步骤",
-    }
-)
+_CN_FRAGMENT_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]+")
 _EXPLICIT_NUMERIC_AGG_OP_RE: Final[re.Pattern[str]] = re.compile(
-    r"平均|均值|总和|求和|合计|总额|最大|最高|峰值|最小|最低|\b(?:avg|mean|sum|min|max)\b",
+    r"平均|均值|总和|求和|加总|合计|总额|总计|最大|最高|峰值|最小|最低|\b(?:avg|mean|sum|min|max)\b",
     re.IGNORECASE,
 )
 _DEPARTMENT_REQUEST_RE: Final[re.Pattern[str]] = re.compile(
@@ -877,7 +1024,7 @@ def _infer_agg_op(text: str | None) -> str:
         return "max"
     if re.search(r"最小|最低|\bmin\b", lowered):
         return "min"
-    if re.search(r"总和|求和|合计|总额|\bsum\b", lowered):
+    if re.search(r"总和|求和|加总|合计|总额|总计|\bsum\b", lowered):
         return "sum"
     if re.search(r"计数|条数|笔数|次数|\bcount\b", lowered):
         return "count"
@@ -949,16 +1096,16 @@ def _has_department_column(columns: Sequence[str]) -> bool:
     return False
 
 
-def _extract_unmatched_chinese_cues(
+def _extract_unmatched_chinese_terms(
     text: str,
     *,
     known_columns: Sequence[str],
     ignored_phrases: Sequence[str],
     already_unknown: Sequence[str],
 ) -> list[str]:
-    """提取文本中以中文业务词引出但未命中任何可见列名的字段线索，阻断静默错选或回落。"""
+    """白名单放行式检测：遮蔽已精确命中的列名/来源名/节点 ID 并剥离纯语法与操作白名单后，
+    凡仍残余的任何中文片段均视作未匹配业务词，阻断静默替换或退化。"""
     masked = text
-    # 按长度降序以分隔符遮蔽已命中的可见列名与来源名称，既防止中文列名内部误报，也阻止动词跨过已匹配列吃入后续运算词。
     for phrase in sorted({*known_columns, *ignored_phrases}, key=len, reverse=True):
         if not phrase:
             continue
@@ -968,25 +1115,16 @@ def _extract_unmatched_chinese_cues(
         else:
             masked = masked.replace(phrase, ";")
 
-    known_set = {c.lower() for c in known_columns}
-    ignored_set = {p.lower() for p in ignored_phrases if p}
+    stripped = _ALLOWED_CN_WHITELIST_RE.sub(";", masked)
     unknown_set = {u.lower() for u in already_unknown}
-    cues: list[str] = []
-    for m in _CN_FIELD_CUE_RE.finditer(masked):
-        raw = m.group(1).strip()
-        if not raw:
+    terms: list[str] = []
+    for m in _CN_FRAGMENT_RE.finditer(stripped):
+        frag = m.group(0).strip()
+        if not frag or frag.lower() in unknown_set:
             continue
-        cleaned = _CN_FIELD_OP_SUFFIX_RE.sub("", raw).strip()
-        if not cleaned:
-            continue
-        if cleaned in _GENERIC_CN_ANALYSIS_TERMS or raw in _GENERIC_CN_ANALYSIS_TERMS:
-            continue
-        low = cleaned.lower()
-        if low in known_set or low in ignored_set or low in unknown_set:
-            continue
-        if cleaned not in cues:
-            cues.append(cleaned)
-    return cues
+        if frag not in terms:
+            terms.append(frag)
+    return terms
 
 
 def _find_near_synonym_candidates(term: str, known_columns: Sequence[str]) -> list[str]:
@@ -1226,7 +1364,11 @@ def _resolve_step_field_bindings(
     mentioned_fields: list[str] = []
     unknown_fields: list[str] = []
     explicit_field_binding = False
-    ignored_phrases = [spec.source_name for spec in canvas_ctx.source_nodes if spec.source_name]
+    has_instruction = bool(instruction and instruction.strip())
+    ignored_phrases = [
+        *[spec.source_name for spec in canvas_ctx.source_nodes if spec.source_name],
+        *list(node_by_id.keys()),
+    ]
 
     def _check_unknown_or_ambiguous(terms: Sequence[str], *, label: str) -> None:
         for term in terms:
@@ -1254,39 +1396,47 @@ def _resolve_step_field_bindings(
             },
         )
 
-    def _check_unmatched_cn_cues(text: str, *, label: str) -> None:
-        cn_cues = _extract_unmatched_chinese_cues(
+    def _check_unmatched_cn_terms(
+        text: str,
+        *,
+        label: str,
+        known_cols: Sequence[str],
+        avail_dims: Sequence[str],
+        avail_measures: Sequence[str],
+        src_id: str | None,
+    ) -> None:
+        cn_terms = _extract_unmatched_chinese_terms(
             text,
-            known_columns=all_known_cols,
+            known_columns=known_cols,
             ignored_phrases=ignored_phrases,
             already_unknown=unknown_fields,
         )
-        if not cn_cues:
+        if not cn_terms:
             return
-        for cue in cn_cues:
-            near = _find_near_synonym_candidates(cue, all_known_cols)
+        for term in cn_terms:
+            near = _find_near_synonym_candidates(term, known_cols)
             if len(near) >= 2:
                 raise AppError(
                     ErrorCode.VALIDATION_FAILED,
-                    f"{label}中的业务词「{cue}」对应多个候选字段（{', '.join(near)}），请明确指定具体列名",
+                    f"{label}中的业务词「{term}」对应多个候选字段（{', '.join(near)}），请明确指定具体列名",
                     detail={
                         "reason": "autonomous_field_ambiguous",
-                        "ambiguous_term": cue,
+                        "ambiguous_term": term,
                         "candidate_fields": _jlist(near),
-                        "available_dimensions": _jlist(canvas_ctx.dimensions),
-                        "available_measures": _jlist(canvas_ctx.measures),
+                        "available_dimensions": _jlist(avail_dims),
+                        "available_measures": _jlist(avail_measures),
                     },
                 )
-        hint = _format_available_columns_hint(canvas_ctx.dimensions, canvas_ctx.measures)
+        hint = _format_available_columns_hint(avail_dims, avail_measures)
         _raise_field_clarification(
-            f"{label}中的业务词「{'、'.join(cn_cues)}」未精确匹配到当前可见列名，请明确指定列名（{hint}）",
-            available_dimensions=canvas_ctx.dimensions,
-            available_measures=canvas_ctx.measures,
-            unmatched_terms=cn_cues,
-            source_node_id=chosen_node_id,
+            f"{label}包含未精确匹配到可见列名的业务词「{'、'.join(cn_terms)}」，请明确指定列名（{hint}）",
+            available_dimensions=avail_dims,
+            available_measures=avail_measures,
+            unmatched_terms=cn_terms,
+            source_node_id=src_id,
         )
 
-    if instruction and instruction.strip():
+    if has_instruction and instruction is not None:
         mentioned_fields, unknown_fields = _scan_text_for_fields(
             instruction,
             known_columns=all_known_cols,
@@ -1295,11 +1445,17 @@ def _resolve_step_field_bindings(
         )
         if unknown_fields:
             _check_unknown_or_ambiguous(unknown_fields, label="步骤指令")
-        _check_unmatched_cn_cues(instruction, label="步骤指令")
+        _check_unmatched_cn_terms(
+            instruction,
+            label="步骤指令",
+            known_cols=all_known_cols,
+            avail_dims=canvas_ctx.dimensions,
+            avail_measures=canvas_ctx.measures,
+            src_id=chosen_node_id,
+        )
         if mentioned_fields:
             explicit_field_binding = True
-
-    if not mentioned_fields:
+    else:
         goal_mentioned, goal_unknown = _scan_text_for_fields(
             goal,
             known_columns=all_known_cols,
@@ -1431,6 +1587,19 @@ def _resolve_step_field_bindings(
         source_by_id=source_by_id,
     )
     chosen_all = set(chosen_dims) | set(chosen_measures)
+    chosen_known_cols = list(dict.fromkeys([*chosen_dims, *chosen_measures, *agg_aliases]))
+
+    # 当未传步骤指令（instruction 为空）时，对探索目标 goal 同样执行白名单式残余中文业务词检测，
+    # 彻底阻断“只写 goal 含中文业务词时静默退化为 count 或错绑上游指标”。
+    if not has_instruction and goal.strip():
+        _check_unmatched_cn_terms(
+            goal,
+            label="探索目标",
+            known_cols=chosen_known_cols,
+            avail_dims=chosen_dims,
+            avail_measures=list(dict.fromkeys([*chosen_measures, *agg_aliases])),
+            src_id=chosen_node_id,
+        )
 
     missing_fields = [f for f in mentioned_fields if f not in chosen_all and f not in agg_aliases]
     if missing_fields:
