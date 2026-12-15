@@ -46,6 +46,18 @@ interface Flight {
 
 export type ExecuteCanvasBody = Run
 
+export const DEFAULT_USE_CACHE = true
+
+export function buildExecuteCanvasBody(
+  body: ExecuteCanvasBody,
+  useCache: boolean = DEFAULT_USE_CACHE,
+): ExecuteCanvasBody {
+  return {
+    ...body,
+    use_cache: body.use_cache ?? useCache,
+  }
+}
+
 interface RunTransport {
   execute: (canvasId: string, body: ExecuteCanvasBody) => Promise<AnalysisResult>
   preview: (body: DraftPreview) => Promise<AnalysisResult>

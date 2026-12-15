@@ -1,4 +1,4 @@
-import { Button, Tabs } from '@heroui/react'
+import { Button, Chip, Tabs } from '@heroui/react'
 import {
   ChevronDown,
   ChevronUp,
@@ -10,6 +10,7 @@ import {
   Maximize2,
   Minimize2,
   PanelBottom,
+  Zap,
 } from 'lucide-react'
 import {
   createContext,
@@ -337,7 +338,16 @@ export function ResultDock({
         : portResult.schema_only
           ? `列结构（${formatNumber(Object.keys(portResult.columns).length)} 列）`
           : rowSummary(portResult)
-      return [{ key: portKey, nodeId: portResult.node_id, port: portResult.port, label, summary }]
+      return [
+        {
+          key: portKey,
+          nodeId: portResult.node_id,
+          port: portResult.port,
+          label,
+          summary,
+          cacheHit: Boolean(portResult.cache_hit),
+        },
+      ]
     })
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -378,8 +388,15 @@ export function ResultDock({
                         }}
                         className="min-w-0 flex-1 text-start focus-visible:outline-2 focus-visible:outline-accent"
                       >
-                        <div className="truncate font-medium text-foreground" title={entry.label}>
-                          {entry.label}
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground" title={entry.label}>
+                            {entry.label}
+                          </span>
+                          {entry.cacheHit && (
+                            <Chip size="sm" variant="soft" color="success" className="h-4 shrink-0 px-1 text-[10px]">
+                              缓存命中
+                            </Chip>
+                          )}
                         </div>
                         <div className="mt-0.5 truncate text-[11px] text-muted tabular-nums">{entry.summary}</div>
                       </button>
@@ -534,6 +551,18 @@ export function ResultDock({
             <span className="truncate text-xs text-muted tabular-nums" title={summaryText}>
               {summaryText}
             </span>
+          )}
+          {Boolean(activeResult?.cache_hit) && !stale.has(source.id) && !scopedFailure && (
+            <Chip
+              size="sm"
+              variant="soft"
+              color="success"
+              data-testid="node-cache-hit-badge"
+              className="h-5 shrink-0 gap-1 px-1.5 text-[11px] whitespace-nowrap"
+            >
+              <Zap size={11} aria-hidden />
+              增量缓存命中
+            </Chip>
           )}
           {!!candidate && !!result && (
             <span

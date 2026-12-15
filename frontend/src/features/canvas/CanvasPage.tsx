@@ -88,16 +88,17 @@ import { NodeLibrary } from './NodeLibrary'
 import { difference } from './proposal'
 import { codeDigest, PythonConfirmation } from './PythonConfirmation'
 import { ResultDock, Workbench } from './ResultDock'
-import { useCanvasRun } from './run'
+import { buildExecuteCanvasBody, DEFAULT_USE_CACHE, useCanvasRun } from './run'
 import { SaveDerivedModal } from './SaveDerivedModal'
 import { allowed, catalogue, type Spec } from './schema'
 import { buildSubflowConfigFromItem, SubflowModal } from './SubflowModal'
 import { VersionHistoryDrawer } from './VersionHistoryDrawer'
 
 const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
+const AutonomousExploreDrawer = lazy(() => import('./AutonomousExploreDrawer'))
 
 type ModalState =
-  | { type: 'library' | 'confirm' | 'discard' | 'shortcuts' | 'palette' | 'version_history' }
+  | { type: 'library' | 'confirm' | 'discard' | 'shortcuts' | 'palette' | 'version_history' | 'autonomous_explore' }
   | { type: 'branch_compare'; initialLeftKey?: string }
   | { type: 'subflow'; replaceNodeId?: string }
   | { type: 'save'; saveAsNew?: boolean; runAfterSave?: boolean }
@@ -222,6 +223,7 @@ export function CanvasPage({
 
   const [fitRequest, requestFit] = useState(0)
   const [density, setDensity] = useState<CanvasDensity>('standard')
+  const [useCache, setUseCache] = useState(DEFAULT_USE_CACHE)
   const [collapsed, collapse] = useState(false)
   const [dismissedEntryNotice, setDismissedEntryNotice] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(false)
@@ -648,6 +650,10 @@ export function CanvasPage({
   )
 
   const savedNodeIds = useMemo(() => new Set(saved?.definition.nodes.map((n) => n.id) ?? []), [saved])
+  const headerNodeNames = useMemo(
+    () => new Map(plan.nodes.map((n) => [n.id, nodeDisplayName(plan, n.id, specs)])),
+    [plan, specs],
+  )
 
   const commentCounts =
     saved?.id && canRead && commentCountsState.canvasId === saved.id ? commentCountsState.summary : EMPTY_COMMENT_COUNTS
@@ -769,20 +775,26 @@ export function CanvasPage({
             }
           }
           const sendExpected = !hasMissingDataset
-          return stream.execute(item.id, {
-            excel_inputs: prepared.excel_inputs,
-            run_id,
-            version: item.version,
-            node_id: target,
-            port: output,
-            parameters: values,
-            ...(sendExpected && Object.keys(expectedDatasetVersions).length > 0
-              ? { expected_dataset_versions: expectedDatasetVersions }
-              : {}),
-            ...(sendExpected && Object.keys(expectedInputVersions).length > 0
-              ? { expected_input_versions: expectedInputVersions }
-              : {}),
-          })
+          return stream.execute(
+            item.id,
+            buildExecuteCanvasBody(
+              {
+                excel_inputs: prepared.excel_inputs,
+                run_id,
+                version: item.version,
+                node_id: target,
+                port: output,
+                parameters: values,
+                ...(sendExpected && Object.keys(expectedDatasetVersions).length > 0
+                  ? { expected_dataset_versions: expectedDatasetVersions }
+                  : {}),
+                ...(sendExpected && Object.keys(expectedInputVersions).length > 0
+                  ? { expected_input_versions: expectedInputVersions }
+                  : {}),
+              },
+              useCache,
+            ),
+          )
         },
         snapshot.mergePort,
         prepared.run_id,
@@ -1597,6 +1609,7 @@ export function CanvasPage({
 
       <CanvasHeader
         saved={saved}
+        tenant={tenant}
         collapsed={collapsed}
         inspectorOpen={inspectorOpen}
         canToggleLibrary={showLibraryPanel}
@@ -1647,6 +1660,21 @@ export function CanvasPage({
           editable && !comparison
             ? () => {
                 show({ type: 'subflow' })
+              }
+            : undefined
+        }
+        useCache={useCache}
+        onUseCacheChange={setUseCache}
+        nodeNames={headerNodeNames}
+        onCachePurged={(purgedCount) => {
+          const notice = `已清除 ${formatNumber(purgedCount)} 条画布节点缓存`
+          showToast(notice)
+          announce(notice)
+        }}
+        onOpenAutonomousExplore={
+          saved && !comparison && !session?.support
+            ? () => {
+                show({ type: 'autonomous_explore' })
               }
             : undefined
         }
@@ -2561,6 +2589,27 @@ export function CanvasPage({
             handleInsertSubflow(item, modal.replaceNodeId)
           }}
         />
+      )}
+      {modal?.type === 'autonomous_explore' && saved && (
+        <Suspense fallback={null}>
+          <AutonomousExploreDrawer
+            isOpen
+            onClose={() => {
+              show(null)
+            }}
+            canvasId={saved.id}
+            canvasName={saved.name}
+            projectId={saved.project_id ?? activeProjectId}
+            tenant={tenant}
+            canExecute={execute}
+            canApplyDraft={editable && !busy}
+            onAppliedDraft={async () => {
+              await load(saved.id, false, false, { readDraft: true })
+              showToast('已将自主探索工作副本应用到个人草稿（正式画布未改动）')
+              announce('已将自主探索工作副本应用到个人草稿')
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

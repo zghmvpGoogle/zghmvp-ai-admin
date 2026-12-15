@@ -3,7 +3,9 @@ import {
   BookCheck,
   BookOpen,
   Box,
+  Boxes,
   Braces,
+  BrainCircuit,
   ChartColumn,
   CodeXml,
   Columns3,
@@ -11,8 +13,11 @@ import {
   Divide,
   FileCode2,
   FileSpreadsheet,
+  LineChart,
   ListFilter,
   Merge,
+  Network,
+  Radar,
   Rows3,
   Search,
   Sigma,
@@ -104,7 +109,44 @@ export type Spec = Required<Pick<NodeSpec, 'inputs' | 'outputs' | 'config_versio
 export type Catalogue = Record<string, Spec>
 export type Inputs = Record<string, Structure> & { main: Structure }
 
-export const NODE_CATEGORY_ORDER = ['数据来源', '变换', '汇总与计算', '复用流程', '代码', '输出与展示'] as const
+export const NODE_CATEGORY_ORDER = [
+  '数据来源',
+  '变换',
+  '汇总与计算',
+  '高级分析',
+  '复用流程',
+  '代码',
+  '输出与展示',
+] as const
+
+export const PHASE3_ML_NODE_TYPES = [
+  'ml_cluster',
+  'ml_supervised',
+  'anomaly_detect',
+  'ts_forecast',
+  'association_rules',
+] as const
+
+export type Phase3MlNodeType = (typeof PHASE3_ML_NODE_TYPES)[number]
+
+export const PHASE3_ML_NODE_LABELS: Readonly<Record<Phase3MlNodeType, string>> = {
+  ml_cluster: 'K-Means 聚类分群',
+  ml_supervised: '受控分类/回归模型',
+  anomaly_detect: '异常检测',
+  ts_forecast: '时间序列预测',
+  association_rules: '关联规则挖掘',
+}
+
+export const PHASE3_ML_NODE_PORTS = {
+  inputs: [{ name: 'main', label: '输入', kind: 'table' as const, required: true, multiple: false }],
+  outputs: [{ name: 'output', label: '输出', kind: 'table' as const, required: false, multiple: true }],
+} as const
+
+const PHASE3_ML_NODE_TYPE_SET: ReadonlySet<string> = new Set(PHASE3_ML_NODE_TYPES)
+
+export function isPhase3MlNodeType(type: string | undefined | null): type is Phase3MlNodeType {
+  return Boolean(type && PHASE3_ML_NODE_TYPE_SET.has(type))
+}
 
 const CATEGORY_MAP: Record<string, (typeof NODE_CATEGORY_ORDER)[number]> = {
   数据来源: '数据来源',
@@ -114,6 +156,7 @@ const CATEGORY_MAP: Record<string, (typeof NODE_CATEGORY_ORDER)[number]> = {
   统计计算: '汇总与计算',
   计算: '汇总与计算',
   汇总与计算: '汇总与计算',
+  高级分析: '高级分析',
   复用流程: '复用流程',
   代码: '代码',
   展示: '输出与展示',
@@ -157,6 +200,11 @@ export function iconFor(icon?: string | null, type?: string): LucideIcon {
   if (type === 'standardize') return BookCheck
   if (type === 'window_stats') return TrendingUp
   if (type === 'subflow') return Workflow
+  if (type === 'ml_cluster') return Boxes
+  if (type === 'ml_supervised') return BrainCircuit
+  if (type === 'anomaly_detect') return Radar
+  if (type === 'ts_forecast') return LineChart
+  if (type === 'association_rules') return Network
   if (icon && Object.hasOwn(icons, icon)) return icons[icon] ?? Box
   return Box
 }
@@ -471,6 +519,106 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
       config: {},
     } as Step
   }
+  if (spec.type === 'ml_cluster') {
+    const features =
+      inputs.main.measures.length > 0
+        ? inputs.main.measures.slice(0, Math.min(2, inputs.main.measures.length))
+        : inputs.main.columns[0]
+          ? [inputs.main.columns[0]]
+          : ['value']
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'ml_cluster',
+      config_version: spec.config_version,
+      config: {
+        feature_columns: features,
+        k: 3,
+        standardize: true,
+        max_iter: 50,
+        seed: 42,
+        output_column: 'cluster_id',
+      },
+    })
+  }
+  if (spec.type === 'ml_supervised') {
+    const targetCol = inputs.main.measures[0] ?? inputs.main.columns[0] ?? 'target'
+    const candidateFeatures = inputs.main.measures.filter((c) => c !== targetCol)
+    const fallbackFeature = inputs.main.columns.find((c) => c !== targetCol) ?? 'feature_1'
+    const featureCols = candidateFeatures.length > 0 ? candidateFeatures.slice(0, 3) : [fallbackFeature]
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'ml_supervised',
+      config_version: spec.config_version,
+      config: {
+        task_kind: 'regression',
+        feature_columns: featureCols,
+        target_column: targetCol,
+        regularization: 0.0001,
+        test_ratio: 0.2,
+        seed: 42,
+        prediction_column: 'predicted_value',
+      },
+    })
+  }
+  if (spec.type === 'anomaly_detect') {
+    const valCol = inputs.main.measures[0] ?? inputs.main.columns[0] ?? 'value'
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'anomaly_detect',
+      config_version: spec.config_version,
+      config: {
+        value_column: valCol,
+        group_by: [],
+        method: 'mad_z',
+        threshold: 3,
+        output_score_column: 'anomaly_score',
+        output_flag_column: 'is_anomaly',
+      },
+    })
+  }
+  if (spec.type === 'ts_forecast') {
+    const valCol = inputs.main.measures[0] ?? inputs.main.columns[0] ?? 'value'
+    const timeCol =
+      inputs.main.dimensions.find((c) => c !== valCol) ??
+      inputs.main.columns.find((c) => c !== valCol) ??
+      (valCol === 'period' ? 'time_step' : 'period')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'ts_forecast',
+      config_version: spec.config_version,
+      config: {
+        time_column: timeCol,
+        value_column: valCol,
+        group_by: [],
+        method: 'holt_linear',
+        horizon: 3,
+        window: 3,
+        alpha: 0.4,
+        beta: 0.2,
+        confidence_level: 0.95,
+      },
+    })
+  }
+  if (spec.type === 'association_rules') {
+    const txCol = inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'transaction_id'
+    const itemCol =
+      inputs.main.dimensions.find((c) => c !== txCol) ??
+      inputs.main.columns.find((c) => c !== txCol) ??
+      (txCol === 'item_id' ? 'product_id' : 'item_id')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'association_rules',
+      config_version: spec.config_version,
+      config: {
+        transaction_column: txCol,
+        item_column: itemCol,
+        min_support: 0.05,
+        min_confidence: 0.3,
+        min_lift: 1,
+        max_rules: 50,
+      },
+    })
+  }
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,
     id,
@@ -480,6 +628,7 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
 }
 export function allowed(spec: Spec, s: Structure, port = spec.inputs[0]?.name) {
   if (s.lookupPending && spec.privacy !== 'protect') return false
+  if (isPhase3MlNodeType(spec.type) && s.personRelated) return false
   if ((spec.requires_grouped && !s.grouped) || s.measures.length < (spec.min_measures ?? 0)) return false
   switch (spec.privacy) {
     case 'combine':

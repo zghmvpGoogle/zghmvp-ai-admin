@@ -1,9 +1,12 @@
-import { Button, Chip, Popover } from '@heroui/react'
+import { Button, Chip, Popover, Spinner, Switch } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   ArrowLeft,
   ChevronDown,
   Command,
+  Compass,
+  DatabaseZap,
   Eye,
   FolderOpen,
   GitCompareArrows,
@@ -20,19 +23,28 @@ import {
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   Save,
+  Trash2,
   Undo2,
   Workflow,
 } from 'lucide-react'
-import { useId } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { CanvasItem } from '@/api/generated/model'
-import { formatNumber } from '@/lib/format'
+import {
+  getListAnalysisCanvasCacheQueryKey,
+  useListAnalysisCanvasCache,
+  usePurgeAnalysisCanvasCache,
+} from '@/api/generated/react-query/analysis/analysis'
+import { formatDateTimeMinute, formatNumber, formatRemainingDuration } from '@/lib/format'
+import { withTenantQueryKey } from '@/lib/query-client'
 import { CANVAS_SHORTCUT_GROUPS, formatShortcut, type CanvasCommandMap } from './commands'
 import { Dialog } from './Dialogs'
-import { CANVAS_DENSITY_LABELS, type CanvasDensity } from './model'
+import { CANVAS_DENSITY_LABELS, formatAnalysisActionError, type CanvasDensity } from './model'
 
 interface CanvasHeaderProps {
   saved?: CanvasItem
+  tenant?: string | null
   collapsed: boolean
   inspectorOpen: boolean
   canToggleLibrary: boolean
@@ -61,6 +73,11 @@ interface CanvasHeaderProps {
   onOpenBranchCompare?: () => void
   onOpenVersionHistory?: () => void
   onOpenSubflows?: () => void
+  useCache?: boolean
+  onUseCacheChange?: (next: boolean) => void
+  nodeNames?: ReadonlyMap<string, string>
+  onCachePurged?: (purgedCount: number, releasedFileCount: number) => void
+  onOpenAutonomousExplore?: () => void
   commands: CanvasCommandMap
   onToggleLibrary: () => void
   onToggleInspector: () => void
@@ -72,6 +89,191 @@ interface CanvasHeaderProps {
   onLocateFirstProblem: () => void
   onSaveAndRun?: () => void
   onCancelRun: () => void
+}
+
+function CanvasCachePopoverBody({
+  canvasId,
+  tenant,
+  canPurgeAll,
+  busy,
+  useCache,
+  onUseCacheChange,
+  nodeNames,
+  onCachePurged,
+}: {
+  canvasId: string
+  tenant?: string | null
+  canPurgeAll: boolean
+  busy: boolean
+  useCache: boolean
+  onUseCacheChange?: (next: boolean) => void
+  nodeNames?: ReadonlyMap<string, string>
+  onCachePurged?: (purgedCount: number, releasedFileCount: number) => void
+}) {
+  const queryClient = useQueryClient()
+  const [statusMessage, setStatusMessage] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+
+  const cacheQueryKey = useMemo(
+    () => withTenantQueryKey(getListAnalysisCanvasCacheQueryKey(canvasId), tenant ?? null),
+    [canvasId, tenant],
+  )
+
+  const cacheQuery = useListAnalysisCanvasCache(canvasId, undefined, {
+    query: {
+      queryKey: cacheQueryKey,
+      enabled: Boolean(canvasId),
+    },
+  })
+
+  const purgeMutation = usePurgeAnalysisCanvasCache()
+  const entries = cacheQuery.data?.status === 200 ? (cacheQuery.data.data.items ?? []) : []
+  const total = cacheQuery.data?.status === 200 ? cacheQuery.data.data.total : entries.length
+  const totalHits = entries.reduce((sum, item) => sum + item.hit_count, 0)
+
+  const handlePurge = async () => {
+    setErrorMessage('')
+    setStatusMessage('')
+    try {
+      const res = await purgeMutation.mutateAsync({
+        canvasId,
+        params: { owner_only: !canPurgeAll },
+      })
+      if (res.status !== 200) throw new Error('清除画布缓存失败')
+      await queryClient.invalidateQueries({ queryKey: cacheQueryKey })
+      const msg = `已清除 ${formatNumber(res.data.purged_count)} 条缓存（回收 ${formatNumber(res.data.released_file_count)} 个托管文件）`
+      setStatusMessage(msg)
+      onCachePurged?.(res.data.purged_count, res.data.released_file_count)
+    } catch (error) {
+      setErrorMessage(formatAnalysisActionError(error) ?? '清除画布缓存失败，请稍后重试。')
+    }
+  }
+
+  return (
+    <div className="grid gap-2.5 text-xs" data-testid="canvas-cache-popover">
+      <div className="flex items-center justify-between gap-2">
+        <Popover.Heading className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <DatabaseZap size={14} className="text-accent" aria-hidden />
+          增量节点缓存
+        </Popover.Heading>
+        <Button
+          size="sm"
+          variant="ghost"
+          isIconOnly
+          className="size-6 min-w-6"
+          aria-label="刷新缓存条目"
+          isDisabled={cacheQuery.isFetching || purgeMutation.isPending}
+          onPress={() => {
+            void cacheQuery.refetch()
+          }}
+        >
+          <RefreshCw size={12} className={cacheQuery.isFetching ? 'animate-spin' : ''} aria-hidden />
+        </Button>
+      </div>
+
+      {onUseCacheChange && (
+        <div className="grid gap-1 rounded-md border border-separator bg-surface-secondary/50 p-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-foreground">运行时启用增量缓存</span>
+            <Switch
+              aria-label="启用增量节点缓存"
+              data-testid="use-cache-switch"
+              isSelected={useCache}
+              isDisabled={busy}
+              onChange={onUseCacheChange}
+            >
+              <Switch.Content className="inline-flex items-center gap-1.5 text-[11px] text-foreground">
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <span>{useCache ? '开启' : '关闭'}</span>
+              </Switch.Content>
+            </Switch>
+          </div>
+          <p className="text-[11px] leading-relaxed text-muted">
+            {useCache
+              ? '默认开启：自动复用权限与版本一致的上游节点缓存（含临时表格或涉人明细时自动跳过）。'
+              : '已临时关闭：下次运行将携带 use_cache=false 强制全量重算。'}
+          </p>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted tabular-nums">
+        <span data-testid="canvas-cache-total">当前有效条目：{formatNumber(total)} 条</span>
+        <span>累计命中：{formatNumber(totalHits)} 次</span>
+      </div>
+
+      {cacheQuery.isLoading ? (
+        <div className="flex items-center justify-center gap-1.5 py-4 text-muted">
+          <Spinner size="sm" />
+          <span>正在加载缓存条目…</span>
+        </div>
+      ) : cacheQuery.isError ? (
+        <p role="alert" className="rounded-md bg-danger-soft/40 p-2 text-[11px] text-danger-soft-foreground">
+          {formatAnalysisActionError(cacheQuery.error) ?? '加载缓存条目失败。'}
+        </p>
+      ) : entries.length === 0 ? (
+        <p className="rounded-md border border-separator/70 bg-surface-secondary/30 p-3 text-center text-[11px] text-muted">
+          当前画布暂无有效节点缓存条目。
+        </p>
+      ) : (
+        <ul className="grid max-h-48 gap-1.5 overflow-y-auto overscroll-contain pe-0.5" data-testid="canvas-cache-list">
+          {entries.map((entry) => {
+            const label = nodeNames?.get(entry.node_id) ?? entry.node_id
+            return (
+              <li
+                key={entry.id}
+                className="grid gap-0.5 rounded-md border border-separator/80 bg-surface p-2 text-[11px]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-foreground" title={`${label} · ${entry.port}`}>
+                    {label} · <span className="font-mono text-muted">{entry.port}</span>
+                  </span>
+                  <Chip size="sm" variant="soft" color="success" className="h-4 shrink-0 px-1 text-[10px] tabular-nums">
+                    命中 {formatNumber(entry.hit_count)} 次
+                  </Chip>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1 text-muted tabular-nums">
+                  <span>{formatNumber(entry.row_count)} 行</span>
+                  <span title={entry.expires_at}>
+                    过期：{formatDateTimeMinute(entry.expires_at)}（{formatRemainingDuration(entry.expires_at)}）
+                  </span>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      {statusMessage && (
+        <p role="status" data-testid="canvas-cache-status" className="text-[11px] text-success-soft-foreground">
+          {statusMessage}
+        </p>
+      )}
+      {errorMessage && (
+        <p role="alert" className="text-[11px] text-danger">
+          {errorMessage}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2 border-t border-separator pt-2">
+        <span className="text-[11px] text-muted">{canPurgeAll ? '清理范围：整张画布' : '清理范围：本人缓存'}</span>
+        <Button
+          size="sm"
+          variant="danger-soft"
+          data-testid="purge-canvas-cache-btn"
+          isDisabled={busy || purgeMutation.isPending}
+          isPending={purgeMutation.isPending}
+          onPress={() => {
+            void handlePurge()
+          }}
+        >
+          <Trash2 size={12} aria-hidden />
+          清除画布缓存
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 function HeaderTooltipButton({
@@ -91,6 +293,7 @@ function HeaderTooltipButton({
 
 export function CanvasHeader({
   saved,
+  tenant,
   collapsed,
   inspectorOpen,
   canToggleLibrary,
@@ -119,6 +322,11 @@ export function CanvasHeader({
   onOpenBranchCompare,
   onOpenVersionHistory,
   onOpenSubflows,
+  useCache = true,
+  onUseCacheChange,
+  nodeNames,
+  onCachePurged,
+  onOpenAutonomousExplore,
   commands,
   onToggleLibrary,
   onToggleInspector,
@@ -133,6 +341,7 @@ export function CanvasHeader({
 }: CanvasHeaderProps) {
   const saveReasonId = useId()
   const runReasonId = useId()
+  const [cachePopoverOpen, setCachePopoverOpen] = useState(false)
 
   const statusLabel = corruptedMessage
     ? '定义异常'
@@ -338,6 +547,60 @@ export function CanvasHeader({
             >
               <History size={14} aria-hidden />
               <span className="hidden xl:inline">版本历史</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {saved && execute && !catalogFailed && !corruptedMessage && (
+          <Popover isOpen={cachePopoverOpen} onOpenChange={setCachePopoverOpen}>
+            <Button
+              size="sm"
+              variant={useCache ? 'ghost' : 'secondary'}
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="节点缓存"
+              data-testid="canvas-cache-trigger"
+            >
+              <DatabaseZap size={14} aria-hidden />
+              <span className="hidden xl:inline">节点缓存</span>
+              {!useCache && (
+                <Chip size="sm" variant="soft" color="warning" className="h-4 px-1 text-[10px]">
+                  重算
+                </Chip>
+              )}
+            </Button>
+            <Popover.Content placement="bottom end" className="w-[340px] max-w-[calc(100vw-24px)]">
+              <Popover.Dialog className="p-3">
+                {cachePopoverOpen && (
+                  <CanvasCachePopoverBody
+                    canvasId={saved.id}
+                    tenant={tenant}
+                    canPurgeAll={manage && saved.can_edit}
+                    busy={busy || running}
+                    useCache={useCache}
+                    onUseCacheChange={onUseCacheChange}
+                    nodeNames={nodeNames}
+                    onCachePurged={onCachePurged}
+                  />
+                )}
+              </Popover.Dialog>
+            </Popover.Content>
+          </Popover>
+        )}
+
+        {saved && onOpenAutonomousExplore && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="在隔离工作副本中发起有界自主 AI 探索或查看主动洞察">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="自主探索"
+              data-testid="open-autonomous-explore-btn"
+              onPress={onOpenAutonomousExplore}
+            >
+              <Compass size={14} className="text-accent" aria-hidden />
+              <span className="hidden lg:inline">自主探索</span>
             </Button>
           </HeaderTooltipButton>
         )}

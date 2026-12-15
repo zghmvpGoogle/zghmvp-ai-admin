@@ -21,8 +21,10 @@ import {
   allowed,
   databaseInput,
   isOrgMatchNode,
+  isPhase3MlNodeType,
   orgMatchNodeSchema,
   orgMatchOutputColumns,
+  PHASE3_ML_NODE_LABELS,
   specFor,
   type Catalogue,
   type Spec,
@@ -79,6 +81,7 @@ const FALLBACK_NODE_LABELS: Record<string, string> = {
   clean: '高级清洗',
   standardize: '业务标准化',
   window_stats: '窗口与统计分析',
+  ...PHASE3_ML_NODE_LABELS,
   subflow: '子流程',
   formula: '公式派生',
   sql: 'SQL 查询',
@@ -397,6 +400,9 @@ export function canConnectReason(plan: Plan, link: Link, ctx: Context, replacing
     if (upstream.lookupPending && spec.privacy !== 'protect') {
       return '查维后的涉人数据必须先按主部门保护汇总'
     }
+    if (isPhase3MlNodeType(spec.type) && upstream.personRelated) {
+      return '高级分析算子自动拒绝涉人明细及涉人汇总，请使用非涉人数据表'
+    }
     if (spec.privacy === 'row_filter' && upstream.personRelated) {
       return '涉人数据禁止筛选或条件分流，请先按主部门保护汇总'
     }
@@ -428,6 +434,7 @@ export function canConnectReason(plan: Plan, link: Link, ctx: Context, replacing
       if (
         ((next.privacy === 'combine' || next.privacy === 'lookup' || state.lookupPending) &&
           !allowed(next, state, e.target_port)) ||
+        (state.personRelated && isPhase3MlNodeType(next.type)) ||
         (state.personRelated && next.privacy === 'row_filter') ||
         (state.personal && next.privacy === 'post') ||
         (state.personRelated && state.grouped && next.privacy === 'protect') ||
@@ -979,6 +986,51 @@ export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
       (n.config.value == null || n.config.value === '')
     )
       return '请填写筛选值或参数名'
+    if (n.type === 'ml_cluster') {
+      const features = n.config.feature_columns
+      if (!features.length || new Set(features).size !== features.length) {
+        return '聚类特征列至少选择 1 个且不能重复'
+      }
+      const outCol = n.config.output_column ?? 'cluster_id'
+      if (outCol === 'suppressed' || outCol === 'persons') {
+        return '聚类输出列名与系统保留字冲突'
+      }
+    }
+    if (n.type === 'ml_supervised') {
+      const features = n.config.feature_columns
+      if (!features.length || new Set(features).size !== features.length) {
+        return '特征列至少选择 1 个且不能重复'
+      }
+      if (features.includes(n.config.target_column)) {
+        return '目标列不能同时出现在特征列中，避免数据泄漏'
+      }
+      const predCol = n.config.prediction_column ?? 'predicted_value'
+      if (predCol === 'suppressed' || predCol === 'persons') {
+        return '预测输出列名与系统保留字冲突'
+      }
+    }
+    if (n.type === 'anomaly_detect') {
+      const scoreCol = n.config.output_score_column ?? 'anomaly_score'
+      const flagCol = n.config.output_flag_column ?? 'is_anomaly'
+      if (scoreCol === flagCol) {
+        return '异常分值列与异常标记列不能同名'
+      }
+      if (scoreCol === 'suppressed' || scoreCol === 'persons' || flagCol === 'suppressed' || flagCol === 'persons') {
+        return '异常检测输出列名与系统保留字冲突'
+      }
+    }
+    if (n.type === 'ts_forecast') {
+      const groupBy = n.config.group_by ?? []
+      if (n.config.time_column === n.config.value_column) {
+        return '时间周期列与预测数值列不能相同'
+      }
+      if (groupBy.includes(n.config.time_column) || groupBy.includes(n.config.value_column)) {
+        return '分组维度不能包含时间周期列或预测数值列'
+      }
+    }
+    if (n.type === 'association_rules' && n.config.transaction_column === n.config.item_column) {
+      return '事务/订单标识列与商品/项标识列不能相同'
+    }
   }
 }
 export function protection(result: NodeResult) {
@@ -1179,7 +1231,12 @@ export function structure(
     const first = inputs[0] ?? empty
     let { columns, dimensions } = first
     const personRelated = first.personRelated || inputs.some((i) => i.personRelated)
-    const grouped = spec.privacy === 'protect' ? spec.transform !== 'python' || personRelated : first.grouped
+    const grouped =
+      node.type === 'ts_forecast' || node.type === 'association_rules'
+        ? true
+        : spec.privacy === 'protect'
+          ? spec.transform !== 'python' || personRelated
+          : first.grouped
     const owned = first.owned && spec.privacy !== 'protect' && inputs.every((i) => i.owned)
     const result = schema[addr]
     if (result) {
@@ -1267,6 +1324,57 @@ export function structure(
       if (outCol && !columns.includes(outCol)) {
         columns = [...columns, outCol]
       }
+    }
+    if (!result && node.type === 'ml_cluster') {
+      const outCol = node.config.output_column?.trim() || 'cluster_id'
+      const distCol = outCol === 'cluster_id' ? 'centroid_distance' : `${outCol}_centroid_distance`
+      if (!columns.includes(outCol)) {
+        columns = [...columns, outCol]
+        dimensions = [...dimensions, outCol]
+      }
+      if (!columns.includes(distCol)) {
+        columns = [...columns, distCol]
+      }
+    }
+    if (!result && node.type === 'ml_supervised') {
+      const predCol = node.config.prediction_column?.trim() || 'predicted_value'
+      const auxCol =
+        node.config.task_kind === 'regression'
+          ? predCol === 'predicted_value'
+            ? 'residual'
+            : `${predCol}_residual`
+          : predCol === 'predicted_value'
+            ? 'predicted_probability'
+            : `${predCol}_probability`
+      for (const extra of [predCol, auxCol]) {
+        if (!columns.includes(extra)) {
+          columns = [...columns, extra]
+        }
+      }
+    }
+    if (!result && node.type === 'anomaly_detect') {
+      const scoreCol = node.config.output_score_column?.trim() || 'anomaly_score'
+      const flagCol = node.config.output_flag_column?.trim() || 'is_anomaly'
+      if (!columns.includes(scoreCol)) {
+        columns = [...columns, scoreCol]
+      }
+      if (!columns.includes(flagCol)) {
+        columns = [...columns, flagCol]
+        dimensions = [...dimensions, flagCol]
+      }
+    }
+    if (!result && node.type === 'ts_forecast') {
+      const groupCols = node.config.group_by ?? []
+      const tCol = node.config.time_column
+      const vCol = node.config.value_column
+      if (tCol && vCol) {
+        dimensions = [...groupCols, tCol, 'record_kind']
+        columns = [...groupCols, tCol, vCol, 'record_kind', 'forecast_lower', 'forecast_upper']
+      }
+    }
+    if (!result && node.type === 'association_rules') {
+      dimensions = ['antecedent', 'consequent']
+      columns = ['antecedent', 'consequent', 'support', 'confidence', 'lift', 'pair_count']
     }
     const state = {
       columns,

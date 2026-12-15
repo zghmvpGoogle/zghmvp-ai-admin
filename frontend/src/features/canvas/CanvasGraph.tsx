@@ -81,7 +81,7 @@ import {
 } from './model'
 import { extractNodeEvidence, type PortResultWithEvidence } from './NodeEvidencePanel'
 import { stateLabels } from './run'
-import { allowed, iconFor, icons, specFor, type Catalogue, type Spec } from './schema'
+import { allowed, iconFor, icons, isPhase3MlNodeType, specFor, type Catalogue, type Spec } from './schema'
 
 export { icons }
 
@@ -97,6 +97,7 @@ function nodeRibbonColor(type: string): string {
   if (type === 'join' || type === 'union' || type === 'lookup' || type === 'org_match') return 'var(--chart-5)'
   if (type === 'aggregate' || type === 'ratio' || type === 'post_calc' || type === 'formula' || type === 'window_stats')
     return 'var(--chart-3)'
+  if (isPhase3MlNodeType(type)) return 'var(--chart-8)'
   if (type === 'sql' || type === 'python') return 'var(--chart-4)'
   if (type === 'subflow') return 'var(--chart-7)'
   if (type === 'chart' || type === 'output') return 'var(--chart-6)'
@@ -248,6 +249,22 @@ function buildNodeDetailedMeta(
     caliberText = node.config.axis ? `维度：${node.config.axis}` : '聚合结果可视化'
   } else if (node.type === 'filter' || node.type === 'split') {
     configSummary = `条件：${node.config.column} ${node.config.op ?? '='} ${node.config.parameter ? `$${node.config.parameter}` : String(node.config.value ?? '')}`
+  } else if (node.type === 'ml_cluster') {
+    configSummary = `K-Means++ · k=${formatNumber(node.config.k ?? 3)} · ${node.config.feature_columns.join('、')}`
+    caliberText = node.config.standardize !== false ? 'Z-Score 标准化 · 确定性聚类' : '原始量纲 · 确定性聚类'
+  } else if (node.type === 'ml_supervised') {
+    const taskLabel = node.config.task_kind === 'binary_classification' ? 'L2 逻辑回归二分类' : 'Ridge/OLS 回归'
+    configSummary = `${taskLabel} · 目标 ${node.config.target_column}`
+    caliberText = `特征 ${formatNumber(node.config.feature_columns.length)} 列 · 留出测试 ${formatNumber(Math.round((node.config.test_ratio ?? 0.2) * 100))}%`
+  } else if (node.type === 'anomaly_detect') {
+    configSummary = `异常检测（${node.config.method ?? 'mad_z'}）· 列 ${node.config.value_column}`
+    caliberText = `阈值 ${formatNumber(node.config.threshold ?? 3)}${node.config.group_by?.length ? ` · 分组 ${node.config.group_by.join('、')}` : ''}`
+  } else if (node.type === 'ts_forecast') {
+    configSummary = `预测未来 ${formatNumber(node.config.horizon ?? 3)} 期 · ${node.config.value_column}`
+    caliberText = `${node.config.method === 'moving_avg' ? '移动平均' : 'Holt 线性平滑'} · 时间列 ${node.config.time_column}`
+  } else if (node.type === 'association_rules') {
+    configSummary = `Apriori · 事务 ${node.config.transaction_column} → 项 ${node.config.item_column}`
+    caliberText = `支持度 ≥ ${formatNumber(node.config.min_support ?? 0.05)} · 置信度 ≥ ${formatNumber(node.config.min_confidence ?? 0.3)}`
   }
 
   const evidence = extractNodeEvidence(result)
@@ -273,6 +290,9 @@ function buildNodeDetailedMeta(
     }
   }
 
+  if (result?.cache_hit) {
+    badges.push({ label: '增量缓存命中', color: 'success' })
+  }
   if (result?.suppressed || result?.protected_display) {
     badges.push({ label: '小样本已抑制', color: 'warning' })
   } else if ((result?.small_groups ?? 0) > 0) {

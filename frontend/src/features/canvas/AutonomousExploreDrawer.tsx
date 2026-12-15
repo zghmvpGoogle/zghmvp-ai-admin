@@ -1,0 +1,1212 @@
+/**
+ * 有界自主 AI 探索工作台与可关闭主动洞察弹窗（P3-06 / #353，ADR 0024 Q25/Q44/Q54）。
+ *
+ * 按需懒加载（React.lazy），严格遵循 DESIGN.md §6.4 居中弹窗与语义令牌规范：
+ * - 自主探索：顶部展示步数 / Token / 预估成本预算条，明确声明「仅在隔离工作副本中探索，绝不直接改动正式画布」；
+ *   支持输入目标启动任务、按动作步进推进、暂停、恢复、终止、确定性单步撤销（不退还预算）以及「应用到个人草稿」；
+ *   展示步骤轨迹与认识论五类分级发现卡片（fact / statistical_finding / hypothesis / recommendation / limitation）。
+ * - 主动洞察：租户关闭时展示受控空态「当前租户已关闭主动洞察功能」并禁用生成按钮；启用时支持一键生成并按认识论五类分级展示。
+ */
+
+import { Alert, Button, Chip, Input, Modal, Spinner, Tabs, TextArea } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Compass,
+  FileCheck2,
+  HelpCircle,
+  Lightbulb,
+  Lock,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  StepForward,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
+
+import {
+  ErrorCode,
+  type ApplyAutonomousDraftResponse,
+  type AutonomousFindingItem,
+  type AutonomousFindingItemCategory,
+  type AutonomousFindingItemConfidence,
+  type AutonomousStepItemStatus,
+  type AutonomousTaskItem,
+  type AutonomousTaskItemStatus,
+  type DatasetModelAccessLevel,
+  type StepAutonomousTaskRequestActionKind,
+} from '@/api/generated/model'
+import {
+  getGetAnalysisAutonomousBudgetQueryKey,
+  getGetAnalysisAutonomousTaskQueryKey,
+  getGetAnalysisProactiveInsightsQueryKey,
+  getListAnalysisAutonomousTasksQueryKey,
+  useApplyAnalysisAutonomousDraft,
+  useGenerateAnalysisProactiveInsights,
+  useGetAnalysisAutonomousBudget,
+  useGetAnalysisAutonomousTask,
+  useGetAnalysisProactiveInsights,
+  useListAnalysisAutonomousTasks,
+  usePauseAnalysisAutonomousTask,
+  useResumeAnalysisAutonomousTask,
+  useStartAnalysisAutonomousTask,
+  useStepAnalysisAutonomousTask,
+  useStopAnalysisAutonomousTask,
+  useUndoAnalysisAutonomousStep,
+} from '@/api/generated/react-query/analysis/analysis'
+import { ProNumberInput } from '@/components/common/ProNumberInput'
+import { ProSelect } from '@/components/common/ProSelect'
+import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
+import { EMPTY_DISPLAY, formatDateTimeMinute, formatNumber } from '@/lib/format'
+import { withTenantQueryKey } from '@/lib/query-client'
+
+export interface AutonomousExploreDrawerProps {
+  isOpen: boolean
+  onClose: () => void
+  canvasId: string
+  canvasName?: string
+  projectId?: string | null
+  tenant: string | null
+  canExecute: boolean
+  canApplyDraft: boolean
+  initialTab?: 'autonomous' | 'proactive'
+  onAppliedDraft?: (result: ApplyAutonomousDraftResponse) => void | Promise<void>
+}
+
+export const EPISTEMIC_CATEGORY_META: Readonly<
+  Record<
+    AutonomousFindingItemCategory,
+    {
+      label: string
+      chipColor: 'success' | 'accent' | 'warning' | 'default' | 'danger'
+      cardClass: string
+      iconName: 'fact' | 'statistical_finding' | 'hypothesis' | 'recommendation' | 'limitation'
+    }
+  >
+> = {
+  fact: {
+    label: '客观事实',
+    chipColor: 'success',
+    cardClass: 'border-success-border bg-success-soft/35',
+    iconName: 'fact',
+  },
+  statistical_finding: {
+    label: '统计发现',
+    chipColor: 'accent',
+    cardClass: 'border-accent-border bg-accent-soft/35',
+    iconName: 'statistical_finding',
+  },
+  hypothesis: {
+    label: '待验假设',
+    chipColor: 'warning',
+    cardClass: 'border-warning-border bg-warning-soft/35',
+    iconName: 'hypothesis',
+  },
+  recommendation: {
+    label: '行动建议',
+    chipColor: 'default',
+    cardClass: 'border-accent-border bg-surface',
+    iconName: 'recommendation',
+  },
+  limitation: {
+    label: '方法局限',
+    chipColor: 'danger',
+    cardClass: 'border-danger-border bg-danger-soft/35',
+    iconName: 'limitation',
+  },
+}
+
+const CONFIDENCE_LABELS: Readonly<Record<AutonomousFindingItemConfidence, string>> = {
+  high: '高可信',
+  medium: '中可信',
+  low: '低可信',
+}
+
+const TASK_STATUS_META: Readonly<
+  Record<AutonomousTaskItemStatus, { label: string; color: 'accent' | 'warning' | 'success' | 'default' | 'danger' }>
+> = {
+  running: { label: '探索中', color: 'accent' },
+  paused: { label: '已暂停', color: 'warning' },
+  completed: { label: '已完成', color: 'success' },
+  stopped: { label: '已终止', color: 'default' },
+  budget_exhausted: { label: '预算已耗尽', color: 'warning' },
+  failed: { label: '失败', color: 'danger' },
+}
+
+const STEP_STATUS_META: Readonly<
+  Record<AutonomousStepItemStatus, { label: string; color: 'success' | 'default' | 'warning' | 'danger' }>
+> = {
+  completed: { label: '已完成', color: 'success' },
+  undone: { label: '已撤销', color: 'default' },
+  blocked: { label: '已拦截', color: 'warning' },
+  failed: { label: '失败', color: 'danger' },
+}
+
+const MODEL_ACCESS_LABELS: Readonly<Record<DatasetModelAccessLevel, string>> = {
+  none: '禁止外发（none）',
+  schema: '仅列结构（schema）',
+  summary: '受控汇总（summary）',
+  sample: '脱敏样本（sample）',
+  detail: '获批明细（detail）',
+}
+
+const ACTION_KIND_LABELS: Record<string, string> = {
+  profile_schema: '结构与质量探查',
+  add_summary: '追加分组汇总',
+  add_anomaly_check: '追加异常检测',
+  add_forecast: '追加趋势预测',
+  synthesize_findings: '综合归纳发现',
+}
+
+const STEP_ACTION_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '', label: '自动选择下一步（确定性默认）' },
+  { value: 'profile_schema', label: '结构与质量探查（profile_schema）' },
+  { value: 'add_summary', label: '追加分组汇总节点（add_summary）' },
+  { value: 'add_anomaly_check', label: '追加异常检测节点（add_anomaly_check）' },
+  { value: 'add_forecast', label: '追加时间序列预测（add_forecast）' },
+  { value: 'synthesize_findings', label: '综合归纳认识论发现（synthesize_findings）' },
+]
+
+export function formatMicroUsd(microUsd: number | null | undefined): string {
+  if (microUsd == null || !Number.isFinite(microUsd)) return EMPTY_DISPLAY
+  const usd = microUsd / 1_000_000
+  if (usd > 0 && usd < 0.0001) return '< $0.0001'
+  return `$${formatNumber(usd, { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`
+}
+
+function resolveAutonomousError(error: unknown): string | null {
+  if (isGloballyHandledClientError(error)) return null
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case ErrorCode.PERMISSION_DENIED:
+        return '当前账号无权执行该操作，或当前租户已关闭主动洞察功能。'
+      case ErrorCode.VALIDATION_FAILED:
+        return '请求参数或当前任务状态不支持此操作，请核对预算上限与任务状态后重试。'
+      case ErrorCode.AI_UNAVAILABLE:
+        return '租户自主探索预算策略暂未就绪，已安全暂停执行。'
+      case ErrorCode.ANALYSIS_LIMIT:
+        return '已达到任务步数或 Token 预算上限，无法继续推进。'
+      case ErrorCode.OBJECT_VERSION_CONFLICT:
+        return '任务状态或画布草稿已发生并发更新，请刷新后重试。'
+      case ErrorCode.NOT_FOUND:
+        return '目标画布或自主探索任务不存在或无权访问。'
+      case ErrorCode.RATE_LIMITED:
+        return '操作过于频繁，请稍后重试。'
+      default:
+        return '操作未完成，请稍后重试。'
+    }
+  }
+  return '网络异常或服务暂不可用，请稍后重试。'
+}
+
+function EpistemicCategoryIcon({ category }: { category: AutonomousFindingItemCategory }) {
+  switch (category) {
+    case 'fact':
+      return <CheckCircle2 className="size-3.5 shrink-0 text-success-soft-foreground" aria-hidden="true" />
+    case 'statistical_finding':
+      return <BarChart3 className="size-3.5 shrink-0 text-accent-soft-foreground" aria-hidden="true" />
+    case 'hypothesis':
+      return <HelpCircle className="size-3.5 shrink-0 text-warning-soft-foreground" aria-hidden="true" />
+    case 'recommendation':
+      return <Lightbulb className="size-3.5 shrink-0 text-link" aria-hidden="true" />
+    case 'limitation':
+      return <AlertTriangle className="size-3.5 shrink-0 text-danger-soft-foreground" aria-hidden="true" />
+  }
+}
+
+export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFindingItem; index: number }) {
+  const meta = EPISTEMIC_CATEGORY_META[finding.category]
+  return (
+    <article
+      data-testid={`epistemic-finding-${finding.category}-${String(index)}`}
+      className={`grid gap-1.5 rounded-md border p-3 text-xs ${meta.cardClass}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <EpistemicCategoryIcon category={finding.category} />
+          <Chip
+            size="sm"
+            variant="soft"
+            color={meta.chipColor}
+            data-testid={`epistemic-badge-${finding.category}`}
+            className="font-medium"
+          >
+            {meta.label}
+          </Chip>
+          <span className="font-semibold text-foreground">{finding.title}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {finding.evidence_node_id && (
+            <Chip size="sm" variant="soft" className="font-mono text-[11px]">
+              节点：{finding.evidence_node_id}
+            </Chip>
+          )}
+          <Chip size="sm" variant="soft" color="default" className="text-[11px]">
+            {CONFIDENCE_LABELS[finding.confidence]}
+          </Chip>
+        </div>
+      </div>
+      <p className="leading-relaxed text-foreground/90">{finding.detail}</p>
+    </article>
+  )
+}
+
+function BudgetProgressBar({
+  label,
+  used,
+  limit,
+  unit,
+  testId,
+}: {
+  label: string
+  used: number
+  limit: number
+  unit: string
+  testId: string
+}) {
+  const safeLimit = Math.max(1, limit)
+  const pct = Math.min(100, Math.round((used / safeLimit) * 100))
+  const barTone = pct >= 95 ? 'bg-danger' : pct >= 75 ? 'bg-warning' : 'bg-accent'
+
+  return (
+    <div className="grid gap-1.5 rounded-lg border border-separator bg-surface p-2.5" data-testid={testId}>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-muted">{label}</span>
+        <span className="font-semibold text-foreground tabular-nums">
+          {formatNumber(used)} / {formatNumber(limit)} {unit}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={limit}
+        aria-valuenow={used}
+        className="h-1.5 w-full overflow-hidden rounded-xs bg-surface-secondary"
+      >
+        <div className={`h-full rounded-xs ${barTone}`} style={{ width: `${String(pct)}%` }} />
+      </div>
+      <div className="flex items-center justify-between text-[11px] text-muted tabular-nums">
+        <span>已消耗 {formatNumber(pct)}%</span>
+        <span>
+          剩余 {formatNumber(Math.max(0, limit - used))} {unit}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+export function AutonomousExploreDrawer(props: AutonomousExploreDrawerProps) {
+  if (!props.isOpen) return null
+  return <AutonomousExploreContent key={`${props.canvasId}:${props.tenant ?? ''}`} {...props} />
+}
+
+function AutonomousExploreContent({
+  onClose,
+  canvasId,
+  canvasName,
+  projectId,
+  tenant,
+  canExecute,
+  canApplyDraft,
+  initialTab = 'autonomous',
+  onAppliedDraft,
+}: AutonomousExploreDrawerProps) {
+  const queryClient = useQueryClient()
+  const [activeTab, setActiveTab] = useState<'autonomous' | 'proactive'>(initialTab)
+  const [selectedTaskId, setSelectedTaskId] = useState<string>('')
+  const [goalInput, setGoalInput] = useState('')
+  const [maxStepsInput, setMaxStepsInput] = useState<number | null>(null)
+  const [tokenBudgetInput, setTokenBudgetInput] = useState<number | null>(null)
+  const [actionKind, setActionKind] = useState<string>('')
+  const [stepInstruction, setStepInstruction] = useState('')
+  const [proactiveGoal, setProactiveGoal] = useState('')
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [localTaskOverride, setLocalTaskOverride] = useState<AutonomousTaskItem | null>(null)
+
+  const tasksParams = useMemo(() => ({ canvas_id: canvasId, mode: 'autonomous' as const, limit: 20 }), [canvasId])
+  const budgetParams = useMemo(
+    () => ({ canvas_id: canvasId, ...(projectId ? { project_id: projectId } : {}) }),
+    [canvasId, projectId],
+  )
+
+  const tasksQueryKey = useMemo(
+    () => withTenantQueryKey(getListAnalysisAutonomousTasksQueryKey(tasksParams), tenant),
+    [tasksParams, tenant],
+  )
+  const budgetQueryKey = useMemo(
+    () => withTenantQueryKey(getGetAnalysisAutonomousBudgetQueryKey(budgetParams), tenant),
+    [budgetParams, tenant],
+  )
+  const proactiveQueryKey = useMemo(
+    () => withTenantQueryKey(getGetAnalysisProactiveInsightsQueryKey(canvasId), tenant),
+    [canvasId, tenant],
+  )
+
+  const tasksQuery = useListAnalysisAutonomousTasks(tasksParams, {
+    query: {
+      queryKey: tasksQueryKey,
+      enabled: Boolean(canvasId),
+    },
+  })
+
+  const budgetQuery = useGetAnalysisAutonomousBudget(budgetParams, {
+    query: {
+      queryKey: budgetQueryKey,
+      enabled: Boolean(canvasId),
+    },
+  })
+
+  const proactiveQuery = useGetAnalysisProactiveInsights(canvasId, {
+    query: {
+      queryKey: proactiveQueryKey,
+      enabled: Boolean(canvasId),
+    },
+  })
+
+  const taskItems = useMemo(
+    () => (tasksQuery.data?.status === 200 ? tasksQuery.data.data.items : []),
+    [tasksQuery.data],
+  )
+
+  const effectiveTaskId = selectedTaskId || localTaskOverride?.id || taskItems[0]?.id || ''
+
+  const detailQueryKey = useMemo(
+    () => withTenantQueryKey(getGetAnalysisAutonomousTaskQueryKey(effectiveTaskId), tenant),
+    [effectiveTaskId, tenant],
+  )
+
+  const detailQuery = useGetAnalysisAutonomousTask(effectiveTaskId, {
+    query: {
+      queryKey: detailQueryKey,
+      enabled: Boolean(effectiveTaskId),
+    },
+  })
+
+  const activeTask: AutonomousTaskItem | null = useMemo(() => {
+    const detail = detailQuery.data?.status === 200 ? detailQuery.data.data : null
+    if (detail && detail.id === effectiveTaskId) {
+      if (localTaskOverride && localTaskOverride.id === detail.id && localTaskOverride.version > detail.version) {
+        return localTaskOverride
+      }
+      return detail
+    }
+    if (localTaskOverride && localTaskOverride.id === effectiveTaskId) {
+      return localTaskOverride
+    }
+    return taskItems.find((item) => item.id === effectiveTaskId) ?? null
+  }, [detailQuery.data, effectiveTaskId, localTaskOverride, taskItems])
+
+  const startMutation = useStartAnalysisAutonomousTask()
+  const stepMutation = useStepAnalysisAutonomousTask()
+  const pauseMutation = usePauseAnalysisAutonomousTask()
+  const resumeMutation = useResumeAnalysisAutonomousTask()
+  const stopMutation = useStopAnalysisAutonomousTask()
+  const undoMutation = useUndoAnalysisAutonomousStep()
+  const applyDraftMutation = useApplyAnalysisAutonomousDraft()
+  const generateProactiveMutation = useGenerateAnalysisProactiveInsights()
+
+  const mutating =
+    startMutation.isPending ||
+    stepMutation.isPending ||
+    pauseMutation.isPending ||
+    resumeMutation.isPending ||
+    stopMutation.isPending ||
+    undoMutation.isPending ||
+    applyDraftMutation.isPending ||
+    generateProactiveMutation.isPending
+
+  const budgetData = budgetQuery.data?.status === 200 ? budgetQuery.data.data : null
+  const proactiveData = proactiveQuery.data?.status === 200 ? proactiveQuery.data.data : null
+  const proactiveDisabled = Boolean(proactiveData?.disabled || budgetData?.proactive_insights_disabled)
+
+  const syncTaskQueries = async (updatedTask?: AutonomousTaskItem) => {
+    if (updatedTask) {
+      setLocalTaskOverride(updatedTask)
+      setSelectedTaskId(updatedTask.id)
+      queryClient.setQueryData(withTenantQueryKey(getGetAnalysisAutonomousTaskQueryKey(updatedTask.id), tenant), {
+        status: 200 as const,
+        data: updatedTask,
+        headers: new Headers(),
+      })
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+      queryClient.invalidateQueries({ queryKey: budgetQueryKey }),
+      ...(updatedTask
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: withTenantQueryKey(getGetAnalysisAutonomousTaskQueryKey(updatedTask.id), tenant),
+            }),
+          ]
+        : []),
+    ])
+  }
+
+  const handleStartTask = async () => {
+    const goal = goalInput.trim()
+    if (!goal || !canExecute) return
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    try {
+      const res = await startMutation.mutateAsync({
+        data: {
+          canvas_id: canvasId,
+          goal,
+          mode: 'autonomous',
+          ...(maxStepsInput != null ? { max_steps: maxStepsInput } : {}),
+          ...(tokenBudgetInput != null ? { token_budget: tokenBudgetInput } : {}),
+        },
+      })
+      if (res.status !== 200) throw new Error('启动自主探索失败')
+      setGoalInput('')
+      await syncTaskQueries(res.data)
+      setSuccessMessage('已创建隔离工作副本探索任务（未改动正式画布）。')
+    } catch (error) {
+      const msg = resolveAutonomousError(error)
+      if (msg) setErrorMessage(msg)
+    }
+  }
+
+  const handleStepTask = async () => {
+    if (!activeTask || !canExecute) return
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    try {
+      const chosenAction = (actionKind || null) as StepAutonomousTaskRequestActionKind
+      const res = await stepMutation.mutateAsync({
+        taskId: activeTask.id,
+        data: {
+          instruction: stepInstruction.trim() || null,
+          action_kind: chosenAction,
+        },
+      })
+      if (res.status !== 200) throw new Error('推进一步失败')
+      setStepInstruction('')
+      await syncTaskQueries(res.data)
+      setSuccessMessage(`已推进至第 ${formatNumber(res.data.used_steps)} 步。`)
+    } catch (error) {
+      const msg = resolveAutonomousError(error)
+      if (msg) setErrorMessage(msg)
+    }
+  }
+
+  const handleLifecycleAction = async (kind: 'pause' | 'resume' | 'stop' | 'undo') => {
+    if (!activeTask || !canExecute) return
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    try {
+      const res =
+        kind === 'pause'
+          ? await pauseMutation.mutateAsync({ taskId: activeTask.id })
+          : kind === 'resume'
+            ? await resumeMutation.mutateAsync({ taskId: activeTask.id })
+            : kind === 'stop'
+              ? await stopMutation.mutateAsync({ taskId: activeTask.id })
+              : await undoMutation.mutateAsync({ taskId: activeTask.id })
+      if (res.status !== 200) throw new Error('更新任务状态失败')
+      await syncTaskQueries(res.data)
+      setSuccessMessage(
+        kind === 'pause'
+          ? '已暂停自主探索任务。'
+          : kind === 'resume'
+            ? '已恢复自主探索任务。'
+            : kind === 'stop'
+              ? '已终止自主探索任务，工作副本与核查轨迹已保留。'
+              : '已确定性撤销最近一步工作副本改动（已消耗预算不退还）。',
+      )
+    } catch (error) {
+      const msg = resolveAutonomousError(error)
+      if (msg) setErrorMessage(msg)
+    }
+  }
+
+  const handleApplyDraft = async () => {
+    if (!activeTask || !canApplyDraft) return
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    try {
+      const res = await applyDraftMutation.mutateAsync({ taskId: activeTask.id })
+      if (res.status !== 200) throw new Error('应用到个人草稿失败')
+      await syncTaskQueries(res.data.task)
+      await onAppliedDraft?.(res.data)
+      setSuccessMessage('已将工作副本写入个人草稿（正式画布未被修改），可关闭弹窗在画布中继续审阅保存。')
+    } catch (error) {
+      const msg = resolveAutonomousError(error)
+      if (msg) setErrorMessage(msg)
+    }
+  }
+
+  const handleGenerateProactive = async () => {
+    if (proactiveDisabled || !canExecute) return
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    try {
+      const res = await generateProactiveMutation.mutateAsync({
+        canvasId,
+        data: { goal: proactiveGoal.trim() || null },
+      })
+      if (res.status !== 200) throw new Error('生成主动洞察失败')
+      queryClient.setQueryData(proactiveQueryKey, res)
+      await queryClient.invalidateQueries({ queryKey: budgetQueryKey })
+      setSuccessMessage(`已生成 ${formatNumber(res.data.findings?.length ?? 0)} 条认识论分级主动洞察。`)
+    } catch (error) {
+      const msg = resolveAutonomousError(error)
+      if (msg) setErrorMessage(msg)
+    }
+  }
+
+  const steps = activeTask?.steps ?? []
+  const findings = activeTask?.findings ?? []
+  const hasCompletedStep = steps.some((step) => step.status === 'completed')
+  const workingPlanNodes = Array.isArray((activeTask?.working_plan_json as { nodes?: unknown } | undefined)?.nodes)
+    ? (activeTask?.working_plan_json as { nodes: unknown[] }).nodes.length
+    : 0
+
+  const displayUsedSteps = activeTask ? activeTask.used_steps : (budgetData?.personal_used_steps ?? 0)
+  const displayMaxSteps = activeTask ? activeTask.max_steps : (budgetData?.max_steps_limit ?? 10)
+  const displayUsedTokens = activeTask ? activeTask.used_tokens : (budgetData?.personal_used_tokens ?? 0)
+  const displayTokenBudget = activeTask ? activeTask.token_budget : (budgetData?.token_budget_limit ?? 20_000)
+  const displayCostMicroUsd = activeTask
+    ? activeTask.estimated_cost_micro_usd
+    : (budgetData?.personal_estimated_cost_micro_usd ?? 0)
+
+  return (
+    <Modal.Backdrop
+      isOpen
+      onOpenChange={(open) => {
+        if (!open && !mutating) onClose()
+      }}
+    >
+      <Modal.Container placement="center" className="p-4 sm:p-6">
+        <Modal.Dialog
+          // React Flow 约定类名，防止底层画布拦截弹窗键盘事件
+          // eslint-disable-next-line better-tailwindcss/no-unknown-classes
+          className="nokey flex max-h-[min(85dvh,840px)] w-full max-w-[880px] flex-col overflow-hidden rounded-lg"
+        >
+          <Modal.CloseTrigger isDisabled={mutating} />
+          <Modal.Header className="shrink-0">
+            <div className="flex items-center justify-between gap-2 pe-6">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Compass className="size-5 shrink-0 text-accent" aria-hidden="true" />
+                <div className="min-w-0">
+                  <Modal.Heading>
+                    {canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
+                  </Modal.Heading>
+                  <p className="mt-0.5 text-xs text-muted">
+                    仅在隔离工作副本中按步推进并受预算约束，绝不直接改动正式画布。
+                  </p>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                isDisabled={mutating}
+                aria-label="刷新探索数据"
+                onPress={() => {
+                  void Promise.all([
+                    tasksQuery.refetch(),
+                    budgetQuery.refetch(),
+                    proactiveQuery.refetch(),
+                    effectiveTaskId ? detailQuery.refetch() : Promise.resolve(),
+                  ])
+                }}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                刷新
+              </Button>
+            </div>
+          </Modal.Header>
+
+          <Modal.Body className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm">
+            <div className="grid min-w-0 gap-3.5">
+              <Tabs
+                aria-label="探索与洞察模式"
+                selectedKey={activeTab}
+                onSelectionChange={(key) => {
+                  if (key === 'autonomous' || key === 'proactive') {
+                    setActiveTab(key)
+                    setErrorMessage(null)
+                    setSuccessMessage(null)
+                  }
+                }}
+              >
+                <Tabs.ListContainer>
+                  <Tabs.List aria-label="切换自主探索或主动洞察">
+                    <Tabs.Tab id="autonomous" data-testid="tab-autonomous-explore" className="gap-1.5 text-xs">
+                      <Compass className="size-3.5" aria-hidden="true" />
+                      自主探索
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                    <Tabs.Tab id="proactive" data-testid="tab-proactive-insights" className="gap-1.5 text-xs">
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                      主动洞察
+                      {proactiveDisabled && (
+                        <Chip size="sm" variant="soft" color="default" className="h-4 px-1 text-[10px]">
+                          已关闭
+                        </Chip>
+                      )}
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  </Tabs.List>
+                </Tabs.ListContainer>
+              </Tabs>
+
+              {errorMessage && (
+                <Alert status="danger" role="alert" data-testid="autonomous-error-alert">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>操作未完成</Alert.Title>
+                    <Alert.Description>{errorMessage}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
+
+              {successMessage && (
+                <Alert status="success" data-testid="autonomous-success-alert">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>已更新</Alert.Title>
+                    <Alert.Description>{successMessage}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
+
+              {activeTab === 'autonomous' ? (
+                <div className="grid min-w-0 gap-4" data-testid="autonomous-explore-panel">
+                  <Alert status="accent" data-testid="autonomous-isolation-notice">
+                    <Alert.Indicator />
+                    <Alert.Content>
+                      <Alert.Title>仅在隔离工作副本中探索，绝不直接改动正式画布</Alert.Title>
+                      <Alert.Description>
+                        每次步进均记录工作副本前后快照并受租户步数与 Token
+                        上限约束；需由你确认后手动「应用到个人草稿」并审阅保存。
+                      </Alert.Description>
+                    </Alert.Content>
+                  </Alert>
+
+                  {/* 顶部预算进度面板 */}
+                  <section
+                    aria-label="预算与成本监控"
+                    data-testid="autonomous-budget-panel"
+                    className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+                  >
+                    <BudgetProgressBar
+                      label={activeTask ? '当前任务步数预算' : '个人已用步数 / 租户上限'}
+                      used={displayUsedSteps}
+                      limit={displayMaxSteps}
+                      unit="步"
+                      testId="budget-steps-progress"
+                    />
+                    <BudgetProgressBar
+                      label={activeTask ? '当前任务 Token 预算' : '个人已用 Token / 租户上限'}
+                      used={displayUsedTokens}
+                      limit={displayTokenBudget}
+                      unit="Token"
+                      testId="budget-tokens-progress"
+                    />
+                    <div
+                      className="grid gap-1.5 rounded-lg border border-separator bg-surface p-2.5 text-xs"
+                      data-testid="budget-cost-card"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-muted">预估成本</span>
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {formatMicroUsd(displayCostMicroUsd)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-muted">
+                        {activeTask ? (
+                          <span>
+                            外发上限：
+                            <strong className="font-medium text-foreground">
+                              {MODEL_ACCESS_LABELS[activeTask.model_access_level_ceiling]}
+                            </strong>
+                          </span>
+                        ) : budgetData ? (
+                          <span className="tabular-nums">
+                            租户累计 {formatNumber(budgetData.total_tasks)} 个任务 · 成本{' '}
+                            {formatMicroUsd(budgetData.total_estimated_cost_micro_usd)}
+                          </span>
+                        ) : (
+                          <span>等待加载预算策略…</span>
+                        )}
+                      </div>
+                      {budgetData && (
+                        <div className="text-[11px] text-muted tabular-nums">
+                          单任务租户上限：{formatNumber(budgetData.max_steps_limit)} 步 /{' '}
+                          {formatNumber(budgetData.token_budget_limit)} Token
+                        </div>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* 启动新探索任务表单 */}
+                  <section
+                    aria-label="发起新的自主探索任务"
+                    data-testid="autonomous-start-form"
+                    className="grid gap-2.5 rounded-lg border border-separator bg-surface-secondary/35 p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">启动新的有界探索任务</span>
+                      {!canExecute && (
+                        <Chip size="sm" variant="soft" color="warning">
+                          仅只读查看（需执行权限）
+                        </Chip>
+                      )}
+                    </div>
+                    <TextArea
+                      aria-label="探索目标"
+                      data-testid="autonomous-goal-input"
+                      rows={2}
+                      maxLength={1000}
+                      disabled={!canExecute || mutating}
+                      placeholder="输入希望 AI 在工作副本中核查的分析目标，例如：自动排查各部门指标异常并评估未来 3 期趋势…"
+                      value={goalInput}
+                      onChange={(e) => {
+                        setGoalInput(e.target.value)
+                      }}
+                    />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[140px_180px_1fr] sm:items-end">
+                      <ProNumberInput
+                        label="步数上限（可选）"
+                        size="sm"
+                        min={1}
+                        max={budgetData?.max_steps_limit ?? 20}
+                        step={1}
+                        placeholder={budgetData ? `默认 ${formatNumber(budgetData.max_steps_limit)}` : '租户默认'}
+                        disabled={!canExecute || mutating}
+                        value={maxStepsInput}
+                        onChange={setMaxStepsInput}
+                      />
+                      <ProNumberInput
+                        label="Token 预算（可选）"
+                        size="sm"
+                        min={1000}
+                        max={budgetData?.token_budget_limit ?? 200_000}
+                        step={1000}
+                        placeholder={budgetData ? `默认 ${formatNumber(budgetData.token_budget_limit)}` : '租户默认'}
+                        disabled={!canExecute || mutating}
+                        value={tokenBudgetInput}
+                        onChange={setTokenBudgetInput}
+                      />
+                      <div className="flex justify-end">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          data-testid="start-autonomous-task-btn"
+                          isDisabled={!canExecute || mutating || !goalInput.trim()}
+                          isPending={startMutation.isPending}
+                          onPress={() => {
+                            void handleStartTask()
+                          }}
+                        >
+                          <Compass className="size-3.5" aria-hidden="true" />
+                          启动自主探索
+                        </Button>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* 任务切换列表 */}
+                  {taskItems.length > 0 && (
+                    <section
+                      aria-label="当前画布探索任务历史"
+                      data-testid="autonomous-task-list"
+                      className="grid gap-1.5"
+                    >
+                      <span className="text-xs font-medium text-muted">
+                        本画布探索任务（{formatNumber(taskItems.length)} 个）
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {taskItems.map((item) => {
+                          const statusMeta = TASK_STATUS_META[item.status]
+                          const selected = item.id === activeTask?.id
+                          return (
+                            <Button
+                              key={item.id}
+                              size="sm"
+                              variant={selected ? 'secondary' : 'outline'}
+                              aria-pressed={selected}
+                              className="h-auto max-w-full gap-1.5 py-1 text-xs"
+                              onPress={() => {
+                                setSelectedTaskId(item.id)
+                                setLocalTaskOverride(null)
+                              }}
+                            >
+                              <span className="max-w-[180px] truncate">{item.goal}</span>
+                              <Chip size="sm" variant="soft" color={statusMeta.color} className="h-4 px-1 text-[10px]">
+                                {statusMeta.label}
+                              </Chip>
+                              <span className="text-[11px] text-muted tabular-nums">
+                                {formatNumber(item.used_steps)}/{formatNumber(item.max_steps)}
+                              </span>
+                            </Button>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* 当前任务工作台 */}
+                  {tasksQuery.isLoading && !activeTask ? (
+                    <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted">
+                      <Spinner size="sm" />
+                      <span>正在加载自主探索任务…</span>
+                    </div>
+                  ) : !activeTask ? (
+                    <div className="rounded-lg border border-separator bg-surface-secondary/30 p-6 text-center text-xs text-muted">
+                      当前画布尚无自主探索任务。请在上方输入分析目标启动隔离工作副本探索。
+                    </div>
+                  ) : (
+                    <div className="grid min-w-0 gap-3.5" data-testid="autonomous-active-task">
+                      <div className="grid gap-2.5 rounded-lg border border-separator bg-surface p-3 text-xs">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-foreground">{activeTask.goal}</span>
+                              <Chip
+                                size="sm"
+                                variant="soft"
+                                color={TASK_STATUS_META[activeTask.status].color}
+                                data-testid="autonomous-task-status-chip"
+                              >
+                                {TASK_STATUS_META[activeTask.status].label}
+                              </Chip>
+                              {activeTask.applied_to_draft && (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color="success"
+                                  data-testid="autonomous-applied-draft-badge"
+                                >
+                                  已应用到个人草稿
+                                </Chip>
+                              )}
+                            </div>
+                            <p className="mt-1 text-[11px] text-muted tabular-nums">
+                              基线画布 v{formatNumber(activeTask.base_canvas_version)} · 工作副本{' '}
+                              {formatNumber(workingPlanNodes)} 个节点 · 更新于{' '}
+                              {formatDateTimeMinute(activeTask.updated_at)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* 步进推进控制条 */}
+                        {activeTask.status === 'running' && (
+                          <div className="grid grid-cols-1 gap-2 rounded-md border border-separator/80 bg-surface-secondary/40 p-2.5 sm:grid-cols-[220px_minmax(0,1fr)_auto] sm:items-end">
+                            <ProSelect
+                              label="探索动作"
+                              size="sm"
+                              disabled={!canExecute || mutating}
+                              value={actionKind}
+                              options={STEP_ACTION_OPTIONS}
+                              data-testid="autonomous-action-select"
+                              onChange={setActionKind}
+                            />
+                            <label className="grid gap-1">
+                              <span className="font-medium text-foreground">步骤补充指令（可选）</span>
+                              <Input
+                                aria-label="步骤补充指令"
+                                maxLength={300}
+                                disabled={!canExecute || mutating}
+                                placeholder="例如：重点核查华东区域异常波动"
+                                value={stepInstruction}
+                                onChange={(e) => {
+                                  setStepInstruction(e.target.value)
+                                }}
+                              />
+                            </label>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              data-testid="step-autonomous-task-btn"
+                              isDisabled={!canExecute || mutating || activeTask.remaining_steps <= 0}
+                              isPending={stepMutation.isPending}
+                              onPress={() => {
+                                void handleStepTask()
+                              }}
+                            >
+                              <StepForward className="size-3.5" aria-hidden="true" />
+                              推进一步
+                            </Button>
+                          </div>
+                        )}
+
+                        {/* 任务生命周期控制按钮 */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {activeTask.status === 'running' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              data-testid="pause-autonomous-task-btn"
+                              isDisabled={!canExecute || mutating}
+                              isPending={pauseMutation.isPending}
+                              onPress={() => {
+                                void handleLifecycleAction('pause')
+                              }}
+                            >
+                              <Pause className="size-3.5" aria-hidden="true" />
+                              暂停
+                            </Button>
+                          )}
+                          {activeTask.status === 'paused' && (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              data-testid="resume-autonomous-task-btn"
+                              isDisabled={!canExecute || mutating}
+                              isPending={resumeMutation.isPending}
+                              onPress={() => {
+                                void handleLifecycleAction('resume')
+                              }}
+                            >
+                              <Play className="size-3.5" aria-hidden="true" />
+                              恢复
+                            </Button>
+                          )}
+                          {(activeTask.status === 'running' || activeTask.status === 'paused') && (
+                            <Button
+                              size="sm"
+                              variant="danger-soft"
+                              data-testid="stop-autonomous-task-btn"
+                              isDisabled={!canExecute || mutating}
+                              isPending={stopMutation.isPending}
+                              onPress={() => {
+                                void handleLifecycleAction('stop')
+                              }}
+                            >
+                              <Square className="size-3" aria-hidden="true" />
+                              终止
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="undo-autonomous-step-btn"
+                            isDisabled={
+                              !canExecute ||
+                              mutating ||
+                              !hasCompletedStep ||
+                              (activeTask.status !== 'running' && activeTask.status !== 'paused')
+                            }
+                            isPending={undoMutation.isPending}
+                            onPress={() => {
+                              void handleLifecycleAction('undo')
+                            }}
+                          >
+                            <RotateCcw className="size-3.5" aria-hidden="true" />
+                            单步撤销
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="ms-auto"
+                            data-testid="apply-autonomous-draft-btn"
+                            isDisabled={!canApplyDraft || mutating}
+                            isPending={applyDraftMutation.isPending}
+                            onPress={() => {
+                              void handleApplyDraft()
+                            }}
+                          >
+                            <FileCheck2 className="size-3.5" aria-hidden="true" />
+                            应用到个人草稿
+                          </Button>
+                        </div>
+
+                        <p
+                          className="flex items-center gap-1.5 text-[11px] text-muted"
+                          data-testid="undo-budget-notice"
+                        >
+                          <ShieldAlert className="size-3.5 shrink-0 text-warning-soft-foreground" aria-hidden="true" />
+                          <span>确定性单步撤销将还原最近一步工作副本改动，但不会退还已消耗的步数与 Token 预算。</span>
+                        </p>
+                      </div>
+
+                      {/* 步骤轨迹 */}
+                      <section aria-label="探索步骤轨迹" data-testid="autonomous-steps-list" className="grid gap-2">
+                        <h3 className="text-xs font-semibold text-foreground">
+                          步骤轨迹（共 {formatNumber(steps.length)} 步）
+                        </h3>
+                        {steps.length === 0 ? (
+                          <p className="rounded-md border border-separator bg-surface-secondary/30 p-3 text-xs text-muted">
+                            尚未执行步进。点击上方「推进一步」开始在隔离工作副本中演进分析流程。
+                          </p>
+                        ) : (
+                          <ol className="grid gap-1.5">
+                            {steps.map((step) => {
+                              const stMeta = STEP_STATUS_META[step.status]
+                              const actionLabel = ACTION_KIND_LABELS[step.action_kind] ?? step.action_kind
+                              return (
+                                <li
+                                  key={step.id}
+                                  data-testid={`autonomous-step-item-${String(step.step_no)}`}
+                                  className="grid gap-1 rounded-md border border-separator bg-surface p-2.5 text-xs"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-semibold text-foreground tabular-nums">
+                                        第 {formatNumber(step.step_no)} 步
+                                      </span>
+                                      <Chip size="sm" variant="soft" color="accent">
+                                        {actionLabel}
+                                      </Chip>
+                                      <Chip size="sm" variant="soft" color={stMeta.color}>
+                                        {stMeta.label}
+                                      </Chip>
+                                    </div>
+                                    <span className="text-[11px] text-muted tabular-nums">
+                                      消耗 {formatNumber(step.tokens_used)} Token ·{' '}
+                                      {formatDateTimeMinute(step.created_at)}
+                                    </span>
+                                  </div>
+                                  <p className="text-foreground/90">{step.summary}</p>
+                                </li>
+                              )
+                            })}
+                          </ol>
+                        )}
+                      </section>
+
+                      {/* 认识论五类分级发现卡片 */}
+                      <section
+                        aria-label="认识论分级发现"
+                        data-testid="autonomous-findings-list"
+                        className="grid gap-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-foreground">
+                            认识论分级发现（{formatNumber(findings.length)} 条）
+                          </h3>
+                          <span className="text-[11px] text-muted">
+                            强制区分客观事实、统计发现、待验假设、行动建议与方法局限
+                          </span>
+                        </div>
+                        {findings.length === 0 ? (
+                          <p className="rounded-md border border-separator bg-surface-secondary/30 p-3 text-xs text-muted">
+                            暂无分级发现，推进探索步骤后将自动沉淀结构化认识论卡片。
+                          </p>
+                        ) : (
+                          <div className="grid gap-2">
+                            {findings.map((finding, idx) => (
+                              <EpistemicFindingCard
+                                key={`${finding.category}-${finding.title}-${String(idx)}`}
+                                finding={finding}
+                                index={idx}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="grid min-w-0 gap-4" data-testid="proactive-insights-panel">
+                  {proactiveQuery.isLoading ? (
+                    <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted">
+                      <Spinner size="sm" />
+                      <span>正在检查租户主动洞察策略…</span>
+                    </div>
+                  ) : proactiveDisabled ? (
+                    <div
+                      data-testid="proactive-insights-disabled"
+                      className="grid justify-items-center gap-3 rounded-lg border border-separator bg-surface-secondary/40 px-6 py-8 text-center text-xs"
+                    >
+                      <div className="flex size-10 items-center justify-center rounded-md border border-separator bg-surface text-muted">
+                        <Lock className="size-5" aria-hidden="true" />
+                      </div>
+                      <div className="grid gap-1">
+                        <h3 className="text-sm font-semibold text-foreground">当前租户已关闭主动洞察功能</h3>
+                        <p className="max-w-md leading-relaxed text-muted">
+                          管理员已在租户策略中关闭主动分析洞察；关闭期间不会后台消耗预算或主动推送洞察。如需开启，请联系租户管理员调整策略。
+                        </p>
+                      </div>
+                      <Button size="sm" variant="outline" isDisabled data-testid="generate-proactive-insights-btn">
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                        生成主动洞察（已关闭）
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <section className="grid gap-2.5 rounded-lg border border-separator bg-surface-secondary/35 p-3 text-xs">
+                        <p className="text-muted">
+                          基于当前已保存画布结构执行一次性受控巡检，输出严格按认识论五类分级的洞察卡片，绝不修改正式画布。
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                          <label className="grid gap-1">
+                            <span className="font-medium text-foreground">洞察关注主题（可选）</span>
+                            <Input
+                              aria-label="洞察关注主题"
+                              maxLength={300}
+                              disabled={!canExecute || mutating}
+                              placeholder="留空按画布当前结构执行默认巡检…"
+                              value={proactiveGoal}
+                              onChange={(e) => {
+                                setProactiveGoal(e.target.value)
+                              }}
+                            />
+                          </label>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            data-testid="generate-proactive-insights-btn"
+                            isDisabled={!canExecute || mutating}
+                            isPending={generateProactiveMutation.isPending}
+                            onPress={() => {
+                              void handleGenerateProactive()
+                            }}
+                          >
+                            <Sparkles className="size-3.5" aria-hidden="true" />
+                            生成主动洞察
+                          </Button>
+                        </div>
+                      </section>
+
+                      <section
+                        aria-label="主动洞察分级发现"
+                        data-testid="proactive-findings-list"
+                        className="grid gap-2"
+                      >
+                        {(proactiveData?.findings?.length ?? 0) === 0 ? (
+                          <p className="rounded-md border border-separator bg-surface-secondary/30 p-6 text-center text-xs text-muted">
+                            当前画布暂无已生成的主动洞察，点击上方「生成主动洞察」即可按认识论五类生成巡检结论。
+                          </p>
+                        ) : (
+                          <div className="grid gap-2">
+                            {(proactiveData?.findings ?? []).map((finding, idx) => (
+                              <EpistemicFindingCard
+                                key={`proactive-${finding.category}-${finding.title}-${String(idx)}`}
+                                finding={finding}
+                                index={idx}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </Modal.Body>
+
+          <Modal.Footer className="shrink-0">
+            <Button size="sm" variant="outline" isDisabled={mutating} onPress={onClose}>
+              关闭
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
+}
+
+export default AutonomousExploreDrawer

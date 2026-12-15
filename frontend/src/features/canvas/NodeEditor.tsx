@@ -11,6 +11,7 @@ import { DatabaseInput, DatabaseFields } from './DatabaseInput'
 import { Dialog } from './Dialogs'
 import { OrgMatchNotice } from './OrgMatchNotice'
 import { StandardizeNodeEditor, SubflowNodeInspectorEditor } from './Phase2NodeEditors'
+import { isPhase3MlNode, Phase3MlNodeEditor } from './Phase3NodeEditors'
 import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, databaseInput, formatDataType, isOrgMatchNode, specFor, type Catalogue } from './schema'
 import {
@@ -469,6 +470,15 @@ function NodeForm({
               readOnly={readOnly}
               onChange={(config) => {
                 field.onChange({ ...n, config })
+              }}
+            />
+          ) : isPhase3MlNode(n) ? (
+            <Phase3MlNodeEditor
+              node={n}
+              upstream={s}
+              readOnly={readOnly}
+              onChange={(nextNode) => {
+                field.onChange(nextNode)
               }}
             />
           ) : (
