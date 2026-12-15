@@ -333,7 +333,7 @@ export function RulesLibraryPage({ onOpenCanvas, onOpenReports }: RulesLibraryPa
         scopeOptions={scopeOptions}
         keyword={keyword}
         onKeywordChange={setKeyword}
-        searchPlaceholder="搜索规则集名称、说明或类型…"
+        searchPlaceholder="搜索规则集名称或说明…"
         onRefresh={() => {
           void listQuery.refetch()
           if (effectiveSelectedId) {

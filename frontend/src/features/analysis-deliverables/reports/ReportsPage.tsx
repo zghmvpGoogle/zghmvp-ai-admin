@@ -550,7 +550,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
         scopeOptions={scopeOptions}
         keyword={keyword}
         onKeywordChange={setKeyword}
-        searchPlaceholder="搜索报告标题、说明或模式…"
+        searchPlaceholder="搜索报告标题或说明…"
         onRefresh={() => {
           void listQuery.refetch()
           if (effectiveSelectedId) {
