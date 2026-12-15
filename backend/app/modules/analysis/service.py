@@ -56,7 +56,7 @@ from app.db.tenant.audit import TenantAuditCategory
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
-from app.engine.analytics.execution import Execution, lineage, node_upstream_plan_sha256
+from app.engine.analytics.execution import Execution, node_upstream_plan_sha256
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.nodes import (
     DatasetNode,
@@ -226,6 +226,7 @@ from app.modules.analysis.schemas import (
 )
 from app.modules.analysis.shares_service import (
     access_public_share_link,
+    build_public_share_security_headers,
     create_share_link,
     list_share_link_access_logs,
     list_share_links,
@@ -253,6 +254,7 @@ from app.modules.analysis.validation import (
     check_draft_sources,
     collect_source_refs,
     collect_verified_asset_ref_ids,
+    compute_python_lineage,
     dataset_input_versions,
     dataset_versions,
     dimensions,
@@ -265,12 +267,16 @@ from app.modules.analysis.validation import (
     invalid_plan,
     load_canvas,
     node_types,
+    pending_sql_drafts,
     readable,
     require_permission,
+    resolve_canvas_code_governance,
     resolve_draft_project_id,
+    stamp_python_confirmation,
     stored_plan,
     subflow_contains_python,
     validate_candidate,
+    validate_canvas_semantics_for_write,
     visible_fields_for_definition,
 )
 from app.modules.analysis.versions_service import (
@@ -293,6 +299,7 @@ __all__ = [
     "append_dataset_batch",
     "apply_canvas_three_way_merge",
     "apply_task_to_draft",
+    "build_public_share_security_headers",
     "canvases",
     "change",
     "cleanup_expired_cache",
@@ -849,7 +856,7 @@ async def inspect_excel(
     for permission in (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE):
         require_permission(ctx, permission)
     await db.rollback()
-    layout, frame = await excel.inspect(ctx, db, analysis_limits(ctx), payload, disconnected)
+    layout, frame = await excel.inspect(ctx, db, platform, analysis_limits(ctx), payload, disconnected)
     ctx = await _snapshot(ctx, db, platform)
     require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     require_permission(ctx, ANALYSIS_CANVAS_READ)
@@ -1155,23 +1162,6 @@ async def list_canvas_runs(
     return dto.CanvasRunHistory(items=items)
 
 
-def _lineage(plan: Plan, parameters: list[Parameter], node_id: str) -> str:
-    try:
-        return lineage(plan, parameters, node_id)
-    except ValueError as exc:
-        raise invalid_plan([Issue(code="invalid_definition", node_id=node_id)]) from exc
-
-
-def _stamp(ctx: TenantContext, node: PythonNode, version: int, clock: UtcClock) -> dict[str, object]:
-    require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
-    return dto.Stamp(
-        version=version,
-        confirmed_code_sha256=digest(node.config.code),
-        confirmed_by=ctx.employee_id,
-        confirmed_at=read_clock(clock),
-    ).model_dump(mode="json")
-
-
 async def _finish(
     ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas, confirmed: PythonNode | None = None
 ) -> dto.CanvasChange:
@@ -1196,22 +1186,6 @@ async def _finish(
     return change
 
 
-def _pending_sql(plan: Plan, original: Plan | None, known: set[str]) -> list[str]:
-    previous = {n.id: n for n in original.nodes if isinstance(n, SqlNode)} if original else {}
-    pending = []
-    for node in plan.nodes:
-        if not isinstance(node, SqlNode):
-            continue
-        before = previous.get(node.id)
-        if before != node and (
-            node.id in known
-            or node.config.code_source == "ai_draft"
-            or (before and before.config.code_source == "ai_draft")
-        ):
-            pending.append(node.id)
-    return pending
-
-
 async def save_canvas(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1234,14 +1208,12 @@ async def save_canvas(
     if payload.parameters and not payload.is_recipe:
         raise AppError(ErrorCode.VALIDATION_FAILED, "只有配方可声明参数")
     proposal = await lock_for_save(ctx, db, payload.proposal_id) if payload.proposal_id else None
-    old = {}
     original = None
     if payload.id:
         row = await load_canvas(ctx, db, payload.id, payload.version, write=True)
         if payload.project_id is not None and payload.project_id != row.project_id:
             raise AppError(ErrorCode.PERMISSION_DENIED, "禁止跨项目变更已保存画布的归属项目")
         original = stored_plan(row)
-        old = {n.id: n for n in original.nodes if isinstance(n, PythonNode)}
         row.version += 1
     else:
         if payload.version is not None:
@@ -1263,74 +1235,31 @@ async def save_canvas(
         is None
     ):
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
-    confirmations = {}
-    provenance = {}
     known = await known_drafts(ctx, db, plan)
-    pending_sql = _pending_sql(plan, original, known)
-    if old:
-        require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
-    drafts = {
-        digest(n.config.code)
-        for n in old.values()
-        if n.config.code_source == "ai_draft" and n.id not in row.confirmations
-    }
-    drafts.update(
-        digest(n.config.code)
-        for n in plan.nodes
-        if isinstance(n, PythonNode) and n.config.code_source == "ai_draft" and old.get(n.id) != n
+    confirmations, provenance = resolve_canvas_code_governance(
+        ctx,
+        plan=plan,
+        parameters=payload.parameters,
+        original=original,
+        existing_parameters=[Parameter.model_validate(p) for p in (row.parameters or [])],
+        existing_confirmations=row.confirmations or {},
+        existing_provenance=row.python_provenance or {},
+        new_version=row.version,
+        known=known,
+        sql_confirmations=payload.sql_confirmations,
+        clock=clock,
+        auto_stamp_new_user_python=True,
     )
-    for node in plan.nodes:
-        if isinstance(node, SubflowNode) and subflow_contains_python(node):
-            raise AppError(
-                ErrorCode.VALIDATION_FAILED,
-                "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
-            )
-        if isinstance(node, SqlNode) and node.id in pending_sql:
-            if payload.sql_confirmations.get(node.id) != digest(node.config.sql):
-                raise AppError(ErrorCode.VALIDATION_FAILED, "请先核对并确认 SQL 草稿")
-            node.config.code_source = "ai_draft"
-        if isinstance(node, PythonNode):
-            require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
-            previous = old.get(node.id)
-            if previous != node and node.id in known and node.config.code_source != "ai_draft":
-                raise AppError(ErrorCode.VALIDATION_FAILED, "请保留 AI 起草的 Python 来源并另行确认")
-            provenance[node.id] = (
-                row.python_provenance[node.id]
-                if previous == node
-                else dto.PythonProvenance(
-                    version=row.version,
-                    author_account_id=ctx.require_human_account_id(),
-                    code_sha256=digest(node.config.code),
-                    origin=node.config.code_source,
-                ).model_dump(mode="json")
-            )
-            if previous and previous.config.code_source == "ai_draft" and node.config.code_source != "ai_draft":
-                raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
-            if node.config.code_source == "user" and previous is None:
-                if digest(node.config.code) in drafts:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先显式确认相同代码的 Python 草稿")
-                confirmations[node.id] = _stamp(ctx, node, row.version, clock)
-            elif (
-                previous == node
-                and node.id in row.confirmations
-                and original is not None
-                and _lineage(original, [Parameter.model_validate(p) for p in row.parameters], node.id)
-                == _lineage(plan, payload.parameters, node.id)
-            ):
-                confirmations[node.id] = row.confirmations[node.id]
-    views = await authorized_sources(ctx, db, graph, box, settings, project_id=row.project_id)
-    limits = analysis_limits(ctx)
-    org_lookups, _ = await load_org_match_lookups(
+    await validate_canvas_semantics_for_write(
         ctx,
         db,
         platform,
-        graph,
-        max_rows=limits.source_max_rows,
-        structure_only=True,
-        execution_permissions=(ANALYSIS_CANVAS_READ,),
-        raise_on_denied=True,
+        graph=graph,
+        parameters=payload.parameters,
+        project_id=row.project_id,
+        box=box,
+        settings=settings,
     )
-    await evaluate(graph, payload.parameters, None, views, limits, True, [], org_lookups=org_lookups)
     if payload.draft_revision:
         await _remove_draft(ctx, db, payload.id, payload.draft_revision)
     row.name = payload.name
@@ -1377,7 +1306,7 @@ async def modify_canvas(
         node = next((n for n in plan.nodes if n.id == node_id), None)
         if not isinstance(node, PythonNode) or digest(node.config.code) != payload.code_sha256:
             raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
-        row.confirmations = {**row.confirmations, node.id: _stamp(ctx, node, row.version, clock)}
+        row.confirmations = {**row.confirmations, node.id: stamp_python_confirmation(ctx, node, row.version, clock)}
         return await _finish(ctx, db, row, node)
     if isinstance(payload, dto.CanvasGrantSave):
         await _validate_grants(db, payload.grants)
@@ -1570,7 +1499,7 @@ async def validate_draft(
     row, plan, result = await validate_candidate(ctx, db, payload, box, settings)
     if plan and any(isinstance(n, SqlNode) for n in plan.nodes):
         known = await known_drafts(ctx, db, plan, sql_only=True)
-        result.sql_pending = _pending_sql(plan, stored_plan(row) if row else None, known)
+        result.sql_pending = pending_sql_drafts(plan, stored_plan(row) if row else None, known)
     return result
 
 
@@ -1614,7 +1543,8 @@ def _restore_code(row: AnalysisCanvas | None, plan: Plan, parameters: list[Param
                 stored is None
                 or original is None
                 or original != node
-                or _lineage(stored, declarations, node.id) != _lineage(plan, parameters, node.id)
+                or compute_python_lineage(stored, declarations, node.id)
+                != compute_python_lineage(plan, parameters, node.id)
             ):
                 raise AppError(ErrorCode.PERMISSION_DENIED, "请先正式保存代码及其上游，确认 Python 后再预览")
             nodes.append(original)

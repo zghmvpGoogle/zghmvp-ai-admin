@@ -7,6 +7,7 @@
 import type { CanvasThreeWayMergeApplyRequestLocalDefinition } from './canvasThreeWayMergeApplyRequestLocalDefinition';
 import type { CanvasThreeWayMergeApplyRequestLocalParameters } from './canvasThreeWayMergeApplyRequestLocalParameters';
 import type { CanvasThreeWayMergeApplyRequestResolutions } from './canvasThreeWayMergeApplyRequestResolutions';
+import type { CanvasThreeWayMergeApplyRequestSqlConfirmations } from './canvasThreeWayMergeApplyRequestSqlConfirmations';
 
 /**
  * 画布三方冲突合并正式落盘请求（带服务端版本乐观锁与逐项冲突裁决）。
@@ -30,4 +31,6 @@ export interface CanvasThreeWayMergeApplyRequest {
   expected_server_version: number;
   /** 逐项冲突的人工裁决映射（conflict_key -> use_server / use_local） */
   resolutions?: CanvasThreeWayMergeApplyRequestResolutions;
+  /** AI 起草 SQL 节点的人工核对确认摘要映射（node_id -> sql_sha256） */
+  sql_confirmations?: CanvasThreeWayMergeApplyRequestSqlConfirmations;
 }

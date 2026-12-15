@@ -31,8 +31,9 @@ from app.auth.permissions import (
     ANALYSIS_PYTHON_AUTHOR,
 )
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.config_store import ConfigStore, bind_config_store
 from app.core.errors import AppError, ErrorCode
-from app.core.secret_box import generate_encryption_key
+from app.core.secret_box import SecretBox, generate_encryption_key
 from app.db.platform.plans import Plan as PlatformPlan
 from app.db.platform.tenants import Tenant
 from app.db.tenant.analysis import (
@@ -43,6 +44,7 @@ from app.db.tenant.analysis import (
 )
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.notifications import Notification
+from app.engine.analytics.plan import digest
 from app.main import create_app
 from app.modules.analysis import collab_service
 from app.modules.analysis import phase4_collab_schemas as dto
@@ -149,6 +151,14 @@ async def _run_service_as[T](
             )
             await p_sess.rollback()
             await t_sess.rollback()
+            store = ConfigStore(
+                platform_engine=p_engine,
+                secret_box=SecretBox(generate_encryption_key()),
+            )
+            await store.load_platform_snapshot(session=p_sess)
+            await store.load_tenant_snapshot(tenant_id, tenant_session=t_sess)
+            await p_sess.rollback()
+            await t_sess.rollback()
 
             support_spec: SupportGrantSpec | None = None
             if support_session:
@@ -176,7 +186,8 @@ async def _run_service_as[T](
                 support_grant_id=support_spec.grant_id if support_spec else None,
                 support_spec=support_spec,
             )
-            return await fn(ctx, t_sess, p_sess)
+            with bind_config_store(store):
+                return await fn(ctx, t_sess, p_sess)
     finally:
         await t_engine.dispose()
         await p_engine.dispose()
@@ -410,6 +421,7 @@ def test_collab_service_pg18_direct_invariants(
         )
 
         app = create_app(settings=settings)
+        box = SecretBox(settings.config_encryption_key.get_secret_value())
         t0 = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
         now_box = [t0]
 
@@ -699,6 +711,8 @@ def test_collab_service_pg18_direct_invariants(
                             local_definition=local_v1_mod,
                             resolutions={},
                         ),
+                        box,
+                        settings,
                         _clock,
                     ),
                 )
@@ -719,6 +733,8 @@ def test_collab_service_pg18_direct_invariants(
                             local_definition=local_v1_mod,
                             resolutions={"node:flt_price": "use_local"},
                         ),
+                        box,
+                        settings,
                         _clock,
                     ),
                 )
@@ -737,6 +753,8 @@ def test_collab_service_pg18_direct_invariants(
                         local_definition=local_v1_mod,
                         resolutions={"node:flt_price": "use_local"},
                     ),
+                    box,
+                    settings,
                     _clock,
                 ),
             )
@@ -1478,6 +1496,417 @@ def test_phase4_collab_http_api_end_to_end(
                         .all()
                     )
                     assert owner_emp in decided_notifs
+            finally:
+                sync_eng.dispose()
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_merge_apply_enforces_save_canvas_governance_and_review_hardening(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """回归验证：merge-apply 严禁绕过 save_canvas 校验（AI SQL 确认、Python 来源防篡改、组织匹配与语义推演），
+    同时验证成果审核版本一致性、独立成果审核人读权及评论 @提及 数据集读权对齐。
+    """
+    storage_root = tmp_path / "files_p4_merge_guard"
+    storage_root.mkdir()
+
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key()).model_copy(
+            update={"file_storage_root": storage_root}
+        )
+
+        owner_acc = sample.accounts["李华"]
+        editor_acc = sample.accounts["赵磊"]
+        viewer_acc = sample.accounts["王芳"]
+        outsider_acc = sample.accounts["张明"]
+
+        owner_emp = owner_acc.employee_ids_by_tenant["A"]
+        editor_emp = editor_acc.employee_ids_by_tenant["A"]
+        viewer_emp = viewer_acc.employee_ids_by_tenant["A"]
+        outsider_emp = outsider_acc.employee_ids_by_tenant["A"]
+
+        dept1 = tenant_a.departments["sales_1"]
+        dept2 = tenant_a.departments["sales_2"]
+
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=owner_emp,
+            department_id=dept1,
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+                ANALYSIS_PYTHON_AUTHOR,
+            ],
+        )
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=editor_emp,
+            department_id=dept2,
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+                ANALYSIS_PYTHON_AUTHOR,
+            ],
+        )
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=viewer_emp,
+            department_id=dept2,
+            permission_codes=[ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_READ],
+        )
+        # 张明仅持有画布读权，无管理权限，也无独立成果读权
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=outsider_emp,
+            department_id=dept2,
+            permission_codes=[ANALYSIS_CANVAS_READ],
+        )
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                owner_h = _auth(_login_tenant(client, username=owner_acc.username, tenant_id=tenant_a.tenant_id))
+                editor_h = _auth(_login_tenant(client, username=editor_acc.username, tenant_id=tenant_a.tenant_id))
+
+                project_id, ds_id, canvas_id, _report_id, _dash_id = _seed_project_canvas_report_dashboard(
+                    client,
+                    owner_h=owner_h,
+                    owner_emp=owner_emp,
+                    editor_emp=editor_emp,
+                    viewer_emp=viewer_emp,
+                    include_python=False,
+                )
+                # 授予 code 权限以便保存并测试 AI 起草 Python / SQL 节点治理规则
+                grant_code_pol = client.put(
+                    f"{ANALYSIS}/datasets/{ds_id}/policies",
+                    headers=owner_h,
+                    json={
+                        "version": 2,
+                        "policies": [
+                            {
+                                "project_id": project_id,
+                                "grantee_type": "employee",
+                                "grantee_id": str(emp),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "allowed_operations": ["read", "run", "edit", "code"],
+                                "model_access_level": "summary",
+                            }
+                            for emp in (owner_emp, editor_emp, viewer_emp)
+                        ],
+                    },
+                )
+                assert grant_code_pol.status_code == 200, grant_code_pol.text
+
+                # 先保存一个带 AI 起草 Python 节点的 v2 画布（模拟 AI 起草后保存）
+                v2_ai_py = _base_canvas_definition(ds_id)
+                v2_ai_py["nodes"].append(
+                    {
+                        "id": "py_ai",
+                        "type": "python",
+                        "label": "AI 派生计算",
+                        "config_version": 1,
+                        "config": {
+                            "code": 'def compute(df):\n    return df.with_columns((pl.col("price") + 1).alias("p1"))',
+                            "code_source": "ai_draft",
+                        },
+                    }
+                )
+                v2_ai_py["edges"].append(
+                    {
+                        "id": "e_py_ai",
+                        "source": "flt_price",
+                        "source_port": "output",
+                        "target": "py_ai",
+                        "target_port": "main",
+                        "ordinal": 0,
+                    }
+                )
+                r_v2 = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=owner_h,
+                    json={
+                        "id": canvas_id,
+                        "version": 1,
+                        "name": "华东报价协同画布",
+                        "project_id": project_id,
+                        "is_recipe": False,
+                        "definition": v2_ai_py,
+                    },
+                )
+                assert r_v2.status_code == 200, r_v2.text
+                assert r_v2.json()["version"] == 2
+
+                # 1) 篡改 AI 起草 Python 节点的 code_source 为 user -> merge-apply 必须报 422 "不能更改草稿来源"
+                tamper_py_def = _base_canvas_definition(ds_id)
+                tamper_py_def["nodes"].append(
+                    {
+                        "id": "py_ai",
+                        "type": "python",
+                        "label": "AI 派生计算",
+                        "config_version": 1,
+                        "config": {
+                            "code": 'def compute(df):\n    return df.with_columns((pl.col("price") + 1).alias("p1"))',
+                            "code_source": "user",
+                        },
+                    }
+                )
+                tamper_py_def["edges"].append(
+                    {
+                        "id": "e_py_ai",
+                        "source": "flt_price",
+                        "source_port": "output",
+                        "target": "py_ai",
+                        "target_port": "main",
+                        "ordinal": 0,
+                    }
+                )
+                r_tamper_py = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/merge-apply",
+                    headers=editor_h,
+                    json={
+                        "base_version": 2,
+                        "expected_server_version": 2,
+                        "local_definition": tamper_py_def,
+                        "resolutions": {},
+                    },
+                )
+                assert r_tamper_py.status_code == 422, r_tamper_py.text
+                assert "不能更改草稿来源" in r_tamper_py.text
+
+                # 2) 未确认 AI 起草 SQL 节点 -> merge-apply 必须报 422 "请先核对并确认 SQL 草稿"
+                ai_sql_text = 'SELECT city, sum("price") FROM dataset GROUP BY city'
+                local_ai_sql = _base_canvas_definition(ds_id)
+                local_ai_sql["nodes"].append(
+                    {
+                        "id": "sql_ai",
+                        "type": "sql",
+                        "label": "AI SQL",
+                        "config_version": 1,
+                        "config": {"sql": ai_sql_text, "code_source": "ai_draft"},
+                    }
+                )
+                local_ai_sql["edges"].append(
+                    {
+                        "id": "e_sql_ai",
+                        "source": "flt_price",
+                        "source_port": "output",
+                        "target": "sql_ai",
+                        "target_port": "main",
+                        "ordinal": 0,
+                    }
+                )
+                r_sql_unconfirmed = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/merge-apply",
+                    headers=editor_h,
+                    json={
+                        "base_version": 1,
+                        "expected_server_version": 2,
+                        "local_definition": local_ai_sql,
+                        "resolutions": {},
+                    },
+                )
+                assert r_sql_unconfirmed.status_code == 422, r_sql_unconfirmed.text
+                assert "请先核对并确认 SQL 草稿" in r_sql_unconfirmed.text
+
+                # 3) 语义无效列（过滤不存在的列）-> merge-apply 必须被 evaluate 拦截返回 422
+                bad_semantic_def = _base_canvas_definition(ds_id)
+                bad_semantic_def["nodes"][1]["config"]["column"] = "non_existent_col"
+                r_bad_sem = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/merge-apply",
+                    headers=editor_h,
+                    json={
+                        "base_version": 1,
+                        "expected_server_version": 2,
+                        "local_definition": bad_semantic_def,
+                        "resolutions": {},
+                    },
+                )
+                assert r_bad_sem.status_code == 422, r_bad_sem.text
+
+                # 4) 无组织读权却在 merge-apply 中写入 org_match 节点 -> 必须被 load_org_match_lookups 拒绝 403
+                org_match_def = _base_canvas_definition(ds_id)
+                org_match_def["nodes"].append(
+                    {
+                        "id": "om_1",
+                        "type": "org_match",
+                        "label": "经办人匹配",
+                        "config_version": 1,
+                        "config": {
+                            "mode": "department",
+                            "left_key": "store",
+                            "department_match_by": "name",
+                        },
+                    }
+                )
+                org_match_def["edges"].append(
+                    {
+                        "id": "e_om",
+                        "source": "flt_price",
+                        "source_port": "output",
+                        "target": "om_1",
+                        "target_port": "main",
+                        "ordinal": 0,
+                    }
+                )
+                r_org_denied = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/merge-apply",
+                    headers=editor_h,
+                    json={
+                        "base_version": 1,
+                        "expected_server_version": 2,
+                        "local_definition": org_match_def,
+                        "resolutions": {},
+                    },
+                )
+                assert r_org_denied.status_code == 403, r_org_denied.text
+
+                # 5) 携带合法 sql_confirmations 后 merge-apply 通过，且 AI SQL 来源保持 ai_draft（升级至 v3）
+                r_sql_ok = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/merge-apply",
+                    headers=editor_h,
+                    json={
+                        "base_version": 1,
+                        "expected_server_version": 2,
+                        "local_definition": local_ai_sql,
+                        "resolutions": {},
+                        "sql_confirmations": {"sql_ai": digest(ai_sql_text)},
+                    },
+                )
+                assert r_sql_ok.status_code == 200, r_sql_ok.text
+                assert r_sql_ok.json()["merged_version"] == 3
+                sql_node_after = next(n for n in r_sql_ok.json()["merged_definition"]["nodes"] if n["id"] == "sql_ai")
+                assert sql_node_after["config"]["code_source"] == "ai_draft"
+
+                # 6) 成果审核防“批准旧版本”：提审 v3 后将画布更新为 v4，此时批准必须返回 409 OBJECT_VERSION_CONFLICT
+                rev_v3 = client.post(
+                    f"{ANALYSIS}/reviews",
+                    headers=owner_h,
+                    json={
+                        "target_kind": "canvas",
+                        "target_id": canvas_id,
+                        "reviewer_employee_id": str(editor_emp),
+                    },
+                )
+                assert rev_v3.status_code == 200, rev_v3.text
+                rev_v3_id = str(rev_v3.json()["id"])
+
+                v4_def = r_sql_ok.json()["merged_definition"]
+                v4_def["nodes"][1]["config"]["value"] = 135
+                r_v4 = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=owner_h,
+                    json={
+                        "id": canvas_id,
+                        "version": 3,
+                        "name": "华东报价协同画布",
+                        "project_id": project_id,
+                        "is_recipe": False,
+                        "definition": v4_def,
+                    },
+                )
+                assert r_v4.status_code == 200, r_v4.text
+                assert r_v4.json()["version"] == 4
+
+                r_stale_approve = client.post(
+                    f"{ANALYSIS}/reviews/{rev_v3_id}/decision",
+                    headers=editor_h,
+                    json={"decision": "approved", "expected_version": 1},
+                )
+                assert r_stale_approve.status_code == 409, r_stale_approve.text
+                assert r_stale_approve.json()["code"] == ErrorCode.OBJECT_VERSION_CONFLICT.value
+
+                # 退回修改仍允许处理已过期提审单
+                r_stale_reject = client.post(
+                    f"{ANALYSIS}/reviews/{rev_v3_id}/decision",
+                    headers=editor_h,
+                    json={
+                        "decision": "changes_requested",
+                        "decision_note": "画布已变更为 v4，请重提",
+                        "expected_version": 1,
+                    },
+                )
+                assert r_stale_reject.status_code == 200, r_stale_reject.text
+
+                # 7) 独立成果（project_id is None）指定无读权审核人（张明）必须被 422 拦截，不泄露成果标题通知
+                standalone_rep = client.post(
+                    f"{ANALYSIS}/reports",
+                    headers=owner_h,
+                    json={
+                        "title": "独立机密周报",
+                        "mode": "dynamic",
+                        "blocks": [{"block_id": "b1", "block_type": "text", "title": "概述", "content": "内容"}],
+                    },
+                )
+                assert standalone_rep.status_code == 200, standalone_rep.text
+                standalone_rep_id = str(standalone_rep.json()["id"])
+
+                r_unauth_reviewer = client.post(
+                    f"{ANALYSIS}/reviews",
+                    headers=owner_h,
+                    json={
+                        "target_kind": "report",
+                        "target_id": standalone_rep_id,
+                        "reviewer_employee_id": str(outsider_emp),
+                    },
+                )
+                assert r_unauth_reviewer.status_code == 422, r_unauth_reviewer.text
+
+                # 8) 评论 @提及 对齐 list_node_comments：撤销 viewer 数据集读权后不得向其发提及通知
+                revoke_viewer_pol = client.put(
+                    f"{ANALYSIS}/datasets/{ds_id}/policies",
+                    headers=owner_h,
+                    json={
+                        "version": 3,
+                        "policies": [
+                            {
+                                "project_id": project_id,
+                                "grantee_type": "employee",
+                                "grantee_id": str(emp),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "allowed_operations": ["read", "run", "edit", "code"],
+                                "model_access_level": "summary",
+                            }
+                            for emp in (owner_emp, editor_emp)
+                        ],
+                    },
+                )
+                assert revoke_viewer_pol.status_code == 200, revoke_viewer_pol.text
+
+                r_cmt = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/comments",
+                    headers=owner_h,
+                    json={"node_id": "agg_price", "body": "请 @王芳 和 @赵磊 确认口径"},
+                )
+                assert r_cmt.status_code == 200, r_cmt.text
+                cmt_id = str(r_cmt.json()["id"])
+
+            sync_eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+            try:
+                with sync_eng.connect() as conn:
+                    mention_emp_ids = set(
+                        conn.execute(
+                            sa.select(Notification.recipient_employee_id).where(
+                                Notification.template_code == TemplateCode.ANALYSIS_COMMENT_MENTION.value,
+                                Notification.dedupe_key.like(f"analysis_comment_mention:{cmt_id}:%"),
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    assert editor_emp in mention_emp_ids
+                    assert viewer_emp not in mention_emp_ids
             finally:
                 sync_eng.dispose()
         finally:

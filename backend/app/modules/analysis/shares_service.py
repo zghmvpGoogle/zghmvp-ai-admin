@@ -89,7 +89,7 @@ from app.db.tenant.config import TenantConfigState
 from app.db.tenant.employees import Employee, EmployeeType
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, Scalar
 from app.engine.analytics.plan import Parameter, Plan
-from app.modules.analysis import dashboards_service, export_service, scope_verify
+from app.modules.analysis import dashboards_service, export_service, quotas_service, scope_verify
 from app.modules.analysis import phase2_deliverables_schemas as p2d
 from app.modules.analysis import phase4_shares_schemas as dto
 from app.modules.analysis.dataset_meta import readable, visible_fields_for_definition
@@ -334,14 +334,14 @@ async def read_tenant_external_sharing_policy(
         raw_max_ttl = store.get_tenant_value(ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS_KEY, tenant_id)
     except ConfigStoreNotReady:
         raise AppError(
-            ErrorCode.AI_UNAVAILABLE,
+            ErrorCode.SYSTEM_MAINTENANCE,
             "系统参数仓库尚未就绪，外部只读分享已按默认关闭策略阻断",
         ) from None
 
     modes = frozenset() if override is None else parse_analysis_external_sharing_modes(effective)
     if type(raw_max_ttl) is not int or raw_max_ttl < 1:
         raise AppError(
-            ErrorCode.AI_UNAVAILABLE,
+            ErrorCode.SYSTEM_MAINTENANCE,
             "外链最长有效天数配置异常，外部只读分享已按安全策略阻断",
         )
     return modes, raw_max_ttl
@@ -1274,36 +1274,12 @@ async def create_share_link(
     now = read_clock(clock)
     expires_utc = _validate_expires_at(expires_at=payload.expires_at, now=now, max_ttl_days=live_max_ttl_days)
 
-    max_share_links = await platform.scalar(
-        sa.select(PlatformPlan.max_analysis_share_links)
-        .join(Tenant, Tenant.plan_id == PlatformPlan.id)
-        .where(Tenant.id == ctx.tenant_id)
+    await quotas_service.enforce_analysis_share_link_quota(
+        db,
+        platform,
+        ctx.tenant_id,
+        now=now,
     )
-    if max_share_links is None:
-        raise RuntimeError(f"租户 {ctx.tenant_id} 绑定的功能套餐不存在")
-
-    await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_quota_share_links', 0))"))
-    active_count = int(
-        (
-            await db.scalar(
-                sa.select(sa.func.count(AnalysisShareLink.id)).where(
-                    AnalysisShareLink.revoked_at.is_(None),
-                    AnalysisShareLink.expires_at > now,
-                )
-            )
-        )
-        or 0
-    )
-    if active_count >= int(max_share_links):
-        raise AppError(
-            ErrorCode.PLAN_LIMIT_EXCEEDED,
-            f"当前租户有效外部分享链接数量已达套餐上限（{int(max_share_links)} 个），请先撤销闲置外链或升级套餐",
-            detail={
-                "quota": "max_analysis_share_links",
-                "limit": int(max_share_links),
-                "current": active_count,
-            },
-        )
 
     # 防 TOCTOU 二次复核目标对象与上游授权仍完好
     if payload.target_kind is AnalysisShareTargetKind.REPORT_SNAPSHOT:

@@ -23,16 +23,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_project_access, list_accessible_project_ids
-from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
+from app.auth.authorization import align_read_grants_to_snapshot, load_tenant_grants, scope_filter_all
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import (
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
-    ANALYSIS_PYTHON_AUTHOR,
     USER_EMPLOYEE_READ,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox
+from app.core.settings import Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.tenants import TenantMembership, TenantMembershipStatus
 from app.db.tenant.analysis import (
@@ -53,22 +54,24 @@ from app.db.tenant.analysis import (
 from app.db.tenant.departments import DepartmentClosure
 from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.object_grants import ObjectGrant, ObjectGrantGranteeType
-from app.engine.analytics.execution import lineage
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.nodes import PythonNode, SubflowNode
-from app.engine.analytics.plan import Parameter, Plan, digest
+from app.engine.analytics.plan import Parameter, Plan
 from app.modules.analysis import phase4_collab_schemas as dto
-from app.modules.analysis import schemas as base_dto
+from app.modules.analysis.proposal_service import known_drafts
 from app.modules.analysis.validation import (
     CANVAS_OBJECT,
+    authorized_dependencies,
     canvas_access,
     check_constants,
     collect_verified_asset_ref_ids,
     has_permission,
     invalid_plan,
     require_permission,
+    resolve_canvas_code_governance,
     stored_plan,
     subflow_contains_python,
+    validate_canvas_semantics_for_write,
 )
 from app.modules.analysis.versions_service import (
     check_dependencies_authorized,
@@ -1166,26 +1169,6 @@ def compute_three_way_merge(
     )
 
 
-def _rebuild_python_provenance_unconfirmed(
-    plan: Plan,
-    *,
-    new_version: int,
-    actor_account_id: UUID,
-) -> dict[str, Any]:
-    """为合并后新增或代码变动的 Python 节点重建未确认来源记录，强制人工重新签章确认后方可执行。"""
-    provenance: dict[str, Any] = {}
-    for node in plan.nodes:
-        if not isinstance(node, PythonNode):
-            continue
-        provenance[node.id] = base_dto.PythonProvenance(
-            version=new_version,
-            author_account_id=actor_account_id,
-            code_sha256=digest(node.config.code),
-            origin=node.config.code_source,
-        ).model_dump(mode="json")
-    return provenance
-
-
 async def _load_base_version_snapshot(
     db: AsyncSession,
     *,
@@ -1281,13 +1264,16 @@ async def apply_canvas_three_way_merge(
     platform: AsyncSession,
     canvas_id: UUID,
     payload: dto.CanvasThreeWayMergeApplyRequest,
+    box: SecretBox,
+    settings: Settings,
     clock: UtcClock = utc_now,
 ) -> dto.CanvasThreeWayMergeApplyResponse:
-    """将三方合并结果与人工冲突裁决正式落盘：校验乐观锁、结构合法性、依赖读权、Python 签章安全并记快照与审计。"""
+    """将三方合并结果与人工冲突裁决正式落盘：复用 save_canvas 全量校验、AI 草稿确认、组织匹配授权与语义推演。"""
     _require_collab_employee(ctx)
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
     account_id, employee_id = _require_collab_employee(ctx)
     canvas = await _ensure_editable_canvas_for_merge(ctx, db, canvas_id, for_update=True)
 
@@ -1360,9 +1346,11 @@ async def apply_canvas_three_way_merge(
             if not r_proj.can_read:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "合并后的画布引用了无权访问的私有项目规则集")
 
-    # 核验合并前后涉及的全部数据集均对当前编辑者具有读权并加共享行锁
+    # 核验合并前后涉及的全部数据集均对当前编辑者具有读权并加共享行锁（与 save_canvas 口径一致）
     all_dataset_ids = canvas.dataset_ids | merged_plan.dataset_ids
-    if not await check_dependencies_authorized(
+    if await authorized_dependencies(
+        ctx, db, all_dataset_ids, lock=True, project_id=canvas.project_id
+    ) is None or not await check_dependencies_authorized(
         ctx,
         db,
         all_dataset_ids,
@@ -1373,31 +1361,42 @@ async def apply_canvas_three_way_merge(
         raise AppError(ErrorCode.PERMISSION_DENIED, "合并后的画布依赖了不可用或无权访问的数据集")
 
     server_plan = stored_plan(canvas)
-    old_python_nodes = {n.id: n for n in server_plan.nodes if isinstance(n, PythonNode)}
-    new_python_nodes = {n.id: n for n in merged_plan.nodes if isinstance(n, PythonNode)}
-    if old_python_nodes or new_python_nodes:
-        require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
-
     old_params = [Parameter.model_validate(item) for item in (canvas.parameters or [])]
-    python_changed = set(old_python_nodes) != set(new_python_nodes)
-    if not python_changed and new_python_nodes:
-        for nid, new_node in new_python_nodes.items():
-            old_node = old_python_nodes[nid]
-            if old_node != new_node:
-                python_changed = True
-                break
-            try:
-                old_lin = lineage(server_plan, old_params, nid)
-                new_lin = lineage(merged_plan, merged_params, nid)
-            except ValueError:
-                python_changed = True
-                break
-            if old_lin != new_lin:
-                python_changed = True
-                break
+    prev_ver = canvas.version
+    merged_version = prev_ver + 1
+
+    # 统一执行与 save_canvas 完全一致的 AI SQL 人工确认、Python 草稿来源不可篡改与签章保留/清空规则
+    # 三方合并产生的新 Python 节点绝不自动盖章，必须人工二次核对确认后方可执行
+    known = await known_drafts(ctx, db, merged_plan)
+    existing_confirmations = copy.deepcopy(canvas.confirmations or {})
+    new_confirmations, new_provenance = resolve_canvas_code_governance(
+        ctx,
+        plan=merged_plan,
+        parameters=merged_params,
+        original=server_plan,
+        existing_parameters=old_params,
+        existing_confirmations=existing_confirmations,
+        existing_provenance=canvas.python_provenance or {},
+        new_version=merged_version,
+        known=known,
+        sql_confirmations=payload.sql_confirmations,
+        clock=clock,
+        auto_stamp_new_user_python=False,
+    )
+
+    # 与 save_canvas 共用完整的数据源视图加载、组织匹配授权（raise_on_denied=True）与结构语义推演
+    await validate_canvas_semantics_for_write(
+        ctx,
+        db,
+        platform,
+        graph=graph,
+        parameters=merged_params,
+        project_id=canvas.project_id,
+        box=box,
+        settings=settings,
+    )
 
     now = read_clock(clock)
-    prev_ver = canvas.version
 
     # 防御性兜底：若当前版本尚无历史快照（如老画布），落盘前先补录当前版本快照
     current_snap_exists = await db.scalar(
@@ -1417,20 +1416,10 @@ async def apply_canvas_three_way_merge(
             created_at=raw_updated or now,
         )
 
-    merged_version = prev_ver + 1
-    had_confirmations = bool(canvas.confirmations)
-    if python_changed:
-        new_confirmations: dict[str, Any] = {}
-        new_provenance = _rebuild_python_provenance_unconfirmed(
-            merged_plan,
-            new_version=merged_version,
-            actor_account_id=account_id,
-        )
-        python_confirmations_cleared = had_confirmations or bool(new_python_nodes)
-    else:
-        new_confirmations = copy.deepcopy(canvas.confirmations or {})
-        new_provenance = copy.deepcopy(canvas.python_provenance or {})
-        python_confirmations_cleared = False
+    new_python_ids = {n.id for n in merged_plan.nodes if isinstance(n, PythonNode)}
+    python_confirmations_cleared = bool(set(existing_confirmations) - set(new_confirmations)) or any(
+        nid not in new_confirmations for nid in new_python_ids
+    )
 
     merged_def_json = merged_plan.model_dump(mode="json")
     merged_params_json = [p.model_dump(mode="json") for p in merged_params]
@@ -1590,6 +1579,29 @@ async def notify_comment_mentions(
     if not matched:
         return 0
 
+    # 对齐 list_node_comments 读权边界：仅向对画布及全部依赖数据集具备实时读权的协作者发站内提及通知
+    authorized_matched: list[Employee] = []
+    for emp in matched:
+        if emp.account_id is None:
+            continue
+        emp_ctx = await _build_candidate_employee_context(
+            ctx,
+            db,
+            platform=platform,
+            employee=emp,
+        )
+        if not has_permission(emp_ctx, ANALYSIS_CANVAS_READ):
+            continue
+        emp_access = await canvas_access(emp_ctx, db, canvas)
+        if not emp_access.can_read:
+            continue
+        if await authorized_dependencies(emp_ctx, db, canvas.dataset_ids, project_id=canvas.project_id) is None:
+            continue
+        authorized_matched.append(emp)
+
+    if not authorized_matched:
+        return 0
+
     actor_name = await _get_actor_display_name(db, ctx.employee_id)
     canvas_name = (canvas.name or "").strip()[:120] or "分析画布"
     clean_node_id = (node_id or "").strip()[:64] or "node"
@@ -1597,7 +1609,7 @@ async def notify_comment_mentions(
     excerpt = collapsed_body[:200] if collapsed_body else "（评论内容）"
 
     notified_count = 0
-    for emp in matched:
+    for emp in authorized_matched:
         if emp.account_id is None:
             continue
         res = await notify(
@@ -1637,6 +1649,35 @@ class _DeliverableTargetInfo:
     can_edit: bool
     archived: bool
     project_role: AnalysisProjectRole | None
+
+
+async def _build_candidate_employee_context(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    platform: AsyncSession | None,
+    employee: Employee,
+) -> TenantContext:
+    """为同租户候选协作者/审核人构造实时 TenantContext，用于对齐读权判定。"""
+    grants = await load_tenant_grants(
+        db,
+        tenant_id=ctx.tenant_id,
+        employee_id=employee.id,
+        plan_permissions=ctx.plan_permissions,
+        platform_session=platform,
+    )
+    return TenantContext(
+        tenant_id=ctx.tenant_id,
+        tenant_code=ctx.tenant_code,
+        tenant_name=ctx.tenant_name,
+        account_id=employee.account_id,
+        employee_id=employee.id,
+        session_id=None,
+        session_version=1,
+        plan_permissions=ctx.plan_permissions,
+        request_id=ctx.request_id,
+        grants=grants,
+    )
 
 
 async def _load_deliverable_target(
@@ -1904,6 +1945,25 @@ async def create_deliverable_review(
             project_member_ids = await _load_project_member_employee_ids(db, target.project_id)
             if reviewer.id not in project_member_ids:
                 raise AppError(ErrorCode.VALIDATION_FAILED, "指定的审核人不是该分析项目的有效成员")
+        else:
+            reviewer_ctx = await _build_candidate_employee_context(
+                ctx,
+                db,
+                platform=platform,
+                employee=reviewer,
+            )
+            reviewer_target = await _load_deliverable_target(
+                reviewer_ctx,
+                db,
+                payload.target_kind,
+                payload.target_id,
+            )
+            if (
+                not has_permission(reviewer_ctx, ANALYSIS_CANVAS_READ)
+                or reviewer_target is None
+                or not reviewer_target.can_read
+            ):
+                raise AppError(ErrorCode.VALIDATION_FAILED, "指定的审核人无权查看该分析成果")
 
     # 按目标对象加事务级咨询锁，避免并发重复创建同一目标的 pending 工单触发底层唯一索引异常
     await db.execute(
@@ -2198,6 +2258,21 @@ async def decide_deliverable_review(
         )
         if not has_reviewer_capability:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号无权审核该分析成果")
+        if payload.decision == "approved":
+            if target is None:
+                raise AppError(
+                    ErrorCode.OBJECT_VERSION_CONFLICT,
+                    "待审核的分析成果已不存在，无法批准，请退回修改或撤回该审核工单",
+                )
+            if target.version != review.target_version:
+                raise AppError(
+                    ErrorCode.OBJECT_VERSION_CONFLICT,
+                    "待审核的分析成果版本已发生变更，当前版本与提审版本不一致，请退回修改并重新提审",
+                    detail={
+                        "review_target_version": review.target_version,
+                        "current_target_version": target.version,
+                    },
+                )
         new_status = (
             AnalysisDeliverableReviewStatus.APPROVED
             if payload.decision == "approved"

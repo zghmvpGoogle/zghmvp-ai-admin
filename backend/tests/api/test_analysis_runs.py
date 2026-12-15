@@ -25,6 +25,7 @@ from app.engine.analytics.isolated_plan import OnPort, Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, Pipe, WorkerCrashed
 from app.engine.analytics.sandbox import Limits, View
 from app.main import create_app
+from app.modules.analysis.quotas_service import PlanAnalysisLimits
 from app.modules.analysis.runs import RunTracker
 from app.modules.analysis.runs import status as run_status
 from tests.api.test_data_sources import _auth, _login_tenant, _make_settings
@@ -266,7 +267,15 @@ def test_run_control_and_audit(platform_admin_url: str) -> None:
 
 
 def test_pending_nodes_keep_their_own_start_times() -> None:
-    tracker = RunTracker(Mock(spec=TenantContext), Mock(spec=AsyncSession), uuid4(), LIMITS, None, candidate=True)
+    tracker = RunTracker(
+        Mock(spec=TenantContext),
+        Mock(spec=AsyncSession),
+        uuid4(),
+        LIMITS,
+        None,
+        candidate=True,
+        platform=Mock(spec=AsyncSession),
+    )
     with patch("app.modules.analysis.runs.monotonic", side_effect=[0, 0, 1, 2, 3, 4, 5, 6]):
         tracker.prepare(PlanGraph(filtered_lookup()), recipe=False)
         first, second, branch = tracker.status.nodes[:3]
@@ -312,14 +321,19 @@ def test_lookup_progress_and_audit_wait_for_label_verification(platform_admin_ur
     async def exercise(url: str) -> None:
         sample = await build_golden_sample(url)
         account = sample.accounts["王芳"]
-        ctx = Mock(spec=TenantContext, employee_id=account.employee_ids_by_tenant["A"])
+        ctx = Mock(
+            spec=TenantContext,
+            tenant_id=sample.tenants["A"].tenant_id,
+            employee_id=account.employee_ids_by_tenant["A"],
+        )
         ctx.require_human_account_id.return_value = account.account_id
+        platform_engine = create_async_engine(url, poolclass=NullPool)
         engine = create_async_engine(make_url(url).set(database=sample.tenants["A"].database_name), poolclass=NullPool)
         try:
-            async with AsyncSession(engine) as db:
+            async with AsyncSession(platform_engine) as platform, AsyncSession(engine) as db:
                 for tampered in (True, False):
                     identifier = uuid4()
-                    tracker = RunTracker(ctx, db, identifier, LIMITS, None, candidate=True)
+                    tracker = RunTracker(ctx, db, identifier, LIMITS, None, candidate=True, platform=platform)
                     if tampered:
                         with (
                             patch.object(Pipe, "read_frame", duplicate_group),
@@ -344,6 +358,7 @@ def test_lookup_progress_and_audit_wait_for_label_verification(platform_admin_ur
                         assert audited[node] == (expected, 0 if tampered else 2 if node else 4)
         finally:
             await engine.dispose()
+            await platform_engine.dispose()
             await cleanup_golden_sample(sample)
 
     with temporary_platform_database(platform_admin_url) as (_, url):
@@ -351,64 +366,83 @@ def test_lookup_progress_and_audit_wait_for_label_verification(platform_admin_ur
 
 
 def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
-    ctx = Mock(spec=TenantContext, employee_id=uuid4())
+    ctx = Mock(spec=TenantContext, tenant_id=uuid4(), employee_id=uuid4())
     ctx.require_human_account_id.return_value = uuid4()
     identifier = uuid4()
     limits = Limits(5, 64, 1, 5, 100, per_user=1)
+    platform_stub = Mock(spec=AsyncSession)
+    plan_limits_stub = PlanAnalysisLimits(
+        plan_id=uuid4(),
+        plan_code="lease_test",
+        plan_name="租期测试套餐",
+        max_analysis_projects=10,
+        max_analysis_concurrent_runs=limits.per_tenant,
+        max_analysis_schedules=10,
+        max_analysis_share_links=10,
+        analysis_history_retention_days=30,
+    )
+
+    async def _load_stub_plan_limits(*_args: object, **_kwargs: object) -> PlanAnalysisLimits:
+        return plan_limits_stub
 
     async def exercise(url: str) -> None:
         engine = create_async_engine(url, poolclass=NullPool)
-        async with AsyncSession(engine) as db, AsyncSession(engine) as other:
-            tracker = RunTracker(ctx, db, identifier, limits, None, candidate=True)
-            cancellation = asyncio.CancelledError("取消请求")
+        with patch("app.modules.analysis.runs.quotas_service.load_tenant_plan_analysis_limits", _load_stub_plan_limits):
+            async with AsyncSession(engine) as db, AsyncSession(engine) as other:
+                tracker = RunTracker(ctx, db, identifier, limits, None, candidate=True, platform=platform_stub)
+                cancellation = asyncio.CancelledError("取消请求")
 
-            async def run_and_disconnect() -> None:
-                async with tracker:
-                    await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-                    await tracker.protect_snapshot()
-                    await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
-                    await other.commit()
-                    with pytest.raises(AppError) as busy:
-                        await RunTracker(ctx, other, uuid4(), limits, None, candidate=True).__aenter__()
-                    assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
-                    await other.rollback()
-                    assert (await run_status(ctx, other, identifier, cancel=False)).state == "queued"
-                    await db.rollback()
-                    with patch("app.modules.analysis.runs.monotonic", return_value=10):
-                        await tracker.checkpoint()
-                        renewed = await other.scalar(text("SELECT expires_at FROM analysis_runs"))
-                        assert await other.scalar(text("SELECT expires_at > now() FROM analysis_runs"))
-                        await tracker.checkpoint()
-                        assert await other.scalar(text("SELECT expires_at FROM analysis_runs")) == renewed
-                    with patch("app.modules.analysis.runs.monotonic", return_value=11):
-                        await tracker.checkpoint()
-                        assert await other.scalar(text("SELECT expires_at FROM analysis_runs")) > renewed
-                    raise cancellation
+                async def run_and_disconnect() -> None:
+                    async with tracker:
+                        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                        await tracker.protect_snapshot()
+                        await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
+                        await other.commit()
+                        with pytest.raises(AppError) as busy:
+                            await RunTracker(
+                                ctx, other, uuid4(), limits, None, candidate=True, platform=platform_stub
+                            ).__aenter__()
+                        assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
+                        await other.rollback()
+                        assert (await run_status(ctx, other, identifier, cancel=False)).state == "queued"
+                        await db.rollback()
+                        with patch("app.modules.analysis.runs.monotonic", return_value=10):
+                            await tracker.checkpoint()
+                            renewed = await other.scalar(text("SELECT expires_at FROM analysis_runs"))
+                            assert await other.scalar(text("SELECT expires_at > now() FROM analysis_runs"))
+                            await tracker.checkpoint()
+                            assert await other.scalar(text("SELECT expires_at FROM analysis_runs")) == renewed
+                        with patch("app.modules.analysis.runs.monotonic", return_value=11):
+                            await tracker.checkpoint()
+                            assert await other.scalar(text("SELECT expires_at FROM analysis_runs")) > renewed
+                        raise cancellation
 
-            with pytest.raises(asyncio.CancelledError) as cancelled:
-                await run_and_disconnect()
-            assert cancelled.value is cancellation
-            result = await run_status(ctx, other, identifier, cancel=False)
-            assert result.state == "cancelled"
-            assert result.error_code == ErrorCode.ANALYSIS_CANCELLED
-            assert not await other.scalar(text("SELECT active FROM analysis_runs"))
+                with pytest.raises(asyncio.CancelledError) as cancelled:
+                    await run_and_disconnect()
+                assert cancelled.value is cancellation
+                result = await run_status(ctx, other, identifier, cancel=False)
+                assert result.state == "cancelled"
+                assert result.error_code == ErrorCode.ANALYSIS_CANCELLED
+                assert not await other.scalar(text("SELECT active FROM analysis_runs"))
 
-            # 模拟进程崩溃。宽限期内不回收，也不取得运行编号锁。
-            await other.execute(text("UPDATE analysis_runs SET active=true, expires_at=now()-interval '2 minutes'"))
-            await other.commit()
-            with pytest.raises(AppError) as busy:
-                await RunTracker(ctx, db, uuid4(), limits, None, candidate=True).__aenter__()
-            assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
-            assert await other.scalar(
-                text("SELECT pg_try_advisory_xact_lock(hashtextextended(id::text, 1)) FROM analysis_runs")
-            )
-            await db.rollback()
-            await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
-            await other.commit()
-            async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True):
-                assert not await other.scalar(
-                    text("SELECT count(*) FROM analysis_runs WHERE id=:id"), {"id": identifier}
+                # 模拟进程崩溃。宽限期内不回收，也不取得运行编号锁。
+                await other.execute(text("UPDATE analysis_runs SET active=true, expires_at=now()-interval '2 minutes'"))
+                await other.commit()
+                with pytest.raises(AppError) as busy:
+                    await RunTracker(
+                        ctx, db, uuid4(), limits, None, candidate=True, platform=platform_stub
+                    ).__aenter__()
+                assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
+                assert await other.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(id::text, 1)) FROM analysis_runs")
                 )
+                await db.rollback()
+                await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
+                await other.commit()
+                async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True, platform=platform_stub):
+                    assert not await other.scalar(
+                        text("SELECT count(*) FROM analysis_runs WHERE id=:id"), {"id": identifier}
+                    )
         await engine.dispose()
 
     with temporary_tenant_database(platform_admin_url) as (_, url):

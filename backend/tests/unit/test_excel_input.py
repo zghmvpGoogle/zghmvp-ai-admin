@@ -260,7 +260,8 @@ def test_disconnect_cancels_and_joins_parser() -> None:
             tracker.return_value.__aenter__.return_value.supervise = supervise
             with pytest.raises(AppError, match="已取消"):
                 await asyncio.wait_for(
-                    inspect(Mock(), Mock(), Limits(5, 64, 1, 2, 100), Mock(), AsyncMock(return_value=True)), timeout=3
+                    inspect(Mock(), Mock(), Mock(), Limits(5, 64, 1, 2, 100), Mock(), AsyncMock(return_value=True)),
+                    timeout=3,
                 )
             assert released.is_set()
 

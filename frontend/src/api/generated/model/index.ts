@@ -243,6 +243,7 @@ export * from './canvasThreeWayMergeApplyRequest';
 export * from './canvasThreeWayMergeApplyRequestLocalDefinition';
 export * from './canvasThreeWayMergeApplyRequestLocalParameters';
 export * from './canvasThreeWayMergeApplyRequestResolutions';
+export * from './canvasThreeWayMergeApplyRequestSqlConfirmations';
 export * from './canvasThreeWayMergeApplyResponse';
 export * from './canvasThreeWayMergeApplyResponseMergedDefinition';
 export * from './canvasThreeWayMergeApplyResponseMergedParametersItem';

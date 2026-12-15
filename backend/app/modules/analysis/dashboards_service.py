@@ -712,6 +712,8 @@ async def query_dashboard_data(
                 policy_overrides=task.policy_overrides,
             )
         except AppError as exc:
+            if exc.code in {ErrorCode.ANALYSIS_TENANT_BUSY, ErrorCode.ANALYSIS_USER_BUSY, ErrorCode.RATE_LIMITED}:
+                raise
             executed_results[widget_id] = (
                 _denied_widget(widget) if exc.code is ErrorCode.PERMISSION_DENIED else _error_widget(widget)
             )

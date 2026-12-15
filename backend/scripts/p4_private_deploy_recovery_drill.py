@@ -199,6 +199,7 @@ class DrillReport:
     """第四阶段私有化部署与冷备恢复演练结构化实测报告。"""
 
     git_sha: str
+    git_dirty: bool
     executed_at_utc: str
     pg_server_version: str
     pg_server_major: int
@@ -359,6 +360,25 @@ def _detect_git_sha() -> str:
     if proc.returncode != 0:
         return "unknown"
     return proc.stdout.strip() or "unknown"
+
+
+def _detect_git_dirty() -> bool:
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_root,
+            env=sanitized_git_env(extra={"LC_ALL": "C"}),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except OSError:
+        return True
+    if proc.returncode != 0:
+        return True
+    return bool(proc.stdout.strip())
 
 
 def _create_empty_database(admin_dsn: str, db_name: str, *, db_comment: str | None = None) -> None:
@@ -1328,6 +1348,7 @@ def run_private_deploy_recovery_drill(admin_url: str) -> DrillReport:
 
     return DrillReport(
         git_sha=_detect_git_sha(),
+        git_dirty=_detect_git_dirty(),
         executed_at_utc=datetime.now(UTC).isoformat(),
         pg_server_version=pg_server_version,
         pg_server_major=pg_server_major,

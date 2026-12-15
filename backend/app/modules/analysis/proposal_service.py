@@ -474,6 +474,7 @@ class Inferred:
 async def infer(
     ctx: TenantContext,
     db: AsyncSession,
+    platform: AsyncSession,
     base: dto.ProposalBase,
     changes: list[proposal.Change],
     vocabulary: proposal.Vocabulary,
@@ -483,7 +484,7 @@ async def infer(
     # 名额的登记与释放各自提交短事务。调用方尚未进入写守卫或持有任何行锁。
     await db.rollback()
     async with runs.RunTracker(
-        ctx, db, uuid4(), validation.analysis_limits(ctx), base.draft.canvas_id, candidate=True
+        ctx, db, uuid4(), validation.analysis_limits(ctx), base.draft.canvas_id, candidate=True, platform=platform
     ) as tracker:
         plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected, tracker)
         bindings = tuple(proposal.extract_field_bindings(changes, vocabulary))
@@ -499,7 +500,13 @@ async def infer(
 
 
 async def prepare_proposal(
-    ctx: TenantContext, db: AsyncSession, base: dto.ProposalBase, turn: AnalysisTurn, box: SecretBox, settings: Settings
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    base: dto.ProposalBase,
+    turn: AnalysisTurn,
+    box: SecretBox,
+    settings: Settings,
 ) -> Inferred:
     catalog, anchor, vocabulary = await proposal_input(ctx, db, base.draft.canvas_id, base)
     if (catalog, anchor) != (turn.catalog, turn.anchor):
@@ -521,7 +528,7 @@ async def prepare_proposal(
         )
     else:
         raise _conflict()
-    return await infer(ctx, db, base, changes, vocabulary, box, settings)
+    return await infer(ctx, db, platform, base, changes, vocabulary, box, settings)
 
 
 def _proposal_metadata_snapshot(
@@ -647,7 +654,7 @@ async def review_proposal(
             try:
                 _, _, vocabulary = await proposal_input(ctx, db, snapshot.canvas_id, base)
                 changes = [proposal.Change.model_validate(c) for c in snapshot.operations]
-                checked = await infer(ctx, db, base, changes, vocabulary, box, settings)
+                checked = await infer(ctx, db, platform, base, changes, vocabulary, box, settings)
             except (AppError, ValueError, KeyError) as exc:
                 if isinstance(exc, AppError) and exc.code not in {
                     ErrorCode.VALIDATION_FAILED,

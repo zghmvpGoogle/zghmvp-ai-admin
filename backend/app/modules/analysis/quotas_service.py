@@ -207,6 +207,10 @@ async def enforce_analysis_share_link_quota(
                 sa.select(sa.func.count(AnalysisShareLink.id)).where(
                     AnalysisShareLink.revoked_at.is_(None),
                     AnalysisShareLink.expires_at > current_time,
+                    sa.or_(
+                        AnalysisShareLink.max_views.is_(None),
+                        AnalysisShareLink.view_count < AnalysisShareLink.max_views,
+                    ),
                 )
             )
         ).scalar_one()
@@ -574,6 +578,10 @@ async def get_analysis_quotas_summary(
                 sa.select(sa.func.count(AnalysisShareLink.id)).where(
                     AnalysisShareLink.revoked_at.is_(None),
                     AnalysisShareLink.expires_at > current_time,
+                    sa.or_(
+                        AnalysisShareLink.max_views.is_(None),
+                        AnalysisShareLink.view_count < AnalysisShareLink.max_views,
+                    ),
                 )
             )
         ).scalar_one()

@@ -63,8 +63,8 @@ class RunTracker:
         canvas: UUID | None,
         *,
         candidate: bool,
+        platform: AsyncSession,
         stream: RunStream | None = None,
-        platform: AsyncSession | None = None,
     ) -> None:
         self.stream = stream
         self.ctx, self.db, self.limits = ctx, db, limits
@@ -84,13 +84,11 @@ class RunTracker:
     async def __aenter__(self) -> RunTracker:
         db = self.db
         account = self.ctx.require_human_account_id()
-        effective_per_tenant = self.limits.per_tenant
-        if self.platform is not None:
-            plan_limits = await quotas_service.load_tenant_plan_analysis_limits(self.platform, self.ctx.tenant_id)
-            effective_per_tenant = quotas_service.compute_effective_tenant_concurrency(
-                plan_limit=plan_limits.max_analysis_concurrent_runs,
-                config_limit=self.limits.per_tenant,
-            )
+        plan_limits = await quotas_service.load_tenant_plan_analysis_limits(self.platform, self.ctx.tenant_id)
+        effective_per_tenant = quotas_service.compute_effective_tenant_concurrency(
+            plan_limit=plan_limits.max_analysis_concurrent_runs,
+            config_limit=self.limits.per_tenant,
+        )
         # 租户独库，准入锁只覆盖清理、计数和登记，绝不持准入锁取数或计算。
         await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_runs', 0))"))
         # WHERE 不保证求值顺序。用 CASE 限定只有超过宽限期的活跃行才尝试获取取数锁。

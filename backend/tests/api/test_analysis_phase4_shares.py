@@ -6,8 +6,10 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -29,6 +31,8 @@ from app.auth.tenant_audit import TenantAuditAction
 from app.core.config_registry import ANALYSIS_EXTERNAL_SHARING_MODES_KEY
 from app.core.config_store import ConfigStore, bind_config_store
 from app.core.errors import AppError, ErrorCode
+from app.core.logging import JsonLogFormatter
+from app.core.redaction import redact_text, redact_url, redact_value
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin
 from app.db.platform.plans import Plan as PlatformPlan
@@ -454,7 +458,7 @@ def test_share_link_schema_frame_ancestors_headers_ip_hash_and_rate_limit() -> N
     )
     with bind_config_store(unready_store), pytest.raises(AppError) as unready_exc:
         asyncio.run(shares_service.read_tenant_external_sharing_policy(UUID(int=9)))
-    assert unready_exc.value.code is ErrorCode.AI_UNAVAILABLE
+    assert unready_exc.value.code is ErrorCode.SYSTEM_MAINTENANCE
 
 
 # ---------------------------------------------------------------------------
@@ -1163,6 +1167,165 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                     },
                 )
                 assert within_quota.status_code == 200, within_quota.text
+        finally:
+            shares_service.reset_public_share_rate_limiter()
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_public_share_token_redacted_from_access_logs_and_exhausted_quota_released(
+    platform_admin_url: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """回归验证：
+    1) 外链明文令牌绝不写入 RequestIdMiddleware app.access 访问日志、JsonLogFormatter 输出或 redact_url；
+    2) max_views 已耗尽的外链不再占用商业套餐 max_analysis_share_links 配额。
+    """
+    sample_token = "shr_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+    assert sample_token not in redact_text(f"/api/v1/public/analysis-shares/demo/{sample_token}")
+    assert sample_token not in redact_url(f"https://app.example.com/share/demo/{sample_token}?embed=true")
+    redacted_dict = redact_value(
+        {"share_token": sample_token, "path": f"/api/v1/public/analysis-shares/demo/{sample_token}"}
+    )
+    assert isinstance(redacted_dict, dict)
+    assert sample_token not in str(redacted_dict)
+
+    storage_root = tmp_path / "files_p4_share_log_redact"
+    storage_root.mkdir()
+    with temporary_platform_database(platform_admin_url) as (_, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        tenant_a = sample.tenants["A"]
+        settings = _make_settings(p_url, secrets.token_hex(32), generate_encryption_key()).model_copy(
+            update={"file_storage_root": storage_root}
+        )
+        t0 = datetime(2026, 12, 20, 10, 0, 0, tzinfo=UTC)
+        now_box = [t0]
+
+        p_eng = create_engine(p_url, poolclass=NullPool)
+        try:
+            with p_eng.begin() as conn:
+                conn.execute(
+                    sa.update(PlatformPlan).where(PlatformPlan.id == sample.plan_id).values(max_analysis_share_links=1)
+                )
+        finally:
+            p_eng.dispose()
+
+        app = create_app(settings=settings)
+        app.dependency_overrides[get_clock] = lambda: lambda: now_box[0]
+        shares_service.reset_public_share_rate_limiter()
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_hdr = _auth(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                _set_tenant_sharing_modes(client, admin_hdr, "link")
+
+                proj_resp = client.post(
+                    f"{ANALYSIS}/projects",
+                    headers=admin_hdr,
+                    json={"name": "外链脱敏与配额项目"},
+                )
+                assert proj_resp.status_code == 200, proj_resp.text
+                project_id = str(proj_resp.json()["id"])
+                proj_detail = client.get(f"{ANALYSIS}/projects/{project_id}", headers=admin_hdr)
+                assert proj_detail.status_code == 200, proj_detail.text
+                admin_emp = str(proj_detail.json()["members"][0]["grantee_id"])
+                ds_id, _ = _create_market_file_dataset(
+                    client,
+                    admin_hdr,
+                    name="脱敏测试数据集",
+                    project_id=project_id,
+                    policies=[
+                        {
+                            "project_id": project_id,
+                            "grantee_type": "employee",
+                            "grantee_id": str(admin_emp),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "allowed_operations": ["read", "run", "export"],
+                            "model_access_level": "summary",
+                        }
+                    ],
+                )
+                canvas_id = _create_agg_canvas(
+                    client,
+                    admin_hdr,
+                    name="脱敏测试画布",
+                    dataset_id=ds_id,
+                    project_id=project_id,
+                )
+                report_id, _ = _create_published_report(
+                    client,
+                    admin_hdr,
+                    title="脱敏测试静态报告",
+                    canvas_id=canvas_id,
+                    project_id=project_id,
+                )
+
+                created = client.post(
+                    _SHARE_LINKS_URL,
+                    headers=admin_hdr,
+                    json={
+                        "target_kind": "report_snapshot",
+                        "target_id": report_id,
+                        "title": "单次访问脱敏测试外链",
+                        "expires_at": (now_box[0] + timedelta(days=1)).isoformat(),
+                        "max_views": 1,
+                    },
+                )
+                assert created.status_code == 200, created.text
+                raw_token = str(created.json()["share_token"])
+                assert raw_token.startswith("shr_")
+
+                # 达到套餐上限 1 时新建必须被 403 PLAN_LIMIT_EXCEEDED 拦截（统一走 quotas_service）
+                blocked_quota = client.post(
+                    _SHARE_LINKS_URL,
+                    headers=admin_hdr,
+                    json={
+                        "target_kind": "report_snapshot",
+                        "target_id": report_id,
+                        "expires_at": (now_box[0] + timedelta(days=1)).isoformat(),
+                    },
+                )
+                assert blocked_quota.status_code == 403, blocked_quota.text
+                assert blocked_quota.json()["code"] == ErrorCode.PLAN_LIMIT_EXCEEDED.value
+
+                # 捕获 app.access 日志：分别执行一次放行 200 与一次耗尽拒绝 404，均严禁出现明文令牌
+                formatter = JsonLogFormatter()
+                with caplog.at_level(logging.INFO, logger="app.access"):
+                    caplog.clear()
+                    ok_pub = client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{raw_token}")
+                    assert ok_pub.status_code == 200, ok_pub.text
+                    exhausted_pub = client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{raw_token}")
+                    assert exhausted_pub.status_code == 404, exhausted_pub.text
+
+                    access_records = [r for r in caplog.records if r.name == "app.access"]
+                    assert len(access_records) >= 2
+                    for rec in access_records:
+                        rec_path = str(getattr(rec, "path", ""))
+                        assert raw_token not in rec_path
+                        assert raw_token not in rec.getMessage()
+                        formatted = formatter.format(rec)
+                        assert raw_token not in formatted
+                        assert f"/api/v1/public/analysis-shares/{tenant_a.code}/[凭据]" in formatted
+
+                # max_views=1 耗尽后，套餐配额与用量汇总均自动释放，允许创建新外链
+                quotas_after = client.get(f"{ANALYSIS}/quotas", headers=admin_hdr)
+                assert quotas_after.status_code == 200, quotas_after.text
+                share_item = next(i for i in quotas_after.json()["items"] if i["key"] == "analysis_share_links")
+                assert share_item["used"] == 0
+
+                recreated = client.post(
+                    _SHARE_LINKS_URL,
+                    headers=admin_hdr,
+                    json={
+                        "target_kind": "report_snapshot",
+                        "target_id": report_id,
+                        "expires_at": (now_box[0] + timedelta(days=1)).isoformat(),
+                    },
+                )
+                assert recreated.status_code == 200, recreated.text
         finally:
             shares_service.reset_public_share_rate_limiter()
             asyncio.run(dispose_all_tenant_engines())

@@ -11091,7 +11091,8 @@ export const ApplyCanvasThreeWayMergeBody = zod.object({
   "local_name": zod.union([zod.string().max(applyCanvasThreeWayMergeBodyLocalNameOneMax),zod.null()]).optional().describe('可选：本地修改后的画布名称'),
   "local_parameters": zod.union([zod.array(zod.record(zod.string(), zod.unknown())),zod.null()]).optional().describe('可选：本地修改后的配方参数列表'),
   "expected_server_version": zod.int().min(applyCanvasThreeWayMergeBodyExpectedServerVersionMin).describe('期望的服务端当前版本号（乐观锁校验）'),
-  "resolutions": zod.record(zod.string(), zod.enum(['use_server', 'use_local'])).optional().describe('逐项冲突的人工裁决映射（conflict_key -> use_server / use_local）')
+  "resolutions": zod.record(zod.string(), zod.enum(['use_server', 'use_local'])).optional().describe('逐项冲突的人工裁决映射（conflict_key -> use_server / use_local）'),
+  "sql_confirmations": zod.record(zod.string(), zod.string()).optional().describe('AI 起草 SQL 节点的人工核对确认摘要映射（node_id -> sql_sha256）')
 }).describe('画布三方冲突合并正式落盘请求（带服务端版本乐观锁与逐项冲突裁决）。')
 
 export const applyCanvasThreeWayMerge200ResponseBaseVersionMin = 1;

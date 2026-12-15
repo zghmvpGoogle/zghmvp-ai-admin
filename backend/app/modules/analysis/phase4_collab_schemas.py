@@ -157,6 +157,10 @@ class CanvasThreeWayMergeApplyRequest(CanvasThreeWayMergePreviewRequest):
         default_factory=dict,
         description="逐项冲突的人工裁决映射（conflict_key -> use_server / use_local）",
     )
+    sql_confirmations: dict[str, str] = Field(
+        default_factory=dict,
+        description="AI 起草 SQL 节点的人工核对确认摘要映射（node_id -> sql_sha256）",
+    )
 
 
 class CanvasThreeWayMergeApplyResponse(Strict):

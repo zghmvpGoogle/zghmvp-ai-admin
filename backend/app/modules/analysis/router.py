@@ -2901,9 +2901,11 @@ async def apply_canvas_merge(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    box: SecretBoxDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> p4c.CanvasThreeWayMergeApplyResponse:
-    return await service.apply_canvas_three_way_merge(ctx, db, platform, canvas_id, payload, clock)
+    return await service.apply_canvas_three_way_merge(ctx, db, platform, canvas_id, payload, box, settings, clock)
 
 
 @router.post(
@@ -3089,18 +3091,24 @@ async def get_public_analysis_share(
     client_ip = get_client_ip() or (request.client.host if request.client else None)
     referer_origin = request.headers.get("origin") or request.headers.get("referer")
     engine_pool = getattr(request.app.state, "tenant_engine_pool", None)
-    payload, security_headers = await service.access_public_share_link(
-        platform,
-        tenant_code,
-        token,
-        is_embed=embed,
-        client_ip=client_ip,
-        referer_origin=referer_origin,
-        box=box,
-        settings=settings,
-        clock=clock,
-        engine_pool=engine_pool,
-    )
+    try:
+        payload, security_headers = await service.access_public_share_link(
+            platform,
+            tenant_code,
+            token,
+            is_embed=embed,
+            client_ip=client_ip,
+            referer_origin=referer_origin,
+            box=box,
+            settings=settings,
+            clock=clock,
+            engine_pool=engine_pool,
+        )
+    except AppError:
+        raise
+    except Exception:
+        default_headers = service.build_public_share_security_headers(allow_embed=False)
+        raise AppError(ErrorCode.NOT_FOUND, "分享链接不存在或已失效", headers=default_headers) from None
     for header_name, header_value in security_headers.items():
         response.headers[header_name] = header_value
     return payload

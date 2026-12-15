@@ -1117,6 +1117,54 @@ def test_tenant_analysis_quotas_summary_and_enforcement_api(platform_admin_url: 
                     finally:
                         await t_eng.dispose()
 
+                # 为数据集授予当前管理员 read/run/export 策略，确保导出与大盘路径到达 RunTracker 并发门禁
+                p1_detail = client.get(f"/api/v1/tenant/analysis/projects/{project1_id}", headers=hdr)
+                assert p1_detail.status_code == 200, p1_detail.text
+                admin_emp_id = str(p1_detail.json()["members"][0]["grantee_id"])
+                pol_resp = client.put(
+                    f"/api/v1/tenant/analysis/datasets/{dataset_id}/policies",
+                    headers=hdr,
+                    json={
+                        "version": 1,
+                        "policies": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": admin_emp_id,
+                                "effect": "allow",
+                                "row_scope_mode": "department_domain",
+                                "allowed_operations": ["read", "run", "export"],
+                                "model_access_level": "summary",
+                            }
+                        ],
+                    },
+                )
+                assert pol_resp.status_code == 200, pol_resp.text
+
+                # 准备仪表盘用于验证导出与仪表盘取数路径同样受套餐并发上限约束（不得绕过 RunTracker.platform）
+                dash_resp = client.post(
+                    "/api/v1/tenant/analysis/dashboards",
+                    headers=hdr,
+                    json={
+                        "name": "并发限流验证大盘",
+                        "layout": {
+                            "columns": 12,
+                            "widgets": [
+                                {
+                                    "widget_id": "w_dept",
+                                    "title": "部门数",
+                                    "widget_type": "table",
+                                    "canvas_id": canvas_id,
+                                    "node_id": "src",
+                                    "port": "output",
+                                }
+                            ],
+                        },
+                        "global_filters": [],
+                    },
+                )
+                assert dash_resp.status_code == 200, dash_resp.text
+                dash_id = dash_resp.json()["id"]
+
                 asyncio.run(_insert_active_run())
                 try:
                     busy_resp = client.post(
@@ -1126,6 +1174,29 @@ def test_tenant_analysis_quotas_summary_and_enforcement_api(platform_admin_url: 
                     )
                     assert busy_resp.status_code == 429, busy_resp.text
                     assert busy_resp.json()["code"] == ErrorCode.ANALYSIS_TENANT_BUSY.value
+
+                    # 导出路径（export_service._execute_target_node_full）同样受套餐并发上限 1 约束
+                    export_busy = client.post(
+                        f"/api/v1/tenant/analysis/canvases/{canvas_id}/exports",
+                        headers=hdr,
+                        json={
+                            "version": 1,
+                            "node_id": "src",
+                            "port": "output",
+                            "export_format": "csv",
+                        },
+                    )
+                    assert export_busy.status_code == 429, export_busy.text
+                    assert export_busy.json()["code"] == ErrorCode.ANALYSIS_TENANT_BUSY.value
+
+                    # 仪表盘取数路径同样受套餐并发上限 1 约束
+                    dash_busy = client.post(
+                        f"/api/v1/tenant/analysis/dashboards/{dash_id}/query",
+                        headers=hdr,
+                        json={},
+                    )
+                    assert dash_busy.status_code == 429, dash_busy.text
+                    assert dash_busy.json()["code"] == ErrorCode.ANALYSIS_TENANT_BUSY.value
                 finally:
                     asyncio.run(_delete_active_run())
         finally:
