@@ -23,7 +23,7 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _make_streaming_model,
     _seed_ai_chat_route,
 )
-from tests.api.test_analysis_chat import ANALYSIS, CHAT
+from tests.api.test_analysis_chat import ANALYSIS, CHAT, set_tenant_model_tier_grants
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import GOLDEN_ACCOUNT_PASSWORD, build_golden_sample, cleanup_golden_sample
 
@@ -33,7 +33,7 @@ def test_code_drafts_and_authorization(platform_admin_url: str, tmp_path: Path) 
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         requests: list[str] = []
         intent = "sql_count"
         code = "SELECT F1, count(*) FROM dataset GROUP BY F1"
@@ -71,6 +71,7 @@ def test_code_drafts_and_authorization(platform_admin_url: str, tmp_path: Path) 
                     )
 
                 author = login(tenant.initial_admin_username)
+                set_tenant_model_tier_grants(client, author, {model_id: "summary"})
                 peer = login(sample.accounts["王芳"].username)
                 grants = [
                     {

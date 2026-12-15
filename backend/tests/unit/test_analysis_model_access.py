@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.analysis import AnalysisTurn, Catalog, Fact, Facts
 from app.ai.gateway import GatewayModel, ResolvedModelTarget, ResolvedSceneRoute
+from app.core.config_store import ConfigStoreNotReady
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiKeySource, AiModelCallOutcome, AiProviderCode, AiScene
 from app.db.tenant.analysis import DatasetModelAccessLevel
@@ -34,6 +35,8 @@ from app.modules.analysis.model_access import (
     min_model_access_level,
     model_access_label_zh,
     parse_model_access_level,
+    read_tenant_allowed_model_access_levels,
+    read_tenant_model_tier_grants,
     required_level_for_purpose,
     resolve_effective_model_access,
     select_qualified_model_candidate,
@@ -477,6 +480,33 @@ def test_gateway_failover_revalidates_backup_before_sending_and_releases_quota(
     }
     checked_targets: list[tuple[UUID, bool]] = []
 
+    # 配置中心未就绪时必须严格 Fail-Fast（抛出 AI_UNAVAILABLE），严禁 fail-open 放开全部档位。
+    monkeypatch.setattr(
+        "app.modules.analysis.model_access.get_tenant_config_value",
+        lambda _key, _tenant_id: (_ for _ in ()).throw(ConfigStoreNotReady("not ready")),
+    )
+    monkeypatch.setattr(
+        "app.modules.analysis.model_access.get_tenant_override_config_value",
+        lambda _key, _tenant_id: (_ for _ in ()).throw(ConfigStoreNotReady("not ready")),
+    )
+    with pytest.raises(AppError) as levels_err:
+        read_tenant_allowed_model_access_levels(tenant_id)
+    assert levels_err.value.code is ErrorCode.AI_UNAVAILABLE
+
+    with pytest.raises(AppError) as grants_err:
+        read_tenant_model_tier_grants(tenant_id)
+    assert grants_err.value.code is ErrorCode.AI_UNAVAILABLE
+
+    # 持久化配置就绪后，新接入未登记模型默认 NONE（ADR 0024 Q16）。
+    monkeypatch.setattr(
+        "app.modules.analysis.model_access.read_tenant_allowed_model_access_levels",
+        lambda _tid: frozenset(MODEL_ACCESS_ORDER),
+    )
+    monkeypatch.setattr(
+        "app.modules.analysis.model_access.read_tenant_model_tier_grants",
+        lambda _tid: tier_grants,
+    )
+
     async def authorize_target(
         model_id: UUID,
         model_name: str,
@@ -492,7 +522,6 @@ def test_gateway_failover_revalidates_backup_before_sending_and_releases_quota(
             tenant_id=tenant_id,
             sources=(source,),
             purpose="summary_qa",
-            model_tier_grants=tier_grants,
         )
         assert decision.used_model_id is not None
         return decision.effective_level.value, decision.used_model_id
@@ -533,7 +562,9 @@ def test_gateway_failover_revalidates_backup_before_sending_and_releases_quota(
     # 主模型与备选模型均经过重验；主模型触发过 429，但降权备选模型一次也未被调用！
     assert checked_targets == [(primary_id, False), (backup_id, True)]
     assert calls == ["primary-model"]
-    # 最终一次 _finalize_call 必须以 AUTH_FAILED 审计并释放预扣配额（release_reservation=True）。
+    # 最终一次 _finalize_call 必须以 AUTH_FAILED 审计并释放预扣配额（release_reservation=True），
+    # 且切备被拒时审计档位已重置为 none（绝不残留主模型旧档位）。
     assert finalize_mock.await_count == 2
     assert finalize_mock.await_args_list[-1].kwargs["outcome"] is AiModelCallOutcome.AUTH_FAILED
     assert finalize_mock.await_args_list[-1].kwargs["release_reservation"] is True
+    assert gateway.analysis.audit["effective_model_access_level"] == "none"

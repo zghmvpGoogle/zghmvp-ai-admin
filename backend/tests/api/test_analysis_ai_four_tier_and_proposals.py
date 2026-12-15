@@ -28,8 +28,9 @@ from app.db.ai_enums import AiProviderCode, AiScene
 from app.db.platform.accounts import PlatformAccount, PlatformAdmin, PlatformAdminStatus
 from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider, AiQuotaMonth
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
-from app.db.tenant.analysis import AnalysisCanvas, AnalysisDraft, DatasetModelAccessLevel
-from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.ai import AiRun
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDraft
+from app.db.tenant.audit import TenantAuditEvent, TenantAuditOutcome
 from app.db.tenant.employees import Employee
 from app.main import create_app
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
@@ -40,7 +41,7 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _parse_sse_events,
     _seed_ai_chat_route,
 )
-from tests.api.test_analysis_chat import ANALYSIS, CHAT
+from tests.api.test_analysis_chat import ANALYSIS, CHAT, set_tenant_model_tier_grants
 from tests.api.test_data_sources import _temporary_external_pg_db
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import GOLDEN_ACCOUNT_PASSWORD, build_golden_sample, cleanup_golden_sample
@@ -202,6 +203,7 @@ def test_pure_file_field_bound_proposal_and_upstream_invalidation(
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, admin_headers, {model_id: "summary"})
                 # 后台预先存在一个无关的部门数据集，验证纯文件提案绝不会误选或触碰它。
                 unrelated = client.post(
                     f"{ANALYSIS}/datasets",
@@ -429,7 +431,7 @@ def test_authorized_external_table_field_bindings_hidden_columns_and_clarificati
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
 
         model_requests: list[str] = []
 
@@ -488,6 +490,7 @@ def test_authorized_external_table_field_bindings_hidden_columns_and_clarificati
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, admin_headers, {model_id: "summary"})
                 ds_src = client.post(
                     "/api/v1/tenant/data-sources",
                     headers=admin_headers,
@@ -676,6 +679,52 @@ def test_authorized_external_table_field_bindings_hidden_columns_and_clarificati
                 assert hidden_clar["status"] == "clarification_needed"
                 assert all(d["column"] != "secret_cost" for d in hidden_clar["available_dimensions"])
                 assert all(e.get("type") != "data-analysis-proposal" for e in hidden_events)
+
+                # 4. 澄清分支绝不吞掉 AppError 或跳过画布/数据集访问校验，也绝不写入 AiRun。
+                canvas_resp = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=wf_headers,
+                    json={"name": "澄清权限校验画布", "definition": make_base()["draft"]["definition"]},
+                )
+                assert canvas_resp.status_code == 200, canvas_resp.text
+                canvas_id = canvas_resp.json()["id"]
+                canvas_cid = client.post(CHAT, headers=wf_headers, json={"canvas_id": canvas_id}).json()[
+                    "conversation_id"
+                ]
+
+                # 撤销王芳对该外部表的数据集策略授权后，无论是否带 proposal，澄清问句都必须拒绝且零新增 AiRun。
+                revoke_ver = client.get(f"{ANALYSIS}/datasets/{dataset_id}/policies", headers=admin_headers).json()[
+                    "version"
+                ]
+                revoke_resp = client.put(
+                    f"{ANALYSIS}/datasets/{dataset_id}/policies",
+                    headers=admin_headers,
+                    json={"version": revoke_ver, "policies": []},
+                )
+                assert revoke_resp.status_code == 200, revoke_resp.text
+
+                with t_engine.connect() as conn:
+                    runs_before_revoke = conn.execute(select(sa.func.count(AiRun.id))).scalar_one()
+
+                model_requests.clear()
+                revoked_prop_clar = client.post(
+                    chat_url,
+                    headers=wf_headers,
+                    json={"question": "计算门店覆盖率", "proposal": make_base()},
+                )
+                assert revoked_prop_clar.status_code in {403, 404}, revoked_prop_clar.text
+                assert model_requests == []
+
+                revoked_canvas_clar = client.post(
+                    f"{CHAT}/{canvas_cid}/chat",
+                    headers=wf_headers,
+                    json={"question": "计算门店覆盖率"},
+                )
+                assert revoked_canvas_clar.status_code in {403, 404}, revoked_canvas_clar.text
+                assert model_requests == []
+
+                with t_engine.connect() as conn:
+                    assert conn.execute(select(sa.func.count(AiRun.id))).scalar_one() == runs_before_revoke
         finally:
             asyncio.run(cleanup_golden_sample(sample))
 
@@ -878,6 +927,25 @@ def test_four_tier_model_access_failover_revalidation_and_revocation(
                 cid = client.post(CHAT, headers=wf_headers, json={"canvas_id": canvas_id}).json()["conversation_id"]
                 chat_url = f"{CHAT}/{cid}/chat"
 
+                # 0. 新接入主模型在未写入租户持久化授权前默认 none，必须直接 403 拒绝（0 次模型调用）并记 DENIED 审计。
+                called_models.clear()
+                ungranted_primary = client.post(chat_url, headers=wf_headers, json={"question": "解释当前画布结构"})
+                assert ungranted_primary.status_code == 403, ungranted_primary.text
+                assert ungranted_primary.json()["code"] == "PERMISSION_DENIED"
+                assert called_models == []
+                with t_engine.connect() as conn:
+                    denied_outcome, denied_detail = conn.execute(
+                        select(TenantAuditEvent.outcome, TenantAuditEvent.detail)
+                        .where(TenantAuditEvent.action == "ai.analysis_egress")
+                        .order_by(TenantAuditEvent.occurred_at.desc(), TenantAuditEvent.id.desc())
+                        .limit(1)
+                    ).one()
+                    assert denied_outcome == TenantAuditOutcome.DENIED.value
+                    assert denied_detail["effective_model_access_level"] == "none"
+
+                # 通过正式租户设置接口仅授权主模型到 summary（新接入备选模型保持未授权 -> 默认 none）。
+                set_tenant_model_tier_grants(client, admin_headers, {primary_id: "summary"})
+
                 # 1. 策略为 none -> 禁止任何模型调用（403 PERMISSION_DENIED，0 次调用）。
                 set_wf_policy("none")
                 called_models.clear()
@@ -910,8 +978,8 @@ def test_four_tier_model_access_failover_revalidation_and_revocation(
                 assert denied_summary.json()["code"] == "PERMISSION_DENIED"
                 assert called_models == []
 
-                # 3. 策略为 summary + 主备切换重验：主模型获准 summary、备选模型仅获准 schema。
-                # 主模型 429 失败切备时，备选模型档位不足必须立即停止发送，备选模型 0 次调用！
+                # 3a. 策略为 summary + 主备切换重验：主模型已获准 summary，备选模型尚未获租户授权（默认 none）。
+                # 主模型 429 切备时必须重验并立即停发，备选模型 0 次调用、释放配额且审计档位重置为 none。
                 set_wf_policy("summary")
                 exec_sum = client.post(
                     f"{ANALYSIS}/canvases/{canvas_id}/execute", headers=wf_headers, json={"version": 1}
@@ -919,11 +987,38 @@ def test_four_tier_model_access_failover_revalidation_and_revocation(
                 assert exec_sum.status_code == 200, exec_sum.text
                 ev_summary = exec_sum.json()["nodes"][1]["evidence"]
 
-                app.state.analysis_model_tier_grants = {
-                    primary_id: DatasetModelAccessLevel.SUMMARY,
-                    backup_id: DatasetModelAccessLevel.SCHEMA,
-                }
                 primary_fail_429 = True
+                called_models.clear()
+                failover_ungranted = client.post(
+                    chat_url,
+                    headers=wf_headers,
+                    json={"question": "解读本次汇总结果", "evidence": ev_summary},
+                )
+                assert failover_ungranted.status_code == 200, failover_ungranted.text
+                ungranted_events = _parse_sse_events(failover_ungranted.text)
+                ungranted_errs = [e for e in ungranted_events if e.get("type") == "data-ai-error"]
+                assert len(ungranted_errs) == 1, ungranted_events
+                assert ungranted_errs[0]["data"]["code"] == "PERMISSION_DENIED"
+                assert ungranted_errs[0]["data"]["detail"]["reason"] == "fallback_model_tier_insufficient"
+                assert called_models == [primary_id]
+                assert backup_id not in called_models
+                with t_engine.connect() as conn:
+                    backup_outcome, backup_detail = conn.execute(
+                        select(TenantAuditEvent.outcome, TenantAuditEvent.detail)
+                        .where(TenantAuditEvent.action == "ai.analysis_egress")
+                        .order_by(TenantAuditEvent.occurred_at.desc(), TenantAuditEvent.id.desc())
+                        .limit(1)
+                    ).one()
+                    assert backup_outcome == TenantAuditOutcome.DENIED.value
+                    assert backup_detail["model_id"] == str(backup_id)
+                    assert backup_detail["effective_model_access_level"] == "none"
+
+                # 3b. 备选模型仅获准 schema（低于 summary）时，主模型 429 切备仍必须立即停发并释放配额。
+                set_tenant_model_tier_grants(
+                    client,
+                    admin_headers,
+                    {primary_id: "summary", backup_id: "schema"},
+                )
                 called_models.clear()
                 failover_blocked = client.post(
                     chat_url,
@@ -951,10 +1046,11 @@ def test_four_tier_model_access_failover_revalidation_and_revocation(
                     assert int(reserved or 0) == 0
 
                 # 4. 备选模型升权到 summary 后，主模型 429 切备重验通过，返回 used_model_id=backup 与 fact_citations。
-                app.state.analysis_model_tier_grants = {
-                    primary_id: DatasetModelAccessLevel.SUMMARY,
-                    backup_id: DatasetModelAccessLevel.SUMMARY,
-                }
+                set_tenant_model_tier_grants(
+                    client,
+                    admin_headers,
+                    {primary_id: "summary", backup_id: "summary"},
+                )
                 called_models.clear()
                 failover_ok = client.post(
                     chat_url,
@@ -996,7 +1092,7 @@ def test_quota_exhaustion_preserves_canvas_draft_audit_and_persistent_file_stale
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
 
         model_calls = 0
 
@@ -1045,6 +1141,7 @@ def test_quota_exhaustion_preserves_canvas_draft_audit_and_persistent_file_stale
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, admin_headers, {model_id: "summary"})
                 # 1. 创建持久化文件数据集（A 批，input_version=1）并授予管理员 summary 策略。
                 batch1_csv = "品牌,价格\n品牌甲,100\n品牌乙,200\n"
                 file_ds = client.post(

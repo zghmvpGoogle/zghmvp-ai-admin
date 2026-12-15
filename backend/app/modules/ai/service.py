@@ -91,6 +91,7 @@ from app.db.ai_enums import (
     AiConfirmationState,
     AiConversationPurgeReason,
     AiKeySource,
+    AiModelCallOutcome,
     AiRunStatus,
     AiRunType,
     AiScene,
@@ -1040,7 +1041,6 @@ async def stream_ai_chat(
     inner_model_builder: InnerModelBuilder | None = None,
     extra_tools: Sequence[RegisteredAiTool] = (),
     platform_listener: PlatformNotifyListener | None = None,
-    model_tier_grants: Mapping[UUID, object] | None = None,
 ) -> StreamingResponse:
     """流式对话与审批续跑主入口（所有流前校验均以标准 JSON ErrorResponse 返回）。"""
     employee_id = _require_employee_id(ctx)
@@ -1120,7 +1120,6 @@ async def stream_ai_chat(
                 secret_box=secret_box,
                 settings=settings,
                 retry_limit=runtime_params.read_tool_retries,
-                model_tier_grants=model_tier_grants,
             )
             user_title_candidate = analysis.question
             clean_user_message = {
@@ -1206,16 +1205,41 @@ async def stream_ai_chat(
         )
         # 分析场景流前四档模型访问校验与平台月配额预检：不合格或配额耗尽立即停止新增调用，保留已有画布与审计。
         if analysis is not None:
-            analysis_service.ensure_model_target_authorized(
-                model_id=route.primary.model_id,
-                model_name=route.primary.model_name,
-                provider_code=route.primary.provider_code.value,
-                is_backup=False,
-                tenant_id=ctx.tenant_id,
-                sources=analysis.source_access_inputs,
-                purpose=analysis.purpose,
-                model_tier_grants=model_tier_grants,
-            )
+            try:
+                analysis_service.ensure_model_target_authorized(
+                    model_id=route.primary.model_id,
+                    model_name=route.primary.model_name,
+                    provider_code=route.primary.provider_code.value,
+                    is_backup=False,
+                    tenant_id=ctx.tenant_id,
+                    sources=analysis.source_access_inputs,
+                    purpose=analysis.purpose,
+                )
+            except AppError:
+                await t_sess.rollback()
+                async with t_sess.begin():
+                    await write_tenant_audit(
+                        t_sess,
+                        action=TenantAuditAction.AI_ANALYSIS_EGRESS,
+                        actor_type=TenantAuditActorType.ACCOUNT,
+                        actor_account_id=actor_account_id,
+                        actor_employee_id=employee_id,
+                        outcome=TenantAuditOutcome.DENIED,
+                        denied_reason=AiModelCallOutcome.AUTH_FAILED.value,
+                        target_type="ai_run",
+                        target_id=run_id,
+                        detail={
+                            **analysis.turn.audit,
+                            "run_id": str(run_id),
+                            "attempt": "primary",
+                            "provider": route.primary.provider_code.value,
+                            "model_id": str(route.primary.model_id),
+                            "reservation_id": "",
+                            "status": AiModelCallOutcome.AUTH_FAILED.value,
+                            "effective_model_access_level": "none",
+                        },
+                    )
+                raise
             if route.key_source is AiKeySource.PLATFORM:
                 consumed = await p_sess.scalar(
                     select(AiQuotaMonth.used_tokens + AiQuotaMonth.reserved_tokens).where(

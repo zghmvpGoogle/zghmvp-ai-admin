@@ -933,7 +933,6 @@ async def stream_analysis_chat(
         clock=clock,
         inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
         platform_listener=getattr(request.app.state, "platform_listener", None),
-        model_tier_grants=getattr(request.app.state, "analysis_model_tier_grants", None),
     )
 
 

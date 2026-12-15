@@ -149,8 +149,33 @@ class TenantSaveResult:
     changed_keys: frozenset[str]
 
 
+_TIER_CAP_ORDER: Final[tuple[str, ...]] = ("none", "schema", "summary", "sample", "detail")
+_TIER_CAP_RANK: Final[dict[str, int]] = {name: idx for idx, name in enumerate(_TIER_CAP_ORDER)}
+
+
 def _parse_subset_tokens(value: str) -> frozenset[str]:
     return frozenset(part.strip().lower() for part in value.split(",") if part.strip())
+
+
+def _parse_tier_cap_map(value: str) -> dict[str, int] | None:
+    stripped = value.strip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        decoded = json.loads(stripped)
+    except ValueError:
+        return None
+    if not isinstance(decoded, dict):
+        return None
+    result: dict[str, int] = {}
+    for raw_key, raw_level in decoded.items():
+        if not isinstance(raw_key, str) or not isinstance(raw_level, str):
+            return None
+        rank = _TIER_CAP_RANK.get(raw_level.strip().lower())
+        if rank is None:
+            return None
+        result[raw_key] = rank
+    return result
 
 
 def is_stricter_or_equal(
@@ -177,6 +202,16 @@ def is_stricter_or_equal(
     if direction is StricterDirection.SUBSET:
         if not isinstance(platform_value, str) or not isinstance(override_value, str):
             return False
+        platform_map = _parse_tier_cap_map(platform_value)
+        override_map = _parse_tier_cap_map(override_value)
+        if platform_map is not None or override_map is not None:
+            if platform_map is None or override_map is None:
+                return False
+            # 租户必须按模型 UUID 逐项授权，严禁使用通配符 * 自动授权新模型。
+            if "*" in override_map:
+                return False
+            wildcard_cap = platform_map.get("*", 0)
+            return all(rank <= platform_map.get(k, wildcard_cap) for k, rank in override_map.items())
         override_set = _parse_subset_tokens(override_value)
         platform_set = _parse_subset_tokens(platform_value)
         return bool(override_set) and override_set.issubset(platform_set)
@@ -237,6 +272,20 @@ def compute_effective_value(
     if direction is StricterDirection.SUBSET:
         assert isinstance(platform_value, str)
         assert isinstance(override_value, str)
+        platform_map = _parse_tier_cap_map(platform_value)
+        override_map = _parse_tier_cap_map(override_value)
+        if platform_map is not None and override_map is not None:
+            wildcard_cap = platform_map.get("*", 0)
+            if "*" not in override_map and all(
+                rank <= platform_map.get(k, wildcard_cap) for k, rank in override_map.items()
+            ):
+                return override_value, True
+            clamped = {
+                k: _TIER_CAP_ORDER[min(rank, platform_map.get(k, wildcard_cap))]
+                for k, rank in override_map.items()
+                if k != "*"
+            }
+            return json.dumps(clamped, separators=(",", ":")), False
         override_set = _parse_subset_tokens(override_value)
         platform_set = _parse_subset_tokens(platform_value)
         if override_set and override_set.issubset(platform_set):
@@ -520,6 +569,31 @@ class ConfigStore:
             declaration,
             platform_value=platform_value,
             override_value=override_value,
+        )
+        return effective
+
+    def get_tenant_override_value(self, key: str, tenant_id: UUID) -> ConfigValue | None:
+        """同步读取指定租户显式写入并按平台上限收紧后的覆盖值；未覆盖时返回 None（不回退平台值）。"""
+        declaration = get_config_declaration(key)
+        platform_value = self.get_value(key)
+        if not declaration.allow_tenant_override or declaration.value_type is ConfigValueType.SECRET:
+            return None
+
+        with self._lock:
+            tenant_snap = self._tenant_snapshots.get(tenant_id)
+        if tenant_snap is None:
+            if self._strict_tenant_loaded:
+                raise ConfigStoreNotReady(f"租户 {tenant_id} 的配置快照尚未加载")
+            return None
+
+        assert platform_value is not None
+        override_entry = tenant_snap.plain_overrides.get(key)
+        if override_entry is None:
+            return None
+        effective, _override_effective = compute_effective_value(
+            declaration,
+            platform_value=platform_value,
+            override_value=override_entry.value,
         )
         return effective
 
@@ -1557,6 +1631,11 @@ def get_tenant_config_value(key: str, tenant_id: UUID) -> ConfigValue | None:
     return get_active_config_store().get_tenant_value(key, tenant_id)
 
 
+def get_tenant_override_config_value(key: str, tenant_id: UUID) -> ConfigValue | None:
+    """同步读取指定租户显式写入并按平台上限收紧后的覆盖值；未显式覆盖时返回 None，快照未加载抛 ConfigStoreNotReady。"""
+    return get_active_config_store().get_tenant_override_value(key, tenant_id)
+
+
 async def ensure_tenant_config_loaded(
     tenant_id: UUID,
     *,
@@ -1647,6 +1726,7 @@ __all__ = [
     "get_active_config_store",
     "get_config_value",
     "get_tenant_config_value",
+    "get_tenant_override_config_value",
     "is_locked_for_tenant",
     "is_stricter_or_equal",
     "read_tenant_config_version",

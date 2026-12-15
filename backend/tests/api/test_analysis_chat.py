@@ -1,8 +1,11 @@
 """分析会话只读问答，从 API 到本地模型与真实双库。"""
 
 import asyncio
+import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 from httpx2 import Response
@@ -29,12 +32,38 @@ GENERAL = "/api/v1/tenant/ai/conversations"
 ANALYSIS = "/api/v1/tenant/analysis"
 
 
+def set_tenant_model_tier_grants(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    grants: Mapping[UUID, str],
+) -> None:
+    """通过正式租户系统参数接口持久化写入逐模型分析数据访问授权（analysis.model_tier_grants）。"""
+    get_resp = client.get("/api/v1/tenant/settings", headers=admin_headers)
+    assert get_resp.status_code == 200, get_resp.text
+    version = int(get_resp.json()["config_version"])
+    put_resp = client.put(
+        "/api/v1/tenant/settings",
+        headers=admin_headers,
+        json={
+            "expected_version": version,
+            "changes": [
+                {
+                    "key": "analysis.model_tier_grants",
+                    "action": "set",
+                    "value": json.dumps({str(k): v for k, v in grants.items()}),
+                }
+            ],
+        },
+    )
+    assert put_resp.status_code == 200, put_resp.text
+
+
 def test_analysis_history_permissions_projection_and_settlement(platform_admin_url: str, tmp_path: Path) -> None:
     with temporary_platform_database(platform_admin_url) as (_, url):
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         requests: list[str] = []
         reject_output = False
 
@@ -71,6 +100,7 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
                     )
 
                 owner = login(tenant.initial_admin_username)
+                set_tenant_model_tier_grants(client, owner, {model_id: "summary"})
                 other = login(sample.accounts["李华"].username)
                 foreign = login(sample.tenants["B"].initial_admin_username, "B")
                 assert client.post(CHAT, headers=other, json={}).status_code == 403
@@ -260,7 +290,7 @@ def test_analysis_turn_retry_limit_across_tools_and_output(platform_admin_url: s
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         requests: list[str] = []
         replies: list[ToolCallPart | TextPart] = []
 
@@ -280,6 +310,7 @@ def test_analysis_turn_retry_limit_across_tools_and_output(platform_admin_url: s
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, headers, {model_id: "summary"})
                 cid = client.post(CHAT, headers=headers, json={}).json()["conversation_id"]
 
                 def ask(*parts: ToolCallPart | TextPart) -> str:
@@ -321,7 +352,7 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         now = datetime.now(UTC)
         requests: list[str] = []
 
@@ -357,6 +388,7 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                     )
 
                 owner = login(tenant.initial_admin_username)
+                set_tenant_model_tier_grants(client, owner, {model_id: "summary"})
                 manager = login(sample.accounts["王芳"].username)
                 grants = [
                     {

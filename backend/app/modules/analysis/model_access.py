@@ -11,6 +11,7 @@
 5. 主备模型切换强制重验：若备选模型档位不足以承载本次请求所需级别，立即停止发送并返回明确错误，绝不降级乱发数据。
 """
 
+import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -18,8 +19,12 @@ from typing import Final, Literal
 from uuid import UUID
 
 from app.auth.analysis_access import MODEL_ACCESS_RANK
-from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY
-from app.core.config_store import ConfigStoreNotReady, get_tenant_config_value
+from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY, ANALYSIS_MODEL_TIER_GRANTS_KEY
+from app.core.config_store import (
+    ConfigStoreNotReady,
+    get_tenant_config_value,
+    get_tenant_override_config_value,
+)
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import DatasetModelAccessLevel
 
@@ -383,41 +388,44 @@ def select_qualified_model_candidate(
 
 
 def read_tenant_allowed_model_access_levels(tenant_id: UUID) -> frozenset[DatasetModelAccessLevel]:
-    """从系统配置读取当前租户允许的模型数据访问档位集合（租户仅可单向收紧）。"""
+    """从系统配置读取当前租户允许的模型数据访问档位集合（配置未就绪严格 Fail-Fast 阻断，绝不放开）。"""
     try:
         raw = get_tenant_config_value(ANALYSIS_MODEL_ACCESS_LEVELS_KEY, tenant_id)
-    except ConfigStoreNotReady:
-        return frozenset(MODEL_ACCESS_ORDER)
+    except ConfigStoreNotReady as exc:
+        raise AppError(ErrorCode.AI_UNAVAILABLE, "租户模型访问档位配置未就绪，已停止发送") from exc
     if not isinstance(raw, str) or not raw.strip():
         return frozenset({DatasetModelAccessLevel.NONE})
     parsed = {parse_model_access_level(part) for part in raw.split(",") if part.strip()}
     return frozenset(parsed) if parsed else frozenset({DatasetModelAccessLevel.NONE})
 
 
-type TenantModelTierGrants = (
-    Mapping[UUID, DatasetModelAccessLevel | str] | Mapping[UUID, Mapping[UUID, DatasetModelAccessLevel | str]]
-)
+def read_tenant_model_tier_grants(tenant_id: UUID) -> dict[UUID, DatasetModelAccessLevel]:
+    """从租户持久化配置读取逐模型授权映射；未显式覆盖或未登记的新模型一律 NONE（未就绪 Fail-Fast）。"""
+    try:
+        raw = get_tenant_override_config_value(ANALYSIS_MODEL_TIER_GRANTS_KEY, tenant_id)
+    except ConfigStoreNotReady as exc:
+        raise AppError(ErrorCode.AI_UNAVAILABLE, "租户逐模型数据访问授权配置未就绪，已停止发送") from exc
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        decoded = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(decoded, Mapping):
+        return {}
+    grants: dict[UUID, DatasetModelAccessLevel] = {}
+    for raw_key, raw_level in decoded.items():
+        if not isinstance(raw_key, str) or raw_key == "*":
+            continue
+        try:
+            model_uuid = UUID(raw_key)
+        except ValueError:
+            continue
+        grants[model_uuid] = parse_model_access_level(raw_level)
+    return grants
 
 
-def _lookup_tenant_model_grant_map(
-    grants: Mapping[UUID, object] | None,
-    tenant_id: UUID,
-) -> Mapping[UUID, DatasetModelAccessLevel | str] | None:
-    if grants is None:
-        return None
-    if tenant_id in grants:
-        nested = grants[tenant_id]
-        if isinstance(nested, Mapping):
-            return {
-                k: v for k, v in nested.items() if isinstance(k, UUID) and isinstance(v, (DatasetModelAccessLevel, str))
-            }
-    flat: dict[UUID, DatasetModelAccessLevel | str] = {}
-    for k, v in grants.items():
-        if isinstance(v, (DatasetModelAccessLevel, str)):
-            flat[k] = v
-        else:
-            return {}
-    return flat
+type TenantModelTierGrants = Mapping[UUID, DatasetModelAccessLevel | str]
 
 
 def build_model_candidate_from_route_target(
@@ -427,43 +435,21 @@ def build_model_candidate_from_route_target(
     provider_code: str,
     is_backup: bool,
     tenant_id: UUID,
-    model_tier_grants: Mapping[UUID, object] | None = None,
+    model_tier_grants: Mapping[UUID, DatasetModelAccessLevel | str] | None = None,
 ) -> ModelAccessCandidate:
-    """结合租户逐模型授权策略与场景路由构造模型候选。
-
-    - 一旦租户配置了逐模型授权映射（model_tier_grants 非 None），未显式授权的新模型默认 NONE（禁止发送）；
-    - 未配置逐模型覆盖时，已由管理员在场景路由中启用的模型默认按租户允许档位生效（仍受数据集五级策略严格封顶）。
-    """
-    grant_map = _lookup_tenant_model_grant_map(model_tier_grants, tenant_id)
-    if grant_map is not None:
-        raw_level = grant_map.get(model_id)
-        if raw_level is None:
-            return ModelAccessCandidate(
-                model_id=model_id,
-                model_name=model_name,
-                provider_code=provider_code,
-                tenant_authorized=False,
-                tenant_max_level=DatasetModelAccessLevel.NONE,
-                is_backup=is_backup,
-            )
-        level = parse_model_access_level(raw_level)
-        return ModelAccessCandidate(
-            model_id=model_id,
-            model_name=model_name,
-            provider_code=provider_code,
-            tenant_authorized=level is not DatasetModelAccessLevel.NONE,
-            tenant_max_level=level,
-            is_backup=is_backup,
-        )
-
-    tenant_levels = read_tenant_allowed_model_access_levels(tenant_id)
-    tenant_cap = _tenant_allowed_ceiling(tenant_levels)
+    """结合租户持久化逐模型授权配置构造模型候选；任何未获租户显式授权的新模型默认 NONE（ADR 0024 Q16）。"""
+    grants = (
+        {k: parse_model_access_level(v) for k, v in model_tier_grants.items()}
+        if model_tier_grants is not None
+        else read_tenant_model_tier_grants(tenant_id)
+    )
+    level = grants.get(model_id, DatasetModelAccessLevel.NONE)
     return ModelAccessCandidate(
         model_id=model_id,
         model_name=model_name,
         provider_code=provider_code,
-        tenant_authorized=tenant_cap is not DatasetModelAccessLevel.NONE,
-        tenant_max_level=tenant_cap,
+        tenant_authorized=level is not DatasetModelAccessLevel.NONE,
+        tenant_max_level=level,
         is_backup=is_backup,
     )
 
@@ -478,7 +464,6 @@ def ensure_model_target_authorized(
     sources: Sequence[SourceAccessInput],
     purpose: ModelAccessPurpose,
     requested_level: DatasetModelAccessLevel | None = None,
-    model_tier_grants: Mapping[UUID, object] | None = None,
 ) -> EffectiveModelAccessDecision:
     """在发送给主模型或备选模型前实时重验四档访问授权，不合格立即抛出明确 PERMISSION_DENIED 错误。"""
     tenant_levels = read_tenant_allowed_model_access_levels(tenant_id)
@@ -488,7 +473,6 @@ def ensure_model_target_authorized(
         provider_code=provider_code,
         is_backup=is_backup,
         tenant_id=tenant_id,
-        model_tier_grants=model_tier_grants,
     )
     decision = resolve_effective_model_access(
         candidate=candidate,
@@ -538,6 +522,7 @@ __all__ = [
     "model_access_label_zh",
     "parse_model_access_level",
     "read_tenant_allowed_model_access_levels",
+    "read_tenant_model_tier_grants",
     "required_level_for_purpose",
     "resolve_effective_model_access",
     "select_qualified_model_candidate",

@@ -43,6 +43,8 @@ ANALYSIS_THREADS_KEY: Final[str] = "analysis.threads"
 ANALYSIS_PER_USER_KEY: Final[str] = "analysis.concurrent_per_user"
 ANALYSIS_PER_TENANT_KEY: Final[str] = "analysis.concurrent_per_tenant"
 ANALYSIS_MODEL_ACCESS_LEVELS_KEY: Final[str] = "analysis.model_access_levels"
+ANALYSIS_MODEL_TIER_GRANTS_KEY: Final[str] = "analysis.model_tier_grants"
+DEFAULT_ANALYSIS_MODEL_TIER_GRANTS: Final[str] = '{"*": "detail"}'
 TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
@@ -399,6 +401,33 @@ def validate_analysis_model_access_levels(value: str) -> str | None:
     disallowed = sorted(set(tokens) - ALLOWED_ANALYSIS_MODEL_ACCESS_LEVELS_UNIVERSE)
     if disallowed:
         return f"包含不支持的模型数据访问档位（{', '.join(disallowed)}），仅允许 none、schema、summary、sample、detail"
+    return None
+
+
+def validate_analysis_model_tier_grants(value: str) -> str | None:
+    """校验分析模型逐项数据访问授权映射（JSON 对象：模型 UUID 或平台通配符 * -> none/schema/summary/sample/detail）。"""
+    import json
+    from uuid import UUID
+
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return "分析模型逐项授权必须为合法的 JSON 对象"
+    if not isinstance(parsed, dict):
+        return "分析模型逐项授权必须为 JSON 对象（模型编号到档位的映射）"
+    for raw_key, raw_level in parsed.items():
+        if not isinstance(raw_key, str):
+            return "分析模型逐项授权的键必须为模型 UUID 字符串"
+        if raw_key != "*":
+            try:
+                UUID(raw_key)
+            except ValueError:
+                return f"无效的模型编号（{raw_key}），必须为合法 UUID"
+        if (
+            not isinstance(raw_level, str)
+            or raw_level.strip().lower() not in ALLOWED_ANALYSIS_MODEL_ACCESS_LEVELS_UNIVERSE
+        ):
+            return f"模型 {raw_key} 的授权档位无效，仅允许 none、schema、summary、sample、detail"
     return None
 
 
@@ -1418,6 +1447,24 @@ for _default_declaration in (
         minimum=4,
         maximum=64,
         custom_validator=validate_analysis_model_access_levels,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_MODEL_TIER_GRANTS_KEY,
+        title="分析模型逐项授权",
+        description=(
+            "租户管理员为指定 AI 模型授予的分析数据访问档位上限（JSON 映射：模型 UUID -> "
+            "none/schema/summary/sample/detail，不得高于平台上限且租户不可使用通配符 *）；"
+            "未显式授权的新模型默认禁止外发（none）"
+        ),
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.STR,
+        default=DEFAULT_ANALYSIS_MODEL_TIER_GRANTS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.SUBSET,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=2,
+        maximum=4096,
+        custom_validator=validate_analysis_model_tier_grants,
     ),
     ConfigDeclaration(
         name=AI_CONFIRMATION_TTL_SECONDS_KEY,

@@ -27,7 +27,7 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _parse_sse_events,
     _seed_ai_chat_route,
 )
-from tests.api.test_analysis_chat import ANALYSIS, CHAT
+from tests.api.test_analysis_chat import ANALYSIS, CHAT, set_tenant_model_tier_grants
 from tests.api.test_data_sources import _temporary_external_pg_db
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import GOLDEN_ACCOUNT_PASSWORD, build_golden_sample, cleanup_golden_sample
@@ -47,7 +47,7 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         filtered = kind == "filtered_lookup"
         if filtered:
             kind = "lookup"
@@ -112,6 +112,7 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, headers, {model_id: "summary"})
                 sources = []
                 for index, source in enumerate(("employees" if kind == "lookup" else "departments", "departments")):
                     data = client.post(
@@ -209,7 +210,7 @@ def test_bar_proposal_preserves_saved_base_on_tool_retry(platform_admin_url: str
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         requests = []
         # 真实供应商先误调用目录工具。重试从已有入口引出独立分支，使用带来源前缀的字段代号。
         operations = [
@@ -247,6 +248,7 @@ def test_bar_proposal_preserves_saved_base_on_tool_retry(platform_admin_url: str
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, headers, {model_id: "summary"})
                 dataset = client.post(
                     ANALYSIS + "/datasets",
                     headers=headers,
@@ -344,7 +346,7 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         requests: list[str] = []
         operations = [
             {"op": "add_node", "node": "N1", "config": {"type": "dataset", "dataset": "D1"}},
@@ -380,6 +382,7 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, headers, {model_id: "summary"})
                 data = client.post(
                     ANALYSIS + "/datasets",
                     headers=headers,
@@ -561,7 +564,7 @@ def test_proposal_commit_failure_rolls_back_answer_and_allows_retry(platform_adm
         local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             settings = _build_settings(url, tmp_path)
-            asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+            model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
             app = create_app(settings=settings)
 
             def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -588,6 +591,7 @@ def test_proposal_commit_failure_rolls_back_answer_and_allows_retry(platform_adm
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, headers, {model_id: "summary"})
                 data = client.post(
                     ANALYSIS + "/datasets",
                     headers=headers,
@@ -697,7 +701,7 @@ def test_department_summary_and_bar_reject_non_department_external_and_keep_vali
         sample = asyncio.run(build_golden_sample(url))
         tenant = sample.tenants["A"]
         settings = _build_settings(url, tmp_path)
-        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        model_id = asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
         requests: list[str] = []
         current_intent = "summary"
         current_operations: list[dict[str, Any]] = []
@@ -720,6 +724,7 @@ def test_department_summary_and_bar_reject_non_department_external_and_keep_vali
                         tenant_id=tenant.tenant_id,
                     )
                 )
+                set_tenant_model_tier_grants(client, headers, {model_id: "summary"})
                 ds = client.post(
                     "/api/v1/tenant/data-sources",
                     headers=headers,

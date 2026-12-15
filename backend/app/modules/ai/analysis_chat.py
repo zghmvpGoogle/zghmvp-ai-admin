@@ -26,6 +26,7 @@ from app.ai.protocol import AnalysisAnswer, AnalysisClarification, AnalysisFactC
 from app.ai.tools.registry import verify_live_ai_session_state
 from app.auth.authorization import has_permission_anywhere, refresh_tenant_grants
 from app.auth.permissions import ANALYSIS_CANVAS_EXECUTE
+from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
@@ -315,7 +316,6 @@ async def prepare_analysis_chat(
     secret_box: SecretBox,
     settings: Settings,
     retry_limit: int,
-    model_tier_grants: Mapping[UUID, object] | None = None,
 ) -> AnalysisChat:
     """流前取得本轮依据，后续复核重新开短会话，不跨模型调用持有数据库连接。"""
     ctx = deps.tenant_context
@@ -328,9 +328,9 @@ async def prepare_analysis_chat(
         if request.proposal is not None:
             try:
                 _, _, vocab = await analysis_service.proposal_input(fresh, tenant, canvas_id, request.proposal)
-                available_dims, available_measures = _candidate_bindings_from_vocabulary(vocab.bindings)
-            except AppError, KeyError, ValueError:
-                pass
+            except KeyError, ValueError:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+            available_dims, available_measures = _candidate_bindings_from_vocabulary(vocab.bindings)
         else:
             # 确认用户至少具备访问当前分析会话的基础权限
             await analysis_service.analysis_snapshot(fresh, tenant, canvas_id)
@@ -415,6 +415,7 @@ async def prepare_analysis_chat(
                 ctx.tenant_id, platform_session=ps, engine_pool=deps.engine_pool, now=deps.clock()
             ) as ts,
         ):
+            await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
             current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=deps.clock())
             if base is not None:
                 latest = await analysis_service.proposal_input(current, ts, canvas_id, base)
@@ -440,6 +441,7 @@ async def prepare_analysis_chat(
                 ctx.tenant_id, platform_session=ps, engine_pool=deps.engine_pool, now=deps.clock()
             ) as ts,
         ):
+            await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
             current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=deps.clock())
             if base is not None:
                 _, _, live_vocab = await analysis_service.proposal_input(current, ts, canvas_id, base)
@@ -456,7 +458,6 @@ async def prepare_analysis_chat(
             tenant_id=ctx.tenant_id,
             sources=live_sources,
             purpose=purpose,
-            model_tier_grants=model_tier_grants,
         )
         assert decision.used_model_id is not None
         return decision.effective_level.value, decision.used_model_id
