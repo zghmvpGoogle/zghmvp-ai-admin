@@ -2,10 +2,10 @@
 
 import operator
 from functools import reduce
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from uuid import UUID, uuid5
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.engine.analytics.processing import PROCESSING_MODELS, ProcessingNode
 from app.engine.analytics.registry import (
@@ -83,6 +83,78 @@ class JoinConfig(LookupConfig):
 
 class UnionConfig(Strict):
     """严格追加所有行，无可切换的集合运算。"""
+
+
+class OrgMatchConfig(Strict):
+    """Q56 按需左关联组织资料配置：仅接受唯一经办工号或授权部门标识/名称，禁止按姓名猜测。"""
+
+    mode: Literal["employee_no", "department"] = Field(
+        "employee_no",
+        title="匹配模式",
+        description="按唯一经办工号精确匹配员工，或直接按授权部门标识/名称匹配部门，禁止按姓名猜测。",
+        json_schema_extra={
+            "x-labels": {
+                "employee_no": "按经办工号匹配员工",
+                "department": "按部门标识/名称匹配部门",
+            }
+        },
+    )
+    left_key: FieldName = Field(
+        title="左表匹配列",
+        description="选择业务表中的文本列（工号保留前导零，绝不转整型）。",
+        json_schema_extra=column("dimensions"),
+    )
+    department_match_by: Literal["id", "code", "name"] = Field(
+        "id",
+        title="部门匹配依据",
+        description="推荐按部门 ID 或外部编码精确匹配；按名称匹配时不同上级下同名部门禁止静默选取。",
+        json_schema_extra={
+            "x-visible-if": {"mode": "department"},
+            "x-labels": {
+                "id": "部门 ID（稳定标识）",
+                "code": "部门外部编码",
+                "name": "部门名称（同名冲突拦截）",
+            },
+        },
+    )
+    include_primary_department: bool = Field(
+        False,
+        title="附带经办人当前主部门（非历史归属，需另核部门读权）",
+        description="独立输出当前主部门列，绝不覆盖左表历史经办部门列，也不回填历史归属。",
+        json_schema_extra={"x-visible-if": {"mode": "employee_no"}},
+    )
+    include_status: bool = Field(
+        False,
+        title="附带经办人在职状态",
+        description="附带经办人在本租户的成员状态（active / disabled）。",
+        json_schema_extra={"x-visible-if": {"mode": "employee_no"}},
+    )
+    on_conflict: Literal["reject", "mark_pending"] = Field(
+        "reject",
+        title="冲突处理方式",
+        description="不同上级下存在同名部门或右表键重复时禁止静默选首条或展开倍增行数。",
+        json_schema_extra={
+            "x-labels": {
+                "reject": "阻断并报错",
+                "mark_pending": "标为待核对（保留原行并置空匹配列）",
+            }
+        },
+    )
+    output_prefix: FieldName = Field(
+        "matched",
+        title="输出列前缀",
+        description="用于隔离输出列名，避免覆盖左表原有历史经办部门或业务字段。",
+    )
+
+    @model_validator(mode="after")
+    def validate_org_match(self) -> Self:
+        if self.output_prefix in {"suppressed", "persons"}:
+            raise ValueError("输出列前缀与保护保留字冲突")
+        if self.mode == "department" and (self.include_primary_department or self.include_status):
+            raise ValueError("部门匹配模式不支持员工专属选项")
+        if self.mode == "employee_no" and self.department_match_by != "id":
+            raise ValueError("经办工号匹配模式不使用部门匹配依据")
+        return self
 
 
 class ConditionConfig(Strict):
@@ -337,6 +409,19 @@ class LookupNode(BaseNode):
 
 
 @registry.register
+class OrgMatchNode(BaseNode):
+    info = NodeInfo(
+        label="经办与部门匹配",
+        category="组合数据",
+        description="按经办工号或授权部门标识/名称左关联组织资料，保留业务原行，禁止姓名猜测与覆盖历史归属",
+        icon="lookup",
+        privacy="row_filter",
+    )
+    type: Literal["org_match"]
+    config: OrgMatchConfig
+
+
+@registry.register
 class AggregateNode(BaseNode):
     info = NodeInfo(
         label="分组汇总",
@@ -463,6 +548,7 @@ if TYPE_CHECKING:
         | JoinNode
         | UnionNode
         | LookupNode
+        | OrgMatchNode
         | AggregateNode
         | RatioNode
         | SelectNode

@@ -16,7 +16,16 @@ import type {
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
-import { allowed, databaseInput, specFor, type Catalogue, type Spec } from './schema'
+import {
+  allowed,
+  databaseInput,
+  isOrgMatchNode,
+  orgMatchNodeSchema,
+  orgMatchOutputColumns,
+  specFor,
+  type Catalogue,
+  type Spec,
+} from './schema'
 import type { Alternative } from './proposal'
 
 export type Step = Plan['nodes'][number]
@@ -49,6 +58,7 @@ const FALLBACK_NODE_LABELS: Record<string, string> = {
   join: '关联',
   union: '追加合并',
   lookup: '查维',
+  org_match: '经办与部门匹配',
   aggregate: '分组汇总',
   post_calc: '比值计算',
   select_rename: '选列与改名',
@@ -824,7 +834,21 @@ export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
   const issue = specs && missingInputs(plan, specs)[0]
   if (issue) return describeIssue(plan, specs, issue)
   if (plan.nodes.some(isDatabaseInput)) return '请先双击数据库外表节点完成选表，再保存或运行'
-  if (!SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: plan, parameters }).success)
+  const orgMatchNodes = plan.nodes.filter(isOrgMatchNode)
+  const regularNodes = plan.nodes.filter((n) => !isOrgMatchNode(n))
+  if (orgMatchNodes.some((n) => !orgMatchNodeSchema.safeParse(n).success)) {
+    return '请检查经办与部门匹配节点配置（仅支持按经办工号或授权部门标识/名称精确匹配，且前缀须为有效列名）。'
+  }
+  const planForSchemaCheck =
+    orgMatchNodes.length > 0 && regularNodes.length > 0
+      ? { ...plan, nodes: regularNodes }
+      : orgMatchNodes.length > 0
+        ? null
+        : plan
+  if (
+    planForSchemaCheck &&
+    !SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: planForSchemaCheck, parameters }).success
+  )
     return '请检查必填项、代码长度与字段名。名称须以小写字母开头，仅含小写字母、数字和下划线，最多 63 位。'
   for (const n of plan.nodes) {
     if (n.type === 'select_rename') {
@@ -929,6 +953,14 @@ const messages: Record<string, string> = {
   duplicate_right_key: '右表匹配列不能为空，且在同一部门内必须唯一',
   join_cardinality: '匹配结果行数异常，请检查右表唯一键',
   join_columns: '输出列过多或重名，请先选列或改名',
+  combine_forbidden: '所选数据源缺少跨来源组合授权（combine），无法关联或追加合并',
+  org_match_employee_denied: '缺少员工读取权限（user:employee:read），无法执行经办工号匹配',
+  org_match_department_denied: '缺少部门读取权限（org:department:read），无法执行部门或当前主部门匹配',
+  org_match_key: '请选择上游表中的有效文本匹配列',
+  org_match_key_type: '匹配列必须为文本类型，禁止转为整型以保留工号前导零',
+  org_match_column_conflict: '输出列名与左表已有列冲突（严禁覆盖历史部门等业务列），请修改输出列前缀',
+  org_match_ambiguous_department: '不同上级部门下存在同名部门，禁止静默选取；请改用部门 ID/编码或设为「标为待核对」',
+  org_match_duplicate_key: '组织查找表存在重复匹配键，禁止展开导致业务表行数倍增',
   ordinal: '请检查输入顺序',
 }
 export function issueMessage(issue: Issue) {
@@ -1075,6 +1107,11 @@ export function structure(
           dimensions = []
           break
       }
+    if (!result && isOrgMatchNode(node)) {
+      const added = orgMatchOutputColumns(node.config).map((c) => c.name)
+      columns = [...columns, ...added]
+      dimensions = [...dimensions, ...added]
+    }
     if (
       !result &&
       node.type === 'convert_type' &&

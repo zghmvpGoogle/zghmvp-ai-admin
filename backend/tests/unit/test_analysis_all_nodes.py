@@ -48,6 +48,7 @@ COVERED_NODE_TYPES = frozenset(
         "join",
         "union",
         "lookup",
+        "org_match",
         "aggregate",
         "post_calc",
         "select_rename",
@@ -92,9 +93,10 @@ def _run_graph(
     values: dict[str, Scalar] | None = None,
     target: str | None = None,
     port: str | None = None,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
 ) -> tuple[PlanGraph, dict[Address, State]]:
     graph = PlanGraph(plan, target=target)
-    graph.validate(views, params or [], values, LIMITS)
+    graph.validate(views, params or [], values, LIMITS, org_lookups=org_lookups)
     assert not graph.issues, f"图校验失败: {graph.issues}"
     execution = Execution(
         tenant=uuid4(),
@@ -107,8 +109,9 @@ def _run_graph(
         values=values or {},
         threshold=LIMITS.threshold,
         mode="run",
+        org_lookups=org_lookups,
     )
-    outputs = run_isolated(Job(LIMITS), graph, views, execution.scope, port, lambda *_: None)
+    outputs = run_isolated(Job(LIMITS), graph, views, execution.scope, port, lambda *_: None, org_lookups=org_lookups)
     return graph, outputs
 
 
@@ -814,3 +817,67 @@ def test_personal_small_group_hiding_and_combine_rejection() -> None:
         g = PlanGraph(bad)
         g.validate({emp_id: small_emp, other_id: pub_view}, [], None, LIMITS)
         assert g.issues, f"涉人数据不应允许 {kind}"
+
+
+def test_org_match_node_end_to_end_in_isolated_worker() -> None:
+    """验证 org_match 节点在隔离进程内按经办工号左关联并保留原表行数。"""
+    ds_id = uuid4()
+    market = View(
+        name="dataset",
+        frame=pl.DataFrame(
+            {
+                "collect_id": ["R1", "R2"],
+                "emp_no": ["001", "999"],
+                "price": [10.0, 30.0],
+                ROW_DEPARTMENT: ["scope:market", "scope:market"],
+            }
+        ),
+        measures=frozenset({"price"}),
+        dimensions=("collect_id", "emp_no"),
+        person_key=None,
+        department_domain=DOMAIN,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"scope:market"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+    )
+    lookup = pl.DataFrame(
+        {
+            "_match_key": ["001"],
+            "employee_no": ["001"],
+            "employee_name": ["张敏"],
+            "current_primary_department": ["华东市场部"],
+        },
+        schema={
+            "_match_key": pl.String,
+            "employee_no": pl.String,
+            "employee_name": pl.String,
+            "current_primary_department": pl.String,
+        },
+    )
+    plan = Plan.model_validate(
+        {
+            "schema_version": 2,
+            "nodes": [
+                {"type": "dataset", "id": "src", "config_version": 1, "config": {"dataset_id": ds_id}},
+                {
+                    "type": "org_match",
+                    "id": "n_org",
+                    "config_version": 1,
+                    "config": {
+                        "mode": "employee_no",
+                        "left_key": "emp_no",
+                        "include_primary_department": True,
+                    },
+                },
+            ],
+            "edges": [_edge("src", "n_org")],
+        }
+    )
+    _, outputs = _run_graph(plan, {ds_id: market}, org_lookups={"n_org": lookup})
+    rows = _rows(outputs, "n_org")
+    assert len(rows) == 2
+    assert rows[0]["matched_employee_no"] == "001"
+    assert rows[0]["matched_current_primary_department"] == "华东市场部"
+    assert rows[1]["matched_employee_no"] is None

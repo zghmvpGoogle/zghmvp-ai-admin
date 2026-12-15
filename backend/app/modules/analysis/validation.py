@@ -67,13 +67,23 @@ from app.engine.analytics.nodes import (
     SourceNode,
     registry,
 )
+from app.engine.analytics.org_match import OrgMatchError
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.python_sandbox import PersonReductionError
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import (
+    DEPARTMENT_KEY,
+    DEPARTMENT_MATCH,
+    DEPARTMENT_NAME,
+    ROW_DEPARTMENT,
+    Limits,
+    ScopeKind,
+    View,
+)
 from app.modules.analysis import excel, runs
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.file_datasets_service import load_file_dataset_frame
+from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.results import PortResults
 from app.modules.analysis.schemas import (
     Classification,
@@ -514,12 +524,30 @@ async def external_view(
     ).collect(), allowed
 
 
+def _policy_restricted(policy_access: EffectiveDatasetAccess) -> bool:
+    if policy_access.uses_legacy_object_grants:
+        return False
+    return bool(
+        policy_access.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY
+        or policy_access.hidden_columns
+        or policy_access.masked_columns
+        or policy_access.denied_row_groups
+        or policy_access.denied_department_ids
+        or policy_access.allowed_department_ids is not None
+    )
+
+
 def _input(
     ctx: TenantContext,
     frame: pl.DataFrame,
     fields: dict[str, Classification],
     key: str | None,
     allowed: frozenset[str],
+    *,
+    scope_kind: ScopeKind = "department_domain",
+    combine_allowed: bool = True,
+    cross_source_combine: bool = False,
+    restricted: bool = False,
 ) -> tuple[View, Limits]:
     measures = frozenset(k for k, v in fields.items() if v == "measure")
     # 固定分区由定义决定，调用者无法用两套相邻的分区反推小组。
@@ -533,6 +561,10 @@ def _input(
             ctx.tenant_id,
             DEPARTMENT_KEY if key else ROW_DEPARTMENT,
             allowed,
+            scope_kind=scope_kind,
+            combine_allowed=combine_allowed,
+            cross_source_combine=cross_source_combine,
+            restricted=restricted,
         ), analysis_limits(ctx)
     except ValueError as exc:
         # View 的校验错误只含固定描述，不包含列值。
@@ -600,9 +632,51 @@ async def _load(
         fields = list(external_fields)
         if binding.employee_no_column:
             fields.extend([binding.employee_no_column, DEPARTMENT_KEY, DEPARTMENT_MATCH])
-        else:
-            fields.append(ROW_DEPARTMENT)
-        return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column, allowed)
+            return _input(
+                ctx,
+                frame.select(fields),
+                external_fields,
+                binding.employee_no_column,
+                allowed,
+                scope_kind="department_domain",
+                combine_allowed=False,
+                cross_source_combine=False,
+                restricted=True,
+            )
+        fields.append(ROW_DEPARTMENT)
+        if not policy_access.uses_legacy_object_grants and policy_access.row_scope_mode in {
+            DatasetRowScopeMode.ALL_ROWS,
+            DatasetRowScopeMode.BUSINESS_KEY,
+        }:
+            can_combine = "combine" in policy_access.allowed_operations
+            return _input(
+                ctx,
+                frame.select(fields),
+                external_fields,
+                None,
+                allowed,
+                scope_kind="business_scope",
+                combine_allowed=can_combine,
+                cross_source_combine=can_combine,
+                restricted=_policy_restricted(policy_access),
+            )
+        can_combine = (
+            True if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations)
+        )
+        can_cross = (
+            False if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations)
+        )
+        return _input(
+            ctx,
+            frame.select(fields),
+            external_fields,
+            None,
+            allowed,
+            scope_kind="department_domain",
+            combine_allowed=can_combine,
+            cross_source_combine=can_cross,
+            restricted=_policy_restricted(policy_access),
+        )
 
     if file_binding := definition.file:
         if policy_access.uses_legacy_object_grants or policy_access.requires_department_domain:
@@ -627,7 +701,18 @@ async def _load(
             preserve_internal_columns=(ROW_DEPARTMENT,),
         )
         selected = [*file_fields, ROW_DEPARTMENT]
-        return _input(ctx, filtered.select(selected), file_fields, None, frozenset({scope_tag}))
+        can_combine = "combine" in policy_access.allowed_operations
+        return _input(
+            ctx,
+            filtered.select(selected),
+            file_fields,
+            None,
+            frozenset({scope_tag}),
+            scope_kind="business_scope",
+            combine_allowed=can_combine,
+            cross_source_combine=can_combine,
+            restricted=_policy_restricted(policy_access),
+        )
 
     builtin_fields = builtin_fields_for_kind(kind, policy_access=policy_access)
     if not builtin_fields:
@@ -654,7 +739,27 @@ async def _load(
                 preserve_internal_columns=preserve,
             )
         selected = [*builtin_fields, *((key, DEPARTMENT_KEY, DEPARTMENT_MATCH) if key else (ROW_DEPARTMENT,))]
-        return _input(ctx, struct_frame.select(selected), builtin_fields, key, frozenset())
+        can_combine = (
+            False
+            if key
+            else (True if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations))
+        )
+        can_cross = (
+            False
+            if (key or policy_access.uses_legacy_object_grants)
+            else ("combine" in policy_access.allowed_operations)
+        )
+        return _input(
+            ctx,
+            struct_frame.select(selected),
+            builtin_fields,
+            key,
+            frozenset(),
+            scope_kind="department_domain",
+            combine_allowed=can_combine,
+            cross_source_combine=can_cross,
+            restricted=True if key else _policy_restricted(policy_access),
+        )
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
     if kind == "departments":
@@ -705,7 +810,27 @@ async def _load(
         )
         allowed = frozenset(frame[dept_col].unique().to_list())
     selected = [*builtin_fields, *(("person_key", DEPARTMENT_KEY, DEPARTMENT_MATCH) if person else (ROW_DEPARTMENT,))]
-    return _input(ctx, frame.select(selected), builtin_fields, "person_key" if person else None, allowed)
+    can_combine = (
+        False
+        if person
+        else (True if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations))
+    )
+    can_cross = (
+        False
+        if (person or policy_access.uses_legacy_object_grants)
+        else ("combine" in policy_access.allowed_operations)
+    )
+    return _input(
+        ctx,
+        frame.select(selected),
+        builtin_fields,
+        "person_key" if person else None,
+        allowed,
+        scope_kind="department_domain",
+        combine_allowed=can_combine,
+        cross_source_combine=can_cross,
+        restricted=True if person else _policy_restricted(policy_access),
+    )
 
 
 # 画布定义含代码和协作者，不能作为通用助手工具注册。分析场景仅可使用结构化操作。
@@ -821,6 +946,10 @@ async def authorized_sources(
                 LOCAL_EXCEL_DOMAIN,
                 ROW_DEPARTMENT,
                 frozenset({LOCAL_EXCEL_DEPARTMENT}),
+                scope_kind="local_excel",
+                combine_allowed=True,
+                cross_source_combine=True,
+                restricted=False,
             )
     return views
 
@@ -903,7 +1032,21 @@ async def load_canvas(
     return row
 
 
+_PERMISSION_ISSUE_MESSAGES: dict[str, str] = {
+    "combine_forbidden": "所选数据源缺少跨来源组合授权（combine），无法关联或追加合并",
+    "org_match_employee_denied": "经办工号匹配需要员工读取权限（user:employee:read）",
+    "org_match_department_denied": "部门或当前主部门匹配需要部门读取权限（org:department:read）",
+}
+
+
 def invalid_plan(issues: list[Issue]) -> AppError:
+    for issue in issues:
+        if issue.code in _PERMISSION_ISSUE_MESSAGES:
+            return AppError(
+                ErrorCode.PERMISSION_DENIED,
+                _PERMISSION_ISSUE_MESSAGES[issue.code],
+                detail={"issues": [i.model_dump(mode="json") for i in issues]},
+            )
     return AppError(
         ErrorCode.VALIDATION_FAILED,
         PersonReductionError.message
@@ -999,6 +1142,7 @@ async def evaluate(
     issues: list[Issue] | None = None,
     inference: runs.RunTracker | None = None,
     other_sources: dict[UUID, bool] | None = None,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
@@ -1010,6 +1154,7 @@ async def evaluate(
             request.parameters if request and not schema_only else None,
             limits,
             other_sources=other_sources,
+            org_lookups=org_lookups,
         )
         if issues is not None and schema_only:
             issues.extend(graph.issues)
@@ -1033,6 +1178,7 @@ async def evaluate(
                     None,
                     lambda *_: None,
                     structure_parameters=parameters,
+                    org_lookups=org_lookups,
                 )
 
             # 取消时等隔离进程退出再释放名额，不产生业务执行记录。
@@ -1043,7 +1189,16 @@ async def evaluate(
             job = Job(limits, deadline=deadline)
 
             def work(progress: Progress) -> None:
-                run(job, graph, views, execution.scope, request.port, progress, on_port=results.capture)
+                run(
+                    job,
+                    graph,
+                    views,
+                    execution.scope,
+                    request.port,
+                    progress,
+                    on_port=results.capture,
+                    org_lookups=org_lookups,
+                )
 
             if tracker:
                 await tracker.supervise(job, work)
@@ -1073,7 +1228,7 @@ async def evaluate(
                     raise TimeoutError("画布超时")
             logs[-1] = (node, int((monotonic() - start) * 1000), 0, False, True)
         return results.result()
-    except (CombinationError, ProcessingError) as exc:
+    except (CombinationError, ProcessingError, OrgMatchError) as exc:
         raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
     except WorkerCrashed as exc:
         raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
@@ -1131,8 +1286,28 @@ async def validate_candidate(
     check_constants(plan, payload.parameters)
     graph = PlanGraph(plan)
     views = await authorized_sources(ctx, db, graph, box, settings, project_id=target_project_id)
+    limits = analysis_limits(ctx)
+    org_lookups, org_issues = await load_org_match_lookups(
+        ctx,
+        db,
+        None,
+        graph,
+        max_rows=limits.source_max_rows,
+        structure_only=True,
+        raise_on_denied=False,
+    )
+    issues.extend(org_issues)
     result = await evaluate(
-        graph, payload.parameters, None, views, analysis_limits(ctx), True, [], issues=issues, inference=inference
+        graph,
+        payload.parameters,
+        None,
+        views,
+        limits,
+        True,
+        [],
+        issues=issues,
+        inference=inference,
+        org_lookups=org_lookups,
     )
     if inference:
         # 手工搭图可暂留仅有结构的涉人分支。提案不得把未汇总的涉人端口当作输出。

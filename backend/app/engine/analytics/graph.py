@@ -16,17 +16,19 @@ from app.engine.analytics.nodes import (
     JoinNode,
     LookupNode,
     Node,
+    OrgMatchNode,
     PythonNode,
     Scalar,
     SourceNode,
     SqlNode,
     UnionNode,
 )
+from app.engine.analytics.org_match import OrgMatchError, apply_org_match, empty_org_lookup
 from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
 from app.engine.analytics.processing import ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.registry import Strict
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, ScopeKind, View
 
 type Address = tuple[str, str]
 
@@ -51,6 +53,10 @@ class PortState:
     shape: State
     lookup_pending: bool = False
     lookup_node: str | None = None
+    scope_kind: ScopeKind = "department_domain"
+    combine_allowed: bool = True
+    cross_source_combine: bool = False
+    restricted: bool = False
 
     @property
     def hidden(self) -> bool:
@@ -84,13 +90,21 @@ class PortState:
             person,
             False,
             State(replace(view, frame=view.frame.clear())),
+            scope_kind=view.scope_kind,
+            combine_allowed=view.combine_allowed,
+            cross_source_combine=view.cross_source_combine,
+            restricted=view.restricted,
         )
 
     def advance(self, state: State) -> PortState:
+        # 逐端口单调传播受限与组合许可，严禁靠改名、选列、公式或分流解除限制。
         if (
             (state.view.person_key is not None or state.person_aggregate) != self.person_related
             or (self.protected and not state.person_aggregate)
             or (self.hidden and not state.hidden)
+            or (self.restricted and not state.view.restricted)
+            or (not self.combine_allowed and state.view.combine_allowed)
+            or (not self.cross_source_combine and state.view.cross_source_combine)
         ):
             raise ValueError("不能改变涉人来源或解除保护")
         return replace(
@@ -100,6 +114,10 @@ class PortState:
             department_key=state.view.department_identity,
             shape=state,
             lookup_pending=self.lookup_pending and not state.person_aggregate,
+            scope_kind=state.view.scope_kind,
+            combine_allowed=self.combine_allowed and state.view.combine_allowed,
+            cross_source_combine=self.cross_source_combine and state.view.cross_source_combine,
+            restricted=self.restricted or state.view.restricted,
         )
 
 
@@ -138,9 +156,14 @@ class Combination:
     require_unique_right: bool
     preserve_left: bool
     requires_protection: bool
+    department_domain: UUID | None = None
+    scope_kind: ScopeKind = "department_domain"
+    combine_allowed: bool = True
+    cross_source_combine: bool = False
+    restricted: bool = False
 
     def propagate(self, left: PortState, shape: State) -> PortState:
-        """查维只给固定分区附加标签，不得扩大度量白名单或替换人员标识。"""
+        """查维只给固定分区附加标签，不得扩大度量白名单或替换人员标识；组合须逐端口传播来源与约束。"""
         if left.person_related != self.person_related or not left.sources <= self.sources:
             raise ValueError("组合来源不一致")
         if self.requires_protection and (
@@ -150,57 +173,127 @@ class Combination:
             or shape.grouped
         ):
             raise ValueError("查维必须保留人员键和固定部门分区")
-        return replace(left.advance(shape), sources=self.sources, lookup_pending=self.requires_protection)
+        return replace(
+            left.advance(shape),
+            sources=self.sources,
+            lookup_pending=self.requires_protection,
+            department_domain=self.department_domain or left.department_domain,
+            scope_kind=self.scope_kind,
+            combine_allowed=self.combine_allowed,
+            cross_source_combine=self.cross_source_combine,
+            restricted=self.restricted or left.restricted,
+        )
 
 
 def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[PortState]) -> Combination:
-    """静态和执行阶段共同核对输入身份、来源与分类。"""
+    """静态和执行阶段共同核对输入身份、来源、跨源组合许可与列分类。"""
     if len(inputs) < 2 or any(
-        not s.sources
-        or not s.department_key
-        or s.department_domain != inputs[0].department_domain
-        or s.grain != "record"
-        or s.protected
-        or s.lookup_pending
-        or s.hidden
+        not s.sources or not s.department_key or s.grain != "record" or s.protected or s.lookup_pending or s.hidden
         for s in inputs
     ):
         raise ValueError("组合输入缺少有效部门身份或已汇总")
     sources = frozenset().union(*(s.sources for s in inputs))
     left = inputs[0]
     if kind == "lookup":
-        if len(inputs) != 2 or not left.person_related or inputs[1].person_related:
-            raise ValueError("仅涉人明细可左查非涉人维表")
-        return Combination(sources, True, True, True, True)
+        if (
+            len(inputs) != 2
+            or not left.person_related
+            or inputs[1].person_related
+            or left.scope_kind != "department_domain"
+            or inputs[1].scope_kind != "department_domain"
+            or left.department_domain != inputs[1].department_domain
+        ):
+            raise ValueError("仅涉人明细可左查同域非涉人维表")
+        return Combination(
+            sources,
+            True,
+            True,
+            True,
+            True,
+            department_domain=left.department_domain,
+            scope_kind="department_domain",
+            combine_allowed=False,
+            cross_source_combine=False,
+            restricted=left.restricted or inputs[1].restricted,
+        )
     if any(s.person_related for s in inputs):
         raise ValueError("涉人数据禁止关联和追加")
+
+    combine_allowed = all(s.combine_allowed for s in inputs)
+    cross_source_combine = all(s.cross_source_combine for s in inputs)
+    restricted = any(s.restricted for s in inputs)
+    all_dept = all(s.scope_kind == "department_domain" for s in inputs)
+    all_excel = all(s.scope_kind == "local_excel" for s in inputs)
+
+    if len(sources) > 1 and not combine_allowed:
+        raise ValueError("跨来源组合缺少组合授权（combine）")
+
+    if all_dept or all_excel:
+        if any(s.department_domain != left.department_domain for s in inputs):
+            raise ValueError("组合输入缺少同域有效部门身份")
+        result_domain = left.department_domain
+        result_scope_kind: ScopeKind = "department_domain" if all_dept else "local_excel"
+    else:
+        if any(s.scope_kind == "department_domain" and not s.cross_source_combine for s in inputs):
+            raise ValueError("组合输入缺少跨来源部门身份授权")
+        if len(sources) > 1 and not cross_source_combine:
+            raise ValueError("跨来源组合缺少组合授权（combine）")
+        tenant_domains = {s.department_domain for s in inputs if s.scope_kind != "local_excel"}
+        if len(tenant_domains) > 1:
+            raise ValueError("组合输入缺少同租户有效身份")
+        result_domain = next(iter(tenant_domains), left.department_domain)
+        result_scope_kind = "business_scope"
+
     if kind == "union":
         first = left.shape.view
+        first_schema = first.frame.drop(ROW_DEPARTMENT, strict=False).schema
         for other in inputs[1:]:
             view = other.shape.view
-            if (
-                list(view.frame.drop(ROW_DEPARTMENT, strict=False).schema.items())
-                != list(first.frame.drop(ROW_DEPARTMENT, strict=False).schema.items())
-                or view.measures != first.measures
-                or view.dimensions != first.dimensions
-            ):
-                raise ValueError("追加列顺序、类型与分类必须一致")
+            other_schema = view.frame.drop(ROW_DEPARTMENT, strict=False).schema
+            if all_dept:
+                mismatch = (
+                    list(other_schema.items()) != list(first_schema.items())
+                    or view.measures != first.measures
+                    or view.dimensions != first.dimensions
+                )
+            else:
+                mismatch = (
+                    dict(other_schema.items()) != dict(first_schema.items())
+                    or view.measures != first.measures
+                    or set(view.dimensions) != set(first.dimensions)
+                )
+            if mismatch:
+                raise ValueError("追加列名、类型与分类必须一致")
     elif kind != "join" or len(inputs) != 2:
         raise ValueError("关联需要两个输入")
-    return Combination(sources, False, kind == "join", False, False)
+    return Combination(
+        sources,
+        False,
+        kind == "join",
+        False,
+        False,
+        department_domain=result_domain,
+        scope_kind=result_scope_kind,
+        combine_allowed=combine_allowed,
+        cross_source_combine=cross_source_combine,
+        restricted=restricted,
+    )
 
 
 def combine_ports(node: JoinNode | UnionNode | LookupNode, inputs: list[PortState], limits: Limits) -> PortState:
     try:
         rules = combination_rules(node.type, inputs)
     except ValueError as exc:
+        msg = str(exc)
         code = (
             "invalid_lookup"
             if isinstance(node, LookupNode)
             else "person_combination"
             if any(s.person_related for s in inputs)
+            else "combine_forbidden"
+            if "组合授权" in msg
             else "union_schema"
-            if isinstance(node, UnionNode) and all(s.department_key for s in inputs)
+            if isinstance(node, UnionNode) and "追加" in msg
             else "missing_department"
         )
         raise CombinationError(code) from exc
@@ -343,6 +436,7 @@ class PlanGraph:
         limits: Limits,
         *,
         other_sources: dict[UUID, bool] | None = None,
+        org_lookups: dict[str, pl.DataFrame] | None = None,
     ) -> None:
         self.issues = self._structural.copy()
         self.states.clear()
@@ -407,6 +501,20 @@ class PlanGraph:
             if failure := operation_issue(node, upstream):
                 issue.code, issue.field = failure
                 self.issues.append(issue)
+                continue
+            if isinstance(node, OrgMatchNode):
+                lookup = (org_lookups or {}).get(node.id)
+                if lookup is None:
+                    lookup = empty_org_lookup(node.config)
+                try:
+                    shape = apply_org_match(node, upstream.shape, lookup, schema_only=True)
+                    self.states[node.id, "output"] = upstream.advance(shape)
+                except OrgMatchError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                except ValueError, TypeError, KeyError, pl.exceptions.PolarsError:
+                    issue.code, issue.field = "invalid_config", "left_key"
+                    self.issues.append(issue)
                 continue
             for port in node.info.outputs:
                 remaining = deadline - monotonic()

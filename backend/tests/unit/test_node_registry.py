@@ -24,6 +24,7 @@ def test_privacy_and_contract() -> None:
         "deduplicate": "row_filter",
         "join": "combine",
         "lookup": "lookup",
+        "org_match": "row_filter",
         "union": "combine",
         "formula": "post",
         "aggregate": "protect",

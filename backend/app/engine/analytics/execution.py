@@ -3,6 +3,8 @@
 import json
 from uuid import UUID, uuid4
 
+import polars as pl
+
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.nodes import ExcelNode, Node, Scalar
 from app.engine.analytics.plan import Parameter, Plan, State, digest
@@ -48,6 +50,7 @@ class Execution:
         threshold: int,
         mode: str,
         other_sources: dict[UUID, bool] | None = None,
+        org_lookups: dict[str, pl.DataFrame] | None = None,
     ) -> None:
         # 预览旁支没有实际输入，仍绑定各自的版本及涉人标记。
         other = other_sources or {}
@@ -70,10 +73,18 @@ class Execution:
                         view.dimensions,
                         view.person_key,
                         view.department_identity,
+                        view.scope_kind,
+                        view.combine_allowed,
+                        view.cross_source_combine,
+                        view.restricted,
                     )
                     for identifier, view in sorted(views.items())
                 ],
                 [(str(k), dataset_versions[k], personal) for k, personal in sorted(other.items())],
+                [
+                    (node_id, [(k, str(t)) for k, t in frame.schema.items()], frame.height)
+                    for node_id, frame in sorted((org_lookups or {}).items())
+                ],
                 str(uuid4()),
                 _hash(sorted(values.items())),
                 threshold,

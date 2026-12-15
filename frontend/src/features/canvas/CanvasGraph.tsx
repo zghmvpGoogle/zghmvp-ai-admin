@@ -81,7 +81,7 @@ const ROW_GAP = 2
 
 function nodeRibbonColor(type: string): string {
   if (type === 'dataset' || type === 'excel' || type === 'database_input') return 'var(--chart-1)'
-  if (type === 'join' || type === 'union' || type === 'lookup') return 'var(--chart-5)'
+  if (type === 'join' || type === 'union' || type === 'lookup' || type === 'org_match') return 'var(--chart-5)'
   if (type === 'aggregate' || type === 'ratio' || type === 'formula') return 'var(--chart-3)'
   if (type === 'sql' || type === 'python') return 'var(--chart-4)'
   if (type === 'chart' || type === 'output') return 'var(--chart-6)'

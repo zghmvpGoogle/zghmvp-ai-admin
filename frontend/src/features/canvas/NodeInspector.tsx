@@ -45,8 +45,9 @@ import {
   type Results,
   type Step,
 } from './model'
+import { OrgMatchNotice } from './OrgMatchNotice'
 import { SchemaForm } from './SchemaForm'
-import { allowed, createNode, formatDataType, iconFor, specFor, type Catalogue } from './schema'
+import { allowed, createNode, formatDataType, iconFor, isOrgMatchNode, specFor, type Catalogue } from './schema'
 
 export type InspectorTab = 'props' | 'ai' | 'problems'
 
@@ -404,6 +405,8 @@ function SelectedNodeBody({
           文件，自动识别中英文字段名、多行表头与合并单元格，无需绑定模板或部门列。文件仅暂存于浏览器内存，服务端零落盘。
         </p>
       )}
+
+      {isOrgMatchNode(node) && <OrgMatchNotice config={effectiveNode.config} />}
 
       {spec.deprecated && (
         <p
