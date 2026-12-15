@@ -6,6 +6,13 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from app.engine.analytics.graph import Address, PlanGraph
+from app.engine.analytics.ml_ops import (
+    AnomalyDetectNode,
+    AssociationRulesNode,
+    MlClusterNode,
+    MlSupervisedNode,
+    TsForecastNode,
+)
 from app.engine.analytics.nodes import (
     AggregateNode,
     ChartNode,
@@ -468,6 +475,46 @@ def summarize_node_logic(
             )
             summary.append(f"覆盖率分母：{denom_desc}")
         return summary
+
+    if isinstance(node, MlClusterNode):
+        cfg = node.config
+        return [
+            f"可控聚类分析（K-Means++，k={cfg.k}，seed={cfg.seed}）：特征列 {_format_column_list(cfg.feature_columns)}",
+            f"输出聚类编号列 {cfg.output_column}（标准化：{'是' if cfg.standardize else '否'}）",
+        ]
+
+    if isinstance(node, MlSupervisedNode):
+        cfg = node.config
+        kind_label = "线性/岭回归" if cfg.task_kind == "regression" else "L2 逻辑回归二分类"
+        feat_str = _format_column_list(cfg.feature_columns)
+        return [
+            f"受控建模（{kind_label}，seed={cfg.seed}）：目标 {cfg.target_column} ~ {feat_str}",
+            f"留出集比例 {cfg.test_ratio:.0%}，L2 正则化 {cfg.regularization:g}，预测列 {cfg.prediction_column}",
+        ]
+
+    if isinstance(node, AnomalyDetectNode):
+        cfg = node.config
+        grp_part = f"，分组维度 {_format_column_list(cfg.group_by)}" if cfg.group_by else "（全局）"
+        return [
+            f"异常检测（{cfg.method}，阈值 {cfg.threshold:g}）：列 {cfg.value_column}{grp_part}",
+            f"输出分值列 {cfg.output_score_column}、标记列 {cfg.output_flag_column}",
+        ]
+
+    if isinstance(node, TsForecastNode):
+        cfg = node.config
+        grp_part = f"，分组维度 {_format_column_list(cfg.group_by)}" if cfg.group_by else ""
+        return [
+            f"时间序列预测（{cfg.method}，未来 {cfg.horizon} 期）："
+            f"时间列 {cfg.time_column}，数值列 {cfg.value_column}{grp_part}",
+            f"预测置信区间 {cfg.confidence_level * 100:.1f}%",
+        ]
+
+    if isinstance(node, AssociationRulesNode):
+        cfg = node.config
+        return [
+            f"关联规则挖掘（Apriori）：事务列 {cfg.transaction_column}，项列 {cfg.item_column}",
+            f"阈值：支持度 ≥ {cfg.min_support:g}，置信度 ≥ {cfg.min_confidence:g}，提升度 ≥ {cfg.min_lift:g}",
+        ]
 
     if isinstance(node, SubflowNode):
         cfg = node.config

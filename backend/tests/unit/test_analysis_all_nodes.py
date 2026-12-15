@@ -1,4 +1,4 @@
-"""全节点端到端验证测试：覆盖目录中注册的全部 26 种分析节点。
+"""全节点端到端验证测试：覆盖目录中注册的全部 31 种分析节点。
 
 每次新增节点类型时，若本文件未覆盖该节点，完整性守护用例会自动失败。
 """
@@ -61,6 +61,11 @@ COVERED_NODE_TYPES = frozenset(
         "clean",
         "standardize",
         "window_stats",
+        "ml_cluster",
+        "ml_supervised",
+        "anomaly_detect",
+        "ts_forecast",
+        "association_rules",
         "subflow",
         "formula",
         "sql",
@@ -995,3 +1000,123 @@ def test_phase2_nodes_clean_standardize_window_stats_and_subflow_end_to_end() ->
         {"brand": "五粮液", "total_sales": 150.0},
         {"brand": "泸州老窖", "total_sales": 50.0},
     ]
+
+
+def test_phase3_ml_nodes_end_to_end_isolated() -> None:
+    """验证 ml_cluster / ml_supervised / anomaly_detect / ts_forecast / association_rules 在隔离进程端到端通过。"""
+    ds_ml = uuid4()
+    ds_tx = uuid4()
+    ml_view = View(
+        name="dataset",
+        frame=pl.DataFrame(
+            {
+                "period": [f"2026-{m:02d}" for m in range(1, 13)],
+                "x1": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0],
+                "x2": [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0],
+                "sales": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 500.0],
+                ROW_DEPARTMENT: ["scope:m"] * 12,
+            }
+        ),
+        measures=frozenset({"x1", "x2", "sales"}),
+        dimensions=("period",),
+        person_key=None,
+        department_domain=DOMAIN,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"scope:m"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+    )
+    tx_view = View(
+        name="dataset",
+        frame=pl.DataFrame(
+            {
+                "order_id": ["o1", "o1", "o2", "o2", "o3", "o3", "o4", "o4", "o5"],
+                "sku": ["啤酒", "纸尿裤", "啤酒", "纸尿裤", "啤酒", "纸尿裤", "牛奶", "面包", "可乐"],
+                ROW_DEPARTMENT: ["scope:m"] * 9,
+            }
+        ),
+        measures=frozenset(),
+        dimensions=("order_id", "sku"),
+        person_key=None,
+        department_domain=DOMAIN,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"scope:m"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+    )
+    plan = Plan.model_validate(
+        {
+            "schema_version": 2,
+            "nodes": [
+                {"type": "dataset", "id": "src_ml", "config_version": 1, "config": {"dataset_id": ds_ml}},
+                {"type": "dataset", "id": "src_tx", "config_version": 1, "config": {"dataset_id": ds_tx}},
+                {
+                    "type": "ml_cluster",
+                    "id": "n_cluster",
+                    "config_version": 1,
+                    "config": {"feature_columns": ["x1", "x2"], "k": 2, "seed": 42},
+                },
+                {
+                    "type": "ml_supervised",
+                    "id": "n_reg",
+                    "config_version": 1,
+                    "config": {
+                        "task_kind": "regression",
+                        "feature_columns": ["x1", "x2"],
+                        "target_column": "sales",
+                        "seed": 42,
+                    },
+                },
+                {
+                    "type": "anomaly_detect",
+                    "id": "n_anom",
+                    "config_version": 1,
+                    "config": {"value_column": "sales", "method": "mad_z", "threshold": 3.0},
+                },
+                {
+                    "type": "ts_forecast",
+                    "id": "n_fc",
+                    "config_version": 1,
+                    "config": {
+                        "time_column": "period",
+                        "value_column": "sales",
+                        "method": "holt_linear",
+                        "horizon": 2,
+                    },
+                },
+                {
+                    "type": "association_rules",
+                    "id": "n_assoc",
+                    "config_version": 1,
+                    "config": {
+                        "transaction_column": "order_id",
+                        "item_column": "sku",
+                        "min_support": 0.4,
+                        "min_confidence": 0.8,
+                        "min_lift": 1.0,
+                    },
+                },
+            ],
+            "edges": [
+                _edge("src_ml", "n_cluster"),
+                _edge("src_ml", "n_reg"),
+                _edge("src_ml", "n_anom"),
+                _edge("src_ml", "n_fc"),
+                _edge("src_tx", "n_assoc"),
+            ],
+        }
+    )
+    _, outputs = _run_graph(plan, {ds_ml: ml_view, ds_tx: tx_view})
+    for nid in ("n_cluster", "n_reg", "n_anom", "n_fc", "n_assoc"):
+        st = outputs[nid, "output"]
+        assert st.evaluation is not None
+        assert st.evaluation.get("limitation_notice")
+        assert st.notes
+    anom_rows = _rows(outputs, "n_anom")
+    assert any(r["is_anomaly"] is True for r in anom_rows)
+    fc_rows = _rows(outputs, "n_fc")
+    assert sum(1 for r in fc_rows if r["record_kind"] == "forecast") == 2
+    assoc_rows = _rows(outputs, "n_assoc")
+    assert any(r["antecedent"] == "啤酒" and r["consequent"] == "纸尿裤" for r in assoc_rows)

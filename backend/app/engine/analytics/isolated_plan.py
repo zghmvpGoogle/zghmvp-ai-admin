@@ -12,6 +12,7 @@ from app.engine.analytics.combine import CombinationError, combine, lookup_table
 from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
 from app.engine.analytics.isolation import Job, LimitExceeded, Pipe
+from app.engine.analytics.ml_ops import MlNode
 from app.engine.analytics.nodes import (
     FilterNode,
     JoinNode,
@@ -214,8 +215,10 @@ def execute(
                     pipe.write_frame(visible.head(size), size)
             else:
                 pipe.write_frame(visible, limits.max_rows)
-            if isinstance(node, StandardizeNode | WindowStatsNode):
+            if isinstance(node, StandardizeNode | WindowStatsNode | MlNode):
                 pipe.send(json.dumps(list(state.notes), ensure_ascii=False).encode())
+            if isinstance(node, MlNode):
+                pipe.send(json.dumps(state.evaluation, ensure_ascii=False, allow_nan=False).encode())
 
 
 def worker(pipe: Pipe) -> None:
@@ -505,7 +508,8 @@ def _run(
                     frame = pipe.read_frame(0 if shape.view.person_key else limits.max_rows)
                 _check_schema(graph, address, frame, shape)
                 notes: tuple[str, ...] = shape.notes
-                if isinstance(node, StandardizeNode | WindowStatsNode):
+                evaluation = shape.evaluation
+                if isinstance(node, StandardizeNode | WindowStatsNode | MlNode):
                     raw_notes = json.loads(pipe.receive().decode())
                     if (
                         not isinstance(raw_notes, list)
@@ -514,6 +518,14 @@ def _run(
                     ):
                         raise ValueError("节点计算说明格式无效")
                     notes = tuple(raw_notes)
+                if isinstance(node, MlNode):
+                    raw_eval_bytes = pipe.receive()
+                    if len(raw_eval_bytes) > 32768:
+                        raise ValueError("高级分析评估摘要过大")
+                    raw_eval = json.loads(raw_eval_bytes.decode())
+                    if raw_eval is not None and not isinstance(raw_eval, dict):
+                        raise ValueError("高级分析评估摘要格式无效")
+                    evaluation = raw_eval
                 if release:
                     lookup = checked.lookup_node
                     if lookup and not release.small and any(k != DEPARTMENT_NAME for k in shape.label_sources):
@@ -530,6 +542,7 @@ def _run(
                         small_groups=small,
                         row_count=row_count,
                         notes=notes,
+                        evaluation=evaluation,
                     )
                 outputs[address] = shape
                 if on_port and not needs_verification:

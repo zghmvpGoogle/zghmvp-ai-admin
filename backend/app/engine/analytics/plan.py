@@ -13,6 +13,7 @@ from pydantic import Field, TypeAdapter, model_validator
 from pydantic_core import to_json
 
 from app.engine.analytics.formula import derive
+from app.engine.analytics.ml_ops import MlNode, apply_ml_op
 from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
@@ -189,6 +190,8 @@ class State:
     row_count: int | None = None
     # 仅携带聚合级安全元说明（变更统计、适用条件、样本局限），严禁包含任何原始行值。
     notes: tuple[str, ...] = ()
+    # 仅携带高级分析算子的聚合级评估摘要字典（含局限提示），严禁包含任何原始行值。
+    evaluation: dict[str, Any] | None = None
 
     @property
     def hidden(self) -> bool:
@@ -912,6 +915,23 @@ def step(
             person_aggregate=state.person_aggregate,
             label_sources=state.label_sources,
             notes=out.notes,
+        )
+    if isinstance(node, MlNode):
+        ml_out = apply_ml_op(
+            node,
+            v,
+            person_aggregate=state.person_aggregate,
+            grouped=state.grouped,
+            schema_only=schema_only,
+        )
+        return State(
+            ml_out.view,
+            grouped=ml_out.grouped,
+            small_groups=state.small_groups,
+            person_aggregate=state.person_aggregate,
+            label_sources=state.label_sources,
+            notes=ml_out.notes,
+            evaluation=ml_out.evaluation,
         )
     if isinstance(node, FormulaNode):
         if v.person_key is not None or (state.person_aggregate and not state.grouped):
