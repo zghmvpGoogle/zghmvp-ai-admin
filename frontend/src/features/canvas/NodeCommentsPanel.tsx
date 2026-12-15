@@ -2,19 +2,18 @@ import { Button, Chip, TextArea } from '@heroui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Crosshair, MessageSquare, RefreshCw, RotateCcw, Send, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type { Plan } from '@/api/generated/model'
+import type { AnalysisNodeCommentItem, Plan } from '@/api/generated/model'
+import {
+  createAnalysisNodeComment,
+  deleteAnalysisNodeComment,
+  getListAnalysisNodeCommentsQueryKey,
+  listAnalysisNodeComments,
+  updateAnalysisNodeComment,
+} from '@/api/generated/react-query/analysis/analysis'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ApiError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
-import {
-  createAnalysisNodeComment,
-  deleteAnalysisNodeComment,
-  getAnalysisNodeCommentsQueryKey,
-  listAnalysisNodeComments,
-  updateAnalysisNodeComment,
-  type AnalysisNodeCommentItem,
-} from './commentsApi'
 import { nodeDisplayName } from './model'
 import type { Catalogue } from './schema'
 
@@ -67,14 +66,19 @@ export function NodeCommentsPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   const effectiveScope: 'node' | 'all' = selectedNodeId ? viewScope : 'all'
-  const queryKey = withTenantQueryKey(getAnalysisNodeCommentsQueryKey(canvasId ?? ''), tenant)
+  const queryKey = withTenantQueryKey(
+    getListAnalysisNodeCommentsQueryKey(canvasId ?? '', { include_resolved: true }),
+    tenant,
+  )
 
   const commentsQuery = useQuery({
     queryKey,
     enabled: Boolean(enabled && tenant && canvasId),
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       if (!canvasId) return Promise.reject(new Error('画布尚未保存'))
-      return listAnalysisNodeComments(canvasId, { include_resolved: true }, { signal })
+      const res = await listAnalysisNodeComments(canvasId, { include_resolved: true }, { signal })
+      if (res.status !== 200) throw new Error('评论加载失败')
+      return res.data
     },
     refetchOnMount: 'always',
     retry: false,
@@ -114,7 +118,9 @@ export function NodeCommentsPanel({
       if (!canvasId || !selectedNodeId) throw new Error('请先选择画布节点')
       const clean = body.trim()
       if (!clean) throw new Error('请输入评论内容')
-      return createAnalysisNodeComment(canvasId, { node_id: selectedNodeId, body: clean })
+      const res = await createAnalysisNodeComment(canvasId, { node_id: selectedNodeId, body: clean })
+      if (res.status !== 200) throw new Error('发表评论失败')
+      return res.data
     },
     onSuccess: async () => {
       setBody('')
@@ -128,7 +134,9 @@ export function NodeCommentsPanel({
   const resolveMutation = useMutation({
     mutationFn: async ({ commentId, resolved }: { commentId: string; resolved: boolean }) => {
       if (!canvasId) throw new Error('画布尚未保存')
-      return updateAnalysisNodeComment(canvasId, commentId, { resolved })
+      const res = await updateAnalysisNodeComment(canvasId, commentId, { resolved })
+      if (res.status !== 200) throw new Error('更新评论状态失败')
+      return res.data
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey })
@@ -141,7 +149,9 @@ export function NodeCommentsPanel({
   const deleteMutation = useMutation({
     mutationFn: async (commentId: string) => {
       if (!canvasId) throw new Error('画布尚未保存')
-      return deleteAnalysisNodeComment(canvasId, commentId)
+      const res = await deleteAnalysisNodeComment(canvasId, commentId)
+      if (res.status !== 200) throw new Error('删除评论失败')
+      return res.data
     },
     onSuccess: async () => {
       setConfirmDeleteId(null)

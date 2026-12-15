@@ -10,7 +10,7 @@ import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/a
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
-import type { AnalysisNodeCommentItem, AnalysisNodeCommentList } from './commentsApi'
+import type { AnalysisNodeCommentItem, AnalysisNodeCommentList } from '@/api/generated/model'
 import { NodeCommentsPanel, type NodeCommentsPanelProps } from './NodeCommentsPanel'
 import { catalogue } from './schema'
 
@@ -145,9 +145,14 @@ describe('NodeCommentsPanel 节点协作评论面板', () => {
 
   it('支持查看、切换范围、发表、标记已解决、重新打开、删除评论与定位节点', async () => {
     let items: AnalysisNodeCommentItem[] = [
-      makeComment({ id: 'c1', node_id: 'n1', body: '源表字段口径待核对', resolved: false }),
       makeComment({
-        id: 'c2',
+        id: '00000000-0000-4000-8000-000000000711',
+        node_id: 'n1',
+        body: '源表字段口径待核对',
+        resolved: false,
+      }),
+      makeComment({
+        id: '00000000-0000-4000-8000-000000000712',
         node_id: 'n2',
         author_name: '陈审核',
         body: '汇总输出已核验通过',
@@ -163,7 +168,11 @@ describe('NodeCommentsPanel 节点协作评论面板', () => {
       ),
       http.post(`*/api/v1/tenant/analysis/canvases/${canvasId}/comments`, async ({ request }) => {
         const body = (await request.json()) as { node_id: string; body: string }
-        const created = makeComment({ id: 'c3', node_id: body.node_id, body: body.body })
+        const created = makeComment({
+          id: '00000000-0000-4000-8000-000000000713',
+          node_id: body.node_id,
+          body: body.body,
+        })
         items = [created, ...items]
         return HttpResponse.json(created)
       }),

@@ -28969,6 +28969,16 @@
             }
           },
           {
+            "name": "standalone_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Standalone Only"
+            }
+          },
+          {
             "name": "manage_view",
             "in": "query",
             "required": false,
@@ -31939,6 +31949,313 @@
                 },
                 "example": {
                   "items": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/comments": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看画布节点协作评论",
+        "operationId": "listAnalysisNodeComments",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "include_resolved",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Resolved"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisNodeCommentList"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-4000-8000-000000000002",
+                  "items": [],
+                  "counts_by_node": {},
+                  "unresolved_counts_by_node": {},
+                  "can_comment": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "发表画布节点评论",
+        "operationId": "createAnalysisNodeComment",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisNodeCommentCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisNodeCommentItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "canvas_id": "00000000-0000-4000-8000-000000000002",
+                  "node_id": "root",
+                  "author_employee_id": "00000000-0000-4000-8000-000000000003",
+                  "author_name": "张三",
+                  "body": "请核对华东一城去重口径",
+                  "resolved": false,
+                  "resolved_at": null,
+                  "resolved_by_employee_id": null,
+                  "resolved_by_name": null,
+                  "can_resolve": true,
+                  "can_delete": true,
+                  "created_at": "2026-12-15T00:00:00Z",
+                  "updated_at": "2026-12-15T00:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/comments/{comment_id}": {
+      "patch": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "标记画布节点评论为已解决或重新打开",
+        "operationId": "updateAnalysisNodeComment",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "comment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Comment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisNodeCommentUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisNodeCommentItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "canvas_id": "00000000-0000-4000-8000-000000000002",
+                  "node_id": "root",
+                  "author_employee_id": "00000000-0000-4000-8000-000000000003",
+                  "author_name": "张三",
+                  "body": "请核对华东一城去重口径",
+                  "resolved": false,
+                  "resolved_at": null,
+                  "resolved_by_employee_id": null,
+                  "resolved_by_name": null,
+                  "can_resolve": true,
+                  "can_delete": true,
+                  "created_at": "2026-12-15T00:00:00Z",
+                  "updated_at": "2026-12-15T00:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "删除画布节点评论",
+        "operationId": "deleteAnalysisNodeComment",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "comment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Comment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisNodeCommentDelete"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "canvas_id": "00000000-0000-4000-8000-000000000002",
+                  "node_id": "root"
                 }
               }
             }
@@ -39255,6 +39572,221 @@
         ],
         "title": "AnalysisFileBatchStatus",
         "description": "持久化文件数据集批次状态枚举（ADR 0024 第四节）。"
+      },
+      "AnalysisNodeCommentCreate": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "body"
+        ],
+        "title": "AnalysisNodeCommentCreate",
+        "description": "发表画布节点协作评论请求体。"
+      },
+      "AnalysisNodeCommentDelete": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "canvas_id",
+          "node_id"
+        ],
+        "title": "AnalysisNodeCommentDelete",
+        "description": "节点评论删除结果。"
+      },
+      "AnalysisNodeCommentItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "author_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Author Employee Id"
+          },
+          "author_name": {
+            "type": "string",
+            "title": "Author Name"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "resolved": {
+            "type": "boolean",
+            "title": "Resolved"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By Employee Id"
+          },
+          "resolved_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By Name"
+          },
+          "can_resolve": {
+            "type": "boolean",
+            "title": "Can Resolve"
+          },
+          "can_delete": {
+            "type": "boolean",
+            "title": "Can Delete"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "canvas_id",
+          "node_id",
+          "author_employee_id",
+          "author_name",
+          "body",
+          "resolved",
+          "can_resolve",
+          "can_delete",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AnalysisNodeCommentItem",
+        "description": "画布节点评论条目（仅面向当前已授权可读画布的成员返回）。"
+      },
+      "AnalysisNodeCommentList": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisNodeCommentItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "counts_by_node": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts By Node"
+          },
+          "unresolved_counts_by_node": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Unresolved Counts By Node"
+          },
+          "can_comment": {
+            "type": "boolean",
+            "title": "Can Comment"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "items",
+          "can_comment"
+        ],
+        "title": "AnalysisNodeCommentList",
+        "description": "画布节点评论列表与逐节点计数摘要。"
+      },
+      "AnalysisNodeCommentUpdate": {
+        "properties": {
+          "resolved": {
+            "type": "boolean",
+            "title": "Resolved"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "resolved"
+        ],
+        "title": "AnalysisNodeCommentUpdate",
+        "description": "更新节点评论解决状态请求体。"
       },
       "AnalysisProjectChange": {
         "properties": {
@@ -56751,6 +57283,46 @@
             "type": "object",
             "maxProperties": 32,
             "title": "Parameters"
+          },
+          "expected_dataset_versions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1.0
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object",
+                "maxProperties": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Dataset Versions",
+            "description": "可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑"
+          },
+          "expected_input_versions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1.0
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object",
+                "maxProperties": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Input Versions",
+            "description": "可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT"
           }
         },
         "additionalProperties": false,

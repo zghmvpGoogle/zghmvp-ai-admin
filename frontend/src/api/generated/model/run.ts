@@ -5,6 +5,8 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RunExcelInputs } from './runExcelInputs';
+import type { RunExpectedDatasetVersions } from './runExpectedDatasetVersions';
+import type { RunExpectedInputVersions } from './runExpectedInputVersions';
 import type { RunParameters } from './runParameters';
 
 export interface Run {
@@ -15,4 +17,8 @@ export interface Run {
   node_id?: string | null;
   port?: string | null;
   parameters?: RunParameters;
+  /** 可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑 */
+  expected_dataset_versions?: RunExpectedDatasetVersions;
+  /** 可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT */
+  expected_input_versions?: RunExpectedInputVersions;
 }

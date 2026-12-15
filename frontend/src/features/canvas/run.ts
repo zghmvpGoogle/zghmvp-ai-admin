@@ -44,10 +44,7 @@ interface Flight {
   stream?: Promise<unknown>
 }
 
-export type ExecuteCanvasBody = Run & {
-  expected_dataset_versions?: Record<string, number>
-  expected_input_versions?: Record<string, number>
-}
+export type ExecuteCanvasBody = Run
 
 interface RunTransport {
   execute: (canvasId: string, body: ExecuteCanvasBody) => Promise<AnalysisResult>

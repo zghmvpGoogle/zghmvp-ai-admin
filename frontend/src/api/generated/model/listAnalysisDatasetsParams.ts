@@ -7,5 +7,6 @@
 
 export type ListAnalysisDatasetsParams = {
   project_id?: string | null;
+  standalone_only?: boolean;
   manage_view?: boolean;
 };

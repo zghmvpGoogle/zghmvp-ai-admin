@@ -143,6 +143,14 @@ def _to_comment_item(
     )
 
 
+def _require_comment_employee(ctx: TenantContext) -> tuple[UUID, UUID]:
+    """确保评论读写仅由本租户员工人类账号执行，阻断服务账号与排障会话。"""
+    account_id = ctx.require_human_account_id("节点评论仅供员工使用")
+    if ctx.is_support_session or ctx.is_service_account or ctx.employee_id is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "节点评论仅供本租户员工使用")
+    return account_id, ctx.employee_id
+
+
 async def list_node_comments(
     ctx: TenantContext,
     db: AsyncSession,
@@ -155,7 +163,7 @@ async def list_node_comments(
     """列出当前用户可读画布下的节点评论与逐节点计数。"""
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
-    ctx.require_human_account_id("节点评论仅供员工使用")
+    _require_comment_employee(ctx)
     context = await _load_comment_canvas_context(ctx, db, canvas_id)
 
     all_active = (
@@ -218,7 +226,7 @@ async def create_node_comment(
 ) -> dto.AnalysisNodeCommentItem:
     """在指定画布节点发表评论，校验画布读/协作权、节点存在性并写入租户审计日志。"""
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
-    account_id = ctx.require_human_account_id("节点评论仅供员工使用")
+    account_id, employee_id = _require_comment_employee(ctx)
     context = await _load_comment_canvas_context(ctx, db, canvas_id)
     if not context.can_comment:
         raise AppError(ErrorCode.PERMISSION_DENIED, "已归档项目仅可查看评论，不可发表新评论")
@@ -230,7 +238,7 @@ async def create_node_comment(
         id=uuid4(),
         canvas_id=canvas_id,
         node_id=payload.node_id,
-        author_employee_id=ctx.employee_id,
+        author_employee_id=employee_id,
         body=payload.body,
         resolved_at=None,
         resolved_by_employee_id=None,
@@ -246,7 +254,7 @@ async def create_node_comment(
         action=TenantAuditAction.ANALYSIS_NODE_COMMENT_CREATE,
         actor_type=TenantAuditActorType.ACCOUNT,
         actor_account_id=account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_employee_id=employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="analysis_node_comment",
         target_id=comment.id,
@@ -256,7 +264,7 @@ async def create_node_comment(
             "comment_id": str(comment.id),
         },
     )
-    names = await _resolve_employee_names(ctx, db, [ctx.employee_id])
+    names = await _resolve_employee_names(ctx, db, [employee_id])
     item = _to_comment_item(
         comment,
         ctx=ctx,
@@ -279,7 +287,7 @@ async def resolve_node_comment(
 ) -> dto.AnalysisNodeCommentItem:
     """标记节点评论为已解决或重新打开；仅评论作者、画布编辑者或项目管理员可操作。"""
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
-    account_id = ctx.require_human_account_id("节点评论仅供员工使用")
+    account_id, employee_id = _require_comment_employee(ctx)
     context = await _load_comment_canvas_context(ctx, db, canvas_id)
     if not context.can_comment:
         raise AppError(ErrorCode.PERMISSION_DENIED, "已归档项目不可变更评论状态")
@@ -295,13 +303,13 @@ async def resolve_node_comment(
     )
     if comment is None:
         raise AppError(ErrorCode.NOT_FOUND, "评论不存在")
-    if comment.author_employee_id != ctx.employee_id and not context.can_moderate:
+    if comment.author_employee_id != employee_id and not context.can_moderate:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅评论作者、画布编辑者或项目管理员可处理该评论")
 
     now = read_clock(clock)
     if payload.resolved:
         comment.resolved_at = now
-        comment.resolved_by_employee_id = ctx.employee_id
+        comment.resolved_by_employee_id = employee_id
     else:
         comment.resolved_at = None
         comment.resolved_by_employee_id = None
@@ -313,7 +321,7 @@ async def resolve_node_comment(
         action=TenantAuditAction.ANALYSIS_NODE_COMMENT_RESOLVE,
         actor_type=TenantAuditActorType.ACCOUNT,
         actor_account_id=account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_employee_id=employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="analysis_node_comment",
         target_id=comment.id,
@@ -349,7 +357,7 @@ async def delete_node_comment(
 ) -> dto.AnalysisNodeCommentDelete:
     """软删除画布节点评论；仅评论作者、画布编辑者或项目管理员可操作。"""
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
-    account_id = ctx.require_human_account_id("节点评论仅供员工使用")
+    account_id, employee_id = _require_comment_employee(ctx)
     context = await _load_comment_canvas_context(ctx, db, canvas_id)
     if not context.can_comment:
         raise AppError(ErrorCode.PERMISSION_DENIED, "已归档项目不可删除评论")
@@ -365,7 +373,7 @@ async def delete_node_comment(
     )
     if comment is None:
         raise AppError(ErrorCode.NOT_FOUND, "评论不存在")
-    if comment.author_employee_id != ctx.employee_id and not context.can_moderate:
+    if comment.author_employee_id != employee_id and not context.can_moderate:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅评论作者、画布编辑者或项目管理员可删除该评论")
 
     now = read_clock(clock)
@@ -378,7 +386,7 @@ async def delete_node_comment(
         action=TenantAuditAction.ANALYSIS_NODE_COMMENT_DELETE,
         actor_type=TenantAuditActorType.ACCOUNT,
         actor_account_id=account_id,
-        actor_employee_id=ctx.employee_id,
+        actor_employee_id=employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="analysis_node_comment",
         target_id=comment.id,
