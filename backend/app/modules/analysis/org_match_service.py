@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import polars as pl
@@ -355,3 +357,106 @@ async def load_org_match_lookups(
             lookups[node.id] = _build_department_lookup_frame(cfg, cached_departments)
 
     return lookups, issues
+
+
+async def capture_org_match_scope_flags(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    needs_employee: bool,
+    needs_department: bool,
+    execution_permissions: tuple[str, ...] = (ANALYSIS_CANVAS_READ,),
+) -> dict[str, Any]:
+    """按给定组织需求标志记录当前调用者的实时组织可见域快照，供导出列表、下载与复核防泄露比对。"""
+    if not needs_employee and not needs_department:
+        return {"has_org_match": False}
+
+    emp_perms = tuple(dict.fromkeys((ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ, *execution_permissions)))
+    dept_perms = tuple(dict.fromkeys((ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *execution_permissions)))
+
+    emp_domains = sorted(str(d) for d in _scoped_domain_intersection(ctx, emp_perms)) if needs_employee else []
+    dept_domains = sorted(str(d) for d in _scoped_domain_intersection(ctx, dept_perms)) if needs_department else []
+
+    self_emp_id: str | None = None
+    self_primary_dept_id: str | None = None
+    if needs_employee and not ctx.is_support_session and not ctx.is_service_account and ctx.employee_id is not None:
+        self_row = (
+            await db.execute(
+                sa.select(Employee.id, Employee.primary_department_id).where(
+                    Employee.id == ctx.employee_id,
+                    Employee.employee_type == EmployeeType.MEMBER.value,
+                    scope_filter_all(
+                        ctx,
+                        emp_perms,
+                        domain_column=Employee.primary_department_id,
+                        owner_column=Employee.id,
+                    ),
+                )
+            )
+        ).first()
+        if self_row is not None:
+            emp_domain_set = set(emp_domains)
+            primary_str = str(self_row[1]) if self_row[1] is not None else None
+            if primary_str is None or primary_str not in emp_domain_set:
+                self_emp_id = str(self_row[0])
+                self_primary_dept_id = primary_str
+
+    return {
+        "has_org_match": True,
+        "needs_employee": needs_employee,
+        "needs_department": needs_department,
+        "employee_domain_ids": emp_domains,
+        "employee_self_id": self_emp_id,
+        "employee_self_primary_dept_id": self_primary_dept_id,
+        "department_domain_ids": dept_domains,
+    }
+
+
+async def capture_org_match_scope(
+    ctx: TenantContext,
+    db: AsyncSession,
+    graph: PlanGraph,
+    *,
+    execution_permissions: tuple[str, ...] = (ANALYSIS_CANVAS_READ,),
+) -> dict[str, Any]:
+    """根据计划图中的 Q56 经办/部门匹配节点提取调用者实时组织可见域快照。无节点时零查询。"""
+    org_nodes = [node for node in graph.order if isinstance(node, OrgMatchNode)]
+    if not org_nodes:
+        return {"has_org_match": False}
+    needs_employee = any(node.config.mode == "employee_no" for node in org_nodes)
+    needs_department = any(
+        node.config.mode != "employee_no" or node.config.include_primary_department for node in org_nodes
+    )
+    return await capture_org_match_scope_flags(
+        ctx,
+        db,
+        needs_employee=needs_employee,
+        needs_department=needs_department,
+        execution_permissions=execution_permissions,
+    )
+
+
+def org_match_scope_covers(current: Mapping[str, Any], baseline: Mapping[str, Any]) -> bool:
+    """保守判定当前调用者的组织匹配可见域是否至少覆盖导出基线（绝不放宽）。"""
+    if not baseline.get("has_org_match"):
+        return True
+    if not current.get("has_org_match"):
+        return False
+    if baseline.get("needs_employee"):
+        base_emp_domains = {str(x) for x in (baseline.get("employee_domain_ids") or [])}
+        cur_emp_domains = {str(x) for x in (current.get("employee_domain_ids") or [])}
+        if not base_emp_domains.issubset(cur_emp_domains):
+            return False
+        base_self_id = baseline.get("employee_self_id")
+        if base_self_id:
+            base_self_dept = baseline.get("employee_self_primary_dept_id")
+            covered_by_domain = bool(base_self_dept and str(base_self_dept) in cur_emp_domains)
+            covered_by_self = str(current.get("employee_self_id") or "") == str(base_self_id)
+            if not (covered_by_domain or covered_by_self):
+                return False
+    if baseline.get("needs_department"):
+        base_dept_domains = {str(x) for x in (baseline.get("department_domain_ids") or [])}
+        cur_dept_domains = {str(x) for x in (current.get("department_domain_ids") or [])}
+        if not base_dept_domains.issubset(cur_dept_domains):
+            return False
+    return True

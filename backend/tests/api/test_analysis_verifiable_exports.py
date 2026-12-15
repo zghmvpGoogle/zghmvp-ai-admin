@@ -22,6 +22,7 @@ from app.auth.permissions import (
     ANALYSIS_DATASET_MANAGE,
     ANALYSIS_DATASET_READ,
     DATA_SOURCE_MANAGE,
+    ORG_DEPARTMENT_READ,
 )
 from app.auth.tenant_audit import TenantAuditAction
 from app.core.errors import ErrorCode
@@ -755,10 +756,36 @@ def test_external_market_export_revocation_field_hiding_verify_and_cross_tenant_
                 full_hash = full_exp.json()["result_sha256"]
                 assert full_exp.json()["row_count"] == 2  # 华东一城 + 华南二城
 
-                # 第二位授权充分用户（周敏）可在列表看到该画布导出并从源数据重算验证一致
+                # 第二位授权充分用户（王芳）可在列表看到该画布导出并从源数据重算验证一致；
+                # 按 ADR 0024 第六节，非发起人不可直接下载他人导出文件（需查看证据、重算复核或按本人权限重新导出）。
                 list_for_a2 = client.get(f"{ANALYSIS}/exports", headers=a2_headers, params={"canvas_id": canvas_id})
                 assert list_for_a2.status_code == 200, list_for_a2.text
                 assert any(item["id"] == full_export_id for item in list_for_a2.json()["items"])
+
+                a2_dl = client.get(f"{ANALYSIS}/exports/{full_export_id}/download", headers=a2_headers)
+                assert a2_dl.status_code == 403, a2_dl.text
+                assert a2_dl.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+                assert a2_dl.json()["detail"]["reason"] == "only_owner_can_download"
+
+                # 行范围更窄用户（张明）与隐藏字段用户（陈静）调用列表接口不得看到超范围全量导出，
+                # 防止绕过 verify 泄露行数或哈希
+                list_for_narrow = client.get(
+                    f"{ANALYSIS}/exports",
+                    headers=narrow_headers,
+                    params={"canvas_id": canvas_id},
+                )
+                assert list_for_narrow.status_code == 200, list_for_narrow.text
+                assert all(item["id"] != full_export_id for item in list_for_narrow.json()["items"])
+                assert full_hash not in list_for_narrow.text
+
+                list_for_hidden = client.get(
+                    f"{ANALYSIS}/exports",
+                    headers=hidden_headers,
+                    params={"canvas_id": canvas_id},
+                )
+                assert list_for_hidden.status_code == 200, list_for_hidden.text
+                assert all(item["id"] != full_export_id for item in list_for_hidden.json()["items"])
+                assert full_hash not in list_for_hidden.text
 
                 verify_a2 = client.post(f"{ANALYSIS}/exports/{full_export_id}/verify", headers=a2_headers)
                 assert verify_a2.status_code == 200, verify_a2.text
@@ -772,6 +799,14 @@ def test_external_market_export_revocation_field_hiding_verify_and_cross_tenant_
                 assert v2["recomputed_row_count"] == 2
                 assert v2["expected_result_sha256"] == full_hash
                 assert v2["recomputed_result_sha256"] == full_hash
+
+                # 范围严格宽于原导出的复核人（王芳全区域复核原仅华东一城导出）应明确说明范围宽于基线而非误报源数据已变化
+                verify_wider = client.post(f"{ANALYSIS}/exports/{east_export_id}/verify", headers=a2_headers)
+                assert verify_wider.status_code == 200, verify_wider.text
+                vw = verify_wider.json()
+                assert vw["verified"] is False
+                assert vw["status"] == "data_changed"
+                assert "宽于导出基线" in vw["reason"]
 
                 # 行范围更窄用户（张明，仅华东一城）调用 verify：返回 verified=False 且绝不泄露原导出行数或哈希
                 verify_narrow = client.post(f"{ANALYSIS}/exports/{full_export_id}/verify", headers=narrow_headers)
@@ -829,5 +864,408 @@ def test_external_market_export_revocation_field_hiding_verify_and_cross_tenant_
                 assert vc["hash_matched"] is False
                 assert vc["expected_row_count"] == 2
                 assert vc["recomputed_row_count"] == 3
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
+    platform_admin_url: str,
+) -> None:
+    """高风险安全回归：
+    1. 未迁移为五级显式策略的旧对象授权数据集（内置部门视图与外部表）仅凭读授权一律拒绝导出（403）；
+    2. 曾有显式 export 策略生成的导出，一旦清空策略回退至旧对象授权态，下载前复核立即 403 拒绝并写审计；
+    3. 含 Q56 部门匹配的画布导出，组织范围更窄同行在列表不可见，复核返回 scope_narrower 且不泄哈希。
+    """
+    ext_db_name = f"ext_p110_sec_{uuid4().hex[:8]}"
+    with (
+        temporary_platform_database(platform_admin_url) as (_, url),
+        _temporary_external_pg_db(
+            platform_admin_url,
+            db_name=ext_db_name,
+            init_sql=[
+                (
+                    "CREATE TABLE legacy_market_tbl ("
+                    "collect_id TEXT NOT NULL, "
+                    "scope_dept_id TEXT NOT NULL, "
+                    "biz_dept_id TEXT NOT NULL, "
+                    "amount NUMERIC(10, 2) NOT NULL)"
+                )
+            ],
+        ) as (biz_host, biz_port, biz_db, biz_user, biz_pass),
+    ):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key())
+
+        dept_s1 = tenant_a.departments["sales_1"]
+        dept_s2 = tenant_a.departments["sales_2"]
+
+        ext_engine = create_engine(make_url(platform_admin_url).set(database=biz_db), poolclass=NullPool)
+        try:
+            with ext_engine.begin() as conn:
+                conn.exec_driver_sql(
+                    "INSERT INTO legacy_market_tbl (collect_id, scope_dept_id, biz_dept_id, amount) VALUES "
+                    f"('C1', '{dept_s1}', '{dept_s1}', 100.0), "
+                    f"('C2', '{dept_s2}', '{dept_s2}', 200.0)"
+                )
+        finally:
+            ext_engine.dispose()
+
+        mgr_acc = sample.accounts["李华"]
+        mgr_emp_id = mgr_acc.employee_ids_by_tenant["A"]
+        peer_acc = sample.accounts["张明"]
+        peer_emp_id = peer_acc.employee_ids_by_tenant["A"]
+
+        # 管理者在两个销售部门域同时拥有分析权限与部门读权
+        for dept_id in (dept_s1, dept_s2):
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=mgr_emp_id,
+                department_id=dept_id,
+                permission_codes=[
+                    DATA_SOURCE_MANAGE,
+                    ORG_DEPARTMENT_READ,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_DATASET_MANAGE,
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_MANAGE,
+                    ANALYSIS_CANVAS_EXECUTE,
+                ],
+            )
+        # 同行张明仅在 sales_1 部门域拥有分析与部门读权（缺少 sales_2 部门读权）
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=peer_emp_id,
+            department_id=dept_s1,
+            permission_codes=[
+                ORG_DEPARTMENT_READ,
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+            ],
+        )
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                mgr_headers = _auth(_login_tenant(client, username=mgr_acc.username, tenant_id=tenant_a.tenant_id))
+                peer_headers = _auth(_login_tenant(client, username=peer_acc.username, tenant_id=tenant_a.tenant_id))
+
+                # 1a. 未配置五级显式策略的独立内置部门视图数据集（旧对象授权分支）：禁止导出
+                dept_ds = client.post(
+                    f"{ANALYSIS}/datasets",
+                    headers=mgr_headers,
+                    json={"name": "旧对象授权部门视图", "definition": {"kind": "departments"}},
+                )
+                assert dept_ds.status_code == 200, dept_ds.text
+                dept_ds_id = dept_ds.json()["id"]
+
+                dept_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=mgr_headers,
+                    json={
+                        "name": "旧部门视图导出反例",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": dept_ds_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert dept_canvas.status_code == 200, dept_canvas.text
+                dept_export_denied = client.post(
+                    f"{ANALYSIS}/canvases/{dept_canvas.json()['id']}/exports",
+                    headers=mgr_headers,
+                    json={"version": 1, "node_id": "src", "port": "output", "export_format": "csv"},
+                )
+                assert dept_export_denied.status_code == 403, dept_export_denied.text
+                assert dept_export_denied.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+                assert dept_export_denied.json()["detail"]["reason"] == "legacy_grant_export_forbidden"
+
+                # 1b. 未配置五级显式策略的独立外部表数据集（仅靠对象读授权）：禁止导出
+                ds_src = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=mgr_headers,
+                    json={
+                        "code": "p110_legacy_ext",
+                        "name": "旧授权外部库",
+                        "db_kind": "postgresql",
+                        "host": biz_host,
+                        "port": biz_port,
+                        "database_name": biz_db,
+                        "schema_name": "public",
+                        "username": biz_user,
+                        "password": biz_pass,
+                        "ssl_mode": "disable",
+                        "allowed_tables": ["legacy_market_tbl"],
+                    },
+                )
+                assert ds_src.status_code == 201, ds_src.text
+                source_id = ds_src.json()["id"]
+
+                ext_ds = client.post(
+                    f"{ANALYSIS}/datasets",
+                    headers=mgr_headers,
+                    json={
+                        "name": "旧对象授权外表",
+                        "definition": {
+                            "kind": "external",
+                            "external": {
+                                "source_id": source_id,
+                                "table": "legacy_market_tbl",
+                                "person_related": False,
+                                "department_id_column": "scope_dept_id",
+                                "columns": {
+                                    "collect_id": "dimension",
+                                    "biz_dept_id": "dimension",
+                                    "amount": "measure",
+                                },
+                            },
+                        },
+                    },
+                )
+                assert ext_ds.status_code == 200, ext_ds.text
+                ext_ds_id = ext_ds.json()["id"]
+
+                ext_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=mgr_headers,
+                    json={
+                        "name": "外表导出反例画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ext_ds_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert ext_canvas.status_code == 200, ext_canvas.text
+                ext_canvas_id = ext_canvas.json()["id"]
+
+                legacy_ext_denied = client.post(
+                    f"{ANALYSIS}/canvases/{ext_canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={"version": 1, "node_id": "src", "port": "output", "export_format": "xlsx"},
+                )
+                assert legacy_ext_denied.status_code == 403, legacy_ext_denied.text
+                assert legacy_ext_denied.json()["detail"]["reason"] == "legacy_grant_export_forbidden"
+
+                # 2. 授予显式 export 策略后生成导出，随后清空策略回退至旧对象授权：下载立即 403 并记审计
+                def _put_ext_policies(policies: list[dict[str, object]]) -> None:
+                    ver = client.get(f"{ANALYSIS}/datasets/{ext_ds_id}/policies", headers=mgr_headers).json()["version"]
+                    r = client.put(
+                        f"{ANALYSIS}/datasets/{ext_ds_id}/policies",
+                        headers=mgr_headers,
+                        json={"version": ver, "policies": policies},
+                    )
+                    assert r.status_code == 200, r.text
+
+                _put_ext_policies(
+                    [
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(mgr_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "export"],
+                            "model_access_level": "summary",
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(peer_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run"],
+                            "model_access_level": "summary",
+                        },
+                    ]
+                )
+                created_ok = client.post(
+                    f"{ANALYSIS}/canvases/{ext_canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={"version": 1, "node_id": "src", "port": "output", "export_format": "csv"},
+                )
+                assert created_ok.status_code == 200, created_ok.text
+                exp_id_to_revoke = created_ok.json()["id"]
+
+                # 清空策略后，已迁移数据集默认全拒（no_matching_policy）；
+                # 再模拟存量未迁移记录回退旧对象授权态，下载同样 403（legacy_grant_export_forbidden）并记审计
+                _put_ext_policies([])
+                dl_after_clear = client.get(f"{ANALYSIS}/exports/{exp_id_to_revoke}/download", headers=mgr_headers)
+                assert dl_after_clear.status_code == 403, dl_after_clear.text
+                assert dl_after_clear.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+                assert dl_after_clear.json()["detail"]["reason"] == "no_matching_policy"
+
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.begin() as conn:
+                        conn.execute(
+                            sa.text(
+                                "UPDATE analysis_datasets SET scope_migration_status = 'not_applicable' "
+                                "WHERE id = :ds_id"
+                            ),
+                            {"ds_id": str(UUID(ext_ds_id))},
+                        )
+                finally:
+                    eng.dispose()
+
+                dl_after_legacy = client.get(f"{ANALYSIS}/exports/{exp_id_to_revoke}/download", headers=mgr_headers)
+                assert dl_after_legacy.status_code == 403, dl_after_legacy.text
+                assert dl_after_legacy.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+                assert dl_after_legacy.json()["detail"]["reason"] == "legacy_grant_export_forbidden"
+
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        reasons = {
+                            r[0]
+                            for r in conn.execute(
+                                sa.select(TenantAuditEvent.denied_reason).where(
+                                    TenantAuditEvent.action == TenantAuditAction.ANALYSIS_EXPORT_DOWNLOAD.value,
+                                    TenantAuditEvent.outcome == "denied",
+                                    TenantAuditEvent.target_id == str(UUID(exp_id_to_revoke)),
+                                )
+                            ).all()
+                        }
+                        assert {"no_matching_policy", "legacy_grant_export_forbidden"} <= reasons
+                finally:
+                    eng.dispose()
+
+                # 3. Q56 部门匹配范围收窄防泄露：
+                # 恢复双方对外部表的全行授权，但同行张明缺少 sales_2 部门读权，
+                # 列表应隐藏该导出，复核返回 scope_narrower 且不泄哈希
+                _put_ext_policies(
+                    [
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(mgr_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "export"],
+                            "model_access_level": "summary",
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(peer_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run"],
+                            "model_access_level": "summary",
+                        },
+                    ]
+                )
+                org_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=mgr_headers,
+                    json={
+                        "name": "Q56 部门匹配导出复核画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ext_ds_id},
+                                },
+                                {
+                                    "id": "om",
+                                    "type": "org_match",
+                                    "config_version": 1,
+                                    "config": {
+                                        "mode": "department",
+                                        "left_key": "biz_dept_id",
+                                        "department_match_by": "id",
+                                        "on_conflict": "reject",
+                                        "output_prefix": "matched",
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "src",
+                                    "source_port": "output",
+                                    "target": "om",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert org_canvas.status_code == 200, org_canvas.text
+                org_canvas_id = org_canvas.json()["id"]
+                grant_org = client.put(
+                    f"{ANALYSIS}/canvases/{org_canvas_id}/grants",
+                    headers=mgr_headers,
+                    json={
+                        "version": 1,
+                        "grants": [
+                            {"grantee_type": "employee", "grantee_id": str(peer_emp_id), "access_level": "read"}
+                        ],
+                    },
+                )
+                assert grant_org.status_code == 200, grant_org.text
+
+                org_exp = client.post(
+                    f"{ANALYSIS}/canvases/{org_canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={
+                        "version": grant_org.json()["version"],
+                        "node_id": "om",
+                        "port": "output",
+                        "export_format": "csv",
+                    },
+                )
+                assert org_exp.status_code == 200, org_exp.text
+                org_exp_id = org_exp.json()["id"]
+                org_exp_hash = org_exp.json()["result_sha256"]
+
+                peer_list = client.get(
+                    f"{ANALYSIS}/exports",
+                    headers=peer_headers,
+                    params={"canvas_id": org_canvas_id},
+                )
+                assert peer_list.status_code == 200, peer_list.text
+                assert all(item["id"] != org_exp_id for item in peer_list.json()["items"])
+                assert org_exp_hash not in peer_list.text
+
+                peer_verify = client.post(f"{ANALYSIS}/exports/{org_exp_id}/verify", headers=peer_headers)
+                assert peer_verify.status_code == 200, peer_verify.text
+                pv = peer_verify.json()
+                assert pv["verified"] is False
+                assert pv["status"] == "scope_narrower"
+                assert pv["expected_row_count"] is None
+                assert pv["expected_result_sha256"] is None
+                assert org_exp_hash not in peer_verify.text
         finally:
             asyncio.run(cleanup_golden_sample(sample))

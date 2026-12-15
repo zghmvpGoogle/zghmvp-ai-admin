@@ -90,12 +90,16 @@ from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import ProcessingError
 from app.modules.analysis import runs
 from app.modules.analysis import schemas as dto
-from app.modules.analysis.org_match_service import load_org_match_lookups
+from app.modules.analysis.org_match_service import (
+    capture_org_match_scope,
+    capture_org_match_scope_flags,
+    load_org_match_lookups,
+    org_match_scope_covers,
+)
 from app.modules.analysis.validation import (
     DATASET_OBJECT,
     all_columns_for_definition,
     analysis_limits,
-    authorized_dependencies,
     authorized_sources,
     canvas_access,
     dataset_versions,
@@ -427,7 +431,10 @@ async def _evaluate_source_for_export(
     if not run_access.allowed:
         return None, run_access.denied_reason or "run_denied"
 
-    if require_export_operation and not run_access.uses_legacy_object_grants:
+    if require_export_operation:
+        # ADR 0024 与 ADR 0018 第 7 条：未迁移为五级显式策略的旧对象授权数据集一律禁止导出，严禁凭读授权绕过。
+        if run_access.uses_legacy_object_grants:
+            return None, "legacy_grant_export_forbidden"
         export_access = await evaluate_dataset_access(
             db,
             ctx=ctx,
@@ -494,6 +501,101 @@ async def _evaluate_source_for_export(
         ),
         None,
     )
+
+
+async def _org_match_scope_status(
+    ctx: TenantContext,
+    db: AsyncSession,
+    ev: Mapping[str, Any],
+    *,
+    scope_cache: dict[tuple[bool, bool], dict[str, Any]] | None = None,
+) -> tuple[bool, bool]:
+    """核对当前调用者的 Q56 组织匹配范围是否覆盖导出基线；返回 (covers_baseline, strictly_wider)。"""
+    base_org = ev.get("org_match_scope")
+    if not isinstance(base_org, Mapping):
+        raw_plan = ev.get("plan_snapshot")
+        if isinstance(raw_plan, Mapping):
+            raw_nodes = raw_plan.get("nodes") or []
+            if any(isinstance(n, Mapping) and n.get("type") == "org_match" for n in raw_nodes):
+                return False, False
+        return True, False
+
+    if not base_org.get("has_org_match"):
+        return True, False
+
+    needs_employee = bool(base_org.get("needs_employee"))
+    needs_department = bool(base_org.get("needs_department"))
+    cache_key = (needs_employee, needs_department)
+    cur_org = scope_cache.get(cache_key) if scope_cache is not None else None
+    if cur_org is None:
+        cur_org = await capture_org_match_scope_flags(
+            ctx,
+            db,
+            needs_employee=needs_employee,
+            needs_department=needs_department,
+            execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+        )
+        if scope_cache is not None:
+            scope_cache[cache_key] = cur_org
+
+    covers = org_match_scope_covers(cur_org, base_org)
+    strictly_wider = covers and not org_match_scope_covers(base_org, cur_org)
+    return covers, strictly_wider
+
+
+async def _caller_covers_export_baseline(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    record: AnalysisExport,
+    project_id: UUID | None,
+    source_cache: dict[tuple[UUID, UUID | None], _EvaluatedSource | None],
+    org_cache: dict[tuple[bool, bool], dict[str, Any]],
+) -> bool:
+    """判定非发起人当前实时数据权限（来源读/执行权、行级范围、字段级别与 Q56 组织范围）是否完整覆盖导出基线。"""
+    ev = record.evidence_json or {}
+    snap_sources = ev.get("sources")
+    if not isinstance(snap_sources, list) or not snap_sources:
+        return False
+
+    for snap in snap_sources:
+        if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
+            return False
+        ds_id = UUID(str(snap["dataset_id"]))
+        cache_key = (ds_id, project_id)
+        if cache_key in source_cache:
+            evaluated = source_cache[cache_key]
+        else:
+            ds = await db.get(AnalysisDataset, ds_id)
+            if ds is None:
+                evaluated = None
+            else:
+                evaluated, _ = await _evaluate_source_for_export(
+                    ctx,
+                    db,
+                    ds,
+                    project_id=project_id,
+                    require_export_operation=False,
+                )
+            source_cache[cache_key] = evaluated
+        if evaluated is None:
+            return False
+
+        snap_field_levels = snap.get("field_levels") or {}
+        for col, raw_snap_lvl in snap_field_levels.items():
+            snap_lvl = FieldPolicyLevel(str(raw_snap_lvl))
+            if snap_lvl is FieldPolicyLevel.HIDE:
+                continue
+            cur_lvl = evaluated.field_levels.get(str(col), FieldPolicyLevel.HIDE)
+            if not is_field_level_at_least(cur_lvl, snap_lvl):
+                return False
+
+        snap_scope_detail = snap.get("row_scope_detail") or {}
+        if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
+            return False
+
+    covers_org, _ = await _org_match_scope_status(ctx, db, ev, scope_cache=org_cache)
+    return covers_org
 
 
 def _check_python_confirmed(row: AnalysisCanvas, plan: Plan) -> None:
@@ -663,6 +765,7 @@ def _render_csv_bytes(*, frame: pl.DataFrame, suppressed: bool) -> bytes:
 async def _execute_target_node_full(
     ctx: TenantContext,
     db: AsyncSession,
+    platform: AsyncSession,
     *,
     plan: Plan,
     parameters: list[Parameter],
@@ -711,7 +814,7 @@ async def _execute_target_node_full(
     org_lookups, org_issues = await load_org_match_lookups(
         ctx,
         db,
-        None,
+        platform,
         graph,
         max_rows=limits.source_max_rows,
         structure_only=False,
@@ -958,11 +1061,18 @@ async def create_analysis_export(
 
     now = read_clock(clock)
     watermark_text = await _load_watermark_text(ctx, db, platform, exported_at=now)
+    org_match_scope = await capture_org_match_scope(
+        ctx,
+        db,
+        graph,
+        execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+    )
 
     # 2. 在隔离执行进程按调用者实时权限全量计算目标节点（内部会结束只读快照）
     target_state, visible_frame = await _execute_target_node_full(
         ctx,
         db,
+        platform,
         plan=plan,
         parameters=parameters_declared,
         parameter_values=dict(payload.parameters),
@@ -1041,6 +1151,7 @@ async def create_analysis_export(
             "metric_summary": metric_summary,
         },
         "sources": evidence_sources,
+        "org_match_scope": org_match_scope,
         "created_at": now.isoformat(),
     }
 
@@ -1088,6 +1199,14 @@ async def create_analysis_export(
                 ErrorCode.PERMISSION_DENIED,
                 "依赖来源数据集导出权限已变更，请重试",
                 detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
+            )
+    if org_match_scope.get("has_org_match"):
+        covers_org, _ = await _org_match_scope_status(ctx, db, {"org_match_scope": org_match_scope})
+        if not covers_org:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "组织匹配可见范围已变更，请重试",
+                detail={"reason": "org_match_scope_narrowed"},
             )
 
     final_path: Path | None = None
@@ -1190,25 +1309,44 @@ async def list_analysis_exports(
         stmt = stmt.where(AnalysisExport.canvas_id == canvas_id)
     if project_id is not None:
         stmt = stmt.where(AnalysisExport.project_id == project_id)
-    rows = (await db.scalars(stmt.limit(max(1, min(limit, 200))))).all()
+    clamped_limit = max(1, min(limit, 200))
+    scan_limit = min(clamped_limit * 4, 500)
+    rows = (await db.scalars(stmt.limit(scan_limit))).all()
 
-    canvas_cache: dict[UUID, bool] = {}
+    canvas_cache: dict[UUID, tuple[bool, UUID | None]] = {}
+    source_cache: dict[tuple[UUID, UUID | None], _EvaluatedSource | None] = {}
+    org_cache: dict[tuple[bool, bool], dict[str, Any]] = {}
     items: list[dto.AnalysisExportItem] = []
     for row in rows:
-        if row.canvas_id is not None:
-            can_read_canvas = canvas_cache.get(row.canvas_id)
-            if can_read_canvas is None:
-                cv = await db.get(AnalysisCanvas, row.canvas_id)
-                can_read_canvas = bool(
-                    cv is not None
-                    and (await canvas_access(ctx, db, cv)).can_read
-                    and await authorized_dependencies(ctx, db, cv.dataset_ids, project_id=cv.project_id) is not None
-                )
-                canvas_cache[row.canvas_id] = can_read_canvas
-            if not can_read_canvas and row.owner_account_id != actor_account_id:
+        if len(items) >= clamped_limit:
+            break
+        if row.owner_account_id != actor_account_id:
+            if row.canvas_id is None:
                 continue
-        elif row.owner_account_id != actor_account_id:
-            continue
+            canvas_info = canvas_cache.get(row.canvas_id)
+            if canvas_info is None:
+                cv = await db.get(AnalysisCanvas, row.canvas_id)
+                if cv is not None and (await canvas_access(ctx, db, cv)).can_read:
+                    proj_ok = True
+                    if cv.project_id is not None:
+                        proj_ok = (await evaluate_project_access(db, ctx=ctx, project_id=cv.project_id)).can_read
+                    canvas_info = (proj_ok, cv.project_id)
+                else:
+                    canvas_info = (False, None)
+                canvas_cache[row.canvas_id] = canvas_info
+            can_read_canvas, cv_project_id = canvas_info
+            if not can_read_canvas:
+                continue
+            # 严禁非发起人经列表接口绕过 verify 防泄露获取超范围导出的行数、哈希与证据明细
+            if not await _caller_covers_export_baseline(
+                ctx,
+                db,
+                record=row,
+                project_id=cv_project_id,
+                source_cache=source_cache,
+                org_cache=org_cache,
+            ):
+                continue
         items.append(_to_export_item(row))
 
     return dto.AnalysisExportList(items=items)
@@ -1272,9 +1410,19 @@ async def download_analysis_export(
     canvas = await db.get(AnalysisCanvas, record.canvas_id) if record.canvas_id is not None else None
     canvas_readable = bool(canvas is not None and (await canvas_access(fresh_ctx, db, canvas)).can_read)
 
-    # 非发起人且对画布无读权时返回 404，避免暴露他人导出编号存在性
-    if record.owner_account_id != actor_account_id and not canvas_readable:
-        raise AppError(ErrorCode.NOT_FOUND, "导出记录不存在")
+    # ADR 0024 第六节：下载前必须复核导出发起人当前授权，严禁非发起人绕过发起人撤权下载他人文件
+    if record.owner_account_id != actor_account_id:
+        if not canvas_readable:
+            raise AppError(ErrorCode.NOT_FOUND, "导出记录不存在")
+        await _commit_download_denial(
+            fresh_ctx,
+            db,
+            platform,
+            record=record,
+            reason="only_owner_can_download",
+            error_code=ErrorCode.PERMISSION_DENIED,
+            message="仅导出发起人可下载该导出文件，其他授权成员可查看证据、重算复核或按本人权限重新导出",
+        )
 
     if not has_permission(fresh_ctx, ANALYSIS_CANVAS_READ) or not has_permission(fresh_ctx, ANALYSIS_DATASET_READ):
         await _commit_download_denial(
@@ -1414,6 +1562,19 @@ async def download_analysis_export(
                 error_code=ErrorCode.PERMISSION_DENIED,
                 message="您的数据访问范围已收窄，旧导出文件不可继续下载，请按当前权限重新生成",
             )
+
+    # 核对 Q56 组织匹配可见范围未被收窄
+    covers_org, _ = await _org_match_scope_status(fresh_ctx, db, ev)
+    if not covers_org:
+        await _commit_download_denial(
+            fresh_ctx,
+            db,
+            platform,
+            record=record,
+            reason="org_match_scope_narrowed",
+            error_code=ErrorCode.PERMISSION_DENIED,
+            message="您的经办或部门匹配可见范围已收窄，旧导出文件不可继续下载，请按当前权限重新生成",
+        )
 
     # 通过 files_service.read_bound_file_bytes 核对文件绑定关系与 SHA-256 完整性并读取字节
     export_fmt = AnalysisExportFormat(record.export_format)
@@ -1590,6 +1751,7 @@ async def verify_analysis_export(
     snap_sources = ev.get("sources") or []
     dataset_personal: dict[UUID, bool] = {}
     scope_sufficient = True
+    scope_strictly_wider = False
     any_missing_field_for_plan = False
 
     for snap in snap_sources:
@@ -1620,17 +1782,25 @@ async def verify_analysis_export(
         snap_field_levels = snap.get("field_levels") or {}
         for col, raw_snap_lvl in snap_field_levels.items():
             snap_lvl = FieldPolicyLevel(str(raw_snap_lvl))
-            if snap_lvl is FieldPolicyLevel.HIDE:
-                continue
             cur_lvl = evaluated.field_levels.get(str(col), FieldPolicyLevel.HIDE)
-            if not is_field_level_at_least(cur_lvl, snap_lvl):
+            if snap_lvl is not FieldPolicyLevel.HIDE and not is_field_level_at_least(cur_lvl, snap_lvl):
                 scope_sufficient = False
                 if cur_lvl is FieldPolicyLevel.HIDE:
                     any_missing_field_for_plan = True
+            elif not is_field_level_at_least(snap_lvl, cur_lvl):
+                scope_strictly_wider = True
 
         snap_scope_detail = snap.get("row_scope_detail") or {}
         if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
             scope_sufficient = False
+        elif not _is_row_scope_at_least(snap_scope_detail, evaluated.row_scope_detail):
+            scope_strictly_wider = True
+
+    covers_org, org_wider = await _org_match_scope_status(fresh_ctx, db, ev)
+    if not covers_org:
+        scope_sufficient = False
+    elif org_wider:
+        scope_strictly_wider = True
 
     parameters_declared = [Parameter.model_validate(p) for p in (ev.get("parameters_declared") or [])]
     parameters_values: dict[str, Scalar] = dict(ev.get("parameters") or {})
@@ -1648,6 +1818,7 @@ async def verify_analysis_export(
         target_state, visible_frame = await _execute_target_node_full(
             fresh_ctx,
             db,
+            platform,
             plan=plan,
             parameters=parameters_declared,
             parameter_values=parameters_values,
@@ -1707,7 +1878,11 @@ async def verify_analysis_export(
         reason=(
             "从当前源数据重算复核通过：行数、结果规范化哈希与核心数值指标均与导出证据完全一致"
             if verified
-            else "当前源数据或聚合结果已发生变化，重算结果与原导出证据不一致"
+            else (
+                "当前账号的数据范围或字段级别宽于导出基线，重算结果覆盖范围大于原导出，无法按同口径直接判定数据是否变化"
+                if scope_strictly_wider
+                else "当前源数据或聚合结果已发生变化，重算结果与原导出证据不一致"
+            )
         ),
         hash_matched=hash_matched,
         row_count_matched=row_count_matched,

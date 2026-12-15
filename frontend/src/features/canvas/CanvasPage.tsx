@@ -220,6 +220,7 @@ export function CanvasPage({
   const [liveMessage, setLiveMessage] = useState('')
   const [toastMessage, setToastMessage] = useState('')
   const [modal, show] = useState<ModalState | null>(null)
+  const [lastRunParams, setLastRunParams] = useState<{ canvasId?: string; values: RunParameters }>({ values: {} })
   const narrow = useRef<boolean | undefined>(undefined)
   const wideForInspector = useRef<boolean | undefined>(undefined)
 
@@ -735,6 +736,7 @@ export function CanvasPage({
               values,
             })
           if (!item) throw new Error('请先保存画布')
+          setLastRunParams({ canvasId: item.id, values })
           const expectedDatasetVersions: Record<string, number> = {}
           const expectedInputVersions: Record<string, number> = {}
           let hasMissingDataset = false
@@ -2353,6 +2355,7 @@ export function CanvasPage({
           nodeId={modal.nodeId}
           nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
           port={modal.port}
+          parameters={lastRunParams.canvasId === saved.id ? lastRunParams.values : undefined}
           plan={plan}
           hasUnsavedChanges={dirty}
         />
