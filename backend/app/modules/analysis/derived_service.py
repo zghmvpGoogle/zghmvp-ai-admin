@@ -780,6 +780,7 @@ async def refresh_derived_dataset(
     updated_definition = p2.DerivedDatasetDefinition(derived=updated_binding)
 
     final_path: Path | None = None
+    commit_attempted = False
     try:
         stored_file, final_path = await files_service.store_generated(
             db,
@@ -865,9 +866,24 @@ async def refresh_derived_dataset(
         )
         if before_commit_in_tx is not None:
             await before_commit_in_tx(db, change_result)
+        commit_attempted = True
         await db.commit()
     except BaseException:
-        if final_path is not None:
+        should_unlink = True
+        if commit_attempted:
+            # 提交结果不确定（例如提交后网络闪断）：先强制重查数据库确认快照是否已持久化，
+            # 若已持久化或无法核实，绝不误删已被数据库快照引用的物理 Parquet 文件。
+            should_unlink = False
+            with contextlib.suppress(Exception):
+                if db.in_transaction():
+                    await db.rollback()
+                persisted_snapshot_id = await db.scalar(
+                    sa.select(AnalysisDerivedSnapshot.id)
+                    .where(AnalysisDerivedSnapshot.id == snapshot_id)
+                    .execution_options(populate_existing=True)
+                )
+                should_unlink = persisted_snapshot_id is None
+        if should_unlink and final_path is not None:
             with contextlib.suppress(OSError):
                 final_path.unlink()
         raise

@@ -2219,7 +2219,12 @@ async def _acquire_or_replay_run_row(
 ) -> tuple[AnalysisScheduleRun, bool]:
     """在写事务内原子获取或幂等复用调度运行台账行；返回 (run_row, is_deduplicated_replay)。"""
     if existing_run_id is not None:
-        existing = await db.get(AnalysisScheduleRun, existing_run_id, with_for_update=True)
+        existing = await db.scalar(
+            sa.select(AnalysisScheduleRun)
+            .where(AnalysisScheduleRun.id == existing_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if existing is None or existing.schedule_id != schedule.id:
             raise AppError(ErrorCode.NOT_FOUND, "调度运行台账不存在")
         if existing.delivered_at is not None or existing.status in _TERMINAL_OR_HOLDING_STATUSES:
@@ -2362,6 +2367,37 @@ async def _persist_blocked_revoked(
     return item
 
 
+async def _lock_schedule_and_run_fresh(
+    db: AsyncSession,
+    *,
+    schedule_id: UUID,
+    run_id: UUID,
+) -> tuple[AnalysisSchedule | None, AnalysisScheduleRun | None]:
+    """加行锁并强制从数据库重载调度定义与运行台账，彻底规避会话身份映射缓存陈旧读。"""
+    live_schedule = await db.scalar(
+        sa.select(AnalysisSchedule)
+        .where(AnalysisSchedule.id == schedule_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    live_run = await db.scalar(
+        sa.select(AnalysisScheduleRun)
+        .where(AnalysisScheduleRun.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return live_schedule, live_run
+
+
+def _is_fenced_out_or_finalized(live_run: AnalysisScheduleRun, *, claimed_attempt: int) -> bool:
+    """检查运行台账是否已交付/已终态/待复核，或已被更新的执行尝试接管（防重入令牌校验）。"""
+    if live_run.delivered_at is not None or live_run.status in _TERMINAL_OR_HOLDING_STATUSES:
+        return True
+    if live_run.status != AnalysisScheduleRunStatus.RUNNING.value:
+        return True
+    return int(live_run.attempt_count) != claimed_attempt
+
+
 async def execute_schedule_run(
     db: AsyncSession,
     platform: AsyncSession,
@@ -2388,7 +2424,12 @@ async def execute_schedule_run(
         await platform.rollback()
 
     # 1. 加锁加载调度定义、检查已存在幂等命中、临时 Excel 红线与实时负责人撤权
-    schedule = await db.get(AnalysisSchedule, schedule_id, with_for_update=True)
+    schedule = await db.scalar(
+        sa.select(AnalysisSchedule)
+        .where(AnalysisSchedule.id == schedule_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if schedule is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析调度不存在")
 
@@ -2401,7 +2442,12 @@ async def execute_schedule_run(
 
     # 先检查是否存在已交付/已终态/待复核的幂等重放记录：命中即直接返回，不产生二次执行或二次交付
     if existing_run_id is not None:
-        pre_existing = await db.get(AnalysisScheduleRun, existing_run_id, with_for_update=True)
+        pre_existing = await db.scalar(
+            sa.select(AnalysisScheduleRun)
+            .where(AnalysisScheduleRun.id == existing_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     else:
         pre_existing = await db.scalar(
             sa.select(AnalysisScheduleRun)
@@ -2589,6 +2635,7 @@ async def execute_schedule_run(
         return item
 
     run_id = run_row.id
+    claimed_attempt = int(run_row.attempt_count)
     target_kind = AnalysisScheduleTargetKind(schedule.target_kind)
     target_canvas_id = schedule.canvas_id
     target_derived_id = schedule.derived_dataset_id
@@ -2626,11 +2673,12 @@ async def execute_schedule_run(
                 refreshed: p2a.DerivedDatasetChange,
             ) -> None:
                 nonlocal committed_derived_item
-                live_schedule_tx = await tx_db.get(AnalysisSchedule, schedule_id, with_for_update=True)
-                live_run_tx = await tx_db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+                live_schedule_tx, live_run_tx = await _lock_schedule_and_run_fresh(
+                    tx_db, schedule_id=schedule_id, run_id=run_id
+                )
                 if live_schedule_tx is None or live_run_tx is None:
                     raise AppError(ErrorCode.NOT_FOUND, "调度或运行台账在执行期间已删除")
-                if live_run_tx.delivered_at is not None:
+                if _is_fenced_out_or_finalized(live_run_tx, claimed_attempt=claimed_attempt):
                     raise _ScheduleAlreadyDeliveredInTxError(_to_run_item(live_run_tx, deduplicated=True))
 
                 finished_at_tx = read_clock(clock)
@@ -2740,11 +2788,10 @@ async def execute_schedule_run(
         if platform.in_transaction():
             await platform.rollback()
 
-        live_schedule = await db.get(AnalysisSchedule, schedule_id, with_for_update=True)
-        live_run = await db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+        live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is None or live_run is None:
             raise AppError(ErrorCode.NOT_FOUND, "调度或运行台账在执行期间已删除")
-        if live_run.delivered_at is not None:
+        if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
             item = _to_run_item(live_run, deduplicated=True)
             await db.rollback()
             await platform.rollback()
@@ -2837,9 +2884,16 @@ async def execute_schedule_run(
         if platform.in_transaction():
             await platform.rollback()
         revoked_at = read_clock(clock)
-        live_schedule = await db.get(AnalysisSchedule, schedule_id, with_for_update=True)
-        live_run = await db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+        live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is not None and live_run is not None:
+            if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
+                same_attempt_delivered = (
+                    int(live_run.attempt_count) == claimed_attempt and live_run.delivered_at is not None
+                )
+                item = _to_run_item(live_run, deduplicated=not same_attempt_delivered)
+                await db.rollback()
+                await platform.rollback()
+                return item
             return await _persist_blocked_revoked(
                 db,
                 platform,
@@ -2861,15 +2915,23 @@ async def execute_schedule_run(
                 await platform.rollback()
             raise
 
-        # 瞬时或业务执行错误：落盘 failed 且 delivered_at 保持 None，支持同 idempotency_key 安全重试
+        # 瞬时或业务执行错误：写回 failed 前强制加锁重读并校验防重入令牌，
+        # 严禁覆写已成功提交的终态台账（含提交后异常场景）或已被新尝试接管的运行记录。
         if db.in_transaction():
             await db.rollback()
         if platform.in_transaction():
             await platform.rollback()
         failed_at = read_clock(clock)
-        live_schedule = await db.get(AnalysisSchedule, schedule_id, with_for_update=True)
-        live_run = await db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+        live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is not None and live_run is not None:
+            if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
+                same_attempt_delivered = (
+                    int(live_run.attempt_count) == claimed_attempt and live_run.delivered_at is not None
+                )
+                item = _to_run_item(live_run, deduplicated=not same_attempt_delivered)
+                await db.rollback()
+                await platform.rollback()
+                return item
             clean_err = _sanitize_text(exc.message) or "调度执行失败"
             live_run.status = AnalysisScheduleRunStatus.FAILED.value
             live_run.delivered_at = None
@@ -2907,9 +2969,16 @@ async def execute_schedule_run(
         if platform.in_transaction():
             await platform.rollback()
         failed_at = read_clock(clock)
-        live_schedule = await db.get(AnalysisSchedule, schedule_id, with_for_update=True)
-        live_run = await db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+        live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is not None and live_run is not None:
+            if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
+                same_attempt_delivered = (
+                    int(live_run.attempt_count) == claimed_attempt and live_run.delivered_at is not None
+                )
+                item = _to_run_item(live_run, deduplicated=not same_attempt_delivered)
+                await db.rollback()
+                await platform.rollback()
+                return item
             clean_err = _sanitize_text(f"调度执行或交付异常：{exc}") or "调度执行或交付异常"
             live_run.status = AnalysisScheduleRunStatus.FAILED.value
             live_run.delivered_at = None
