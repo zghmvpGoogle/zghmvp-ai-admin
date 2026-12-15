@@ -6,6 +6,7 @@ import type {
   DraftContent,
   Edge,
   ErrorCode,
+  NodeGroup,
   NodeResult,
   NodeStatus,
   Parameter,
@@ -27,6 +28,13 @@ import {
   type Spec,
 } from './schema'
 import type { Alternative } from './proposal'
+
+export type CanvasDensity = 'compact' | 'standard' | 'detailed'
+export const CANVAS_DENSITY_LABELS: Readonly<Record<CanvasDensity, string>> = {
+  compact: '简洁',
+  standard: '标准',
+  detailed: '详细',
+}
 
 export type Step = Plan['nodes'][number]
 export function isDatabaseInput(node: Step): boolean {
@@ -68,6 +76,10 @@ const FALLBACK_NODE_LABELS: Record<string, string> = {
   missing_values: '缺失值处理',
   validate_unique: '唯一性检查',
   deduplicate: '去重',
+  clean: '高级清洗',
+  standardize: '业务标准化',
+  window_stats: '窗口与统计分析',
+  subflow: '子流程',
   formula: '公式派生',
   sql: 'SQL 查询',
   python: 'Python 计算',
@@ -270,14 +282,27 @@ function normalizeNodeForCompare(node: Step): Step {
 }
 
 export function normalizeDraftForCompare(draft: Pick<Draft, 'plan' | 'parameters'>) {
-  const { positions, nodes, ...rest } = draft.plan
+  const { positions, groups, nodes, ...rest } = draft.plan
   const entries = Object.entries(positions ?? {})
     .filter(([, p]) => p != null)
     .sort(([a], [b]) => a.localeCompare(b))
+  const normalizedGroups = (groups ?? [])
+    .filter((g) => (g.node_ids?.length ?? 0) > 0)
+    .map((g) => ({
+      id: g.id,
+      label: g.label.trim(),
+      node_ids: [...(g.node_ids ?? [])],
+      ...(g.color ? { color: g.color } : {}),
+      collapsed: Boolean(g.collapsed),
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id))
   const normalizedNodes = nodes.map(normalizeNodeForCompare)
-  const normalizedPlan = entries.length
-    ? { ...rest, nodes: normalizedNodes, positions: Object.fromEntries(entries) }
-    : { ...rest, nodes: normalizedNodes }
+  const normalizedPlan = {
+    ...rest,
+    nodes: normalizedNodes,
+    ...(entries.length ? { positions: Object.fromEntries(entries) } : {}),
+    ...(normalizedGroups.length ? { groups: normalizedGroups } : {}),
+  }
   const normalizedParameters = [...draft.parameters].sort(
     (a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind),
   )
@@ -501,9 +526,88 @@ export function placeNode(draft: Draft, spec: Spec, point?: Position, dataset?: 
   return next
 }
 export function unconfigured(node: Step) {
-  // 追加合并没有配置项，输出默认展示表格；Excel 节点以是否已挂载列结构为准。
+  // 追加合并没有配置项，输出默认展示表格；Excel 节点以是否已挂载列结构为准；子流程以是否绑定有效子流程为准。
   if (node.type === 'excel') return Object.keys(excelColumnsOf(node) ?? {}).length === 0
+  if (node.type === 'subflow') {
+    const cfg = node.config as { subflow_id?: unknown; steps?: unknown }
+    return typeof cfg.subflow_id !== 'string' || !cfg.subflow_id || !Array.isArray(cfg.steps) || cfg.steps.length === 0
+  }
   return node.type !== 'union' && node.type !== 'output' && !Object.keys(node.config).length
+}
+function pruneGroups(groups: NodeGroup[] | undefined, removed: ReadonlySet<string>): NodeGroup[] | undefined {
+  if (!groups?.length) return groups
+  const next = groups
+    .map((group) => ({
+      ...group,
+      node_ids: (group.node_ids ?? []).filter((id) => !removed.has(id)),
+    }))
+    .filter((group) => group.node_ids.length > 0)
+  return next.length > 0 ? next : undefined
+}
+export function createNodeGroup(
+  draft: Draft,
+  nodeIds: readonly string[],
+  label?: string,
+): { draft: Draft; group: NodeGroup } | { error: string } {
+  const existingNodeIds = new Set(draft.plan.nodes.map((n) => n.id))
+  const uniqueIds = [...new Set(nodeIds)].filter((id) => existingNodeIds.has(id))
+  if (uniqueIds.length === 0) return { error: '请先选择至少一个节点进行编组' }
+  const existingGroups = draft.plan.groups ?? []
+  const cleanedGroups = pruneGroups(existingGroups, new Set(uniqueIds)) ?? []
+  if (cleanedGroups.length >= 32) return { error: '画布节点组数量已达上限（32 组）' }
+  const usedIds = new Set(cleanedGroups.map((g) => g.id))
+  let seq = cleanedGroups.length + 1
+  while (usedIds.has(`group_${String(seq)}`)) seq += 1
+  const id = `group_${String(seq)}`
+  const resolvedLabel = (label?.trim() || `节点组 ${formatNumber(seq)}`).slice(0, 40)
+  const group: NodeGroup = {
+    id,
+    label: resolvedLabel,
+    node_ids: uniqueIds,
+    collapsed: false,
+  }
+  return {
+    group,
+    draft: {
+      ...draft,
+      plan: {
+        ...draft.plan,
+        groups: [...cleanedGroups, group],
+      },
+    },
+  }
+}
+export function renameNodeGroup(draft: Draft, groupId: string, nextLabel: string): Draft {
+  const trimmed = nextLabel.trim().slice(0, 40)
+  if (!trimmed || !draft.plan.groups?.some((g) => g.id === groupId)) return draft
+  return {
+    ...draft,
+    plan: {
+      ...draft.plan,
+      groups: draft.plan.groups.map((g) => (g.id === groupId ? { ...g, label: trimmed } : g)),
+    },
+  }
+}
+export function toggleNodeGroupCollapsed(draft: Draft, groupId: string): Draft {
+  if (!draft.plan.groups?.some((g) => g.id === groupId)) return draft
+  return {
+    ...draft,
+    plan: {
+      ...draft.plan,
+      groups: draft.plan.groups.map((g) => (g.id === groupId ? { ...g, collapsed: !g.collapsed } : g)),
+    },
+  }
+}
+export function ungroupNodes(draft: Draft, groupId: string): Draft {
+  if (!draft.plan.groups?.some((g) => g.id === groupId)) return draft
+  const next = draft.plan.groups.filter((g) => g.id !== groupId)
+  return {
+    ...draft,
+    plan: {
+      ...draft.plan,
+      groups: next.length > 0 ? next : undefined,
+    },
+  }
 }
 export function affectedByRemoveBranch(plan: Plan, selected: string): Step[] {
   if (!selected || !plan.nodes.some((n) => n.id === selected)) return []
@@ -527,11 +631,13 @@ export function removeBranch({ plan, selected, parameters }: Draft) {
       nodes,
       edges: normalize(plan.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target))),
       positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => !removed.has(id))),
+      groups: pruneGroups(plan.groups, removed),
     },
   }
 }
 export function removeNodeOnly({ plan, selected, parameters }: Draft): Draft {
   const nodes = plan.nodes.filter((n) => n.id !== selected)
+  const removed = new Set([selected])
   return {
     selected: incoming(plan, selected)[0]?.source ?? nodes[0]?.id ?? '',
     parameters: parameters.filter((p) => usesParameter(nodes, p.name)),
@@ -540,6 +646,7 @@ export function removeNodeOnly({ plan, selected, parameters }: Draft): Draft {
       nodes,
       edges: normalize(plan.edges.filter((e) => e.source !== selected && e.target !== selected)),
       positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => id !== selected)),
+      groups: pruneGroups(plan.groups, removed),
     },
   }
 }
@@ -557,6 +664,7 @@ export function removeNodes({ plan, selected, parameters }: Draft, nodeIds: read
       nodes,
       edges: normalize(plan.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target))),
       positions: Object.fromEntries(Object.entries(plan.positions ?? {}).filter(([id]) => !removed.has(id))),
+      groups: pruneGroups(plan.groups, removed),
     },
   }
 }
@@ -851,6 +959,12 @@ export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
     }
     if (n.type === 'chart' && n.config.chart_type === 'pie' && n.config.measures.length !== 1)
       return '饼图只能展示一个度量'
+    if (n.type === 'chart' && n.config.chart_type === 'funnel' && n.config.measures.length !== 1)
+      return '漏斗图只能展示一个度量'
+    if (n.type === 'chart' && n.config.chart_type === 'scatter' && n.config.measures.length < 2)
+      return '散点图至少需要选择两个数值度量'
+    if (n.type === 'subflow' && (!n.config.subflow_id || !n.config.steps.length))
+      return '请先为子流程节点选择有效的可复用子流程'
     if (n.type === 'aggregate') {
       const names = [...(n.config.groups ?? []), ...n.config.measures.map((m) => m.alias)]
       if (
@@ -951,6 +1065,11 @@ const messages: Record<string, string> = {
   org_match_column_conflict: '输出列名与左表已有列冲突（严禁覆盖历史部门等业务列），请修改输出列前缀',
   org_match_ambiguous_department: '不同上级部门下存在同名部门，禁止静默选取；请改用部门 ID/编码或设为「标为待核对」',
   org_match_duplicate_key: '组织查找表存在重复匹配键，禁止展开导致业务表行数倍增',
+  regex_input_too_long: '字段文本长度超过正则清洗安全上限，请先截断或调整最大字符长度',
+  subflow_depth_exceeded: '子流程嵌套层级超过安全上限，请简化子流程结构',
+  subflow_cycle: '子流程存在循环引用，禁止嵌套成环',
+  subflow_invalid_step: '子流程内部步骤定义或连线无效，请重新绑定子流程',
+  subflow_column_map: '子流程输入列映射引用了不存在的上游列或导致列名冲突',
   ordinal: '请检查输入顺序',
 }
 export function issueMessage(issue: Issue) {
@@ -1118,6 +1237,36 @@ export function structure(
       first.measures.includes(node.config.column)
     ) {
       dimensions = [...dimensions, node.config.column]
+    }
+    if (!result && node.type === 'clean') {
+      const outCol =
+        node.config.output_column?.trim() ||
+        (node.config.action === 'outlier_flag' && node.config.column ? `${node.config.column}_is_outlier` : '')
+      if (outCol && !columns.includes(outCol)) {
+        columns = [...columns, outCol]
+        dimensions = [...dimensions, outCol]
+      }
+    }
+    if (!result && node.type === 'standardize') {
+      const outCol = node.config.output_column?.trim()
+      if (outCol && !columns.includes(outCol)) {
+        columns = [...columns, outCol]
+        dimensions = [...dimensions, outCol]
+      }
+      if (node.config.include_confidence && node.config.column) {
+        for (const extra of [`${node.config.column}_confidence`, `${node.config.column}_candidates`]) {
+          if (!columns.includes(extra)) {
+            columns = [...columns, extra]
+            if (extra.endsWith('_candidates')) dimensions = [...dimensions, extra]
+          }
+        }
+      }
+    }
+    if (!result && node.type === 'window_stats') {
+      const outCol = node.config.output_column?.trim() || `${node.config.value_column}_${node.config.metric}`
+      if (outCol && !columns.includes(outCol)) {
+        columns = [...columns, outCol]
+      }
     }
     const state = {
       columns,

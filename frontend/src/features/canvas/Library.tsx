@@ -1,4 +1,4 @@
-import { Button } from '@heroui/react'
+import { Button, TextArea } from '@heroui/react'
 import { useState } from 'react'
 import type {
   AnalysisProjectItem,
@@ -158,11 +158,12 @@ export function SaveDialog({
   title?: string
   actionLabel?: string
   initialName?: string
-  submit: (name: string, recipe: boolean, confirmed: SqlNode[], projectId?: string | null) => void
+  submit: (name: string, recipe: boolean, confirmed: SqlNode[], projectId?: string | null, note?: string | null) => void
 }) {
   const [confirmed, confirm] = useState(false)
   const requiresCheck = sql.length > 0
   const [name, setName] = useState(initialName ?? item?.name ?? '')
+  const [note, setNote] = useState('')
   const [recipe, setRecipe] = useState(!!item?.is_recipe || parameters.length > 0)
   const editableProjects = (projects ?? []).filter(
     (p) => p.status === 'active' && (p.can_edit || p.my_role === 'analyst'),
@@ -179,14 +180,28 @@ export function SaveDialog({
       action={actionLabel}
       disabled={!name.trim() || (requiresCheck && !confirmed)}
       submit={() => {
-        if (projectId) {
-          submit(name.trim(), recipe, confirmed ? sql : [], projectId)
+        const trimmedNote = note.trim() || null
+        if (projectId || trimmedNote) {
+          submit(name.trim(), recipe, confirmed ? sql : [], projectId || undefined, trimmedNote)
         } else {
           submit(name.trim(), recipe, confirmed ? sql : [])
         }
       }}
     >
       <Text label="画布名称" value={name} maxLength={80} change={setName} />
+      <label className="grid min-w-0 gap-1 text-xs">
+        <span className="font-medium text-foreground">版本备注（可选）</span>
+        <TextArea
+          aria-label="版本备注"
+          placeholder="记录本次版本变更要点、口径或规则版本，便于后续版本差异与回滚核查"
+          maxLength={255}
+          rows={2}
+          value={note}
+          onChange={(e) => {
+            setNote(e.target.value)
+          }}
+        />
+      </label>
       {!item && editableProjects.length > 0 && (
         <ProSelect
           label="归属位置"

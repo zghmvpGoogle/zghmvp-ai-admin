@@ -1,4 +1,4 @@
-import { Button, Chip, InputGroup } from '@heroui/react'
+import { Button, Chip, Input, InputGroup } from '@heroui/react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,14 +11,19 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceAround,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Crosshair,
   Eye,
+  Folder,
+  FolderPlus,
   Grid2x2,
   LayoutDashboard,
   Loader2,
   Map as MapIcon,
+  Pencil,
   Plus,
   Redo2,
   Scan,
@@ -28,13 +33,14 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Ungroup,
   X,
   XCircle,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
 import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type { CanvasItem, DatasetItem, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
+import type { CanvasItem, DatasetItem, NodeGroup, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
 import { formatShortcut, isEditableShortcutTarget } from './commands'
 import {
@@ -44,6 +50,7 @@ import {
   canConnect,
   canConnectReason,
   connect,
+  createNodeGroup,
   disconnect,
   distributeNodes,
   duplicateNodes,
@@ -57,16 +64,22 @@ import {
   placeNode,
   protection,
   removeNodes,
+  renameNodeGroup,
   rowSummary,
+  safeAncestors,
   structure,
+  toggleNodeGroupCollapsed,
   unconfigured,
+  ungroupNodes,
   type AlignMode,
+  type CanvasDensity,
   type Draft,
   type Issue,
   type Link,
   type Results,
   type Step,
 } from './model'
+import { extractNodeEvidence, type PortResultWithEvidence } from './NodeEvidencePanel'
 import { stateLabels } from './run'
 import { allowed, iconFor, icons, specFor, type Catalogue, type Spec } from './schema'
 
@@ -82,8 +95,10 @@ const ROW_GAP = 2
 function nodeRibbonColor(type: string): string {
   if (type === 'dataset' || type === 'excel' || type === 'database_input') return 'var(--chart-1)'
   if (type === 'join' || type === 'union' || type === 'lookup' || type === 'org_match') return 'var(--chart-5)'
-  if (type === 'aggregate' || type === 'ratio' || type === 'formula') return 'var(--chart-3)'
+  if (type === 'aggregate' || type === 'ratio' || type === 'post_calc' || type === 'formula' || type === 'window_stats')
+    return 'var(--chart-3)'
   if (type === 'sql' || type === 'python') return 'var(--chart-4)'
+  if (type === 'subflow') return 'var(--chart-7)'
   if (type === 'chart' || type === 'output') return 'var(--chart-6)'
   return 'var(--chart-2)'
 }
@@ -92,7 +107,11 @@ function NodeTypeIcon({ icon, type }: { icon?: string | null; type?: string }) {
   return createElement(iconFor(icon, type), { size: 14, className: 'shrink-0 text-link', 'aria-hidden': true })
 }
 
-export function nodeDimensions(node: Step, spec?: Spec): { width: number; height: number } {
+export function nodeDimensions(
+  node: Step,
+  spec?: Spec,
+  density: CanvasDensity = 'standard',
+): { width: number; height: number } {
   const inputCount = spec
     ? spec.inputs.length
     : isSource(node)
@@ -101,17 +120,25 @@ export function nodeDimensions(node: Step, spec?: Spec): { width: number; height
         ? 2
         : 1
   const outputCount = spec ? spec.outputs.length : node.type === 'split' ? 2 : 1
-  let height = BASE_HEADER_HEIGHT
+  if (density === 'compact') {
+    const portCount = Math.max(inputCount, outputCount)
+    return {
+      width: 200,
+      height: 54 + (portCount > 0 ? 8 + portCount * 18 : 0),
+    }
+  }
+  const width = density === 'detailed' ? 260 : NODE_CARD_WIDTH
+  let height = BASE_HEADER_HEIGHT + (density === 'detailed' ? 68 : 0)
   if (inputCount > 0) {
     height += SECTION_CHROME + inputCount * INPUT_ROW_HEIGHT + Math.max(0, inputCount - 1) * ROW_GAP
   }
   if (outputCount > 0) {
     height += SECTION_CHROME + outputCount * OUTPUT_ROW_HEIGHT + Math.max(0, outputCount - 1) * ROW_GAP
   }
-  return { width: NODE_CARD_WIDTH, height }
+  return { width, height }
 }
 
-export async function layout(plan: Plan, specs?: Catalogue) {
+export async function layout(plan: Plan, specs?: Catalogue, density: CanvasDensity = 'standard') {
   const { default: ELK } = await import('elkjs/lib/elk.bundled.js')
   const result = await new ELK().layout({
     id: 'canvas',
@@ -123,7 +150,7 @@ export async function layout(plan: Plan, specs?: Catalogue) {
     },
     children: plan.nodes.map((n) => {
       const spec = specs?.[n.type]
-      return { id: n.id, ...nodeDimensions(n, spec) }
+      return { id: n.id, ...nodeDimensions(n, spec, density) }
     }),
     edges: plan.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   })
@@ -138,8 +165,128 @@ export async function layout(plan: Plan, specs?: Catalogue) {
   }
 }
 
+interface DetailedBadge {
+  label: string
+  color: 'default' | 'accent' | 'success' | 'warning' | 'danger'
+}
+
+interface NodeDetailedMeta {
+  configSummary: string
+  caliberText: string
+  badges: DetailedBadge[]
+}
+
+function buildNodeDetailedMeta(
+  node: Step,
+  spec: Spec,
+  result: PortResultWithEvidence | undefined,
+  plan: Plan,
+  datasets: DatasetItem[],
+): NodeDetailedMeta {
+  const badges: DetailedBadge[] = []
+  let configSummary = spec.description
+  let caliberText = ''
+
+  if (node.type === 'dataset') {
+    const ds = datasets.find((d) => d.id === node.config.dataset_id)
+    configSummary = ds ? `数据集：${ds.name}（${formatNumber(Object.keys(ds.columns).length)} 列）` : '尚未绑定数据集'
+    if (ds?.person_related) badges.push({ label: '涉人保护', color: 'warning' })
+    if (ds?.kind === 'derived') badges.push({ label: '派生集', color: 'accent' })
+    if (ds?.kind === 'file' && ds.input_version != null) {
+      badges.push({ label: `文件 v${formatNumber(ds.input_version)}`, color: 'default' })
+    }
+  } else if (node.type === 'excel') {
+    const cols = Object.keys(excelColumnsOf(node) ?? {})
+    configSummary = cols.length > 0 ? `本地表格 · ${formatNumber(cols.length)} 列` : '待选择本地表格'
+    badges.push({ label: '零落盘临时输入', color: 'warning' })
+  } else if (node.type === 'clean') {
+    const actionLabel =
+      node.config.action === 'regex_replace'
+        ? '正则替换'
+        : node.config.action === 'regex_extract'
+          ? '正则提取'
+          : '异常值标记'
+    configSummary = `${actionLabel} · 列 ${node.config.column || '未选'}`
+    caliberText =
+      node.config.action === 'outlier_flag'
+        ? `方法：${node.config.method === 'zscore' ? 'Z-Score' : 'IQR'}${node.config.filter_outliers ? '（过滤异常行）' : '（仅标记不删行）'}`
+        : `受控线性正则${node.config.output_column ? ` → ${node.config.output_column}` : ''}`
+  } else if (node.type === 'standardize') {
+    configSummary = `标准化列：${node.config.column || '未选'}（${formatNumber(node.config.rules.length)} 条规则）`
+    if (node.config.rule_set_id && node.config.rule_version != null) {
+      badges.push({
+        label: `规则 ${node.config.rule_set_name ?? node.config.rule_set_id.slice(0, 6)} v${formatNumber(node.config.rule_version)}`,
+        color: 'accent',
+      })
+      caliberText = `版本化规则集 v${formatNumber(node.config.rule_version)}`
+    } else {
+      caliberText = '内联标准化规则'
+    }
+  } else if (node.type === 'window_stats') {
+    configSummary = `算子：${node.config.metric} · 度量 ${node.config.value_column || '未选'}`
+    caliberText =
+      node.config.partition_by && node.config.partition_by.length > 0
+        ? `分区：${node.config.partition_by.join('、')}`
+        : '全表窗口/统计计算（不含地理空间）'
+  } else if (node.type === 'subflow') {
+    const cfg = node.config as { subflow_name?: string; subflow_version?: number; steps?: unknown[] }
+    const stepCount = Array.isArray(cfg.steps) ? cfg.steps.length : 0
+    configSummary = cfg.subflow_name
+      ? `子流程：${cfg.subflow_name}（${formatNumber(stepCount)} 步）`
+      : '待绑定可复用子流程'
+    if (cfg.subflow_version != null) {
+      badges.push({ label: `子流程 v${formatNumber(cfg.subflow_version)}`, color: 'accent' })
+    }
+    caliberText = '继承上游数据授权与隐私保护'
+  } else if (node.type === 'aggregate') {
+    const groupText = node.config.groups?.length ? node.config.groups.join('、') : '全部汇总'
+    const measureText = node.config.measures.map((m) => m.alias).join('、')
+    configSummary = `分组：${groupText} · 度量：${measureText}`
+    caliberText = '按分组聚合汇总'
+  } else if (node.type === 'chart') {
+    configSummary = `图表：${node.config.chart_type ?? 'bar'} · 度量：${node.config.measures.join('、')}`
+    caliberText = node.config.axis ? `维度：${node.config.axis}` : '聚合结果可视化'
+  } else if (node.type === 'filter' || node.type === 'split') {
+    configSummary = `条件：${node.config.column} ${node.config.op ?? '='} ${node.config.parameter ? `$${node.config.parameter}` : String(node.config.value ?? '')}`
+  }
+
+  const evidence = extractNodeEvidence(result)
+  if (evidence) {
+    if (evidence.formula_or_metric_summary?.length) {
+      caliberText = evidence.formula_or_metric_summary[0] ?? caliberText
+    }
+    if (evidence.source_versions?.length) {
+      badges.push({ label: `血缘 ${formatNumber(evidence.source_versions.length)} 源`, color: 'default' })
+    }
+    if (evidence.execution_mode === 'sample_preview' || evidence.is_sample) {
+      badges.push({ label: '样本预览', color: 'warning' })
+    } else if (evidence.execution_mode === 'full') {
+      badges.push({ label: '全量计算', color: 'success' })
+    }
+  } else {
+    const upstreamSources = safeAncestors(plan, node.id).filter(isSource)
+    if (upstreamSources.length > 0 && !isSource(node)) {
+      badges.push({ label: `血缘 ${formatNumber(upstreamSources.length)} 源`, color: 'default' })
+    }
+    if (upstreamSources.some((src) => src.type === 'excel') && node.type !== 'excel') {
+      badges.push({ label: '含临时表格', color: 'warning' })
+    }
+  }
+
+  if (result?.suppressed || result?.protected_display) {
+    badges.push({ label: '小样本已抑制', color: 'warning' })
+  } else if ((result?.small_groups ?? 0) > 0) {
+    badges.push({ label: `抑制 ${formatNumber(result?.small_groups ?? 0)} 组`, color: 'warning' })
+  } else if (result?.schema_only) {
+    badges.push({ label: '仅列结构', color: 'default' })
+  }
+
+  return { configSummary, caliberText, badges }
+}
+
 interface Props {
   diff?: ReturnType<typeof import('./proposal').difference>
+  density?: CanvasDensity
   fitRequest: number
   revealRequest?: { id: string }
   draft: Draft
@@ -363,6 +510,8 @@ const Flow = lazy(async () => {
     data: {
       spec: Spec
       node: Step
+      density: CanvasDensity
+      detailedMeta?: NodeDetailedMeta
       displayName: string
       size: { width: number; height: number }
       change?: string
@@ -392,12 +541,21 @@ const Flow = lazy(async () => {
     const hasError = data.issues.length > 0 || data.progress?.state === 'failed'
     const isRunning = data.progress?.state === 'running'
     const ribbonColor = nodeRibbonColor(data.node.type)
+    const isCompact = data.density === 'compact'
+    const isDetailed = data.density === 'detailed'
 
     useEffect(() => {
       if (typeof updateNodeInternals === 'function' && typeof window.DOMMatrixReadOnly === 'function') {
         updateNodeInternals(data.node.id)
       }
-    }, [data.node.id, data.size.height, data.spec.inputs.length, data.spec.outputs.length, updateNodeInternals])
+    }, [
+      data.node.id,
+      data.density,
+      data.size.height,
+      data.spec.inputs.length,
+      data.spec.outputs.length,
+      updateNodeInternals,
+    ])
 
     const borderClass = hasError
       ? 'border-danger bg-danger-soft/10'
@@ -415,6 +573,8 @@ const Flow = lazy(async () => {
 
     return (
       <div
+        data-density={data.density}
+        data-testid={`canvas-node-card-${data.node.id}`}
         style={{ width: data.size.width, minHeight: data.size.height }}
         className={`relative flex flex-col rounded-lg border bg-surface py-1.5 shadow-surface transition-colors hover:border-accent/70 motion-reduce:transition-none ${borderClass} ${selectedClass}`}
       >
@@ -496,9 +656,11 @@ const Flow = lazy(async () => {
               )}
             </div>
           </div>
-          <span className="h-4 truncate text-[11px] leading-4 text-foreground/90" title={data.title}>
-            {data.title}
-          </span>
+          {!isCompact && (
+            <span className="h-4 truncate text-[11px] leading-4 text-foreground/90" title={data.title}>
+              {data.title}
+            </span>
+          )}
           <div
             className={`flex h-4 min-w-0 items-center gap-1 text-[11px] leading-4 tabular-nums ${
               data.statusTone === 'error'
@@ -515,12 +677,36 @@ const Flow = lazy(async () => {
             <span className="min-w-0 truncate">{data.status}</span>
           </div>
         </div>
+        {isDetailed && data.detailedMeta && (
+          <div
+            data-testid={`node-detail-${data.node.id}`}
+            className="mt-1 grid gap-1 border-t border-separator/70 bg-surface-secondary/40 py-1.5 ps-3 pe-2.5 text-[11px]"
+          >
+            <span className="truncate text-foreground" title={data.detailedMeta.configSummary}>
+              {data.detailedMeta.configSummary}
+            </span>
+            {data.detailedMeta.caliberText && (
+              <span className="truncate text-muted" title={data.detailedMeta.caliberText}>
+                口径：{data.detailedMeta.caliberText}
+              </span>
+            )}
+            {data.detailedMeta.badges.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {data.detailedMeta.badges.map((badge) => (
+                  <Chip key={badge.label} size="sm" variant="soft" color={badge.color} className="h-4 px-1 text-[10px]">
+                    {badge.label}
+                  </Chip>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {data.spec.inputs.length > 0 && (
           <div className="mt-1 flex flex-col gap-0.5 border-t border-separator/70 pt-1">
             {data.spec.inputs.map((p) => {
               const error = data.issues.some((i) => i.port === p.name)
               return (
-                <div key={p.name} className="relative flex h-6 items-center ps-3 pe-2.5">
+                <div key={p.name} className={`relative flex ${isCompact ? 'h-4' : 'h-6'} items-center ps-3 pe-2.5`}>
                   <Handle
                     id={p.name}
                     type="target"
@@ -546,10 +732,12 @@ const Flow = lazy(async () => {
                       }
                     }}
                   />
-                  <span className={`truncate text-[11px] ${error ? 'font-medium text-danger' : 'text-muted'}`}>
-                    {p.label}
-                    {p.required ? ' *' : ''}
-                  </span>
+                  {!isCompact && (
+                    <span className={`truncate text-[11px] ${error ? 'font-medium text-danger' : 'text-muted'}`}>
+                      {p.label}
+                      {p.required ? ' *' : ''}
+                    </span>
+                  )}
                 </div>
               )
             })}
@@ -563,59 +751,66 @@ const Flow = lazy(async () => {
               return (
                 <div
                   key={p.name}
-                  className="relative flex h-[34px] min-w-0 items-center justify-between gap-1 ps-3 pe-2.5"
+                  className={`relative flex ${isCompact ? 'h-5' : 'h-[34px]'} min-w-0 items-center justify-between gap-1 ps-3 pe-2.5`}
                 >
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span
-                      className={`truncate text-[11px] leading-tight ${error ? 'font-medium text-danger' : 'text-foreground'}`}
-                    >
-                      {p.label}
-                    </span>
-                    <span
-                      className="truncate text-[11px] leading-tight text-muted tabular-nums"
-                      title={data.portSummary[p.name] || '结构待确定'}
-                    >
-                      {data.portSummary[p.name] || '结构待确定'}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    {!data.readOnly && data.onQuickAddFromPort && (
+                  {!isCompact ? (
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span
+                        className={`truncate text-[11px] leading-tight ${error ? 'font-medium text-danger' : 'text-foreground'}`}
+                      >
+                        {p.label}
+                      </span>
+                      <span
+                        data-testid={`node-port-summary-${data.node.id}-${p.name}`}
+                        className="truncate text-[11px] leading-tight text-muted tabular-nums"
+                        title={data.portSummary[p.name] || '结构待确定'}
+                      >
+                        {data.portSummary[p.name] || '结构待确定'}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="truncate text-[10px] text-muted">{p.label}</span>
+                  )}
+                  {!isCompact && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {!data.readOnly && data.onQuickAddFromPort && (
+                        <Button
+                          className="size-6 min-w-6"
+                          data-quick-add
+                          onPointerDown={(event) => {
+                            event.stopPropagation()
+                          }}
+                          size="sm"
+                          variant="ghost"
+                          isIconOnly
+                          aria-label={`从${data.displayName}的${p.label}端口添加下游节点`}
+                          onPress={(e) => {
+                            const target = e.target instanceof HTMLElement ? e.target.getBoundingClientRect() : null
+                            const cx = target ? target.right + 8 : window.innerWidth / 2
+                            const cy = target ? target.top : window.innerHeight / 2
+                            data.onQuickAddFromPort?.(p.name, cx, cy)
+                          }}
+                        >
+                          <Plus size={13} aria-hidden />
+                        </Button>
+                      )}
                       <Button
                         className="size-6 min-w-6"
-                        data-quick-add
+                        data-preview
                         onPointerDown={(event) => {
                           event.stopPropagation()
                         }}
                         size="sm"
                         variant="ghost"
                         isIconOnly
-                        aria-label={`从${data.displayName}的${p.label}端口添加下游节点`}
-                        onPress={(e) => {
-                          const target = e.target instanceof HTMLElement ? e.target.getBoundingClientRect() : null
-                          const cx = target ? target.right + 8 : window.innerWidth / 2
-                          const cy = target ? target.top : window.innerHeight / 2
-                          data.onQuickAddFromPort?.(p.name, cx, cy)
-                        }}
+                        aria-label={`预览${data.displayName}的${p.label}端口`}
+                        isDisabled={!data.preview}
+                        onPress={() => data.preview?.(p.name)}
                       >
-                        <Plus size={13} aria-hidden />
+                        <Eye size={13} aria-hidden />
                       </Button>
-                    )}
-                    <Button
-                      className="size-6 min-w-6"
-                      data-preview
-                      onPointerDown={(event) => {
-                        event.stopPropagation()
-                      }}
-                      size="sm"
-                      variant="ghost"
-                      isIconOnly
-                      aria-label={`预览${data.displayName}的${p.label}端口`}
-                      isDisabled={!data.preview}
-                      onPress={() => data.preview?.(p.name)}
-                    >
-                      <Eye size={13} aria-hidden />
-                    </Button>
-                  </div>
+                    </div>
+                  )}
                   <Handle
                     id={p.name}
                     type="source"
@@ -651,7 +846,205 @@ const Flow = lazy(async () => {
     )
   }
 
-  const nodeTypes = { step: Card }
+  function GroupCard({
+    data,
+  }: {
+    data: {
+      group: NodeGroup
+      memberNames: string[]
+      width: number
+      height: number
+      readOnly: boolean
+      onRename: (label: string) => void
+      onToggleCollapse: () => void
+      onUngroup: () => void
+    }
+  }) {
+    const [editing, setEditing] = useState(false)
+    const [draftLabel, setDraftLabel] = useState(data.group.label)
+    const collapsed = Boolean(data.group.collapsed)
+
+    const saveRename = () => {
+      const trimmed = draftLabel.trim()
+      if (trimmed && trimmed !== data.group.label) {
+        data.onRename(trimmed)
+      }
+      setEditing(false)
+    }
+
+    if (collapsed) {
+      return (
+        <div
+          data-testid={`canvas-group-collapsed-${data.group.id}`}
+          style={{ width: data.width, minHeight: data.height }}
+          className="relative flex flex-col gap-1.5 rounded-lg border-2 border-accent bg-surface p-2.5 shadow-surface"
+        >
+          <Handle
+            id="group-in"
+            type="target"
+            position={Position.Left}
+            style={{ background: 'var(--accent)', width: 10, height: 10, left: -5 }}
+          />
+          <Handle
+            id="group-out"
+            type="source"
+            position={Position.Right}
+            style={{ background: 'var(--accent)', width: 10, height: 10, right: -5 }}
+          />
+          <div ref={stopFlowEvents} className="flex items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Folder size={14} className="shrink-0 text-accent" aria-hidden />
+              {editing ? (
+                <Input
+                  aria-label="分组名称"
+                  maxLength={40}
+                  value={draftLabel}
+                  className="h-6 text-xs"
+                  onChange={(e) => {
+                    setDraftLabel(e.target.value)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveRename()
+                    if (e.key === 'Escape') setEditing(false)
+                  }}
+                  onBlur={saveRename}
+                />
+              ) : (
+                <span className="truncate text-xs font-semibold text-foreground" title={data.group.label}>
+                  {data.group.label}
+                </span>
+              )}
+              <Chip size="sm" variant="soft" color="accent" className="shrink-0 tabular-nums">
+                已折叠 · {formatNumber(data.memberNames.length)} 节点
+              </Chip>
+            </div>
+            {!data.readOnly && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  className="size-6 min-w-6"
+                  aria-label={`展开分组 ${data.group.label}`}
+                  onPress={data.onToggleCollapse}
+                >
+                  <ChevronDown size={13} aria-hidden />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  className="size-6 min-w-6"
+                  aria-label={`重命名分组 ${data.group.label}`}
+                  onPress={() => {
+                    setDraftLabel(data.group.label)
+                    setEditing(true)
+                  }}
+                >
+                  <Pencil size={12} aria-hidden />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  className="size-6 min-w-6 text-danger"
+                  aria-label={`解散分组 ${data.group.label}`}
+                  onPress={data.onUngroup}
+                >
+                  <Ungroup size={12} aria-hidden />
+                </Button>
+              </div>
+            )}
+          </div>
+          <p className="truncate text-[11px] text-muted" title={data.memberNames.join('、')}>
+            包含：{data.memberNames.join('、')}
+          </p>
+        </div>
+      )
+    }
+
+    return (
+      <div
+        data-testid={`canvas-group-expanded-${data.group.id}`}
+        style={{ width: data.width, height: data.height }}
+        className="pointer-events-none relative rounded-lg border border-dashed border-accent/60 bg-accent-soft/15"
+      >
+        <div
+          ref={stopFlowEvents}
+          onPointerDown={(e) => {
+            e.stopPropagation()
+          }}
+          className="pointer-events-auto flex h-8 items-center justify-between gap-2 rounded-t-lg border-b border-accent/25 bg-accent-soft/45 px-2.5 text-xs"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Folder size={13} className="shrink-0 text-accent" aria-hidden />
+            {editing ? (
+              <Input
+                aria-label="分组名称"
+                maxLength={40}
+                value={draftLabel}
+                className="h-6 text-xs"
+                onChange={(e) => {
+                  setDraftLabel(e.target.value)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') saveRename()
+                  if (e.key === 'Escape') setEditing(false)
+                }}
+                onBlur={saveRename}
+              />
+            ) : (
+              <span className="truncate font-semibold text-foreground" title={data.group.label}>
+                {data.group.label}
+              </span>
+            )}
+            <Chip size="sm" variant="soft" className="shrink-0 tabular-nums">
+              {formatNumber(data.memberNames.length)} 节点
+            </Chip>
+          </div>
+          {!data.readOnly && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="size-6 min-w-6"
+                aria-label={`折叠分组 ${data.group.label}`}
+                onPress={data.onToggleCollapse}
+              >
+                <ChevronUp size={13} aria-hidden />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="size-6 min-w-6"
+                aria-label={`重命名分组 ${data.group.label}`}
+                onPress={() => {
+                  setDraftLabel(data.group.label)
+                  setEditing(true)
+                }}
+              >
+                <Pencil size={12} aria-hidden />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="size-6 min-w-6 text-danger"
+                aria-label={`解散分组 ${data.group.label}`}
+                onPress={data.onUngroup}
+              >
+                <Ungroup size={12} aria-hidden />
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const nodeTypes = { step: Card, groupFrame: GroupCard }
   const edgeTypes = { default: DeletableEdge }
 
   function Navigation({
@@ -779,6 +1172,7 @@ const Flow = lazy(async () => {
 
   function Graph({
     diff,
+    density = 'standard',
     specs,
     draft,
     fitRequest,
@@ -918,6 +1312,43 @@ const Flow = lazy(async () => {
       notify(`已删除 ${formatNumber(count)} 个节点，可按 ${formatShortcut('⌘Z')} 撤销`)
     }
 
+    const runGroupNodes = (nodeIds: readonly string[]) => {
+      if (disabled || nodeIds.length === 0) return
+      const res = createNodeGroup(draft, nodeIds)
+      if ('error' in res) {
+        notify(res.error)
+        return
+      }
+      edit(res.draft)
+      setMultiSelectedIds([])
+      notify(`已创建节点组「${res.group.label}」（${formatNumber(res.group.node_ids?.length ?? 0)} 个节点）`)
+    }
+
+    const runRenameGroup = (groupId: string, nextLabel: string) => {
+      if (disabled) return
+      edit(renameNodeGroup(draft, groupId, nextLabel))
+      notify(`已重命名节点组为「${nextLabel}」`)
+    }
+
+    const runToggleGroupCollapse = (groupId: string) => {
+      if (disabled) return
+      const target = (plan.groups ?? []).find((g) => g.id === groupId)
+      edit(toggleNodeGroupCollapsed(draft, groupId))
+      if (target) {
+        notify(target.collapsed ? `已展开节点组「${target.label}」` : `已折叠节点组「${target.label}」`)
+      }
+    }
+
+    const runUngroup = (groupId: string) => {
+      if (disabled) return
+      const target = (plan.groups ?? []).find((g) => g.id === groupId)
+      edit(ungroupNodes(draft, groupId))
+      if (target) notify(`已解散节点组「${target.label}」`)
+    }
+
+    const [renamingBarGroupId, setRenamingBarGroupId] = useState<string | null>(null)
+    const [renamingBarValue, setRenamingBarValue] = useState('')
+
     useEffect(() => {
       if (!contextMenu && !quickAdd) return
       const close = () => {
@@ -982,174 +1413,246 @@ const Flow = lazy(async () => {
       setPendingSource(undefined)
     }
 
-    const nodes = plan.nodes.map((node) => {
-      const spec = specFor(specs, node.type)
-      const displayName = nodeDisplayName(plan, node.id, specs)
-      const problems = issues.filter(
-        (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
-      )
-      const result = results[address(node.id, selected === node.id && draft.port ? draft.port : spec.primary)]
-      const pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
-      const run = progress.find((n) => n.node_id === node.id)
-      const isStale = !!stale?.has(node.id)
-      const insight =
-        !pending && !problems.length && !result?.schema_only && !result?.suppressed ? result?.insight : null
-      let status = '待运行'
-      let statusTone: StatusTone = 'idle'
-      if (problems.some((i) => i.code === 'required_input' || i.code === 'union_inputs')) {
-        status = '待连线 · 请连接输入端口'
-        statusTone = 'error'
-      } else if (isDatabaseInput(node)) {
-        status = '待选表 · 双击选择数据库外表'
-        statusTone = 'warning'
-      } else if (unconfigured(node)) {
-        status = '待配置 · 双击配置'
-        statusTone = 'warning'
-      } else if (problems.some((i) => i.code === 'pending_upstream')) {
-        status = '上游待配置'
-        statusTone = 'warning'
-      } else if (problems.length) {
-        status = '请检查端口或配置'
-        statusTone = 'error'
-      } else if (pending) {
-        status =
-          node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
-            ? 'AI 起草·待确认'
-            : 'Python 待确认'
-        statusTone = 'warning'
-      } else if (isStale) {
-        status = '结果已过期 · 请重新运行'
-        statusTone = 'stale'
-      } else if (result?.suppressed && !insight) {
-        status = protection(result)
-        statusTone = 'warning'
-      } else if (result?.schema_only) {
-        status = '仅列结构'
-        statusTone = 'idle'
-      } else if (run) {
-        if (run.state === 'queued') {
-          status = '等待上游执行'
-          statusTone = 'queued'
-        } else if (run.state === 'skipped') {
-          status = '上游未完成，已跳过'
-          statusTone = 'skipped'
-        } else if (run.state === 'running') {
-          status = '正在计算…'
-          statusTone = 'running'
-        } else if (run.state === 'failed') {
-          status = run.error_code === 'ANALYSIS_TIMEOUT' ? '运行超时' : '运行失败'
-          statusTone = 'error'
-        } else if (run.state === 'cancelled') {
-          status = '运行已取消'
-          statusTone = 'idle'
-        } else {
-          status = `耗时 ${formatNumber(run.duration_ms)} 毫秒`
-          statusTone = 'success'
+    const collapsedNodeToGroup = useMemo(() => {
+      const map = new Map<string, string>()
+      for (const group of plan.groups ?? []) {
+        if (!group.collapsed) continue
+        const groupFlowId = `group_frame_${group.id}`
+        for (const nid of group.node_ids ?? []) {
+          map.set(nid, groupFlowId)
         }
-      } else if (result) {
-        status = '已运行'
-        statusTone = 'success'
       }
+      return map
+    }, [plan.groups])
 
-      const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
-      const excelColCount = node.type === 'excel' ? Object.keys(excelColumnsOf(node) ?? {}).length : 0
-      const title = isDatabaseInput(node)
-        ? '尚未绑定数据库外表'
-        : unconfigured(node)
-          ? spec.description
-          : node.type === 'excel'
-            ? `本地表格 · ${formatNumber(excelColCount)} 列`
-            : summary(node, source?.name ?? '数据集不可用', spec)
-      const size = nodeDimensions(node, spec)
-
-      return {
-        id: node.id,
-        selected: selected === node.id || activeMultiIds.includes(node.id),
-        className: [
-          'rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
-          diff?.nodes.has(node.id)
-            ? `ring-2 ${diff.nodes.get(node.id) === '新增' ? 'ring-success' : diff.nodes.get(node.id) === '删除' ? 'ring-danger' : 'ring-accent'}`
-            : undefined,
-        ]
-          .filter(Boolean)
-          .join(' '),
-        ariaLabel: [
-          diff?.nodes.get(node.id),
-          displayName,
-          title,
-          status,
-          run && stateLabels[run.state],
-          problems.length ? `存在 ${formatNumber(problems.length)} 项问题` : undefined,
-          insight?.text,
-        ]
-          .filter(Boolean)
-          .join('，'),
-        type: 'step',
-        position: moving?.id === node.id ? moving.point : locate(plan, node.id),
-        ...size,
-        measured: size,
-        data: {
-          change: diff?.nodes.get(node.id),
-          displayName,
-          size,
-          readOnly: disabled,
-          portSummary: Object.fromEntries(
-            spec.outputs.map((p) => {
-              const key = address(node.id, p.name)
-              const output = results[key]
-              const derived = schema[key]
-              if (output?.suppressed || output?.protected_display) return [p.name, '结果受保护']
-              if (output) {
-                const cols = Object.keys(output.columns).length
-                if (output.schema_only) return [p.name, `${formatNumber(cols)} 列 · 仅结构`]
-                const rowsText = rowSummary(output) || `共 ${formatNumber(output.rows.length)} 行`
-                return [p.name, `${formatNumber(cols)} 列 · ${rowsText}`]
-              }
-              if (derived) {
-                const cols = Object.keys(derived.columns).length
-                return [p.name, `${formatNumber(cols)} 列 · 待运行`]
-              }
-              return [p.name, '结构待确定']
-            }),
-          ),
-          preview: preview
-            ? (port: string) => {
-                preview(node.id, port)
-              }
-            : undefined,
-          onQuickAddFromPort: !disabled
-            ? (port: string, clientX: number, clientY: number) => {
-                openQuickAdd({ mode: 'from-port', sourceId: node.id, sourcePort: port }, clientX, clientY)
-              }
-            : undefined,
-          configure: () => {
-            configure(node)
-          },
-          onDelete: onDeleteNode
-            ? () => {
-                onDeleteNode(node.id)
-              }
-            : undefined,
-          node,
-          spec,
-          title,
-          status,
-          statusTone,
-          progress: run,
-          issues: problems,
-          warning: !!(pending || result?.suppressed || problems.length),
-          isStale,
-          active: selected === node.id,
-          activePort: selected === node.id ? draft.port : undefined,
-          insight,
-          pendingSource,
-          onHandleKeyConnect: handleKeyConnect,
-          select: (id = node.id, nextPort?: string) => {
-            select(id, nextPort)
+    const groupFrameNodes = (plan.groups ?? []).flatMap((group) => {
+      const members = (group.node_ids ?? [])
+        .map((nid) => plan.nodes.find((n) => n.id === nid))
+        .filter((n): n is Step => Boolean(n))
+      if (members.length === 0) return []
+      const memberNames = members.map((n) => nodeDisplayName(plan, n.id, specs))
+      const boxes = members.map((n) => {
+        const pos = moving?.id === n.id ? moving.point : locate(plan, n.id)
+        const dim = nodeDimensions(n, specs[n.type], density)
+        return { left: pos.x, top: pos.y, right: pos.x + dim.width, bottom: pos.y + dim.height }
+      })
+      const minX = Math.min(...boxes.map((b) => b.left))
+      const minY = Math.min(...boxes.map((b) => b.top))
+      const maxX = Math.max(...boxes.map((b) => b.right))
+      const maxY = Math.max(...boxes.map((b) => b.bottom))
+      const collapsed = Boolean(group.collapsed)
+      const width = collapsed ? 260 : Math.max(260, maxX - minX + 36)
+      const height = collapsed ? 76 : Math.max(120, maxY - minY + 56)
+      const position = collapsed ? { x: minX, y: minY } : { x: minX - 18, y: minY - 40 }
+      return [
+        {
+          id: `group_frame_${group.id}`,
+          type: 'groupFrame' as const,
+          position,
+          width,
+          height,
+          measured: { width, height },
+          draggable: false,
+          selectable: false,
+          focusable: false,
+          zIndex: collapsed ? 1 : -1,
+          data: {
+            group,
+            memberNames,
+            width,
+            height,
+            readOnly: disabled,
+            onRename: (nextLabel: string) => {
+              runRenameGroup(group.id, nextLabel)
+            },
+            onToggleCollapse: () => {
+              runToggleGroupCollapse(group.id)
+            },
+            onUngroup: () => {
+              runUngroup(group.id)
+            },
           },
         },
-      }
+      ]
     })
+
+    const stepNodes = plan.nodes
+      .filter((node) => !collapsedNodeToGroup.has(node.id))
+      .map((node) => {
+        const spec = specFor(specs, node.type)
+        const displayName = nodeDisplayName(plan, node.id, specs)
+        const problems = issues.filter(
+          (i) => i.node_id === node.id || (i.code === 'unknown_output' && i.source_node_id === node.id),
+        )
+        const result: PortResultWithEvidence | undefined =
+          results[address(node.id, selected === node.id && draft.port ? draft.port : spec.primary)]
+        const pending = needsConfirmation(node, saved) || (node.type === 'sql' && sqlPending?.includes(node.id))
+        const run = progress.find((n) => n.node_id === node.id)
+        const isStale = !!stale?.has(node.id)
+        const insight =
+          !pending && !problems.length && !result?.schema_only && !result?.suppressed ? result?.insight : null
+        let status = '待运行'
+        let statusTone: StatusTone = 'idle'
+        if (problems.some((i) => i.code === 'required_input' || i.code === 'union_inputs')) {
+          status = '待连线 · 请连接输入端口'
+          statusTone = 'error'
+        } else if (isDatabaseInput(node)) {
+          status = '待选表 · 双击选择数据库外表'
+          statusTone = 'warning'
+        } else if (unconfigured(node)) {
+          status = '待配置 · 双击配置'
+          statusTone = 'warning'
+        } else if (problems.some((i) => i.code === 'pending_upstream')) {
+          status = '上游待配置'
+          statusTone = 'warning'
+        } else if (problems.length) {
+          status = '请检查端口或配置'
+          statusTone = 'error'
+        } else if (pending) {
+          status =
+            node.type === 'sql' || (node.type === 'python' && node.config.code_source === 'ai_draft')
+              ? 'AI 起草·待确认'
+              : 'Python 待确认'
+          statusTone = 'warning'
+        } else if (isStale) {
+          status = '结果已过期 · 请重新运行'
+          statusTone = 'stale'
+        } else if (result?.suppressed && !insight) {
+          status = protection(result)
+          statusTone = 'warning'
+        } else if (result?.schema_only) {
+          status = '仅列结构'
+          statusTone = 'idle'
+        } else if (run) {
+          if (run.state === 'queued') {
+            status = '等待上游执行'
+            statusTone = 'queued'
+          } else if (run.state === 'skipped') {
+            status = '上游未完成，已跳过'
+            statusTone = 'skipped'
+          } else if (run.state === 'running') {
+            status = '正在计算…'
+            statusTone = 'running'
+          } else if (run.state === 'failed') {
+            status = run.error_code === 'ANALYSIS_TIMEOUT' ? '运行超时' : '运行失败'
+            statusTone = 'error'
+          } else if (run.state === 'cancelled') {
+            status = '运行已取消'
+            statusTone = 'idle'
+          } else {
+            status = `耗时 ${formatNumber(run.duration_ms)} 毫秒`
+            statusTone = 'success'
+          }
+        } else if (result) {
+          status = '已运行'
+          statusTone = 'success'
+        }
+
+        const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
+        const excelColCount = node.type === 'excel' ? Object.keys(excelColumnsOf(node) ?? {}).length : 0
+        const title = isDatabaseInput(node)
+          ? '尚未绑定数据库外表'
+          : unconfigured(node)
+            ? spec.description
+            : node.type === 'excel'
+              ? `本地表格 · ${formatNumber(excelColCount)} 列`
+              : summary(node, source?.name ?? '数据集不可用', spec)
+        const size = nodeDimensions(node, spec, density)
+        const detailedMeta =
+          density === 'detailed' ? buildNodeDetailedMeta(node, spec, result, plan, datasets) : undefined
+
+        return {
+          id: node.id,
+          selected: selected === node.id || activeMultiIds.includes(node.id),
+          className: [
+            'rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+            diff?.nodes.has(node.id)
+              ? `ring-2 ${diff.nodes.get(node.id) === '新增' ? 'ring-success' : diff.nodes.get(node.id) === '删除' ? 'ring-danger' : 'ring-accent'}`
+              : undefined,
+          ]
+            .filter(Boolean)
+            .join(' '),
+          ariaLabel: [
+            diff?.nodes.get(node.id),
+            displayName,
+            title,
+            status,
+            run && stateLabels[run.state],
+            problems.length ? `存在 ${formatNumber(problems.length)} 项问题` : undefined,
+            insight?.text,
+          ]
+            .filter(Boolean)
+            .join('，'),
+          type: 'step' as const,
+          position: moving?.id === node.id ? moving.point : locate(plan, node.id),
+          ...size,
+          measured: size,
+          data: {
+            change: diff?.nodes.get(node.id),
+            density,
+            detailedMeta,
+            displayName,
+            size,
+            readOnly: disabled,
+            portSummary: Object.fromEntries(
+              spec.outputs.map((p) => {
+                const key = address(node.id, p.name)
+                const output = results[key]
+                const derived = schema[key]
+                if (output?.suppressed || output?.protected_display) return [p.name, '结果受保护']
+                if (output) {
+                  const cols = Object.keys(output.columns).length
+                  if (output.schema_only) return [p.name, `${formatNumber(cols)} 列 · 仅结构`]
+                  const rowsText = rowSummary(output) || `共 ${formatNumber(output.rows.length)} 行`
+                  return [p.name, `${formatNumber(cols)} 列 · ${rowsText}`]
+                }
+                if (derived) {
+                  const cols = Object.keys(derived.columns).length
+                  return [p.name, `${formatNumber(cols)} 列 · 待运行`]
+                }
+                return [p.name, '结构待确定']
+              }),
+            ),
+            preview: preview
+              ? (port: string) => {
+                  preview(node.id, port)
+                }
+              : undefined,
+            onQuickAddFromPort: !disabled
+              ? (port: string, clientX: number, clientY: number) => {
+                  openQuickAdd({ mode: 'from-port', sourceId: node.id, sourcePort: port }, clientX, clientY)
+                }
+              : undefined,
+            configure: () => {
+              configure(node)
+            },
+            onDelete: onDeleteNode
+              ? () => {
+                  onDeleteNode(node.id)
+                }
+              : undefined,
+            node,
+            spec,
+            title,
+            status,
+            statusTone,
+            progress: run,
+            issues: problems,
+            warning: !!(pending || result?.suppressed || problems.length),
+            isStale,
+            active: selected === node.id,
+            activePort: selected === node.id ? draft.port : undefined,
+            insight,
+            pendingSource,
+            onHandleKeyConnect: handleKeyConnect,
+            select: (id = node.id, nextPort?: string) => {
+              select(id, nextPort)
+            },
+          },
+        }
+      })
+
+    const nodes = [...groupFrameNodes, ...stepNodes]
 
     const openQuickAddRef = useRef(openQuickAdd)
     useEffect(() => {
@@ -1163,50 +1666,57 @@ const Flow = lazy(async () => {
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const runningNodeIds = new Set(progress.filter((item) => item.state === 'running').map((item) => item.node_id))
-      return plan.edges.map((e) => {
+      return plan.edges.flatMap((e) => {
+        const collapsedSrc = collapsedNodeToGroup.get(e.source)
+        const collapsedDst = collapsedNodeToGroup.get(e.target)
+        if (collapsedSrc && collapsedSrc === collapsedDst) return []
         const change = diff?.edges.get(e.id)
         const target = plan.nodes.find((n) => n.id === e.target)
         const multiple = target && specFor(specs, target.type).inputs.find((p) => p.name === e.target_port)?.multiple
         const sourceLabel = nodeDisplayName(plan, e.source, specs)
         const targetLabel = nodeDisplayName(plan, e.target, specs)
         const flowing = !change && runningNodeIds.has(e.target)
-        return {
-          ...e,
-          sourceHandle: e.source_port,
-          targetHandle: e.target_port,
-          selected: focused === e.id,
-          animated: flowing && !reducedMotion,
-          ariaLabel: `从 ${sourceLabel} 连接到 ${targetLabel}`,
-          label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
-          data: {
-            deletable: !disabled,
-            onDeleteEdge: (edgeId: string) => {
-              edit({ ...draft, plan: disconnect(plan, edgeId) })
-              focus(undefined)
-              onAnnounce?.('已删除连线')
+        return [
+          {
+            ...e,
+            source: collapsedSrc ?? e.source,
+            target: collapsedDst ?? e.target,
+            sourceHandle: collapsedSrc ? 'group-out' : e.source_port,
+            targetHandle: collapsedDst ? 'group-in' : e.target_port,
+            selected: focused === e.id,
+            animated: flowing && !reducedMotion,
+            ariaLabel: `从 ${sourceLabel} 连接到 ${targetLabel}`,
+            label: change ?? (multiple ? formatNumber(e.ordinal + 1) : undefined),
+            data: {
+              deletable: !disabled && !collapsedSrc && !collapsedDst,
+              onDeleteEdge: (edgeId: string) => {
+                edit({ ...draft, plan: disconnect(plan, edgeId) })
+                focus(undefined)
+                onAnnounce?.('已删除连线')
+              },
+              onInsertOnEdge: (edgeId: string, clientX: number, clientY: number) => {
+                openQuickAddRef.current({ mode: 'insert-edge', edgeId }, clientX, clientY)
+              },
             },
-            onInsertOnEdge: (edgeId: string, clientX: number, clientY: number) => {
-              openQuickAddRef.current({ mode: 'insert-edge', edgeId }, clientX, clientY)
-            },
-          },
-          style: {
-            strokeDasharray: change === '删除' ? '5 4' : undefined,
-            stroke: change
-              ? change === '新增'
-                ? 'var(--success)'
-                : change === '删除'
+            style: {
+              strokeDasharray: change === '删除' ? '5 4' : undefined,
+              stroke: change
+                ? change === '新增'
+                  ? 'var(--success)'
+                  : change === '删除'
+                    ? 'var(--danger)'
+                    : 'var(--accent)'
+                : issues.some((i) => i.edge_id === e.id)
                   ? 'var(--danger)'
-                  : 'var(--accent)'
-              : issues.some((i) => i.edge_id === e.id)
-                ? 'var(--danger)'
-                : flowing || focused === e.id
-                  ? 'var(--accent)'
-                  : 'var(--muted)',
-            strokeWidth: change || focused === e.id ? 2.5 : flowing ? 2.2 : 1.6,
+                  : flowing || focused === e.id
+                    ? 'var(--accent)'
+                    : 'var(--muted)',
+              strokeWidth: change || focused === e.id ? 2.5 : flowing ? 2.2 : 1.6,
+            },
           },
-        }
+        ]
       })
-    }, [plan, specs, issues, focused, diff, disabled, draft, edit, onAnnounce, progress])
+    }, [plan, specs, issues, focused, diff, disabled, draft, edit, onAnnounce, progress, collapsedNodeToGroup])
 
     const commitPositions = (movedNodes: ReadonlyArray<{ id: string; position: Position }>) => {
       if (!movedNodes.length) return
@@ -1481,6 +1991,7 @@ const Flow = lazy(async () => {
           maxZoom={2}
           fitView
           onNodeClick={(event, n) => {
+            if (n.type !== 'step') return
             setContextMenu(null)
             setQuickAdd(null)
             focus(undefined)
@@ -1500,6 +2011,7 @@ const Flow = lazy(async () => {
             select(n.id, n.id === selected ? draft.port : undefined)
           }}
           onNodeDoubleClick={(event, n) => {
+            if (n.type !== 'step' || !('node' in n.data)) return
             if (
               event.target instanceof Element &&
               event.target.closest('[data-insight], [data-preview], [data-quick-add], .react-flow__handle')
@@ -1758,6 +2270,18 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     className="h-6 gap-1 px-1.5 text-xs"
+                    aria-label="编组选中节点"
+                    onPress={() => {
+                      runGroupNodes(activeMultiIds)
+                    }}
+                  >
+                    <FolderPlus size={12} aria-hidden />
+                    <span>编组</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 gap-1 px-1.5 text-xs"
                     aria-label="复制选中节点"
                     onPress={() => {
                       runPaste(activeMultiIds)
@@ -1847,6 +2371,20 @@ const Flow = lazy(async () => {
                   <SlidersHorizontal size={12} aria-hidden />
                   <span>{disabled ? '查看' : '配置'}</span>
                 </Button>
+                {!disabled && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                    aria-label={`将「${activeNodeName}」编组`}
+                    onPress={() => {
+                      runGroupNodes([activeNode.id])
+                    }}
+                  >
+                    <FolderPlus size={12} aria-hidden />
+                    <span>编组</span>
+                  </Button>
+                )}
                 {!disabled && onDeleteNode && (
                   <Button
                     size="sm"
@@ -1864,6 +2402,100 @@ const Flow = lazy(async () => {
               </div>
             </div>
           )
+        )}
+
+        {!diff && (plan.groups?.length ?? 0) > 0 && (
+          <div
+            ref={stopFlowEvents}
+            data-testid="canvas-groups-bar"
+            onPointerDown={(e) => {
+              e.stopPropagation()
+            }}
+            className="absolute top-2 left-2 z-20 flex max-w-xs flex-col gap-1 rounded-md border border-separator bg-overlay/95 p-1.5 text-xs shadow-overlay backdrop-blur-xs"
+          >
+            <div className="flex items-center gap-1 px-1 text-[11px] font-semibold text-muted">
+              <Folder size={12} aria-hidden />
+              <span>节点组（{formatNumber(plan.groups?.length ?? 0)}）</span>
+            </div>
+            {(plan.groups ?? []).map((group) => (
+              <div
+                key={group.id}
+                className="flex items-center justify-between gap-1.5 rounded-sm bg-surface-secondary/60 px-1.5 py-1"
+              >
+                {renamingBarGroupId === group.id ? (
+                  <Input
+                    aria-label="重命名节点组"
+                    maxLength={40}
+                    value={renamingBarValue}
+                    className="h-6 min-w-0 flex-1 text-xs"
+                    onChange={(e) => {
+                      setRenamingBarValue(e.target.value)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        if (renamingBarValue.trim()) runRenameGroup(group.id, renamingBarValue)
+                        setRenamingBarGroupId(null)
+                      } else if (e.key === 'Escape') {
+                        setRenamingBarGroupId(null)
+                      }
+                    }}
+                    onBlur={() => {
+                      if (renamingBarValue.trim()) runRenameGroup(group.id, renamingBarValue)
+                      setRenamingBarGroupId(null)
+                    }}
+                  />
+                ) : (
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={group.label}>
+                    {group.label}
+                  </span>
+                )}
+                <span className="shrink-0 text-[10px] text-muted tabular-nums">
+                  {formatNumber(group.node_ids?.length ?? 0)}
+                </span>
+                {!disabled && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      className="size-5 min-w-5"
+                      aria-label={group.collapsed ? `展开节点组 ${group.label}` : `折叠节点组 ${group.label}`}
+                      onPress={() => {
+                        runToggleGroupCollapse(group.id)
+                      }}
+                    >
+                      {group.collapsed ? <ChevronDown size={12} aria-hidden /> : <ChevronUp size={12} aria-hidden />}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      className="size-5 min-w-5"
+                      aria-label={`编辑节点组 ${group.label} 名称`}
+                      onPress={() => {
+                        setRenamingBarGroupId(group.id)
+                        setRenamingBarValue(group.label)
+                      }}
+                    >
+                      <Pencil size={11} aria-hidden />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      className="size-5 min-w-5 text-danger"
+                      aria-label={`解散节点组 ${group.label}`}
+                      onPress={() => {
+                        runUngroup(group.id)
+                      }}
+                    >
+                      <Ungroup size={11} aria-hidden />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         )}
 
         {contextMenu && (
@@ -1918,19 +2550,33 @@ const Flow = lazy(async () => {
                   <span className="flex-1">居中定位</span>
                 </button>
                 {!disabled && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
-                    onClick={() => {
-                      setContextMenu(null)
-                      runPaste([menuNode.id])
-                    }}
-                  >
-                    <Copy size={13} className="shrink-0 text-muted" aria-hidden />
-                    <span className="flex-1">创建副本</span>
-                    <span className="text-[11px] text-muted">{formatShortcut('⌘C/V')}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                      onClick={() => {
+                        setContextMenu(null)
+                        runGroupNodes(activeMultiIds.includes(menuNode.id) ? activeMultiIds : [menuNode.id])
+                      }}
+                    >
+                      <FolderPlus size={13} className="shrink-0 text-muted" aria-hidden />
+                      <span className="flex-1">编入节点组</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                      onClick={() => {
+                        setContextMenu(null)
+                        runPaste([menuNode.id])
+                      }}
+                    >
+                      <Copy size={13} className="shrink-0 text-muted" aria-hidden />
+                      <span className="flex-1">创建副本</span>
+                      <span className="text-[11px] text-muted">{formatShortcut('⌘C/V')}</span>
+                    </button>
+                  </>
                 )}
                 {!disabled && onDeleteNode && (
                   <>

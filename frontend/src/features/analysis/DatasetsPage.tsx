@@ -1,6 +1,18 @@
-import { Button, Chip, Input, InputGroup, Modal, Tabs } from '@heroui/react'
+import { Alert, Button, Chip, Input, InputGroup, Modal, Tabs } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import { ExternalLink, FileSpreadsheet, GitBranch, Layers, Plus, Search, Shield, ShieldAlert, X } from 'lucide-react'
+import {
+  ExternalLink,
+  FileSpreadsheet,
+  GitBranch,
+  Layers,
+  Network,
+  Plus,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldAlert,
+  X,
+} from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
@@ -16,6 +28,7 @@ import {
   getListAnalysisCanvasesQueryKey,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisProjectsQueryKey,
+  refreshAnalysisDerivedDataset,
   renameAnalysisDataset,
   saveAnalysisDataset,
   useListAnalysisCanvases,
@@ -28,6 +41,7 @@ import { ProTable } from '@/components/common/ProTable'
 import { DatasetPoliciesModal } from '@/features/analysis/DatasetPoliciesModal'
 import { DataSourcePicker } from '@/features/analysis/DataSourcePicker'
 import { CreateFileDatasetModal, FileBatchesModal } from '@/features/analysis/FileDatasetModals'
+import { LineageDrawer } from '@/features/analysis/LineageDrawer'
 import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
 import { useDataSourceTablesQuery } from '@/features/data-sources/hooks'
 import { useDepartmentTreeQuery } from '@/features/org/hooks'
@@ -50,7 +64,10 @@ const STANDALONE_PROJECT = '__standalone__'
 type Dialog =
   | { mode: '新建'; initialSourceId?: string }
   | { mode: '保存文件' }
-  | { mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理' | '五级授权'; item: DatasetItem }
+  | {
+      mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理' | '五级授权' | '血缘与影响'
+      item: DatasetItem
+    }
 
 function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next: ExternalBinding) => void }) {
   const tables = useDataSourceTablesQuery(value.source_id)
@@ -366,7 +383,10 @@ function Editor({
   close,
   done,
 }: {
-  dialog: Exclude<Dialog, { mode: '引用画布' } | { mode: '保存文件' } | { mode: '批次管理' } | { mode: '五级授权' }>
+  dialog: Exclude<
+    Dialog,
+    { mode: '引用画布' } | { mode: '保存文件' } | { mode: '批次管理' } | { mode: '五级授权' } | { mode: '血缘与影响' }
+  >
   projects: readonly AnalysisProjectItem[]
   close: () => void
   done: () => void
@@ -462,6 +482,7 @@ function Editor({
                     .filter(
                       ([key]) =>
                         key !== 'file' &&
+                        key !== 'derived' &&
                         (key !== 'external' || hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)),
                     )
                     .map(([value, label]) => ({ value, label }))}
@@ -565,8 +586,11 @@ function TenantDatasets({
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
   const canReadCanvas = hasPermission(permissions, 'analysis:canvas:read')
   const canManageCanvas = hasPermission(permissions, 'analysis:canvas:manage')
+  const canExecuteCanvas = hasPermission(permissions, 'analysis:canvas:execute')
   const canManageDatasets = hasPermission(permissions, 'analysis:dataset:manage')
   const canManageDataSource = hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)
+  const [refreshFeedback, setRefreshFeedback] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null)
+  const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [projectScopeFilter, setProjectScopeFilter] = useState<string>(STANDALONE_PROJECT)
   const listParams = useMemo(() => {
     const next: { manage_view?: boolean; project_id?: string } = {}
@@ -626,8 +650,38 @@ function TenantDatasets({
 
   const hasFilters = Boolean(searchQuery.trim()) || privacyFilter !== 'all'
 
+  const handleQuickRefreshDerived = async (item: DatasetItem) => {
+    if (refreshingId) return
+    setRefreshingId(item.id)
+    setRefreshFeedback(null)
+    try {
+      const res = await refreshAnalysisDerivedDataset(item.id, { expected_version: item.version })
+      if (res.status !== 200) throw new Error('刷新快照失败')
+      setRefreshFeedback({
+        tone: 'success',
+        text: `已刷新「${item.name}」快照至 v${formatNumber(res.data.snapshot_version)}（共 ${formatNumber(res.data.row_count)} 行）`,
+      })
+      void query.refetch()
+    } catch (error) {
+      setRefreshFeedback({
+        tone: 'danger',
+        text: error instanceof ApiError ? error.message : '刷新派生数据集快照失败，请稍后重试。',
+      })
+    } finally {
+      setRefreshingId(null)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-3">
+      {refreshFeedback && (
+        <Alert status={refreshFeedback.tone} role={refreshFeedback.tone === 'danger' ? 'alert' : 'status'}>
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{refreshFeedback.text}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface px-3 py-2">
         <Tabs
           aria-label="数据集隐私口径筛选"
@@ -782,6 +836,12 @@ function TenantDatasets({
                     v{formatNumber(r.input_version)} · {formatNumber(r.batch_count ?? 0)} 批
                   </Chip>
                 )}
+                {r.kind === 'derived' && (
+                  <Chip size="sm" variant="soft" color="success" className="tabular-nums">
+                    v{formatNumber(r.version)}
+                    {r.total_rows != null ? ` · ${formatNumber(r.total_rows)} 行` : ''}
+                  </Chip>
+                )}
                 {r.kind === 'external' && r.has_department_mapping === false && (
                   <Chip size="sm" variant="soft">
                     无部门列
@@ -862,6 +922,45 @@ function TenantDatasets({
                     批次
                   </Button>
                 )}
+                {item.kind === 'derived' && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
+                        show({ mode: '血缘与影响', item })
+                      }}
+                    >
+                      <Network size={14} aria-hidden />
+                      查看血缘
+                    </Button>
+                    {canReadCanvas && canExecuteCanvas && (canManageDatasets || item.can_edit) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        isDisabled={refreshingId === item.id}
+                        onPress={() => {
+                          void handleQuickRefreshDerived(item)
+                        }}
+                      >
+                        <RefreshCw size={14} className={refreshingId === item.id ? 'animate-spin' : ''} aria-hidden />
+                        刷新快照
+                      </Button>
+                    )}
+                  </>
+                )}
+                {item.kind !== 'derived' && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      show({ mode: '血缘与影响', item })
+                    }}
+                  >
+                    <Network size={14} aria-hidden />
+                    血缘
+                  </Button>
+                )}
                 {data?.can_manage && (item.kind !== 'external' || canManageDataSource) && (
                   <Button
                     size="sm"
@@ -894,7 +993,8 @@ function TenantDatasets({
                     {item.management ? '编辑' : '重命名'}
                   </Button>
                 )}
-                {(item.management || (item.kind === 'file' && data?.can_manage)) && (
+                {(item.management ||
+                  ((item.kind === 'file' || item.kind === 'derived') && (data?.can_manage || item.can_edit))) && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -950,6 +1050,22 @@ function TenantDatasets({
               closeDialog()
               void query.refetch()
             }}
+          />
+        ) : activeDialog.mode === '血缘与影响' ? (
+          <LineageDrawer
+            isOpen
+            dataset={activeDialog.item}
+            canRefresh={
+              activeDialog.item.kind === 'derived' &&
+              canReadCanvas &&
+              canExecuteCanvas &&
+              (canManageDatasets || activeDialog.item.can_edit)
+            }
+            onOpenCanvas={onOpenCanvas}
+            onRefreshed={() => {
+              void query.refetch()
+            }}
+            onClose={closeDialog}
           />
         ) : (
           <Editor

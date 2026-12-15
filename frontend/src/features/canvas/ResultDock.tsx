@@ -1,5 +1,16 @@
 import { Button, Tabs } from '@heroui/react'
-import { ChevronDown, ChevronUp, Crosshair, Download, Eye, Maximize2, Minimize2, PanelBottom } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  Database,
+  Download,
+  Eye,
+  GitCompareArrows,
+  Maximize2,
+  Minimize2,
+  PanelBottom,
+} from 'lucide-react'
 import {
   createContext,
   useContext,
@@ -265,6 +276,9 @@ interface Props {
   preview: (node: string, port: string) => void
   onExport?: (node: string, port: string) => void
   exportDisabled?: boolean
+  onSaveDerived?: (node: string, port: string) => void
+  saveDerivedDisabled?: boolean
+  onOpenBranchCompare?: (leftKey?: string) => void
   locateNode?: (nodeId: string) => void
   progress: NodeStatus[]
   stale: Set<string>
@@ -288,6 +302,9 @@ export function ResultDock({
   preview,
   onExport,
   exportDisabled = false,
+  onSaveDerived,
+  saveDerivedDisabled = false,
+  onOpenBranchCompare,
   locateNode,
   progress,
   stale,
@@ -586,6 +603,35 @@ export function ResultDock({
             <Eye size={13} aria-hidden />
             {edge ? '预览上游' : '预览节点'}
           </Button>
+          {onOpenBranchCompare && Object.values(results).filter(Boolean).length >= 2 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              aria-label="并排对比分支结果"
+              onPress={() => {
+                onOpenBranchCompare(key)
+              }}
+            >
+              <GitCompareArrows size={13} aria-hidden />
+              分支对比
+            </Button>
+          )}
+          {onSaveDerived && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={saveDerivedDisabled}
+              aria-label={`将节点「${sourceName}」结果保存为派生数据集`}
+              onPress={() => {
+                onSaveDerived(source.id, output)
+              }}
+            >
+              <Database size={13} aria-hidden />
+              存为派生集
+            </Button>
+          )}
           {onExport && (
             <Button
               size="sm"

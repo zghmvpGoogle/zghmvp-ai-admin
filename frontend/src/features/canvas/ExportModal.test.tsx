@@ -4,9 +4,16 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ErrorCode, type AnalysisExportItem, type AnalysisExportVerifyResponse, type Plan } from '@/api/generated/model'
 import { operationContracts } from '@/api/generated/response-schemas'
-import { ExportModal, detectTempExcelDependency, type AnalysisExportApi } from '@/features/canvas/ExportModal'
+import {
+  EXPORT_FORMAT_LABELS,
+  ExportModal,
+  FORMAT_OPTIONS,
+  detectTempExcelDependency,
+  type AnalysisExportApi,
+} from '@/features/canvas/ExportModal'
 import { ApiError, ContractError, createApiFetch } from '@/lib/api-client'
 import { parseContentDispositionFileName } from '@/lib/download'
+import { selectProOption } from '@/test/pro-controls-helpers'
 
 const SAMPLE_SHA256 = 'a'.repeat(64)
 const SAMPLE_PLAN_SHA256 = 'b'.repeat(64)
@@ -408,5 +415,54 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
     await expect(
       testFetcher(`/api/v1/tenant/analysis/exports/${sampleItem.id}/verify`, { method: 'POST' }),
     ).rejects.toBeInstanceOf(ContractError)
+  })
+
+  it('FORMAT_OPTIONS 完整支持全部 7 种后端可复核导出格式并提交所选格式', async () => {
+    const expectedFormats = ['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json'] as const
+    expect(FORMAT_OPTIONS.map((opt) => opt.value)).toEqual([...expectedFormats])
+    for (const fmt of expectedFormats) {
+      expect(EXPORT_FORMAT_LABELS[fmt]).toBeTruthy()
+    }
+
+    const user = userEvent.setup()
+    const createdParquet = makeExportItem({
+      export_format: 'parquet',
+      file_name: '门店均价分析_agg_city_v3.parquet',
+    })
+    const api = makeMockApi({
+      createExport: vi.fn<AnalysisExportApi['createExport']>().mockResolvedValue(createdParquet),
+    })
+
+    render(
+      <ExportModal
+        isOpen
+        onClose={vi.fn()}
+        canvasId={SAMPLE_CANVAS_ID}
+        canvasName="华东门店均价分析"
+        canvasVersion={3}
+        nodeId="agg_city"
+        api={api}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(api.listExports).toHaveBeenCalledTimes(1)
+    })
+
+    const selectBtn = screen.getByRole('button', { name: /导出文件格式/ })
+    await selectProOption(user, selectBtn, /Parquet/)
+
+    await user.click(screen.getByTestId('create-analysis-export-btn'))
+    await waitFor(() => {
+      expect(api.createExport).toHaveBeenCalledWith(
+        SAMPLE_CANVAS_ID,
+        expect.objectContaining({
+          version: 3,
+          node_id: 'agg_city',
+          export_format: 'parquet',
+        }),
+      )
+    })
+    expect(await screen.findByText('门店均价分析_agg_city_v3.parquet')).toBeVisible()
   })
 })

@@ -17,7 +17,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { createElement, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CanvasItem, CanvasRunRecord, DatasetItem, Parameter } from '@/api/generated/model'
+import type { CanvasItem, CanvasRunRecord, DatasetItem, Parameter, RuleSetItem } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProStatusDot } from '@/components/common/ProChip'
@@ -39,7 +39,9 @@ import {
   nodeDisplayName,
   parameterLabels,
   structure,
+  toggleNodeGroupCollapsed,
   unconfigured,
+  ungroupNodes,
   updateNode,
   type Draft,
   type Issue,
@@ -47,6 +49,7 @@ import {
   type Step,
 } from './model'
 import { OrgMatchNotice } from './OrgMatchNotice'
+import { StandardizeNodeEditor, SubflowNodeInspectorEditor } from './Phase2NodeEditors'
 import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, formatDataType, iconFor, isOrgMatchNode, specFor, type Catalogue } from './schema'
 
@@ -80,6 +83,9 @@ export interface NodeInspectorProps {
   runsLoading?: boolean
   onRefreshRuns?: () => void
   excelSession?: ExcelDesignSession
+  projectId?: string | null
+  initialRuleSets?: readonly RuleSetItem[]
+  onOpenSubflowPicker?: (nodeId: string) => void
   onCommit: (next: Draft, options?: { mergeHistory?: boolean }) => void
   onOpenModal: (node: Step) => void
   onLocateNode: (nodeId: string) => void
@@ -175,6 +181,9 @@ function SelectedNodeBody({
   issues,
   readOnly,
   excelSession,
+  projectId,
+  initialRuleSets,
+  onOpenSubflowPicker,
   onCommit,
   onOpenModal,
   onToast,
@@ -188,6 +197,9 @@ function SelectedNodeBody({
   issues: Issue[]
   readOnly: boolean
   excelSession?: ExcelDesignSession
+  projectId?: string | null
+  initialRuleSets?: readonly RuleSetItem[]
+  onOpenSubflowPicker?: (nodeId: string) => void
   onCommit: (next: Draft, options?: { mergeHistory?: boolean }) => void
   onOpenModal: (node: Step) => void
   onToast?: (message: string) => void
@@ -536,37 +548,71 @@ function SelectedNodeBody({
         />
       )}
 
-      {/* 核心配置表单（实时防抖落草稿，无弹窗打断） */}
-      {ready && !(readOnly && unconfigured(node)) && (
+      {/* 核心配置表单（实时防抖落草稿，无弹窗打断）；子流程节点在连线前即可展开查看内部步骤与端口 */}
+      {(ready || effectiveNode.type === 'subflow') && !(readOnly && unconfigured(node)) && (
         <div className="grid min-w-0 grid-cols-1 gap-3">
-          <SchemaForm
-            spec={spec}
-            fields={fields}
-            values={{ ...effectiveNode.config }}
-            invalidFields={nodeIssues.flatMap((i) => (i.field ? [i.field] : []))}
-            inputs={inputs}
-            dataset={selectedDataset}
-            datasetOptions={datasets.filter((d) => !d.person_related || (node.type !== 'excel' && !hasOtherPerson))}
-            kind={kind}
-            setKind={(nextKind) => {
-              setEditedKind(nextKind)
-              commitNode(effectiveNode, nextKind, 0)
-            }}
-            change={(config) => {
-              const nextNode = { ...effectiveNode, config } as Step
-              setLocalNode(nextNode)
-              commitNode(nextNode, kind, 350)
-            }}
-            readOnly={readOnly}
-            pivotWarning={pivotWarning}
-            onExpandCode={
-              hasCodeOrFormula
-                ? () => {
-                    onOpenModal(effectiveNode)
-                  }
-                : undefined
-            }
-          />
+          {effectiveNode.type === 'standardize' ? (
+            <StandardizeNodeEditor
+              config={effectiveNode.config}
+              upstream={s}
+              projectId={projectId}
+              readOnly={readOnly}
+              initialRuleSets={initialRuleSets}
+              onChange={(config) => {
+                const nextNode = { ...effectiveNode, config } as Step
+                setLocalNode(nextNode)
+                commitNode(nextNode, kind, 250)
+              }}
+            />
+          ) : effectiveNode.type === 'subflow' ? (
+            <SubflowNodeInspectorEditor
+              config={effectiveNode.config}
+              upstream={s}
+              specs={specs}
+              readOnly={readOnly}
+              onOpenSubflowPicker={
+                onOpenSubflowPicker
+                  ? () => {
+                      onOpenSubflowPicker(effectiveNode.id)
+                    }
+                  : undefined
+              }
+              onChange={(config) => {
+                const nextNode = { ...effectiveNode, config } as Step
+                setLocalNode(nextNode)
+                commitNode(nextNode, kind, 0)
+              }}
+            />
+          ) : (
+            <SchemaForm
+              spec={spec}
+              fields={fields}
+              values={{ ...effectiveNode.config }}
+              invalidFields={nodeIssues.flatMap((i) => (i.field ? [i.field] : []))}
+              inputs={inputs}
+              dataset={selectedDataset}
+              datasetOptions={datasets.filter((d) => !d.person_related || (node.type !== 'excel' && !hasOtherPerson))}
+              kind={kind}
+              setKind={(nextKind) => {
+                setEditedKind(nextKind)
+                commitNode(effectiveNode, nextKind, 0)
+              }}
+              change={(config) => {
+                const nextNode = { ...effectiveNode, config } as Step
+                setLocalNode(nextNode)
+                commitNode(nextNode, kind, 350)
+              }}
+              readOnly={readOnly}
+              pivotWarning={pivotWarning}
+              onExpandCode={
+                hasCodeOrFormula
+                  ? () => {
+                      onOpenModal(effectiveNode)
+                    }
+                  : undefined
+              }
+            />
+          )}
         </div>
       )}
 
@@ -686,6 +732,9 @@ export function NodeInspector({
   runsLoading = false,
   onRefreshRuns,
   excelSession,
+  projectId,
+  initialRuleSets,
+  onOpenSubflowPicker,
   onCommit,
   onOpenModal,
   onLocateNode,
@@ -841,6 +890,9 @@ export function NodeInspector({
               issues={issues}
               readOnly={!editable || busy}
               excelSession={excelSession}
+              projectId={projectId ?? saved?.project_id}
+              initialRuleSets={initialRuleSets}
+              onOpenSubflowPicker={onOpenSubflowPicker}
               onCommit={onCommit}
               onOpenModal={onOpenModal}
               onToast={onToast}
@@ -917,6 +969,53 @@ export function NodeInspector({
                       </Chip>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {(draft.plan.groups?.length ?? 0) > 0 && (
+                <div className="grid gap-1.5">
+                  <h3 className="font-medium text-muted">
+                    节点组（{formatNumber(draft.plan.groups?.length ?? 0)} 组）
+                  </h3>
+                  <ul className="grid gap-1">
+                    {(draft.plan.groups ?? []).map((group) => (
+                      <li
+                        key={group.id}
+                        className="flex items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary/30 px-2 py-1.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-foreground">{group.label}</div>
+                          <div className="text-[11px] text-muted tabular-nums">
+                            {formatNumber(group.node_ids?.length ?? 0)} 个节点 · {group.collapsed ? '已折叠' : '已展开'}
+                          </div>
+                        </div>
+                        {editable && !busy && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[11px]"
+                              onPress={() => {
+                                onCommit(toggleNodeGroupCollapsed(draft, group.id))
+                              }}
+                            >
+                              {group.collapsed ? '展开' : '折叠'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[11px] text-danger"
+                              onPress={() => {
+                                onCommit(ungroupNodes(draft, group.id))
+                              }}
+                            >
+                              解散
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 

@@ -10,6 +10,7 @@ import { ProSelect } from '@/components/common/ProSelect'
 import { DatabaseInput, DatabaseFields } from './DatabaseInput'
 import { Dialog } from './Dialogs'
 import { OrgMatchNotice } from './OrgMatchNotice'
+import { StandardizeNodeEditor, SubflowNodeInspectorEditor } from './Phase2NodeEditors'
 import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, databaseInput, formatDataType, isOrgMatchNode, specFor, type Catalogue } from './schema'
 import {
@@ -451,22 +452,43 @@ function NodeForm({
       )}
       {ready && (
         <div className="grid min-w-0 grid-cols-1 gap-4">
-          <SchemaForm
-            spec={spec}
-            fields={fields}
-            values={{ ...n.config }}
-            invalidFields={issues.flatMap((i) => (i.field ? [i.field] : []))}
-            inputs={inputs}
-            dataset={selectedDataset}
-            datasetOptions={datasets.filter((d) => !d.person_related || (n.type !== 'excel' && !hasOtherPerson))}
-            kind={kind}
-            setKind={setKind}
-            change={(config) => {
-              field.onChange({ ...n, config })
-            }}
-            readOnly={readOnly}
-            pivotWarning={pivotWarning}
-          />
+          {n.type === 'standardize' ? (
+            <StandardizeNodeEditor
+              config={n.config}
+              upstream={s}
+              readOnly={readOnly}
+              onChange={(config) => {
+                field.onChange({ ...n, config })
+              }}
+            />
+          ) : n.type === 'subflow' ? (
+            <SubflowNodeInspectorEditor
+              config={n.config}
+              upstream={s}
+              specs={specs}
+              readOnly={readOnly}
+              onChange={(config) => {
+                field.onChange({ ...n, config })
+              }}
+            />
+          ) : (
+            <SchemaForm
+              spec={spec}
+              fields={fields}
+              values={{ ...n.config }}
+              invalidFields={issues.flatMap((i) => (i.field ? [i.field] : []))}
+              inputs={inputs}
+              dataset={selectedDataset}
+              datasetOptions={datasets.filter((d) => !d.person_related || (n.type !== 'excel' && !hasOtherPerson))}
+              kind={kind}
+              setKind={setKind}
+              change={(config) => {
+                field.onChange({ ...n, config })
+              }}
+              readOnly={readOnly}
+              pivotWarning={pivotWarning}
+            />
+          )}
         </div>
       )}
       {n.type === 'dataset' &&

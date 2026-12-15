@@ -1,5 +1,6 @@
 import {
   ArrowDownWideNarrow,
+  BookCheck,
   BookOpen,
   Box,
   Braces,
@@ -18,7 +19,10 @@ import {
   Split,
   Table2,
   TableProperties,
+  TrendingUp,
   UserCheck,
+  Wand2,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react'
 import { z } from 'zod'
@@ -27,11 +31,22 @@ import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zo
 import type { Step, Structure } from './model'
 
 const condition = z.record(z.string(), z.union([z.string(), z.array(z.string()), z.object({ empty: z.literal(true) })]))
+const anyOfBranch = z.object({
+  type: z.string().optional(),
+  enum: z.array(z.string()).optional(),
+  $ref: z.string().optional(),
+})
 const field = z.object({
   title: z.string(),
   type: z.string().optional(),
+  $ref: z.string().optional(),
+  anyOf: z.array(anyOfBranch).optional(),
   description: z.string().optional(),
   default: z.unknown().optional(),
+  minimum: z.number().optional(),
+  maximum: z.number().optional(),
+  exclusiveMinimum: z.number().optional(),
+  exclusiveMaximum: z.number().optional(),
   'x-hidden': z.boolean().optional(),
   enum: z.array(z.string()).optional(),
   minItems: z.number().optional(),
@@ -70,7 +85,16 @@ const field = z.object({
 const properties = z.record(z.string(), field)
 const schema = z.object({
   properties,
-  $defs: z.record(z.string(), z.object({ properties: properties.optional() })).optional(),
+  $defs: z
+    .record(
+      z.string(),
+      z.object({
+        properties: properties.optional(),
+        enum: z.array(z.string()).optional(),
+        type: z.string().optional(),
+      }),
+    )
+    .optional(),
 })
 export type Field = z.infer<typeof field>
 export type Fields = Record<string, Field>
@@ -80,7 +104,7 @@ export type Spec = Required<Pick<NodeSpec, 'inputs' | 'outputs' | 'config_versio
 export type Catalogue = Record<string, Spec>
 export type Inputs = Record<string, Structure> & { main: Structure }
 
-export const NODE_CATEGORY_ORDER = ['数据来源', '变换', '汇总与计算', '代码', '输出与展示'] as const
+export const NODE_CATEGORY_ORDER = ['数据来源', '变换', '汇总与计算', '复用流程', '代码', '输出与展示'] as const
 
 const CATEGORY_MAP: Record<string, (typeof NODE_CATEGORY_ORDER)[number]> = {
   数据来源: '数据来源',
@@ -90,6 +114,7 @@ const CATEGORY_MAP: Record<string, (typeof NODE_CATEGORY_ORDER)[number]> = {
   统计计算: '汇总与计算',
   计算: '汇总与计算',
   汇总与计算: '汇总与计算',
+  复用流程: '复用流程',
   代码: '代码',
   展示: '输出与展示',
   输出与展示: '输出与展示',
@@ -128,6 +153,10 @@ export function iconFor(icon?: string | null, type?: string): LucideIcon {
   if (type === 'python') return FileCode2
   if (type === 'lookup') return BookOpen
   if (type === 'org_match') return UserCheck
+  if (type === 'clean') return Wand2
+  if (type === 'standardize') return BookCheck
+  if (type === 'window_stats') return TrendingUp
+  if (type === 'subflow') return Workflow
   if (icon && Object.hasOwn(icons, icon)) return icons[icon] ?? Box
   return Box
 }
@@ -258,6 +287,33 @@ export function catalogue(items: NodeSpec[]): Catalogue {
   }
   return specs
 }
+export function resolveFieldSchema(spec: Spec, f: Field): { type?: string; enum?: string[]; nullable: boolean } {
+  const resolveRef = (ref?: string) => (ref?.startsWith('#/$defs/') ? spec.form.$defs?.[ref.slice(8)] : undefined)
+  if (f.$ref) {
+    const def = resolveRef(f.$ref)
+    return {
+      type: def?.type ?? f.type,
+      enum: def?.enum ?? f.enum,
+      nullable: false,
+    }
+  }
+  if (f.anyOf?.length) {
+    const nullable = f.anyOf.some((branch) => branch.type === 'null')
+    const primary = f.anyOf.find((branch) => branch.type !== 'null')
+    const def = primary?.$ref ? resolveRef(primary.$ref) : undefined
+    return {
+      type: def?.type ?? primary?.type ?? f.type,
+      enum: def?.enum ?? primary?.enum ?? f.enum,
+      nullable,
+    }
+  }
+  return {
+    type: f.type,
+    enum: f.enum,
+    nullable: false,
+  }
+}
+
 export function rowFields(spec: Spec, f: Field): Fields {
   const ref = f.items?.$ref
   const result = ref?.startsWith('#/$defs/') && spec.form.$defs?.[ref.slice(8)]?.properties
@@ -314,8 +370,14 @@ export function initialValues(
         case 'code':
           if (!f['x-language'] || typeof initial !== 'string') throw new Error('代码字段缺少语言或初始模板')
           return [key, initial.replace('{measure}', s.measures[0] ?? '')]
-        default:
-          return [key, index && !f.enum && typeof initial === 'string' ? `${initial}_${String(index + 1)}` : initial]
+        default: {
+          const resolved = resolveFieldSchema(spec, f)
+          const fallback = initial ?? (resolved.enum && !resolved.nullable ? resolved.enum[0] : undefined)
+          return [
+            key,
+            index && !resolved.enum && typeof fallback === 'string' ? `${fallback}_${String(index + 1)}` : fallback,
+          ]
+        }
       }
     }),
   )
@@ -329,6 +391,85 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
       type: 'org_match',
       config_version: spec.config_version,
     })
+  }
+  if (spec.type === 'clean') {
+    const col =
+      typeof config.column === 'string' && config.column
+        ? config.column
+        : (inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'col')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'clean',
+      config_version: spec.config_version,
+      config: {
+        action: 'regex_replace',
+        column: col,
+        output_column: null,
+        pattern: '\\s+',
+        replacement: '',
+        group_index: 0,
+        max_input_length: 4096,
+        method: 'iqr',
+        threshold: null,
+        filter_outliers: false,
+      },
+    })
+  }
+  if (spec.type === 'standardize') {
+    const col =
+      typeof config.column === 'string' && config.column
+        ? config.column
+        : (inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'col')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'standardize',
+      config_version: spec.config_version,
+      config: {
+        column: col,
+        rule_set_id: null,
+        rule_version: null,
+        rule_set_name: null,
+        rules: [{ kind: 'normalize', operations: ['strip'] }],
+        output_column: null,
+        include_confidence: false,
+      },
+    })
+  }
+  if (spec.type === 'window_stats') {
+    const valCol =
+      typeof config.value_column === 'string' && config.value_column
+        ? config.value_column
+        : (inputs.main.measures[0] ?? inputs.main.columns[0] ?? 'value')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'window_stats',
+      config_version: spec.config_version,
+      config: {
+        metric: 'rank',
+        value_column: valCol,
+        secondary_column: null,
+        partition_by: [],
+        order_by: null,
+        descending: false,
+        period_lag: null,
+        window_size: 3,
+        min_samples: 1,
+        abc_a_threshold: 0.8,
+        abc_b_threshold: 0.95,
+        denominator_column: null,
+        target_denominator: null,
+        confidence_level: 0.95,
+        output_column: null,
+      },
+    })
+  }
+  if (spec.type === 'subflow') {
+    return {
+      id,
+      type: 'subflow',
+      config_version: spec.config_version,
+      config: {},
+    } as Step
   }
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,
