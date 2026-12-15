@@ -1,7 +1,7 @@
 import { Button } from '@heroui/react'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import type { DatasetModelAccessLevel, Plan, ProposalBase, ProposalRequestAction } from '@/api/generated/model'
+import type { DatasetModelAccessLevel, Plan, ProposalRequestAction } from '@/api/generated/model'
 import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
 import { hasPureFileSources, modelAccessLevelLabel } from '@/features/canvas/assistant'
 import {
@@ -159,7 +159,7 @@ async function decide(
     ticket.conversation,
     {
       action,
-      base: ticket.base as unknown as ProposalBase,
+      base: ticket.base,
       proposal_id: proposalId,
       decision_id: action === 'inspect' ? undefined : ticket.decision,
     },
@@ -405,8 +405,8 @@ export function ProposalCard({
           <p className="font-medium text-foreground">字段绑定明细</p>
           <ul className="grid gap-0.5 text-muted">
             {fieldBindings.map((item) => (
-              <li key={`${item.source_node_id ?? item.dataset_id ?? ''}-${item.field_id}-${item.usage}`}>
-                {USAGE_LABELS[item.usage] ?? item.usage}：{item.label}
+              <li key={`${item.source_node_id ?? item.dataset_id ?? ''}-${item.field_id}-${item.usage ?? ''}`}>
+                {item.usage ? (USAGE_LABELS[item.usage] ?? item.usage) : '绑定字段'}：{item.label}
                 {item.field_id !== item.label ? `（${item.field_id}）` : ''} · {SOURCE_KIND_LABELS[item.source_kind]}
                 {item.port ? ` / ${display(item.port)}` : ''}
               </li>

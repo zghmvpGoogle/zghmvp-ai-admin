@@ -12,7 +12,8 @@ export interface ProposalBase {
   workspace_id: string;
   revision: string;
   draft_revision?: string | null;
-  dataset_id: string;
+  dataset_id?: string | null;
+  source_node_id?: string | null;
   /** 仅空画布预选数据集的版本 */
   initial_version?: number | null;
   anchor?: string | null;

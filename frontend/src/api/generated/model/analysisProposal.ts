@@ -4,9 +4,17 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AnalysisFieldBinding } from './analysisFieldBinding';
+import type { AnalysisProposalSourceVersions } from './analysisProposalSourceVersions';
+import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
 
 export interface AnalysisProposal {
   proposal_id: string;
   turn_id: string;
   base_version: number | null;
+  plan_revision?: string | null;
+  source_versions?: AnalysisProposalSourceVersions;
+  effective_model_access_level?: DatasetModelAccessLevel | null;
+  used_model_id?: string | null;
+  field_bindings?: AnalysisFieldBinding[];
 }

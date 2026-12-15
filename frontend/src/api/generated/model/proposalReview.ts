@@ -4,7 +4,11 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AnalysisFactCitation } from './analysisFactCitation';
+import type { AnalysisFieldBinding } from './analysisFieldBinding';
+import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
 import type { Plan } from './plan';
+import type { ProposalReviewSourceVersions } from './proposalReviewSourceVersions';
 import type { ProposalReviewState } from './proposalReviewState';
 
 export interface ProposalReview {
@@ -14,4 +18,12 @@ export interface ProposalReview {
   operation_count: number;
   output_count?: number;
   column_count?: number;
+  stale?: boolean;
+  stale_reason?: string | null;
+  plan_revision?: string | null;
+  source_versions?: ProposalReviewSourceVersions;
+  effective_model_access_level?: DatasetModelAccessLevel | null;
+  used_model_id?: string | null;
+  field_bindings?: AnalysisFieldBinding[];
+  fact_citations?: AnalysisFactCitation[];
 }

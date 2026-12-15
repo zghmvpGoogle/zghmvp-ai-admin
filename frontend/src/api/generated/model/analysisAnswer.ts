@@ -4,10 +4,18 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AnalysisAnswerStatus } from './analysisAnswerStatus';
+import type { AnalysisFactCitation } from './analysisFactCitation';
+import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
 
 export interface AnalysisAnswer {
   run_id: string;
   text: string;
   node_code?: string | null;
   suppressed?: boolean;
+  status?: AnalysisAnswerStatus;
+  clarification_questions?: string[];
+  effective_model_access_level?: DatasetModelAccessLevel | null;
+  used_model_id?: string | null;
+  fact_citations?: AnalysisFactCitation[];
 }

@@ -1,52 +1,20 @@
-import type { DatasetItem, DatasetModelAccessLevel, Plan, ProposalBase, ProposalReview } from '@/api/generated/model'
+import type {
+  AnalysisFactCitation,
+  AnalysisFieldBinding,
+  DatasetItem,
+  Plan,
+  ProposalBase,
+  ProposalReview,
+} from '@/api/generated/model'
 import { excelSourceColumns, hasPureFileSources } from './assistant'
 import { contentOf } from './drafts'
 import { canonical, inspectPlanIntegrity, isDatabaseInput, type createWorkspace, type Draft } from './model'
 import type { Catalogue } from './schema'
 
-export interface FieldBindingSummary {
-  source_node_id?: string | null
-  dataset_id?: string | null
-  source_kind: 'excel' | 'file' | 'external' | 'employees' | 'departments'
-  port: string
-  field_id: string
-  column: string
-  label: string
-  role: 'dimension' | 'measure'
-  usage: string
-}
-
-export interface FactCitationSummary {
-  node_code: string
-  source: string
-  group_label: string
-  metric_label: string
-  operation: string
-  value: string
-  numerator?: string | null
-  denominator?: string | null
-  unit?: string | null
-  scope_kind?: 'full' | 'sample'
-  sample_limitation?: string | null
-}
-
-/** 兼容纯文件画布（dataset_id 可为空并绑定 source_node_id）与授权库表的统一提案基线。 */
-export type CollaborativeProposalBase = Omit<ProposalBase, 'dataset_id'> & {
-  dataset_id?: string | null
-  source_node_id?: string | null
-}
-
-/** 扩展服务端返回的可核查元信息、上游失效状态与模型访问档位。 */
-export type CollaborativeProposalReview = ProposalReview & {
-  stale?: boolean
-  stale_reason?: string | null
-  plan_revision?: string | null
-  source_versions?: Record<string, number>
-  effective_model_access_level?: DatasetModelAccessLevel | null
-  used_model_id?: string | null
-  field_bindings?: FieldBindingSummary[]
-  fact_citations?: FactCitationSummary[]
-}
+export type FieldBindingSummary = AnalysisFieldBinding
+export type FactCitationSummary = AnalysisFactCitation
+export type CollaborativeProposalBase = ProposalBase
+export type CollaborativeProposalReview = ProposalReview
 
 export interface ProposalEditor {
   store: ReturnType<typeof createWorkspace>
