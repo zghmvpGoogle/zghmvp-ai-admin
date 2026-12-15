@@ -2,7 +2,9 @@ import { Button, Tabs } from '@heroui/react'
 import { Crosshair } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ChartConfig, NodeResult, NodeStatus, Scalar } from '@/api/generated/model'
-import { Chart, type ChartProps } from '@/components/charts/Chart'
+import { Chart } from '@/components/charts/Chart'
+import { readChartThemeTokens } from '@/components/charts/chart-theme'
+import { KpiCard } from '@/components/charts/KpiCard'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
 import { formatNumber } from '@/lib/format'
@@ -25,17 +27,89 @@ function cell(v: Scalar | null | undefined) {
       : (v ?? '—')
 }
 
+let extendedChartsLoaded = false
+let extendedChartsPromise: Promise<void> | null = null
+
+function loadExtendedChartsRuntime(): Promise<void> {
+  if (extendedChartsLoaded) {
+    return Promise.resolve()
+  }
+  if (!extendedChartsPromise) {
+    extendedChartsPromise = import('./extendedCharts')
+      .then((mod) => {
+        mod.registerExtendedCharts()
+        extendedChartsLoaded = true
+      })
+      .catch((error: unknown) => {
+        extendedChartsPromise = null
+        throw error
+      })
+  }
+  return extendedChartsPromise
+}
+
+function linearQuantile(sorted: readonly number[], q: number): number {
+  if (sorted.length === 0) return 0
+  const pos = (sorted.length - 1) * q
+  const lower = Math.floor(pos)
+  const upper = Math.ceil(pos)
+  const lowVal = sorted[lower] ?? 0
+  const highVal = sorted[upper] ?? lowVal
+  if (lower === upper) return lowVal
+  return lowVal + (highVal - lowVal) * (pos - lower)
+}
+
+/** 计算箱线图五数概括：[最小值, 下四分位 Q1, 中位数, 上四分位 Q3, 最大值]。 */
+export function computeFiveNumberSummary(values: readonly number[]): [number, number, number, number, number] | null {
+  const finite = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b)
+  if (finite.length === 0) return null
+  return [
+    finite[0] ?? 0,
+    linearQuantile(finite, 0.25),
+    linearQuantile(finite, 0.5),
+    linearQuantile(finite, 0.75),
+    finite[finite.length - 1] ?? 0,
+  ]
+}
+
 function ResponsiveChart({
   option,
   ariaLabel,
   minHeight = 200,
+  extended = false,
 }: {
-  option: ChartProps['option']
+  option: Record<string, unknown>
   ariaLabel: string
   minHeight?: number
+  extended?: boolean
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(240)
+  const [loaded, setLoaded] = useState(extendedChartsLoaded)
+  const [runtimeError, setRuntimeError] = useState<string | null>(null)
+  const ready = !extended || extendedChartsLoaded || loaded
+
+  useEffect(() => {
+    if (!extended || extendedChartsLoaded) {
+      return
+    }
+    let cancelled = false
+    void loadExtendedChartsRuntime()
+      .then(() => {
+        if (!cancelled) {
+          setLoaded(true)
+          setRuntimeError(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRuntimeError('扩展图表引擎加载失败，请重试。')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [extended])
 
   useEffect(() => {
     const el = hostRef.current
@@ -52,7 +126,17 @@ function ResponsiveChart({
 
   return (
     <div ref={hostRef} className="min-h-[200px] w-full flex-1">
-      <Chart height={height} ariaLabel={ariaLabel} option={option} />
+      {runtimeError ? (
+        <p role="alert" className="p-3 text-xs text-danger">
+          {runtimeError}
+        </p>
+      ) : !ready ? (
+        <p role="status" className="p-3 text-xs text-muted">
+          正在加载图表引擎…
+        </p>
+      ) : (
+        <Chart height={height} ariaLabel={ariaLabel} option={option} />
+      )}
     </div>
   )
 }
@@ -156,9 +240,93 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   }
   const labels = result.rows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
   const legend = { type: 'scroll', top: 0, selectedMode: false } as const
-  const ariaLabel = `汇总${type === 'pie' ? '饼' : type === 'line' ? '折线' : '柱状'}图 · ${values.join('、')}`
+  const chartTypeLabels: Record<string, string> = {
+    bar: '柱状',
+    line: '折线',
+    pie: '饼',
+    scatter: '散点',
+    heatmap: '热力矩阵',
+    funnel: '漏斗',
+    boxplot: '箱线',
+    kpi: '指标卡',
+  }
+  const ariaLabel = `汇总${chartTypeLabels[type] ?? '柱状'}图 · ${values.join('、')}`
   // ECharts 绘制时会重写容器的无障碍名称，显式沿用加载前的名称。
   const aria = { enabled: true, label: { description: ariaLabel } }
+  if (type === 'kpi') {
+    if (result.rows.length === 1) {
+      const row = result.rows[0]
+      const contextLabel = dims.length > 0 && row ? dims.map((d) => cell(row[d])).join(' · ') : '汇总结果'
+      return (
+        <div
+          data-testid="chart-kpi-view"
+          aria-label={ariaLabel}
+          className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          {values.map((measure) => {
+            const raw = row?.[measure]
+            return (
+              <KpiCard
+                key={measure}
+                label={measure}
+                value={typeof raw === 'number' || typeof raw === 'string' ? raw : null}
+                description={contextLabel}
+              />
+            )
+          })}
+        </div>
+      )
+    }
+    if (values.length === 1 && result.rows.length <= 12) {
+      const measure = values[0] ?? ''
+      return (
+        <div
+          data-testid="chart-kpi-view"
+          aria-label={ariaLabel}
+          className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          {result.rows.map((row, index) => {
+            const raw = row[measure]
+            return (
+              <KpiCard
+                key={`${labels[index] ?? String(index)}-${String(index)}`}
+                label={labels[index] ?? `分组 ${formatNumber(index + 1)}`}
+                value={typeof raw === 'number' || typeof raw === 'string' ? raw : null}
+                description={measure}
+              />
+            )
+          })}
+        </div>
+      )
+    }
+    return (
+      <div
+        data-testid="chart-kpi-view"
+        aria-label={ariaLabel}
+        className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        {values.map((measure) => {
+          const nums = result.rows
+            .map((r) => r[measure])
+            .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+          const sum = nums.length > 0 ? nums.reduce((acc, item) => acc + item, 0) : null
+          const avg = sum !== null && nums.length > 0 ? sum / nums.length : null
+          return (
+            <KpiCard
+              key={measure}
+              label={`${measure}（合计）`}
+              value={sum}
+              description={
+                avg !== null
+                  ? `共 ${formatNumber(nums.length)} 项 · 均值 ${formatNumber(avg, { maximumFractionDigits: 2 })}`
+                  : '暂无有效数值'
+              }
+            />
+          )
+        })}
+      </div>
+    )
+  }
   if (type === 'pie') {
     const [name] = values
     if (!name || values.length !== 1) throw new Error('饼图只能展示一个度量')
@@ -184,6 +352,260 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
                 radius: '62%',
                 center: ['50%', '56%'],
                 data: data.map((d) => ({ name: d.name, value: Number(d.value) })),
+              },
+            ],
+          }}
+        />
+      </div>
+    )
+  }
+  if (type === 'scatter') {
+    const [xMeasure, yMeasure] = values
+    if (!xMeasure || !yMeasure) {
+      return (
+        <p role="status" className="p-3">
+          散点图需要至少选择两个数值度量列（分别作为横轴与纵轴）。
+        </p>
+      )
+    }
+    const points = result.rows.flatMap((row, i) => {
+      const x = row[xMeasure]
+      const y = row[yMeasure]
+      if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) return []
+      return [{ name: labels[i] ?? `分组 ${formatNumber(i + 1)}`, value: [x, y] as [number, number] }]
+    })
+    if (!points.length) {
+      return (
+        <p role="status" className="p-3">
+          当前结果缺少有效的成对数值，无法绘制散点图。
+        </p>
+      )
+    }
+    return (
+      <div className="flex min-h-0 flex-1 p-2">
+        <ResponsiveChart
+          extended
+          ariaLabel={ariaLabel}
+          option={{
+            aria,
+            tooltip: { trigger: 'item', renderMode: 'richText' },
+            legend: { ...legend, data: [`${xMeasure} / ${yMeasure}`] },
+            grid: { top: 40, left: 56, right: 28, bottom: 40 },
+            xAxis: { type: 'value', name: xMeasure, nameLocation: 'middle', nameGap: 24 },
+            yAxis: { type: 'value', name: yMeasure },
+            series: [
+              {
+                type: 'scatter',
+                name: `${xMeasure} / ${yMeasure}`,
+                symbolSize: 10,
+                data: points,
+              },
+            ],
+          }}
+        />
+      </div>
+    )
+  }
+  if (type === 'heatmap') {
+    const xDim = chart?.axis ?? result.dimensions[0]
+    const yDim = chart?.secondary_axis ?? result.dimensions.find((d) => d !== xDim)
+    const tokens = readChartThemeTokens()
+    let xCategories: string[]
+    let yCategories: string[]
+    let cells: Array<[number, number, number]>
+    let seriesName: string
+    if (xDim && yDim) {
+      const measure = values[0] ?? ''
+      seriesName = measure
+      const xSet: string[] = []
+      const ySet: string[] = []
+      const xIndex = new Map<string, number>()
+      const yIndex = new Map<string, number>()
+      cells = []
+      for (const row of result.rows) {
+        const xv = cell(row[xDim])
+        const yv = cell(row[yDim])
+        const mv = row[measure]
+        if (typeof mv !== 'number' || !Number.isFinite(mv)) continue
+        let xi = xIndex.get(xv)
+        if (xi === undefined) {
+          xi = xSet.length
+          xSet.push(xv)
+          xIndex.set(xv, xi)
+        }
+        let yi = yIndex.get(yv)
+        if (yi === undefined) {
+          yi = ySet.length
+          ySet.push(yv)
+          yIndex.set(yv, yi)
+        }
+        cells.push([xi, yi, mv])
+      }
+      xCategories = xSet
+      yCategories = ySet
+    } else {
+      seriesName = '数值矩阵'
+      xCategories = labels
+      yCategories = values
+      cells = []
+      result.rows.forEach((row, xi) => {
+        values.forEach((measure, yi) => {
+          const mv = row[measure]
+          if (typeof mv === 'number' && Number.isFinite(mv)) {
+            cells.push([xi, yi, mv])
+          }
+        })
+      })
+    }
+    if (!cells.length) {
+      return (
+        <p role="status" className="p-3">
+          当前结果缺少有效数值，无法绘制热力矩阵图。
+        </p>
+      )
+    }
+    const numericVals = cells.map((c) => c[2])
+    const minVal = Math.min(...numericVals)
+    const maxVal = Math.max(...numericVals)
+    return (
+      <div className="flex min-h-0 flex-1 p-2">
+        <ResponsiveChart
+          extended
+          ariaLabel={ariaLabel}
+          option={{
+            aria,
+            tooltip: { trigger: 'item', position: 'top', renderMode: 'richText' },
+            grid: { top: 20, left: 72, right: 24, bottom: 56 },
+            xAxis: { type: 'category', data: xCategories, splitArea: { show: true }, axisLabel: { hideOverlap: true } },
+            yAxis: { type: 'category', data: yCategories, splitArea: { show: true } },
+            visualMap: {
+              min: minVal,
+              max: maxVal === minVal ? minVal + 1 : maxVal,
+              calculable: true,
+              orient: 'horizontal',
+              left: 'center',
+              bottom: 0,
+              inRange: {
+                color: [tokens.surfaceSecondary, tokens.palette[0] ?? tokens.chartAxis],
+              },
+            },
+            series: [
+              {
+                type: 'heatmap',
+                name: seriesName,
+                data: cells,
+                label: { show: cells.length <= 64 },
+              },
+            ],
+          }}
+        />
+      </div>
+    )
+  }
+  if (type === 'funnel') {
+    const [name] = values
+    if (!name || values.length !== 1) {
+      return (
+        <p role="status" className="p-3">
+          漏斗图只能展示一个度量，请调整数值度量选择。
+        </p>
+      )
+    }
+    const data = labels.map((label, i) => ({ name: label, value: result.rows[i]?.[name] }))
+    if (data.some((d) => typeof d.value !== 'number' || d.value < 0) || !data.some((d) => d.value)) {
+      return (
+        <p role="status" className="p-3">
+          漏斗图需要非负数值且至少有一项大于零，请查看数据表。
+        </p>
+      )
+    }
+    return (
+      <div className="flex min-h-0 flex-1 p-2">
+        <ResponsiveChart
+          extended
+          ariaLabel={ariaLabel}
+          option={{
+            aria,
+            tooltip: { trigger: 'item', renderMode: 'richText' },
+            legend: { ...legend, data: labels },
+            series: [
+              {
+                type: 'funnel',
+                name,
+                left: '12%',
+                width: '76%',
+                top: 36,
+                bottom: 16,
+                sort: 'descending',
+                gap: 2,
+                data: data.map((d) => ({ name: d.name, value: Number(d.value) })),
+              },
+            ],
+          }}
+        />
+      </div>
+    )
+  }
+  if (type === 'boxplot') {
+    const categories: string[] = []
+    const boxData: Array<[number, number, number, number, number]> = []
+    if (axis && result.rows.length > 1 && values.length === 1) {
+      const measure = values[0] ?? ''
+      const groupedNums = new Map<string, number[]>()
+      for (const row of result.rows) {
+        const key = cell(row[axis])
+        const mv = row[measure]
+        if (typeof mv !== 'number' || !Number.isFinite(mv)) continue
+        const bucket = groupedNums.get(key) ?? []
+        bucket.push(mv)
+        groupedNums.set(key, bucket)
+      }
+      if (groupedNums.size > 0 && [...groupedNums.values()].some((arr) => arr.length > 1)) {
+        for (const [cat, nums] of groupedNums) {
+          const summary = computeFiveNumberSummary(nums)
+          if (summary) {
+            categories.push(cat)
+            boxData.push(summary)
+          }
+        }
+      }
+    }
+    if (boxData.length === 0) {
+      for (const measure of values) {
+        const nums = result.rows
+          .map((row) => row[measure])
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        const summary = computeFiveNumberSummary(nums)
+        if (summary) {
+          categories.push(measure)
+          boxData.push(summary)
+        }
+      }
+    }
+    if (!boxData.length) {
+      return (
+        <p role="status" className="p-3">
+          当前结果缺少有效数值，无法计算箱线图分位数。
+        </p>
+      )
+    }
+    return (
+      <div className="flex min-h-0 flex-1 p-2">
+        <ResponsiveChart
+          extended
+          ariaLabel={ariaLabel}
+          option={{
+            aria,
+            tooltip: { trigger: 'item', renderMode: 'richText' },
+            legend: { ...legend, data: ['分布统计'] },
+            grid: { top: 40, left: 56, right: 24, bottom: 32 },
+            xAxis: { type: 'category', data: categories, axisLabel: { hideOverlap: true } },
+            yAxis: { type: 'value' },
+            series: [
+              {
+                type: 'boxplot',
+                name: '分布统计',
+                data: boxData,
               },
             ],
           }}

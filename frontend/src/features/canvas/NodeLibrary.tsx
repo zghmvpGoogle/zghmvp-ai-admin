@@ -5,18 +5,31 @@ import { formatNumber } from '@/lib/format'
 import type { Structure } from './model'
 import { allowed, iconFor, normalizeCategory, type Catalogue, type Spec } from './schema'
 
-const LIBRARY_GROUPS = ['数据来源', '筛选与整理', '数据清洗', '组合与关联', '汇总与计算', '代码与展示'] as const
+const LIBRARY_GROUPS = [
+  '数据来源',
+  '筛选与整理',
+  '数据清洗',
+  '组合与关联',
+  '汇总与计算',
+  '复用流程',
+  '代码与展示',
+] as const
 
 type LibraryGroup = (typeof LIBRARY_GROUPS)[number]
 
 const FILTER_ORGANIZE_TYPES = new Set(['filter', 'split', 'select', 'sort'])
 const COMBINE_TYPES = new Set(['join', 'union', 'lookup', 'org_match'])
+const CLEAN_STANDARDIZE_TYPES = new Set(['clean', 'standardize'])
 const DEFAULT_COLLAPSED_GROUPS = new Set<string>(['数据清洗'])
 
 function libraryGroupOf(spec: Spec): LibraryGroup {
+  if (spec.type === 'subflow') return '复用流程'
+  if (spec.type === 'window_stats') return '汇总与计算'
+  if (CLEAN_STANDARDIZE_TYPES.has(spec.type)) return '数据清洗'
   const base = normalizeCategory(spec.category, spec)
   if (base === '数据来源') return '数据来源'
   if (base === '汇总与计算') return '汇总与计算'
+  if (base === '复用流程') return '复用流程'
   if (base === '代码' || base === '输出与展示') return '代码与展示'
   if (FILTER_ORGANIZE_TYPES.has(spec.type)) return '筛选与整理'
   if (COMBINE_TYPES.has(spec.type)) return '组合与关联'
@@ -28,6 +41,7 @@ function groupIconColor(group: LibraryGroup, type: string): string {
   if (group === '筛选与整理' || group === '数据清洗') return 'text-[var(--chart-2)]'
   if (group === '组合与关联') return 'text-[var(--chart-5)]'
   if (group === '汇总与计算') return 'text-[var(--chart-3)]'
+  if (group === '复用流程') return 'text-[var(--chart-7)]'
   if (type === 'sql' || type === 'python') return 'text-[var(--chart-4)]'
   return 'text-[var(--chart-6)]'
 }

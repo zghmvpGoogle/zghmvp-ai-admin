@@ -6,6 +6,8 @@ import {
   Command,
   Eye,
   FolderOpen,
+  GitCompareArrows,
+  History,
   Keyboard,
   LayoutDashboard,
   Loader2,
@@ -20,12 +22,14 @@ import {
   Redo2,
   Save,
   Undo2,
+  Workflow,
 } from 'lucide-react'
 import { useId } from 'react'
 import type { CanvasItem } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
 import { CANVAS_SHORTCUT_GROUPS, formatShortcut, type CanvasCommandMap } from './commands'
 import { Dialog } from './Dialogs'
+import { CANVAS_DENSITY_LABELS, type CanvasDensity } from './model'
 
 interface CanvasHeaderProps {
   saved?: CanvasItem
@@ -51,6 +55,12 @@ interface CanvasHeaderProps {
   running: boolean
   cancelling: boolean
   runProgress?: { completed: number; total: number }
+  density?: CanvasDensity
+  onDensityChange?: (next: CanvasDensity) => void
+  compareReadyCount?: number
+  onOpenBranchCompare?: () => void
+  onOpenVersionHistory?: () => void
+  onOpenSubflows?: () => void
   commands: CanvasCommandMap
   onToggleLibrary: () => void
   onToggleInspector: () => void
@@ -103,6 +113,12 @@ export function CanvasHeader({
   running,
   cancelling,
   runProgress,
+  density = 'standard',
+  onDensityChange,
+  compareReadyCount = 0,
+  onOpenBranchCompare,
+  onOpenVersionHistory,
+  onOpenSubflows,
   commands,
   onToggleLibrary,
   onToggleInspector,
@@ -247,6 +263,84 @@ export function CanvasHeader({
           <FolderOpen size={14} aria-hidden />
           画布与配方
         </Button>
+
+        {onDensityChange && !catalogFailed && !corruptedMessage && (
+          <div
+            role="group"
+            aria-label="节点信息密度"
+            data-testid="canvas-density-switcher"
+            className="flex shrink-0 items-center gap-0.5 rounded-md border border-separator bg-surface-secondary/50 p-0.5"
+          >
+            {(['compact', 'standard', 'detailed'] as const).map((mode) => (
+              <Button
+                key={mode}
+                size="sm"
+                variant={density === mode ? 'secondary' : 'ghost'}
+                className="h-6 px-1.5 text-xs whitespace-nowrap"
+                aria-pressed={density === mode}
+                data-testid={`density-${mode}`}
+                onPress={() => {
+                  onDensityChange(mode)
+                }}
+              >
+                {CANVAS_DENSITY_LABELS[mode]}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {onOpenSubflows && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="浏览、创建或插入可复用参数化子流程">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="管理子流程"
+              onPress={onOpenSubflows}
+            >
+              <Workflow size={14} aria-hidden />
+              <span className="hidden xl:inline">子流程</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {onOpenBranchCompare && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="并排对比两个已计算节点端口的列结构、行数与数值差值">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="分支对比"
+              onPress={onOpenBranchCompare}
+            >
+              <GitCompareArrows size={14} aria-hidden />
+              <span className="hidden xl:inline">分支对比</span>
+              {compareReadyCount >= 2 && (
+                <Chip size="sm" variant="soft" color="accent" className="h-4 px-1 text-[10px] tabular-nums">
+                  {formatNumber(compareReadyCount)}
+                </Chip>
+              )}
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {saved && onOpenVersionHistory && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="查看不可变历史版本、双版本差异与安全回滚">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="版本历史"
+              onPress={onOpenVersionHistory}
+            >
+              <History size={14} aria-hidden />
+              <span className="hidden xl:inline">版本历史</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
 
         {editable && !catalogFailed && (
           <>

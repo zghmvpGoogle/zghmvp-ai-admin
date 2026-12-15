@@ -3,7 +3,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Crosshair, Database, FileSpreadsheet, GitBranch, RotateCcw, TableProperties, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import type { AnalysisProjectItem, CanvasItem, DatasetItem, Position, RunParameters } from '@/api/generated/model'
+import type {
+  AnalysisProjectItem,
+  CanvasItem,
+  DatasetItem,
+  Position,
+  RunParameters,
+  SubflowItem,
+} from '@/api/generated/model'
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
@@ -32,6 +39,7 @@ import {
   resolveScopedCanvasId,
 } from '@/lib/workspace-switch-guard'
 import { describeSelection } from './assistant'
+import { BranchCompareDrawer, type BranchCompareOption } from './BranchCompareDrawer'
 import { CanvasBanners } from './CanvasBanners'
 import { CanvasGraph, layout } from './CanvasGraph'
 import { CanvasHeader, ShortcutsDialog } from './CanvasHeader'
@@ -69,6 +77,7 @@ import {
   unconfigured,
   updateNode,
   validateDraft,
+  type CanvasDensity,
   type Step,
 } from './model'
 import { ExportModal } from './ExportModal'
@@ -80,16 +89,22 @@ import { difference } from './proposal'
 import { codeDigest, PythonConfirmation } from './PythonConfirmation'
 import { ResultDock, Workbench } from './ResultDock'
 import { useCanvasRun } from './run'
+import { SaveDerivedModal } from './SaveDerivedModal'
 import { allowed, catalogue, type Spec } from './schema'
+import { buildSubflowConfigFromItem, SubflowModal } from './SubflowModal'
+import { VersionHistoryDrawer } from './VersionHistoryDrawer'
 
 const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
 
 type ModalState =
-  | { type: 'library' | 'confirm' | 'discard' | 'shortcuts' | 'palette' }
+  | { type: 'library' | 'confirm' | 'discard' | 'shortcuts' | 'palette' | 'version_history' }
+  | { type: 'branch_compare'; initialLeftKey?: string }
+  | { type: 'subflow'; replaceNodeId?: string }
   | { type: 'save'; saveAsNew?: boolean; runAfterSave?: boolean }
   | { type: 'remove'; nodeId: string }
   | { type: 'edit'; node: Step }
   | { type: 'export'; nodeId: string; port: string }
+  | { type: 'save_derived'; nodeId: string; port: string }
   | { type: 'run'; target?: string; port?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
   | { type: 'replace'; item?: CanvasItem; run: boolean }
@@ -206,6 +221,7 @@ export function CanvasPage({
   const source = specs.dataset
 
   const [fitRequest, requestFit] = useState(0)
+  const [density, setDensity] = useState<CanvasDensity>('standard')
   const [collapsed, collapse] = useState(false)
   const [dismissedEntryNotice, setDismissedEntryNotice] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(false)
@@ -883,6 +899,10 @@ export function CanvasPage({
 
   const add = (spec: Spec, point?: Position, item?: DatasetItem) => {
     if (!editable || busy || plan.nodes.length >= 64 || !spec.can_add) return
+    if (spec.type === 'subflow' && !point) {
+      show({ type: 'subflow' })
+      return
+    }
     const attach =
       !point && !!node && !!info && !!port && spec.inputs.length > 0 && plan.edges.length < 128 && allowed(spec, info)
     const next = placeNode({ ...current, port: attach ? port : undefined }, spec, point, item)
@@ -979,7 +999,65 @@ export function CanvasPage({
                               ? '正在处理当前操作，请稍候'
                               : undefined
 
-  const visibleResults = execute && versions && !conflict && !corruptedMessage ? results : {}
+  const visibleResults = useMemo(
+    () => (execute && versions && !conflict && !corruptedMessage ? results : {}),
+    [execute, versions, conflict, corruptedMessage, results],
+  )
+  const branchCompareOptions = useMemo<BranchCompareOption[]>(() => {
+    if (!planSafe) return []
+    const items: BranchCompareOption[] = []
+    for (const [portKey, portResult] of Object.entries(visibleResults)) {
+      if (!portResult) continue
+      const matched = plan.nodes.find((n) => n.id === portResult.node_id)
+      if (!matched) continue
+      const spec = specs[matched.type]
+      const portMeta = spec?.outputs.find((p) => p.name === portResult.port)
+      const nodeName = nodeDisplayName(plan, matched.id, specs)
+      const label = spec && spec.outputs.length > 1 ? `${nodeName} · ${portMeta?.label ?? portResult.port}` : nodeName
+      items.push({
+        key: portKey,
+        nodeId: portResult.node_id,
+        port: portResult.port,
+        label,
+        result: portResult,
+      })
+    }
+    return items
+  }, [planSafe, visibleResults, plan, specs])
+
+  const handleInsertSubflow = (item: SubflowItem, replaceNodeId?: string) => {
+    if (!editable || busy) return
+    const subflowSpec = specs.subflow
+    const config = buildSubflowConfigFromItem(item)
+    if (replaceNodeId) {
+      const targetNode = plan.nodes.find((n) => n.id === replaceNodeId && n.type === 'subflow')
+      if (targetNode) {
+        const updatedNode = { ...targetNode, label: item.name, config } as Step
+        edit(updateNode(current, updatedNode))
+        showToast(`已切换子流程为「${item.name}」（v${formatNumber(item.version)}）`)
+        announce(`已切换子流程为「${item.name}」`)
+        return
+      }
+    }
+    if (!subflowSpec || !subflowSpec.can_add || plan.nodes.length >= 64) return
+    const attach =
+      !!node &&
+      !!info &&
+      !!port &&
+      subflowSpec.inputs.length > 0 &&
+      plan.edges.length < 128 &&
+      allowed(subflowSpec, info)
+    const placed = placeNode({ ...current, port: attach ? port : undefined }, subflowSpec)
+    const createdNode = placed.plan.nodes.find((n) => n.id === placed.selected)
+    if (!createdNode) return
+    const configured = updateNode(placed, { ...createdNode, label: item.name, config } as Step)
+    edit(configured)
+    requestFit((n) => n + 1)
+    const notice = `已插入子流程「${item.name}」（v${formatNumber(item.version)}）`
+    showToast(notice)
+    announce(notice)
+  }
+
   const catalogLoading = !tenant || !canRead || types.isPending
   const catalogFailed = !catalogLoading && (!source || types.isError)
   const removeTargetId = modal?.type === 'remove' ? modal.nodeId : ''
@@ -990,7 +1068,7 @@ export function CanvasPage({
   const runAutoLayout = () => {
     if (!editable || !root || busy || !planSafe) return
     action.mutate(async () => {
-      edit({ ...current, plan: await layout(plan, specs) })
+      edit({ ...current, plan: await layout(plan, specs, density) })
       requestFit((n) => n + 1)
       announce('已完成自动布局')
     })
@@ -1548,6 +1626,30 @@ export function CanvasPage({
               }
             : undefined
         }
+        density={density}
+        onDensityChange={setDensity}
+        compareReadyCount={branchCompareOptions.length}
+        onOpenBranchCompare={
+          execute && !comparison
+            ? () => {
+                show({ type: 'branch_compare', initialLeftKey: key || undefined })
+              }
+            : undefined
+        }
+        onOpenVersionHistory={
+          saved && !comparison
+            ? () => {
+                show({ type: 'version_history' })
+              }
+            : undefined
+        }
+        onOpenSubflows={
+          editable && !comparison
+            ? () => {
+                show({ type: 'subflow' })
+              }
+            : undefined
+        }
         commands={commands}
         onToggleLibrary={commands.toggleLibrary.run}
         onToggleInspector={commands.toggleInspector.run}
@@ -1720,6 +1822,21 @@ export function CanvasPage({
                   : undefined
               }
               exportDisabled={blocked || busy || execution.running}
+              onSaveDerived={
+                saved && execute && canReadDatasets && !comparison
+                  ? (target, output) => {
+                      show({ type: 'save_derived', nodeId: target, port: output })
+                    }
+                  : undefined
+              }
+              saveDerivedDisabled={blocked || busy || execution.running}
+              onOpenBranchCompare={
+                execute && !comparison
+                  ? (leftKey) => {
+                      show({ type: 'branch_compare', initialLeftKey: leftKey })
+                    }
+                  : undefined
+              }
               progress={progress}
               stale={stale}
               running={execution.running}
@@ -1864,6 +1981,7 @@ export function CanvasPage({
                         <CanvasGraph
                           specs={specs}
                           draft={current}
+                          density={density}
                           fitRequest={fitRequest}
                           revealRequest={revealRequest}
                           saved={saved}
@@ -2066,6 +2184,14 @@ export function CanvasPage({
                 onCommit={(next, options) => {
                   edit(next, undefined, options)
                 }}
+                projectId={activeProjectId}
+                onOpenSubflowPicker={
+                  editable && !comparison
+                    ? (nodeId) => {
+                        show({ type: 'subflow', replaceNodeId: nodeId })
+                      }
+                    : undefined
+                }
                 onOpenModal={configure}
                 onLocateNode={locateNode}
                 onCollapse={() => {
@@ -2238,7 +2364,7 @@ export function CanvasPage({
           specs={specs}
           parameters={parameters}
           sql={plan.nodes.filter((n) => n.type === 'sql').filter((n) => sqlPending?.includes(n.id))}
-          submit={(name, is_recipe, confirmed, selectedProjectId) => {
+          submit={(name, is_recipe, confirmed, selectedProjectId, note) => {
             action.mutate(async () => {
               const issue = validateDraft(current, specs)
               if (issue) throw new Error(issue)
@@ -2258,6 +2384,7 @@ export function CanvasPage({
                 version: modal.saveAsNew ? undefined : saved?.version,
                 project_id: nextProjectId,
                 name,
+                ...(note ? { note } : {}),
                 is_recipe,
                 parameters,
                 definition: plan,
@@ -2358,6 +2485,81 @@ export function CanvasPage({
           parameters={lastRunParams.canvasId === saved.id ? lastRunParams.values : undefined}
           plan={plan}
           hasUnsavedChanges={dirty}
+        />
+      )}
+      {modal?.type === 'save_derived' && saved && (
+        <SaveDerivedModal
+          isOpen
+          onClose={() => {
+            show(null)
+          }}
+          canvasId={saved.id}
+          canvasName={saved.name}
+          canvasVersion={saved.version}
+          canvasProjectId={saved.project_id}
+          projects={projects}
+          nodeId={modal.nodeId}
+          nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
+          port={modal.port}
+          parameters={lastRunParams.canvasId === saved.id ? lastRunParams.values : undefined}
+          plan={plan}
+          hasUnsavedChanges={dirty}
+          onCreated={() => {
+            void queryClient.invalidateQueries({
+              predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
+            })
+            showToast('已保存为派生数据集并物化快照')
+            announce('已保存为派生数据集')
+          }}
+        />
+      )}
+      {modal?.type === 'branch_compare' && (
+        <BranchCompareDrawer
+          isOpen
+          onClose={() => {
+            show(null)
+          }}
+          options={branchCompareOptions}
+          initialLeftKey={modal.initialLeftKey}
+        />
+      )}
+      {modal?.type === 'version_history' && saved && (
+        <VersionHistoryDrawer
+          isOpen
+          onClose={() => {
+            show(null)
+          }}
+          canvasId={saved.id}
+          canvasName={saved.name}
+          currentVersion={saved.version}
+          canRollback={editable && !busy}
+          hasUnsavedChanges={dirty}
+          onRolledBack={async (result) => {
+            await queryClient.invalidateQueries({
+              predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+            })
+            await load(saved.id, false, false, { abandon: true, readDraft: false })
+            showToast(
+              `已安全回滚至 v${formatNumber(result.restored_from_version)}（新版本 v${formatNumber(result.new_version)}）`,
+            )
+            announce(`画布已安全回滚，新版本号 v${formatNumber(result.new_version)}`)
+          }}
+        />
+      )}
+      {modal?.type === 'subflow' && (
+        <SubflowModal
+          isOpen
+          onClose={() => {
+            show(null)
+          }}
+          projectId={activeProjectId}
+          plan={plan}
+          specs={specs}
+          canInsert={editable && !busy && (Boolean(modal.replaceNodeId) || plan.nodes.length < 64)}
+          insertButtonLabel={modal.replaceNodeId ? '绑定到此节点' : '插入画布'}
+          onInsertSubflow={(item) => {
+            handleInsertSubflow(item, modal.replaceNodeId)
+          }}
         />
       )}
     </div>

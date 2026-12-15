@@ -15,6 +15,7 @@ import {
   initialValues,
   input,
   matches,
+  resolveFieldSchema,
   rowFields,
   type Fields,
   type Inputs,
@@ -394,6 +395,7 @@ export function SchemaForm(props: Props) {
             </div>
           )
         case 'column': {
+          const resolvedCol = resolveFieldSchema(spec, f)
           const columns = s[f['x-role'] ?? 'columns']
           const all = !s.personal && matches(f['x-all-rows-if'], values)
           const stale = !!text && !columns.includes(text)
@@ -407,7 +409,11 @@ export function SchemaForm(props: Props) {
                 value={text}
                 options={[
                   ...(stale ? [{ value: text, label: `${text}（上游已移除）` }] : []),
-                  ...(all ? [{ value: '', label: '全部行' }] : []),
+                  ...(all
+                    ? [{ value: '', label: '全部行' }]
+                    : resolvedCol.nullable
+                      ? [{ value: '', label: '不指定' }]
+                      : []),
                   ...columns.map((c) => ({
                     value: c,
                     label: c,
@@ -706,9 +712,10 @@ export function SchemaForm(props: Props) {
           )
         }
       }
-      if (f.enum) {
+      const resolved = resolveFieldSchema(spec, f)
+      if (resolved.enum) {
         const options = Object.fromEntries(
-          f.enum
+          resolved.enum
             .filter((k) => s.personal || !f['x-person-options']?.includes(k))
             .map((k) => [k, f['x-labels']?.[k] ?? k]),
         )
@@ -724,9 +731,38 @@ export function SchemaForm(props: Props) {
           />
         )
       }
-      if (f.type === 'boolean')
+      if (resolved.type === 'integer' || resolved.type === 'number') {
+        return (
+          <ProNumberInput
+            key={key}
+            label={label}
+            disabled={readOnly}
+            value={typeof value === 'number' ? value : null}
+            onChange={(next) => {
+              if (next == null) {
+                set(resolved.nullable ? null : (f.default ?? null))
+                return
+              }
+              set(resolved.type === 'integer' ? Math.trunc(next) : next)
+            }}
+          />
+        )
+      }
+      if (resolved.type === 'boolean')
         return <ProCheckbox key={key} label={label} disabled={readOnly} checked={value === true} onChange={set} />
-      if (f.type === 'string') return <Text key={key} label={label} value={text} disabled={readOnly} change={set} />
+      if (resolved.type === 'string')
+        return (
+          <Text
+            key={key}
+            label={label}
+            value={text}
+            maxLength={256}
+            disabled={readOnly}
+            change={(v) => {
+              set(resolved.nullable && !v.trim() ? null : v)
+            }}
+          />
+        )
       throw new Error(`不支持的配置控件：${label}`)
     }
     return props.invalidFields?.includes(key) ? (

@@ -35,8 +35,11 @@ import { Route as PlatformPlatformSettingsRouteImport } from './routes/_platform
 import { Route as PlatformPlatformSupportAccessRouteImport } from './routes/_platform/platform/support-access'
 import { Route as PlatformPlatformTasksRouteImport } from './routes/_platform/platform/tasks'
 import { Route as PlatformPlatformTenantsRouteImport } from './routes/_platform/platform/tenants'
+import { Route as TenantAnalysisDashboardsRouteImport } from './routes/_tenant/analysis/dashboards'
 import { Route as TenantAnalysisDataSourcesRouteImport } from './routes/_tenant/analysis/data-sources'
 import { Route as TenantAnalysisDatasetsRouteImport } from './routes/_tenant/analysis/datasets'
+import { Route as TenantAnalysisReportsRouteImport } from './routes/_tenant/analysis/reports'
+import { Route as TenantAnalysisRulesRouteImport } from './routes/_tenant/analysis/rules'
 import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
 import { Route as TenantSystemAccessReviewsRouteImport } from './routes/_tenant/system/access-reviews'
 import { Route as TenantSystemAiSettingsRouteImport } from './routes/_tenant/system/ai-settings'
@@ -201,6 +204,12 @@ const PlatformPlatformTenantsRoute = PlatformPlatformTenantsRouteImport.update({
   path: '/platform/tenants',
   getParentRoute: () => PlatformRouteRoute,
 } as any)
+const TenantAnalysisDashboardsRoute =
+  TenantAnalysisDashboardsRouteImport.update({
+    id: '/analysis/dashboards',
+    path: '/analysis/dashboards',
+    getParentRoute: () => TenantRouteRoute,
+  } as any)
 const TenantAnalysisDataSourcesRoute =
   TenantAnalysisDataSourcesRouteImport.update({
     id: '/analysis/data-sources',
@@ -210,6 +219,16 @@ const TenantAnalysisDataSourcesRoute =
 const TenantAnalysisDatasetsRoute = TenantAnalysisDatasetsRouteImport.update({
   id: '/analysis/datasets',
   path: '/analysis/datasets',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantAnalysisReportsRoute = TenantAnalysisReportsRouteImport.update({
+  id: '/analysis/reports',
+  path: '/analysis/reports',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantAnalysisRulesRoute = TenantAnalysisRulesRouteImport.update({
+  id: '/analysis/rules',
+  path: '/analysis/rules',
   getParentRoute: () => TenantRouteRoute,
 } as any)
 const TenantMeDelegationsRoute = TenantMeDelegationsRouteImport.update({
@@ -404,8 +423,11 @@ export interface FileRoutesByFullPath {
   '/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
+  '/analysis/dashboards': typeof TenantAnalysisDashboardsRoute
   '/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
+  '/analysis/reports': typeof TenantAnalysisReportsRoute
+  '/analysis/rules': typeof TenantAnalysisRulesRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
   '/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -461,8 +483,11 @@ export interface FileRoutesByTo {
   '/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/platform/tasks': typeof PlatformPlatformTasksRoute
   '/platform/tenants': typeof PlatformPlatformTenantsRoute
+  '/analysis/dashboards': typeof TenantAnalysisDashboardsRoute
   '/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
+  '/analysis/reports': typeof TenantAnalysisReportsRoute
+  '/analysis/rules': typeof TenantAnalysisRulesRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
   '/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -522,8 +547,11 @@ export interface FileRoutesById {
   '/_platform/platform/support-access': typeof PlatformPlatformSupportAccessRoute
   '/_platform/platform/tasks': typeof PlatformPlatformTasksRoute
   '/_platform/platform/tenants': typeof PlatformPlatformTenantsRoute
+  '/_tenant/analysis/dashboards': typeof TenantAnalysisDashboardsRoute
   '/_tenant/analysis/data-sources': typeof TenantAnalysisDataSourcesRoute
   '/_tenant/analysis/datasets': typeof TenantAnalysisDatasetsRoute
+  '/_tenant/analysis/reports': typeof TenantAnalysisReportsRoute
+  '/_tenant/analysis/rules': typeof TenantAnalysisRulesRoute
   '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
   '/_tenant/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/_tenant/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -581,8 +609,11 @@ export interface FileRouteTypes {
     | '/platform/support-access'
     | '/platform/tasks'
     | '/platform/tenants'
+    | '/analysis/dashboards'
     | '/analysis/data-sources'
     | '/analysis/datasets'
+    | '/analysis/reports'
+    | '/analysis/rules'
     | '/me/delegations'
     | '/system/access-reviews'
     | '/system/ai-settings'
@@ -638,8 +669,11 @@ export interface FileRouteTypes {
     | '/platform/support-access'
     | '/platform/tasks'
     | '/platform/tenants'
+    | '/analysis/dashboards'
     | '/analysis/data-sources'
     | '/analysis/datasets'
+    | '/analysis/reports'
+    | '/analysis/rules'
     | '/me/delegations'
     | '/system/access-reviews'
     | '/system/ai-settings'
@@ -698,8 +732,11 @@ export interface FileRouteTypes {
     | '/_platform/platform/support-access'
     | '/_platform/platform/tasks'
     | '/_platform/platform/tenants'
+    | '/_tenant/analysis/dashboards'
     | '/_tenant/analysis/data-sources'
     | '/_tenant/analysis/datasets'
+    | '/_tenant/analysis/reports'
+    | '/_tenant/analysis/rules'
     | '/_tenant/me/delegations'
     | '/_tenant/system/access-reviews'
     | '/_tenant/system/ai-settings'
@@ -923,6 +960,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformTenantsRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_tenant/analysis/dashboards': {
+      id: '/_tenant/analysis/dashboards'
+      path: '/analysis/dashboards'
+      fullPath: '/analysis/dashboards'
+      preLoaderRoute: typeof TenantAnalysisDashboardsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
     '/_tenant/analysis/data-sources': {
       id: '/_tenant/analysis/data-sources'
       path: '/analysis/data-sources'
@@ -935,6 +979,20 @@ declare module '@tanstack/react-router' {
       path: '/analysis/datasets'
       fullPath: '/analysis/datasets'
       preLoaderRoute: typeof TenantAnalysisDatasetsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/analysis/reports': {
+      id: '/_tenant/analysis/reports'
+      path: '/analysis/reports'
+      fullPath: '/analysis/reports'
+      preLoaderRoute: typeof TenantAnalysisReportsRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/analysis/rules': {
+      id: '/_tenant/analysis/rules'
+      path: '/analysis/rules'
+      fullPath: '/analysis/rules'
+      preLoaderRoute: typeof TenantAnalysisRulesRouteImport
       parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/me/delegations': {
@@ -1224,8 +1282,11 @@ interface TenantRouteRouteChildren {
   TenantProfileRoute: typeof TenantProfileRoute
   TenantTasksRoute: typeof TenantTasksRoute
   TenantWorkspaceRoute: typeof TenantWorkspaceRoute
+  TenantAnalysisDashboardsRoute: typeof TenantAnalysisDashboardsRoute
   TenantAnalysisDataSourcesRoute: typeof TenantAnalysisDataSourcesRoute
   TenantAnalysisDatasetsRoute: typeof TenantAnalysisDatasetsRoute
+  TenantAnalysisReportsRoute: typeof TenantAnalysisReportsRoute
+  TenantAnalysisRulesRoute: typeof TenantAnalysisRulesRoute
   TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
   TenantSystemAccessReviewsRoute: typeof TenantSystemAccessReviewsRoute
   TenantSystemAiSettingsRoute: typeof TenantSystemAiSettingsRoute
@@ -1259,8 +1320,11 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantProfileRoute: TenantProfileRoute,
   TenantTasksRoute: TenantTasksRoute,
   TenantWorkspaceRoute: TenantWorkspaceRoute,
+  TenantAnalysisDashboardsRoute: TenantAnalysisDashboardsRoute,
   TenantAnalysisDataSourcesRoute: TenantAnalysisDataSourcesRoute,
   TenantAnalysisDatasetsRoute: TenantAnalysisDatasetsRoute,
+  TenantAnalysisReportsRoute: TenantAnalysisReportsRoute,
+  TenantAnalysisRulesRoute: TenantAnalysisRulesRoute,
   TenantMeDelegationsRoute: TenantMeDelegationsRoute,
   TenantSystemAccessReviewsRoute: TenantSystemAccessReviewsRoute,
   TenantSystemAiSettingsRoute: TenantSystemAiSettingsRoute,

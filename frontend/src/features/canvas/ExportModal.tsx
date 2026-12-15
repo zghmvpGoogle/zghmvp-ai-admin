@@ -77,7 +77,23 @@ const DEFAULT_ANALYSIS_EXPORT_API: AnalysisExportApi = {
   },
 }
 
-const FORMAT_OPTIONS: readonly ProSelectOption[] = [
+export const EXPORT_FORMAT_LABELS: Readonly<Record<AnalysisExportFormat, string>> = {
+  xlsx: 'Excel (.xlsx)',
+  csv: 'CSV (.csv)',
+  json: 'JSON (.json)',
+  parquet: 'Parquet (.parquet)',
+  html: 'HTML (.html)',
+  md: 'Markdown (.md)',
+  canvas_json: '画布定义 (.canvas.json)',
+}
+
+const VALID_EXPORT_FORMATS = new Set<string>(Object.keys(EXPORT_FORMAT_LABELS))
+
+function isAnalysisExportFormat(value: string): value is AnalysisExportFormat {
+  return VALID_EXPORT_FORMATS.has(value)
+}
+
+export const FORMAT_OPTIONS: readonly ProSelectOption[] = [
   {
     value: 'xlsx',
     label: 'Excel 工作簿（.xlsx）',
@@ -87,6 +103,31 @@ const FORMAT_OPTIONS: readonly ProSelectOption[] = [
     value: 'csv',
     label: 'CSV 表格（.csv）',
     description: 'UTF-8（带 BOM）纯文本表格，自动进行公式注入转义',
+  },
+  {
+    value: 'json',
+    label: 'JSON 结构化数据（.json）',
+    description: '包含列结构、结果行与复核依据的严格确定性 JSON 文档',
+  },
+  {
+    value: 'parquet',
+    label: 'Parquet 列式文件（.parquet）',
+    description: 'Apache Parquet 二进制列式存储，适合大规模数据复算与交换',
+  },
+  {
+    value: 'html',
+    label: 'HTML 离线报告（.html）',
+    description: '含水印、复核依据与严格转义表格的独立 HTML 文档',
+  },
+  {
+    value: 'md',
+    label: 'Markdown 文档（.md）',
+    description: '含安全转义表格与复核依据摘要的纯文本 Markdown 文档',
+  },
+  {
+    value: 'canvas_json',
+    label: '画布定义快照（.canvas.json）',
+    description: '仅导出规范化画布定义、参数与规则版本元数据，不含业务数据行',
   },
 ] as const
 
@@ -525,7 +566,7 @@ function ExportModalContent({
                   label="导出文件格式"
                   value={exportFormat}
                   onChange={(nextValue) => {
-                    if (nextValue === 'xlsx' || nextValue === 'csv') {
+                    if (isAnalysisExportFormat(nextValue)) {
                       setExportFormat(nextValue)
                     }
                   }}
@@ -582,7 +623,7 @@ function ExportModalContent({
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-foreground">导出复核依据</h3>
                       <Chip size="sm" color="accent" variant="soft">
-                        {selectedExport.export_format === 'xlsx' ? 'Excel (.xlsx)' : 'CSV (.csv)'}
+                        {EXPORT_FORMAT_LABELS[selectedExport.export_format]}
                       </Chip>
                       <Chip size="sm" variant="soft">
                         {formatNumber(selectedExport.row_count)} 行
