@@ -18,6 +18,7 @@ import {
   Split,
   Table2,
   TableProperties,
+  UserCheck,
   type LucideIcon,
 } from 'lucide-react'
 import { z } from 'zod'
@@ -126,8 +127,78 @@ export function iconFor(icon?: string | null, type?: string): LucideIcon {
   if (type === 'output') return Table2
   if (type === 'python') return FileCode2
   if (type === 'lookup') return BookOpen
+  if (type === 'org_match') return UserCheck
   if (icon && Object.hasOwn(icons, icon)) return icons[icon] ?? Box
   return Box
+}
+
+const orgMatchFieldName = z.string().regex(/^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$/)
+const orgMatchNodeId = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)
+
+export const orgMatchConfigSchema = z
+  .object({
+    mode: z.enum(['employee_no', 'department']).default('employee_no'),
+    left_key: orgMatchFieldName,
+    department_match_by: z.enum(['id', 'code', 'name']).default('id'),
+    include_primary_department: z.boolean().default(false),
+    include_status: z.boolean().default(false),
+    on_conflict: z.enum(['reject', 'mark_pending']).default('reject'),
+    output_prefix: orgMatchFieldName.default('matched'),
+  })
+  .strict()
+  .superRefine((cfg, ctx) => {
+    if (cfg.output_prefix === 'suppressed' || cfg.output_prefix === 'persons') {
+      ctx.addIssue({ code: 'custom', path: ['output_prefix'], message: '输出列前缀与保护保留字冲突' })
+    }
+    if (cfg.mode === 'department' && (cfg.include_primary_department || cfg.include_status)) {
+      ctx.addIssue({ code: 'custom', path: ['mode'], message: '部门匹配模式不支持员工专属选项' })
+    }
+    if (cfg.mode === 'employee_no' && cfg.department_match_by !== 'id') {
+      ctx.addIssue({ code: 'custom', path: ['department_match_by'], message: '经办工号匹配模式不使用部门匹配依据' })
+    }
+  })
+
+export const orgMatchNodeSchema = z
+  .object({
+    id: orgMatchNodeId,
+    type: z.literal('org_match'),
+    config_version: z.literal(1),
+    label: z.string().trim().min(1).max(40).nullable().optional(),
+    config: orgMatchConfigSchema,
+  })
+  .strict()
+
+export type OrgMatchConfig = z.infer<typeof orgMatchConfigSchema>
+
+export function isOrgMatchNode(node: { type: string } | undefined | null): boolean {
+  return node?.type === 'org_match'
+}
+
+export function orgMatchOutputColumns(config: unknown): Array<{ name: string; note?: string }> {
+  if (!config || typeof config !== 'object') return []
+  const raw = config as Record<string, unknown>
+  const prefix =
+    typeof raw.output_prefix === 'string' && raw.output_prefix.trim() ? raw.output_prefix.trim() : 'matched'
+  const mode = raw.mode === 'department' ? 'department' : 'employee_no'
+  const cols: Array<{ name: string; note?: string }> =
+    mode === 'employee_no'
+      ? [
+          { name: `${prefix}_employee_no`, note: '保留前导零' },
+          { name: `${prefix}_employee_name`, note: '经办姓名' },
+          ...(raw.include_status === true ? [{ name: `${prefix}_employee_status`, note: '在职状态' }] : []),
+          ...(raw.include_primary_department === true
+            ? [{ name: `${prefix}_current_primary_department`, note: '当前主部门（非历史归属）' }]
+            : []),
+        ]
+      : [
+          { name: `${prefix}_department_id`, note: '部门 ID' },
+          { name: `${prefix}_department_name`, note: '部门名称' },
+          { name: `${prefix}_parent_department_name`, note: '上级部门' },
+        ]
+  if (raw.on_conflict === 'mark_pending') {
+    cols.push({ name: `${prefix}_match_status`, note: '匹配/待核对状态' })
+  }
+  return cols
 }
 
 export function formatDataType(raw?: string | null): string {
@@ -251,6 +322,14 @@ export function initialValues(
 }
 export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefined, inputs: Inputs): Step {
   const config = initialValues(spec, spec.form.properties, dataset, inputs)
+  if (spec.type === 'org_match') {
+    return orgMatchNodeSchema.parse({
+      config,
+      id,
+      type: 'org_match',
+      config_version: spec.config_version,
+    })
+  }
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,
     id,

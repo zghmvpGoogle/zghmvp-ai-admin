@@ -9,8 +9,9 @@ import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
 import { DatabaseInput, DatabaseFields } from './DatabaseInput'
 import { Dialog } from './Dialogs'
+import { OrgMatchNotice } from './OrgMatchNotice'
 import { SchemaForm } from './SchemaForm'
-import { allowed, createNode, databaseInput, formatDataType, specFor, type Catalogue } from './schema'
+import { allowed, createNode, databaseInput, formatDataType, isOrgMatchNode, specFor, type Catalogue } from './schema'
 import {
   canConnect,
   isDraftEqual,
@@ -385,6 +386,7 @@ function NodeForm({
       {(spec.privacy === 'combine' || spec.privacy === 'lookup') && (
         <p className="text-xs text-muted">{spec.description}</p>
       )}
+      {isOrgMatchNode(n) && <OrgMatchNotice config={n.config} />}
       {ready && parent && spec.inputs.length === 1 && (
         <p className="text-xs wrap-anywhere text-muted">
           上游字段 ·{' '}

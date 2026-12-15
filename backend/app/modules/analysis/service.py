@@ -63,6 +63,7 @@ from app.modules.analysis.file_datasets_service import (
     list_dataset_batches,
     release_all_dataset_file_batches,
 )
+from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.projects_service import (
     create_project,
     get_project,
@@ -915,7 +916,18 @@ async def save_canvas(
             ):
                 confirmations[node.id] = row.confirmations[node.id]
     views = await authorized_sources(ctx, db, graph, box, settings, project_id=row.project_id)
-    await evaluate(graph, payload.parameters, None, views, analysis_limits(ctx), True, [])
+    limits = analysis_limits(ctx)
+    org_lookups, _ = await load_org_match_lookups(
+        ctx,
+        db,
+        platform,
+        graph,
+        max_rows=limits.source_max_rows,
+        structure_only=True,
+        execution_permissions=(ANALYSIS_CANVAS_READ,),
+        raise_on_denied=True,
+    )
+    await evaluate(graph, payload.parameters, None, views, limits, True, [], org_lookups=org_lookups)
     if payload.draft_revision:
         await _remove_draft(ctx, db, payload.id, payload.draft_revision)
     row.name = payload.name
@@ -1220,6 +1232,7 @@ async def preview_draft(
             tracker=tracker,
             clock=clock,
             project_id=row.project_id if row is not None else None,
+            platform=platform,
         )
     return dto.DraftResult(nodes=result.nodes, status=tracker.status)
 
@@ -1270,6 +1283,7 @@ async def run_canvas(
             tracker=tracker,
             clock=clock,
             project_id=row.project_id,
+            platform=platform,
         )
     if tracker:
         result.status = tracker.status
@@ -1299,6 +1313,7 @@ async def _run(
     tracker: runs.RunTracker | None,
     sample_size: int | None = None,
     project_id: UUID | None = None,
+    platform: AsyncSession | None = None,
 ) -> dto.AnalysisResult:
     graph = PlanGraph(plan, request.node_id)
     if graph.issues:
@@ -1338,6 +1353,17 @@ async def _run(
         k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
     }
     limits = analysis_limits(ctx)
+    org_exec_perms = (ANALYSIS_CANVAS_READ,) if schema_only else (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE)
+    org_lookups, _ = await load_org_match_lookups(
+        ctx,
+        db,
+        platform,
+        graph,
+        max_rows=limits.source_max_rows,
+        structure_only=schema_only,
+        execution_permissions=org_exec_perms,
+        raise_on_denied=True,
+    )
     if sample_size is not None:
         ((key, source),) = views.items()
         # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
@@ -1359,6 +1385,7 @@ async def _run(
             values=request.parameters,
             threshold=limits.threshold,
             mode="candidate" if candidate else "preview" if request.node_id else "run",
+            org_lookups=org_lookups,
         )
         # Excel 仅供本次在线查看。草稿也可能沿用正式画布编号和版本，两者均不签发问答凭据。
         if (
@@ -1383,6 +1410,7 @@ async def _run(
             execution=execution,
             tracker=tracker,
             other_sources=other_sources,
+            org_lookups=org_lookups,
         )
         if binding is not None:
             evidence.attach_evidence(result, plan, box, binding, clock)
@@ -1402,7 +1430,17 @@ async def _run(
     start = monotonic()
     success = False
     try:
-        result = await evaluate(graph, parameters, request, views, limits, True, logs, other_sources=other_sources)
+        result = await evaluate(
+            graph,
+            parameters,
+            request,
+            views,
+            limits,
+            True,
+            logs,
+            other_sources=other_sources,
+            org_lookups=org_lookups,
+        )
         success = True
         return result
     finally:

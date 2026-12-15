@@ -10,7 +10,7 @@ const LIBRARY_GROUPS = ['数据来源', '筛选与整理', '数据清洗', '组�
 type LibraryGroup = (typeof LIBRARY_GROUPS)[number]
 
 const FILTER_ORGANIZE_TYPES = new Set(['filter', 'split', 'select', 'sort'])
-const COMBINE_TYPES = new Set(['join', 'union', 'lookup'])
+const COMBINE_TYPES = new Set(['join', 'union', 'lookup', 'org_match'])
 const DEFAULT_COLLAPSED_GROUPS = new Set<string>(['数据清洗'])
 
 function libraryGroupOf(spec: Spec): LibraryGroup {

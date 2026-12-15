@@ -5,7 +5,7 @@ import re
 from dataclasses import InitVar, dataclass
 from threading import Timer
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import duckdb
@@ -16,10 +16,14 @@ from app.engine.analytics.privacy import suppressed
 
 # 前导下划线不属于画布公开列名，避免与任意已获批的非涉人外表列冲突。
 ROW_DEPARTMENT = "_system_department"
+# 跨来源非涉人业务表组合后使用统一业务范围标签，各源已在入箱前独立裁剪行列。
+COMBINED_BUSINESS_SCOPE = "__business_combined__"
 # 查维使用授权的部门原名，展示名可能带有用于区分同名部门的附加信息。
 DEPARTMENT_MATCH = "_department_match"
 DEPARTMENT_KEY = "department_key"
 DEPARTMENT_NAME = "department_name"
+
+type ScopeKind = Literal["department_domain", "business_scope", "local_excel"]
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,11 @@ class View:
     # 维表独立于人员明细。前两列是系统部门编号与授权原名，其余为可选标签。
     lookup: pl.DataFrame | None = None
     lookup_source: InitVar[View | None] = None
+    # 来源范围类型与组合/受限传播标记（默认保持最严格的既有部门域语义）。
+    scope_kind: ScopeKind = "department_domain"
+    combine_allowed: bool = True
+    cross_source_combine: bool = False
+    restricted: bool = False
 
     @property
     def lookup_labels(self) -> tuple[str, ...]:

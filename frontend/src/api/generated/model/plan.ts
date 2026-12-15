@@ -16,6 +16,7 @@ import type { FormulaNode } from './formulaNode';
 import type { JoinNode } from './joinNode';
 import type { LookupNode } from './lookupNode';
 import type { MissingNode } from './missingNode';
+import type { OrgMatchNode } from './orgMatchNode';
 import type { OutputNode } from './outputNode';
 import type { PlanPositions } from './planPositions';
 import type { PythonNode } from './pythonNode';
@@ -37,5 +38,5 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
+  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

@@ -16,17 +16,27 @@ from app.engine.analytics.nodes import (
     JoinNode,
     LookupNode,
     Node,
+    OrgMatchNode,
     PythonNode,
     Scalar,
     SourceNode,
     SplitNode,
     UnionNode,
 )
+from app.engine.analytics.org_match import ORG_MATCH_ERRORS, OrgMatchError, apply_org_match
 from app.engine.analytics.plan import Parameter, Plan, State, step
 from app.engine.analytics.processing import DATA_ERRORS, ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.registry import Strict
-from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import (
+    DEPARTMENT_KEY,
+    DEPARTMENT_MATCH,
+    DEPARTMENT_NAME,
+    ROW_DEPARTMENT,
+    Limits,
+    ScopeKind,
+    View,
+)
 
 
 class Source(Strict):
@@ -37,6 +47,10 @@ class Source(Strict):
     department_domain: UUID | None
     department_identity: str | None
     authorized_departments: frozenset[str] | None
+    scope_kind: ScopeKind = "department_domain"
+    combine_allowed: bool = True
+    cross_source_combine: bool = False
+    restricted: bool = False
 
 
 class Checked(Strict):
@@ -47,6 +61,7 @@ class Checked(Strict):
     limits: Limits
     scope: str = Field(pattern="^[a-f0-9]{64}$")
     sources: dict[UUID, Source]
+    org_lookups: list[str] = Field(default_factory=list)
     structure_parameters: list[Parameter] | None = None
     verify_right: bool = False
 
@@ -93,17 +108,25 @@ _COMBINATION_ERRORS = {
     b"join_type": "right_key",
     b"union_schema": None,
     b"person_combination": None,
+    b"combine_forbidden": None,
     b"union_limit": None,
     b"join_cardinality": None,
     b"missing_department": None,
 }
 
 
-def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCache) -> None:
+def execute(
+    request: Checked,
+    views: dict[UUID, View],
+    pipe: Pipe,
+    cache: PortCache,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
+) -> None:
     graph = PlanGraph(request.plan, request.target)
     if graph.issues or request.plan.sources.keys() != views.keys():
         raise ValueError("受检计划无效")
     limits = request.limits
+    lookups = org_lookups or {}
     if request.verify_right and (not request.target or not request.port or any(v.person_key for v in views.values())):
         raise ValueError("维表复核只接受非涉人入口")
 
@@ -129,6 +152,18 @@ def execute(request: Checked, views: dict[UUID, View], pipe: Pipe, cache: PortCa
                     except CombinationError as exc:
                         code = exc.code.encode()
                         if code in _COMBINATION_ERRORS:
+                            pipe.send(code)
+                        raise
+                elif isinstance(node, OrgMatchNode):
+                    (edge,) = graph.inputs[node.id]
+                    upstream = cache.states[cache.keys[edge.source, edge.source_port]]
+                    if node.id not in lookups:
+                        raise ValueError("缺少经办/部门匹配查找表")
+                    try:
+                        state = apply_org_match(node, upstream, lookups[node.id])
+                    except OrgMatchError as exc:
+                        code = exc.code.encode()
+                        if code in ORG_MATCH_ERRORS:
                             pipe.send(code)
                         raise
                 else:
@@ -163,10 +198,11 @@ def worker(pipe: Pipe) -> None:
     declarations = request.structure_parameters
     rows = 0 if declarations is not None else request.limits.source_max_rows
     views = {key: View(frame=pipe.read_frame(rows), **source.model_dump()) for key, source in request.sources.items()}
+    lookups = {node_id: pipe.read_frame(rows) for node_id in request.org_lookups}
     if declarations is not None:
         # 结构请求只推导空表，不进入运行时算子、Python 沙箱或结果缓存。
         graph = PlanGraph(request.plan)
-        graph.validate(views, declarations, None, request.limits)
+        graph.validate(views, declarations, None, request.limits, org_lookups=lookups)
         if graph.issues or request.plan.sources.keys() != views.keys():
             raise ValueError("提案结构无效")
         for node in graph.order:
@@ -174,7 +210,7 @@ def worker(pipe: Pipe) -> None:
             for port in node.info.outputs:
                 pipe.write_frame(graph.states[node.id, port.name].shape.visible(True), 0)
         return
-    execute(request, views, pipe, PortCache(request.scope))
+    execute(request, views, pipe, PortCache(request.scope), lookups)
 
 
 def _send_plan(
@@ -187,8 +223,13 @@ def _send_plan(
     *,
     parameters: list[Parameter] | None = None,
     verify_right: bool = False,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
 ) -> None:
     # 只发送已校验的祖先闭包，旁支代码和无关数据集不离开父进程。
+    lookups = org_lookups or {}
+    needed_org_ids = sorted(n.id for n in graph.order if isinstance(n, OrgMatchNode))
+    if any(node_id not in lookups for node_id in needed_org_ids):
+        raise ValueError("缺少经办/部门匹配授权查找表")
     request = Checked(
         plan=Plan(
             schema_version=graph.plan.schema_version,
@@ -201,15 +242,25 @@ def _send_plan(
         limits=limits,
         scope=scope,
         sources={key: Source.model_validate(views[key], from_attributes=True) for key in sorted(graph.input_ids)},
+        org_lookups=needed_org_ids,
         structure_parameters=parameters,
         verify_right=verify_right,
     )
     pipe.send(request.model_dump_json().encode())
     for key in request.sources:
         pipe.write_frame(views[key].frame, 0 if parameters is not None else limits.source_max_rows)
+    for node_id in request.org_lookups:
+        pipe.write_frame(lookups[node_id], 0 if parameters is not None else limits.source_max_rows)
 
 
-def _right_view(job: Job, graph: PlanGraph, node: LookupNode, views: dict[UUID, View], scope: str) -> View:
+def _right_view(
+    job: Job,
+    graph: PlanGraph,
+    node: LookupNode,
+    views: dict[UUID, View],
+    scope: str,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
+) -> View:
     """原始维表直接复用授权快照。派生维表在不接触人员数据的独立进程中重放。"""
     edge = graph.inputs[node.id][1]
     branch = PlanGraph(graph.plan, edge.source)
@@ -224,7 +275,16 @@ def _right_view(job: Job, graph: PlanGraph, node: LookupNode, views: dict[UUID, 
         if isinstance(n, FilterNode | SplitNode) and n.config.parameter
     }
     with job.process("plan") as pipe:
-        _send_plan(pipe, branch, views, job.limits, scope, edge.source_port, verify_right=True)
+        _send_plan(
+            pipe,
+            branch,
+            views,
+            job.limits,
+            scope,
+            edge.source_port,
+            verify_right=True,
+            org_lookups=org_lookups,
+        )
         frame = pipe.read_frame(job.limits.source_max_rows)
     shape = graph.states[edge.source, edge.source_port].shape.view
     if frame.schema != shape.frame.schema or shape.department_identity != ROW_DEPARTMENT:
@@ -308,10 +368,11 @@ def run(
     *,
     structure_parameters: list[Parameter] | None = None,
     on_port: OnPort | None = None,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
 ) -> dict[Address, State]:
     # 主计算与派生维表复核共用同一名额、取消信号和截止时间。只发布父进程已核准的端口。
     with job:
-        return _run(job, graph, views, scope, selected, progress, structure_parameters, on_port)
+        return _run(job, graph, views, scope, selected, progress, structure_parameters, on_port, org_lookups)
 
 
 def _run(
@@ -323,6 +384,7 @@ def _run(
     progress: Progress,
     structure_parameters: list[Parameter] | None,
     on_port: OnPort | None,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
 ) -> dict[Address, State]:
     limits = job.limits
     structure_only = structure_parameters is not None
@@ -333,7 +395,16 @@ def _run(
     deferred: list[tuple[Node, int, bool]] = []
     outputs: dict[Address, State] = {}
     with job.process("plan") as pipe:
-        _send_plan(pipe, graph, views, limits, scope, selected, parameters=structure_parameters)
+        _send_plan(
+            pipe,
+            graph,
+            views,
+            limits,
+            scope,
+            selected,
+            parameters=structure_parameters,
+            org_lookups=org_lookups,
+        )
         for node in graph.order:
             if pipe.receive() != node.id.encode():
                 raise ValueError("分析节点顺序无效")
@@ -356,6 +427,8 @@ def _run(
                 event = pipe.receive()
                 if isinstance(node, JoinNode | UnionNode | LookupNode) and event in _COMBINATION_ERRORS:
                     raise CombinationError(event.decode(), _COMBINATION_ERRORS[event], node_id=node.id)
+                if isinstance(node, OrgMatchNode) and event in ORG_MATCH_ERRORS:
+                    raise OrgMatchError(event.decode(), ORG_MATCH_ERRORS[event], node_id=node.id)
                 if isinstance(node, ProcessingNode) and event in DATA_ERRORS:
                     raise ProcessingError(event.decode(), DATA_ERRORS[event], node_id=node.id)
                 if isinstance(node, PythonNode) and event == b"python":
@@ -406,7 +479,7 @@ def _run(
     for lookup, results in pending.items():
         job.check()
         source = next(n for n in graph.order if isinstance(n, LookupNode) and n.id == lookup)
-        right = _right_view(job, graph, source, views, scope)
+        right = _right_view(job, graph, source, views, scope, org_lookups)
         table = lookup_table(source, results[0][0].view, right)
         for release, shape, frame in results:
             release.verify(shape, frame, table)
