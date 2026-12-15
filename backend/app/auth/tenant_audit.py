@@ -201,6 +201,13 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_EXPORT_CREATE = "analysis_export.create"
     ANALYSIS_EXPORT_DOWNLOAD = "analysis_export.download"
     ANALYSIS_EXPORT_VERIFY = "analysis_export.verify"
+    ANALYSIS_CANVAS_ROLLBACK = "analysis_canvas.rollback"
+    ANALYSIS_RULE_SET_WRITE = "analysis_rule_set.write"
+    ANALYSIS_SUBFLOW_WRITE = "analysis_subflow.write"
+    ANALYSIS_DERIVED_DATASET_CREATE = "analysis_derived_dataset.create"
+    ANALYSIS_DASHBOARD_WRITE = "analysis_dashboard.write"
+    ANALYSIS_REPORT_WRITE = "analysis_report.write"
+    ANALYSIS_REPORT_PUBLISH = "analysis_report.publish"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1886,6 +1893,95 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "row_count": int,
                     "result_sha256": (str, type(None)),
                     "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_CANVAS_ROLLBACK: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "canvas_id": str,
+                    "from_version": int,
+                    "to_version": int,
+                    "restored_from_version": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_RULE_SET_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "rule_set_id": str,
+                    "rule_version": int,
+                    "operation": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SUBFLOW_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "subflow_id": str,
+                    "version": int,
+                    "operation": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_DERIVED_DATASET_CREATE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "dataset_id": str,
+                    "snapshot_version": int,
+                    "canvas_id": (str, type(None)),
+                    "canvas_version": int,
+                    "node_id": str,
+                    "stored_file_id": str,
+                    "row_count": int,
+                    "source_sha256": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_DASHBOARD_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "dashboard_id": str,
+                    "version": int,
+                    "operation": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_REPORT_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "report_id": str,
+                    "version": int,
+                    "mode": str,
+                    "operation": str,
+                    "title": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_REPORT_PUBLISH: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "report_id": str,
+                    "publish_version": int,
+                    "snapshot_sha256": str,
+                    "title": str,
                 }
             ),
         ),
