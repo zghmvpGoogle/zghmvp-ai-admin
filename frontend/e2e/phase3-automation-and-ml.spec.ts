@@ -96,6 +96,25 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
     const adminEmpId = meJson.employee?.employee_id
     expect(adminEmpId).toBeTruthy()
 
+    // 按 ADR 0024 Q16 持久化配置逐模型分析数据访问授权，使自主探索与主动洞察按真实授权档位执行
+    const settingsRes = await page.request.get(`${api}/settings`, { headers })
+    expect(settingsRes.ok()).toBe(true)
+    const settingsJson = (await settingsRes.json()) as { config_version: number }
+    const grantRes = await page.request.put(`${api}/settings`, {
+      headers,
+      data: {
+        expected_version: settingsJson.config_version,
+        changes: [
+          {
+            key: 'analysis.model_tier_grants',
+            action: 'set',
+            value: JSON.stringify({ '00000000-0000-4000-8000-000000000501': 'summary' }),
+          },
+        ],
+      },
+    })
+    expect(grantRes.ok()).toBe(true)
+
     // 1. 准备真实市场数据集（非涉人）+ 含三期高级算子画布（异常检测 + K-Means 聚类）+ 定期报告 + 自动报告调度
     const csvLines = [
       'city,month,revenue,orders',

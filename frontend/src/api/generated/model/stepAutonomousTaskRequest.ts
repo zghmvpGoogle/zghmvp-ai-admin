@@ -10,8 +10,12 @@ import type { StepAutonomousTaskRequestActionKind } from './stepAutonomousTaskRe
  * 推进单步自主探索工作副本请求。
  */
 export interface StepAutonomousTaskRequest {
-  /** 可选补充指令（引导当前探索步骤侧重点） */
+  /** 可选补充指令（引导当前探索步骤侧重点与显式字段绑定） */
   instruction?: string | null;
   /** 可选显式指定探索动作类型；留空时按任务进度确定性选择下一步 */
   action_kind?: StepAutonomousTaskRequestActionKind;
+  /** 可选显式指定多来源画布中的目标来源或上游节点标识（消除多来源歧义） */
+  source_node_id?: string | null;
+  /** 可选显式指定多端口上游节点的输出端口名（如 split 节点的 matched / unmatched） */
+  source_port?: string | null;
 }

@@ -163,6 +163,7 @@ export * from './announcementVersionSummary';
 export * from './anomalyDetectConfig';
 export * from './anomalyDetectConfigMethod';
 export * from './anomalyDetectNode';
+export * from './applyAutonomousDraftRequest';
 export * from './applyAutonomousDraftResponse';
 export * from './applyAutonomousDraftResponseWorkingPlanJson';
 export * from './applyGrantsResult';

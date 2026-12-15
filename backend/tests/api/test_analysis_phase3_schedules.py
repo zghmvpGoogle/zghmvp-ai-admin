@@ -6,7 +6,8 @@ import asyncio
 import base64
 import secrets
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -37,6 +38,7 @@ from app.db.platform.plans import Plan as PlatformPlan
 from app.db.platform.tenants import Tenant
 from app.db.tenant.analysis import (
     AnalysisCanvas,
+    AnalysisDerivedSnapshot,
     AnalysisReport,
     AnalysisReportMode,
     AnalysisReportSnapshot,
@@ -2422,6 +2424,626 @@ def test_phase3_schedule_security_and_real_triggers_regression(platform_admin_ur
                             ).scalar_one()
                         )
                         assert after_self_count == 1
+                finally:
+                    eng.dispose()
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_p3_astra_r1_derived_tx_atomicity_stale_recovery_procrastinate_retry_and_report_version_guard(
+    platform_admin_url: str,
+) -> None:
+    """Astra R1 阻塞项 1 & 5 回归：派生刷新单事务原子提交、提交前撤权回滚、
+    僵死 running 恢复、Procrastinate 重试与 report_version 强校验。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        enc_key = generate_encryption_key()
+        box = SecretBox(enc_key)
+        settings = _make_settings(url, secrets.token_hex(32), enc_key)
+
+        owner_acc = sample.accounts["赵磊"]
+        owner_emp = owner_acc.employee_ids_by_tenant["A"]
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=owner_emp,
+            department_id=tenant_a.departments["sales_1"],
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+                USER_EMPLOYEE_READ,
+                ORG_DEPARTMENT_READ,
+            ],
+        )
+
+        app = create_app(settings=settings)
+        t0 = datetime(2026, 12, 16, 1, 0, 0, tzinfo=UTC)
+        clock = _fixed_clock(t0)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                owner_headers = _auth(_login_tenant(client, username=owner_acc.username, tenant_id=tenant_a.tenant_id))
+
+                proj_resp = client.post(f"{ANALYSIS}/projects", headers=owner_headers, json={"name": "R1原子性项目"})
+                assert proj_resp.status_code == 200, proj_resp.text
+                project_id = UUID(proj_resp.json()["id"])
+
+                ds_resp = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=owner_headers,
+                    json={
+                        "name": "R1市场底表",
+                        "project_id": str(project_id),
+                        "original_filename": "r1_base.csv",
+                        "batch_label": "首批",
+                        "xlsx": _b64("brand,revenue\nBrandA,120\nBrandB,280\n"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "brand", "kind": "dimension"},
+                            {"index": 2, "name": "revenue", "kind": "measure"},
+                        ],
+                        "policies": [
+                            {
+                                "project_id": str(project_id),
+                                "grantee_type": "employee",
+                                "grantee_id": str(owner_emp),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "allowed_operations": ["read", "run", "edit", "export"],
+                                "model_access_level": "summary",
+                            }
+                        ],
+                    },
+                )
+                assert ds_resp.status_code == 200, ds_resp.text
+                ds_id = ds_resp.json()["id"]
+
+                canvas_resp = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=owner_headers,
+                    json={
+                        "name": "R1汇总画布",
+                        "project_id": str(project_id),
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_id},
+                                },
+                                {
+                                    "id": "agg",
+                                    "type": "aggregate",
+                                    "config_version": 1,
+                                    "config": {
+                                        "groups": ["brand"],
+                                        "measures": [{"op": "sum", "column": "revenue", "alias": "total_rev"}],
+                                        "display": "table",
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "src",
+                                    "source_port": "output",
+                                    "target": "agg",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert canvas_resp.status_code == 200, canvas_resp.text
+                canvas_id = UUID(canvas_resp.json()["id"])
+
+                # 创建派生数据集（初始快照 v1）及其 DERIVED_REFRESH 调度
+                derived_ds = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: derived_service.create_derived_dataset(
+                            ctx,
+                            db,
+                            p,
+                            payload=p2a.DerivedDatasetCreate(
+                                name="R1原子派生集",
+                                project_id=project_id,
+                                canvas_id=canvas_id,
+                                canvas_version=1,
+                                node_id="agg",
+                                port="output",
+                                run_id=uuid4(),
+                            ),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                assert derived_ds.snapshot_version == 1
+
+                derived_sched = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.create_schedule(
+                            ctx,
+                            db,
+                            p,
+                            payload=dto.CreateScheduleRequest(
+                                name="R1派生原子刷新调度",
+                                project_id=project_id,
+                                target_kind=AnalysisScheduleTargetKind.DERIVED_REFRESH,
+                                derived_dataset_id=derived_ds.id,
+                                trigger_kind=AnalysisScheduleTriggerKind.CRON,
+                                cron_expr="0 8 * * *",
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+
+                # --- Blocker 1a: 提交边界故障必须整体回滚派生快照与物理文件，重试只产出 v2（绝不产出 v3）---
+                async def _boom_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
+                    raise RuntimeError("模拟提交边界交付钩子瞬时异常")
+
+                fail_derived = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=derived_sched.id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="derived-atomic-001"),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                            on_deliver=_boom_on_deliver,
+                        ),
+                    )
+                )
+                assert fail_derived.status is AnalysisScheduleRunStatus.FAILED
+                assert fail_derived.delivered_at is None
+                assert fail_derived.attempt_count == 1
+
+                # 核验派生快照仍严格停留在 v1（未提交幻影 v2 快照）
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        snaps_after_fail = (
+                            conn.execute(
+                                sa.select(AnalysisDerivedSnapshot.snapshot_version)
+                                .where(AnalysisDerivedSnapshot.dataset_id == derived_ds.id)
+                                .order_by(AnalysisDerivedSnapshot.snapshot_version.asc())
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert snaps_after_fail == [1]
+                finally:
+                    eng.dispose()
+
+                # 用相同 idempotency_key 重试：只产出一次 v2（绝不产生 v3）！
+                ok_derived = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=derived_sched.id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="derived-atomic-001"),
+                            box=box,
+                            settings=settings,
+                            clock=_fixed_clock(t0 + timedelta(minutes=2)),
+                        ),
+                    )
+                )
+                assert ok_derived.id == fail_derived.id
+                assert ok_derived.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert ok_derived.attempt_count == 2
+                assert ok_derived.delivered_at is not None
+                assert ok_derived.result_summary["snapshot_version"] == 2
+
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        snaps_after_retry = (
+                            conn.execute(
+                                sa.select(AnalysisDerivedSnapshot.snapshot_version)
+                                .where(AnalysisDerivedSnapshot.dataset_id == derived_ds.id)
+                                .order_by(AnalysisDerivedSnapshot.snapshot_version.asc())
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert snaps_after_retry == [1, 2]
+                finally:
+                    eng.dispose()
+
+                # --- Blocker 1b: 派生刷新提交前发生撤权必须回滚 v3 快照并落盘 blocked_revoked ---
+                orig_verify = schedules_service._verify_schedule_owner_live_access
+                verify_calls = 0
+
+                async def _revoke_on_second_check(
+                    db_arg: AsyncSession,
+                    platform_arg: AsyncSession,
+                    *,
+                    tenant_id: UUID,
+                    schedule: AnalysisSchedule,
+                    now: datetime,
+                ) -> tuple[TenantContext | None, str | None, str | None]:
+                    nonlocal verify_calls
+                    verify_calls += 1
+                    if verify_calls == 2:
+                        return None, "owner_revoked_in_tx", "提交前复核检测到负责人授权已撤销"
+                    return await orig_verify(
+                        db_arg,
+                        platform_arg,
+                        tenant_id=tenant_id,
+                        schedule=schedule,
+                        now=now,
+                    )
+
+                with patch.object(
+                    schedules_service,
+                    "_verify_schedule_owner_live_access",
+                    side_effect=_revoke_on_second_check,
+                ):
+                    revoked_run = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=derived_sched.id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="derived-revoke-in-tx"),
+                                box=box,
+                                settings=settings,
+                                clock=_fixed_clock(t0 + timedelta(minutes=5)),
+                            ),
+                        )
+                    )
+                assert revoked_run.status is AnalysisScheduleRunStatus.BLOCKED_REVOKED
+                assert revoked_run.delivered_at is None
+
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        snaps_after_rev = (
+                            conn.execute(
+                                sa.select(AnalysisDerivedSnapshot.snapshot_version)
+                                .where(AnalysisDerivedSnapshot.dataset_id == derived_ds.id)
+                                .order_by(AnalysisDerivedSnapshot.snapshot_version.asc())
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        assert snaps_after_rev == [1, 2]
+                        # 恢复调度状态以便后续测试
+                        conn.execute(
+                            sa.update(AnalysisSchedule)
+                            .where(AnalysisSchedule.id == derived_sched.id)
+                            .values(status=AnalysisScheduleStatus.ACTIVE.value)
+                        )
+                        conn.commit()
+                finally:
+                    eng.dispose()
+
+                # --- Blocker 1c: 僵死 running 行超时后可被同 idempotency_key 安全回收并完成交付 ---
+                stale_run_id = uuid4()
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.begin() as conn:
+                        conn.execute(
+                            sa.insert(AnalysisScheduleRun).values(
+                                id=stale_run_id,
+                                schedule_id=derived_sched.id,
+                                idempotency_key="stale-running-key",
+                                trigger_source="manual",
+                                status=AnalysisScheduleRunStatus.RUNNING.value,
+                                attempt_count=1,
+                                started_at=t0,
+                                created_at=t0,
+                            )
+                        )
+                finally:
+                    eng.dispose()
+
+                # 超时前仍按 running 幂等去重；超时（+10 分钟 > 300 秒）后安全回收并执行交付！
+                still_running = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=derived_sched.id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="stale-running-key"),
+                            box=box,
+                            settings=settings,
+                            clock=_fixed_clock(t0 + timedelta(seconds=60)),
+                        ),
+                    )
+                )
+                assert still_running.id == stale_run_id
+                assert still_running.deduplicated is True
+                assert still_running.status is AnalysisScheduleRunStatus.RUNNING
+
+                recovered = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=derived_sched.id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="stale-running-key"),
+                            box=box,
+                            settings=settings,
+                            clock=_fixed_clock(t0 + timedelta(minutes=10)),
+                        ),
+                    )
+                )
+                assert recovered.id == stale_run_id
+                assert recovered.deduplicated is False
+                assert recovered.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert recovered.attempt_count == 2
+                assert recovered.delivered_at is not None
+
+                # --- Blocker 1d: Procrastinate worker 任务遇瞬时失败必须抛出可重试异常，终态/阻断/复核正常返回 ---
+                fake_failed_item = dto.ScheduleRunItem(
+                    id=uuid4(),
+                    schedule_id=derived_sched.id,
+                    idempotency_key="retryable-task",
+                    trigger_source="cron",
+                    status=AnalysisScheduleRunStatus.FAILED,
+                    attempt_count=1,
+                    error_code="INTERNAL_ERROR",
+                    error_message="瞬时连接超时",
+                    result_summary={"delivery_count": 0},
+                    delivered_at=None,
+                    created_at=t0,
+                )
+                fake_blocked_item = fake_failed_item.model_copy(
+                    update={"status": AnalysisScheduleRunStatus.BLOCKED_REVOKED}
+                )
+                with (
+                    patch.object(
+                        analysis_service,
+                        "execute_queued_schedule_run",
+                        new=AsyncMock(return_value=fake_failed_item),
+                    ),
+                    bind_task_runtime(
+                        TaskRuntimeContext(
+                            platform_session_factory=app.state.platform_session_factory,
+                            engine_pool=app.state.tenant_engine_pool,
+                            file_storage_root=settings.file_storage_root,
+                            secret_box=box,
+                            app_env=AppEnv.TEST,
+                        )
+                    ),
+                    pytest.raises(RuntimeError, match="analysis_schedule_transient_failure"),
+                ):
+                    asyncio.run(
+                        schedule_task_mod.run_analysis_schedule_task.handler(
+                            dto.AnalysisScheduleTaskPayload(
+                                payload_version=1,
+                                tenant_id=tenant_a.tenant_id,
+                                schedule_id=derived_sched.id,
+                                run_id=fake_failed_item.id,
+                            )
+                        )
+                    )
+
+                with (
+                    patch.object(
+                        analysis_service,
+                        "execute_queued_schedule_run",
+                        new=AsyncMock(return_value=fake_blocked_item),
+                    ),
+                    bind_task_runtime(
+                        TaskRuntimeContext(
+                            platform_session_factory=app.state.platform_session_factory,
+                            engine_pool=app.state.tenant_engine_pool,
+                            file_storage_root=settings.file_storage_root,
+                            secret_box=box,
+                            app_env=AppEnv.TEST,
+                        )
+                    ),
+                ):
+                    # blocked_revoked 不得抛异常触发无意义重试
+                    asyncio.run(
+                        schedule_task_mod.run_analysis_schedule_task.handler(
+                            dto.AnalysisScheduleTaskPayload(
+                                payload_version=1,
+                                tenant_id=tenant_a.tenant_id,
+                                schedule_id=derived_sched.id,
+                                run_id=fake_blocked_item.id,
+                            )
+                        )
+                    )
+
+                # --- Blocker 5: 篡改草稿 report_version 为缺失/None/bool/str，批准发布一律 422 Fail-Closed ---
+                rep_resp = client.post(
+                    f"{ANALYSIS}/reports",
+                    headers=owner_headers,
+                    json={
+                        "title": "R1版本守卫报告",
+                        "project_id": str(project_id),
+                        "mode": "static",
+                        "blocks": [
+                            {
+                                "block_id": "b1",
+                                "block_type": "canvas_table",
+                                "title": "汇总表",
+                                "canvas_id": str(canvas_id),
+                                "node_id": "agg",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_resp.status_code == 200, rep_resp.text
+                rep_id = UUID(rep_resp.json()["id"])
+
+                rep_sched = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.create_schedule(
+                            ctx,
+                            db,
+                            p,
+                            payload=dto.CreateScheduleRequest(
+                                name="R1自动报告版本校验调度",
+                                project_id=project_id,
+                                target_kind=AnalysisScheduleTargetKind.AUTO_REPORT,
+                                report_id=rep_id,
+                                trigger_kind=AnalysisScheduleTriggerKind.CRON,
+                                cron_expr="0 9 * * *",
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+                pending_rep = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=rep_sched.id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="rep-ver-guard"),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                assert pending_rep.status is AnalysisScheduleRunStatus.PENDING_REVIEW
+
+                for bad_ver_case in ("__missing__", None, True, "1", 0):
+                    eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                    try:
+                        with eng.begin() as conn:
+                            raw_draft_val = conn.execute(
+                                sa.select(AnalysisScheduleRun.draft_report_snapshot_json).where(
+                                    AnalysisScheduleRun.id == pending_rep.id
+                                )
+                            ).scalar_one()
+                            assert isinstance(raw_draft_val, dict)
+                            raw_draft: dict[str, object] = dict(raw_draft_val)
+                            if bad_ver_case == "__missing__":
+                                raw_draft.pop("report_version", None)
+                            else:
+                                raw_draft["report_version"] = bad_ver_case
+                            conn.execute(
+                                sa.update(AnalysisScheduleRun)
+                                .where(AnalysisScheduleRun.id == pending_rep.id)
+                                .values(draft_report_snapshot_json=raw_draft)
+                            )
+                    finally:
+                        eng.dispose()
+
+                    with pytest.raises(AppError) as bad_ver_exc:
+                        asyncio.run(
+                            _run_service_as(
+                                url,
+                                tenant_a_db_url,
+                                tenant_id=tenant_a.tenant_id,
+                                tenant_code=tenant_a.code,
+                                tenant_name=tenant_a.name,
+                                account_id=owner_acc.account_id,
+                                employee_id=owner_emp,
+                                fn=lambda ctx, db, p: schedules_service.review_auto_report_run(
+                                    ctx,
+                                    db,
+                                    p,
+                                    schedule_id=rep_sched.id,
+                                    run_id=pending_rep.id,
+                                    payload=dto.ReviewScheduleRunRequest(action="approve"),
+                                    clock=clock,
+                                ),
+                            )
+                        )
+                    assert bad_ver_exc.value.code is ErrorCode.VALIDATION_FAILED
+                    assert (bad_ver_exc.value.detail or {}).get("reason") == "draft_report_version_invalid"
+
+                # 确认全程零错误发布的快照
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        pub_cnt = int(
+                            conn.execute(
+                                sa.select(sa.func.count())
+                                .select_from(AnalysisReportSnapshot)
+                                .where(AnalysisReportSnapshot.report_id == rep_id)
+                            ).scalar_one()
+                        )
+                        assert pub_cnt == 0
                 finally:
                     eng.dispose()
         finally:

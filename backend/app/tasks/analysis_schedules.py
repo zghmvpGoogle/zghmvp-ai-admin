@@ -73,6 +73,8 @@ class PeriodicAnalysisScheduleDispatchPayload(TaskPayload):
 
 class _ScheduleRunResultLike(Protocol):
     status: object
+    delivered_at: object
+    error_code: str | None
 
 
 type _QueuedScheduleExecutor = Callable[
@@ -156,7 +158,12 @@ async def run_analysis_schedule_task(payload: AnalysisScheduleTaskPayload) -> st
 
     if result is None:
         return "not_found"
-    return str(result.status)
+    status_str = str(getattr(result.status, "value", result.status))
+    # 瞬时执行/交付失败且尚未落账交付时，显式抛出可重试异常交由 Procrastinate 按指数退避自动重试；
+    # 撤权阻断（blocked_revoked）、人工驳回（review_rejected）与已终态/待复核则正常返回不再重试。
+    if status_str == "failed" and result.delivered_at is None and result.error_code != "review_rejected":
+        raise RuntimeError(f"analysis_schedule_transient_failure:{result.error_code or 'execution_failed'}")
+    return status_str
 
 
 @register_task(

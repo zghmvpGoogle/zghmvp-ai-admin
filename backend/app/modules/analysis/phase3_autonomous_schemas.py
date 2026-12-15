@@ -108,20 +108,47 @@ class StepAutonomousTaskRequest(_StrictAutonomousSchema):
 
     instruction: Annotated[str, Field(max_length=500)] | None = Field(
         default=None,
-        description="可选补充指令（引导当前探索步骤侧重点）",
+        description="可选补充指令（引导当前探索步骤侧重点与显式字段绑定）",
     )
     action_kind: AutonomousActionKind | None = Field(
         default=None,
         description="可选显式指定探索动作类型；留空时按任务进度确定性选择下一步",
     )
+    source_node_id: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
+        default=None,
+        description="可选显式指定多来源画布中的目标来源或上游节点标识（消除多来源歧义）",
+    )
+    source_port: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
+        default=None,
+        description="可选显式指定多端口上游节点的输出端口名（如 split 节点的 matched / unmatched）",
+    )
 
-    @field_validator("instruction", mode="before")
+    @field_validator("instruction", "source_node_id", "source_port", mode="before")
     @classmethod
     def _strip_instruction(cls, value: object) -> object:
         if isinstance(value, str):
             cleaned = value.strip()
             return cleaned or None
         return value
+
+
+class ApplyAutonomousDraftRequest(_StrictAutonomousSchema):
+    """将自主探索工作副本写入个人草稿请求（防过期工作副本覆盖并发画布或已有个人草稿）。"""
+
+    expected_canvas_version: int | None = Field(
+        default=None,
+        ge=1,
+        strict=True,
+        description="可选预期正式画布版本（必须与任务基线版本及当前正式画布版本一致）",
+    )
+    expected_draft_revision: UUID | None = Field(
+        default=None,
+        description="当调用者在该画布下已有个人草稿时，传入预期草稿修订号以显式确认覆盖",
+    )
+    force_overwrite_draft: bool = Field(
+        default=False,
+        description="显式确认覆盖同一画布下已存在的个人草稿（默认 False，避免静默丢失未保存改动）",
+    )
 
 
 class GenerateProactiveInsightsRequest(_StrictAutonomousSchema):
@@ -241,6 +268,7 @@ class ProactiveInsightsResponse(_StrictAutonomousSchema):
 
 
 __all__ = [
+    "ApplyAutonomousDraftRequest",
     "ApplyAutonomousDraftResponse",
     "AutonomousActionKind",
     "AutonomousBudgetSummaryResponse",

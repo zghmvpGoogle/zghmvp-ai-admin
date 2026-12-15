@@ -136,6 +136,7 @@ type DeliveryHook = Callable[[AnalysisSchedule, AnalysisScheduleRun], Awaitable[
 logger = logging.getLogger(__name__)
 _EMBEDDED_PHONE_RE = re.compile(r"(?<!\d)1\d{10}(?!\d)")
 _MAX_ERROR_MESSAGE_LEN = 500
+_STALE_RUNNING_TIMEOUT_SECONDS = 300
 _TERMINAL_OR_HOLDING_STATUSES = frozenset(
     {
         AnalysisScheduleRunStatus.SUCCEEDED.value,
@@ -1543,6 +1544,38 @@ async def _verify_schedule_owner_live_access(
 # ---------------------------------------------------------------------------
 
 
+class _ScheduleRevokedInTxError(Exception):
+    """派生刷新单事务提交前检测到撤权时抛出，促使派生快照、文件与发件箱整体回滚后再落账 blocked_revoked。"""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+
+class _ScheduleAlreadyDeliveredInTxError(Exception):
+    """派生刷新提交前检测到运行台账已交付时抛出，回滚冗余刷新并幂等返回已有台账。"""
+
+    def __init__(self, item: dto.ScheduleRunItem) -> None:
+        super().__init__("already_delivered")
+        self.item = item
+
+
+def _is_stale_running_run(
+    run_row: AnalysisScheduleRun,
+    *,
+    now: datetime,
+    stale_running_timeout_seconds: int,
+) -> bool:
+    """判定处于 running 状态但长期未完成（疑似进程崩溃中断）的运行是否可接管恢复。"""
+    if run_row.status != AnalysisScheduleRunStatus.RUNNING.value or run_row.delivered_at is not None:
+        return False
+    if stale_running_timeout_seconds <= 0:
+        return True
+    ref_time = run_row.started_at or run_row.created_at
+    return (now - ref_time).total_seconds() >= stale_running_timeout_seconds
+
+
 @dataclass(frozen=True, slots=True)
 class _TargetExecutionOutcome:
     """目标执行阶段产出（在最终写台账前返回，确保交付和落账受写前复核保护）。"""
@@ -1699,12 +1732,14 @@ async def _run_derived_refresh_target(
     platform: AsyncSession,
     *,
     derived_dataset_id: UUID,
+    run_id: UUID,
     parameters: dict[str, Scalar],
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
+    before_commit_in_tx: Callable[[AsyncSession, p2a.DerivedDatasetChange], Awaitable[None]] | None = None,
 ) -> _TargetExecutionOutcome:
-    """触发显式派生数据集全量重算并追加新快照版本（复用 derived_service 完整安全与血缘边界）。"""
+    """触发显式派生数据集全量重算并追加新快照版本（复用 derived_service 并支持单事务原子落账）。"""
     ds = await db.get(AnalysisDataset, derived_dataset_id)
     if ds is None:
         raise AppError(ErrorCode.NOT_FOUND, "调度目标派生数据集不存在")
@@ -1727,6 +1762,7 @@ async def _run_derived_refresh_target(
         box=box,
         settings=settings,
         clock=clock,
+        before_commit_in_tx=before_commit_in_tx,
     )
     return _TargetExecutionOutcome(
         result_summary={
@@ -2179,6 +2215,7 @@ async def _acquire_or_replay_run_row(
     now: datetime,
     target_initial_status: AnalysisScheduleRunStatus,
     existing_run_id: UUID | None = None,
+    stale_running_timeout_seconds: int = _STALE_RUNNING_TIMEOUT_SECONDS,
 ) -> tuple[AnalysisScheduleRun, bool]:
     """在写事务内原子获取或幂等复用调度运行台账行；返回 (run_row, is_deduplicated_replay)。"""
     if existing_run_id is not None:
@@ -2188,8 +2225,17 @@ async def _acquire_or_replay_run_row(
         if existing.delivered_at is not None or existing.status in _TERMINAL_OR_HOLDING_STATUSES:
             return existing, True
         if existing.status == AnalysisScheduleRunStatus.RUNNING.value:
-            return existing, True
-        if existing.status == AnalysisScheduleRunStatus.FAILED.value:
+            if not _is_stale_running_run(
+                existing,
+                now=now,
+                stale_running_timeout_seconds=stale_running_timeout_seconds,
+            ):
+                return existing, True
+            existing.attempt_count += 1
+            existing.error_code = None
+            existing.error_message = None
+            existing.finished_at = None
+        elif existing.status == AnalysisScheduleRunStatus.FAILED.value:
             existing.attempt_count += 1
             existing.error_code = None
             existing.error_message = None
@@ -2240,17 +2286,21 @@ async def _acquire_or_replay_run_row(
     if existing.delivered_at is not None or existing.status in _TERMINAL_OR_HOLDING_STATUSES:
         return existing, True
 
-    # 正在执行中，或入队请求命中已排队记录：严格幂等返回
+    # 正在执行中：若未超时则幂等去重返回；若超过崩溃接管阈值且未交付则递增 attempt_count 安全接管恢复
     if existing.status == AnalysisScheduleRunStatus.RUNNING.value:
-        return existing, True
-    if (
+        if not _is_stale_running_run(existing, now=now, stale_running_timeout_seconds=stale_running_timeout_seconds):
+            return existing, True
+        existing.attempt_count += 1
+        existing.error_code = None
+        existing.error_message = None
+        existing.finished_at = None
+    elif (
         existing.status == AnalysisScheduleRunStatus.QUEUED.value
         and target_initial_status is AnalysisScheduleRunStatus.QUEUED
     ):
         return existing, True
-
     # 前次瞬时故障失败且未交付（delivered_at IS NULL）：复用同一台账记录重试并递增 attempt_count
-    if existing.status == AnalysisScheduleRunStatus.FAILED.value:
+    elif existing.status == AnalysisScheduleRunStatus.FAILED.value:
         existing.attempt_count += 1
         existing.error_code = None
         existing.error_message = None
@@ -2328,6 +2378,7 @@ async def execute_schedule_run(
     settings: Settings | None = None,
     clock: UtcClock = utc_now,
     on_deliver: DeliveryHook | None = None,
+    stale_running_timeout_seconds: int = _STALE_RUNNING_TIMEOUT_SECONDS,
 ) -> dto.ScheduleRunItem:
     """执行或入队一次分析调度运行（含实时撤权阻断、临时 Excel 复核、幂等交付台账与自动报告人工门禁）。"""
     now = read_clock(clock)
@@ -2372,7 +2423,11 @@ async def execute_schedule_run(
             await db.rollback()
             await platform.rollback()
             return item
-        if pre_existing.status == AnalysisScheduleRunStatus.RUNNING.value:
+        if pre_existing.status == AnalysisScheduleRunStatus.RUNNING.value and not _is_stale_running_run(
+            pre_existing,
+            now=now,
+            stale_running_timeout_seconds=stale_running_timeout_seconds,
+        ):
             item = _to_run_item(pre_existing, deduplicated=True)
             await db.rollback()
             await platform.rollback()
@@ -2425,6 +2480,7 @@ async def execute_schedule_run(
             now=now,
             target_initial_status=AnalysisScheduleRunStatus.BLOCKED_REVOKED,
             existing_run_id=existing_run_id,
+            stale_running_timeout_seconds=stale_running_timeout_seconds,
         )
         if is_dedup:
             item = _to_run_item(run_row, deduplicated=True)
@@ -2452,6 +2508,7 @@ async def execute_schedule_run(
             now=now,
             target_initial_status=AnalysisScheduleRunStatus.QUEUED,
             existing_run_id=existing_run_id,
+            stale_running_timeout_seconds=stale_running_timeout_seconds,
         )
         if is_dedup:
             item = _to_run_item(run_row, deduplicated=True)
@@ -2523,6 +2580,7 @@ async def execute_schedule_run(
         now=now,
         target_initial_status=AnalysisScheduleRunStatus.RUNNING,
         existing_run_id=existing_run_id,
+        stale_running_timeout_seconds=stale_running_timeout_seconds,
     )
     if is_dedup:
         item = _to_run_item(run_row, deduplicated=True)
@@ -2561,16 +2619,105 @@ async def execute_schedule_run(
             )
         elif target_kind is AnalysisScheduleTargetKind.DERIVED_REFRESH:
             assert target_derived_id is not None
-            outcome = await _run_derived_refresh_target(
+            committed_derived_item: dto.ScheduleRunItem | None = None
+
+            async def _finalize_derived_schedule_in_tx(
+                tx_db: AsyncSession,
+                refreshed: p2a.DerivedDatasetChange,
+            ) -> None:
+                nonlocal committed_derived_item
+                live_schedule_tx = await tx_db.get(AnalysisSchedule, schedule_id, with_for_update=True)
+                live_run_tx = await tx_db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+                if live_schedule_tx is None or live_run_tx is None:
+                    raise AppError(ErrorCode.NOT_FOUND, "调度或运行台账在执行期间已删除")
+                if live_run_tx.delivered_at is not None:
+                    raise _ScheduleAlreadyDeliveredInTxError(_to_run_item(live_run_tx, deduplicated=True))
+
+                finished_at_tx = read_clock(clock)
+                await _assert_no_temp_excel_for_target(
+                    tx_db,
+                    target_kind=AnalysisScheduleTargetKind(live_schedule_tx.target_kind),
+                    canvas_id=live_schedule_tx.canvas_id,
+                    derived_dataset_id=live_schedule_tx.derived_dataset_id,
+                    report_id=live_schedule_tx.report_id,
+                )
+                rechecked_ctx_tx, re_reason_tx, re_msg_tx = await _verify_schedule_owner_live_access(
+                    tx_db,
+                    platform,
+                    tenant_id=tenant_id,
+                    schedule=live_schedule_tx,
+                    now=finished_at_tx,
+                )
+                if rechecked_ctx_tx is None:
+                    raise _ScheduleRevokedInTxError(
+                        re_reason_tx or "permission_revoked",
+                        re_msg_tx or "调度负责人在交付前权限已撤销，本次派生刷新已整体回滚并阻断",
+                    )
+
+                if on_deliver is not None:
+                    await on_deliver(live_schedule_tx, live_run_tx)
+
+                live_run_tx.result_summary_json = {
+                    "target_kind": AnalysisScheduleTargetKind.DERIVED_REFRESH.value,
+                    "dataset_id": str(refreshed.id),
+                    "dataset_version": refreshed.version,
+                    "snapshot_id": str(refreshed.snapshot_id),
+                    "snapshot_version": refreshed.snapshot_version,
+                    "source_canvas_id": str(refreshed.source_canvas_id),
+                    "source_canvas_version": refreshed.source_canvas_version,
+                    "row_count": refreshed.row_count,
+                    "source_sha256": refreshed.source_sha256,
+                    "delivery_count": 1,
+                }
+                live_run_tx.status = AnalysisScheduleRunStatus.SUCCEEDED.value
+                live_run_tx.delivered_at = finished_at_tx
+                live_run_tx.error_code = None
+                live_run_tx.error_message = None
+                live_run_tx.finished_at = finished_at_tx
+
+                live_schedule_tx.last_run_at = finished_at_tx
+                live_schedule_tx.last_run_status = AnalysisScheduleRunStatus.SUCCEEDED.value
+                if (
+                    live_schedule_tx.trigger_kind == AnalysisScheduleTriggerKind.CRON.value
+                    and live_schedule_tx.cron_expr
+                ):
+                    with contextlib.suppress(ValueError):
+                        live_schedule_tx.next_run_at = dto.compute_next_cron_run(
+                            live_schedule_tx.cron_expr,
+                            timezone=live_schedule_tx.timezone,
+                            after=finished_at_tx,
+                        )
+                live_schedule_tx.updated_at = finished_at_tx
+                await tx_db.flush()
+
+                await _write_schedule_run_audit(
+                    tx_db,
+                    actor_ctx=actor_ctx,
+                    schedule_id=live_schedule_tx.id,
+                    run_id=live_run_tx.id,
+                    idempotency_key=live_run_tx.idempotency_key,
+                    status=AnalysisScheduleRunStatus.SUCCEEDED.value,
+                    outcome=TenantAuditOutcome.ALLOWED,
+                    reason=None,
+                )
+                await tx_db.refresh(live_run_tx)
+                committed_derived_item = _to_run_item(live_run_tx, deduplicated=False)
+
+            await _run_derived_refresh_target(
                 owner_ctx,
                 db,
                 platform,
                 derived_dataset_id=target_derived_id,
+                run_id=run_id,
                 parameters=merged_params,
                 box=box,
                 settings=settings,
                 clock=clock,
+                before_commit_in_tx=_finalize_derived_schedule_in_tx,
             )
+            assert committed_derived_item is not None
+            await platform.rollback()
+            return committed_derived_item
         else:
             assert target_report_id is not None
             outcome = await _run_auto_report_draft_target(
@@ -2678,6 +2825,32 @@ async def execute_schedule_run(
         await db.commit()
         await platform.rollback()
         return item
+    except _ScheduleAlreadyDeliveredInTxError as already_exc:
+        if db.in_transaction():
+            await db.rollback()
+        if platform.in_transaction():
+            await platform.rollback()
+        return already_exc.item
+    except _ScheduleRevokedInTxError as rev_exc:
+        if db.in_transaction():
+            await db.rollback()
+        if platform.in_transaction():
+            await platform.rollback()
+        revoked_at = read_clock(clock)
+        live_schedule = await db.get(AnalysisSchedule, schedule_id, with_for_update=True)
+        live_run = await db.get(AnalysisScheduleRun, run_id, with_for_update=True)
+        if live_schedule is not None and live_run is not None:
+            return await _persist_blocked_revoked(
+                db,
+                platform,
+                schedule=live_schedule,
+                run_row=live_run,
+                actor_ctx=actor_ctx,
+                reason=rev_exc.reason,
+                message=rev_exc.message,
+                now=revoked_at,
+            )
+        raise AppError(ErrorCode.PERMISSION_DENIED, rev_exc.message, detail={"reason": rev_exc.reason}) from None
     except AppError as exc:
         if exc.code is ErrorCode.VALIDATION_FAILED and (exc.detail or {}).get("reason") == (
             "schedule_temp_excel_forbidden"
@@ -3136,7 +3309,13 @@ async def review_auto_report_run(
         raise AppError(ErrorCode.VALIDATION_FAILED, "运行记录缺少待复核报告草稿，无法批准发布")
 
     draft_report_version = draft.get("report_version")
-    if isinstance(draft_report_version, int) and draft_report_version != live_report.version:
+    if isinstance(draft_report_version, bool) or not isinstance(draft_report_version, int) or draft_report_version < 1:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "待复核报告草稿缺少有效的基线版本号，禁止批准发布",
+            detail={"reason": "draft_report_version_invalid"},
+        )
+    if draft_report_version != live_report.version:
         raise AppError(
             ErrorCode.OBJECT_VERSION_CONFLICT,
             "关联分析报告在草稿生成后已发生变更，请重新生成草稿后再复核发布",
@@ -3347,6 +3526,7 @@ async def execute_queued_schedule_run(
     settings: Settings,
     engine_pool: TenantEnginePool | None = None,
     clock: UtcClock = utc_now,
+    stale_running_timeout_seconds: int = _STALE_RUNNING_TIMEOUT_SECONDS,
 ) -> dto.ScheduleRunItem | None:
     """后台异步任务消费入口：在租户会话内幂等执行已入队的调度运行台账（含撤权复核与自动报告人工门禁）。"""
     async with (
@@ -3393,6 +3573,7 @@ async def execute_queued_schedule_run(
             box=box,
             settings=settings,
             clock=clock,
+            stale_running_timeout_seconds=stale_running_timeout_seconds,
         )
 
 

@@ -30,6 +30,7 @@ from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
 from app.main import create_app
 from app.tenancy import dispose_all_tenant_engines
+from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.conftest import BACKEND_DIR, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -853,6 +854,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert sched_resp.status_code == 200, sched_resp.text
                 tb_schedule_id = sched_resp.json()["id"]
 
+                set_tenant_model_tier_grants(client, tb_headers, {uuid4(): "summary"})
                 canary_auto_goal = f"CANARY_TB_AUTO_{uuid4().hex[:8]}"
                 auto_resp = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",

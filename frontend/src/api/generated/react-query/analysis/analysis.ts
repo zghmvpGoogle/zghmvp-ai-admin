@@ -40,6 +40,7 @@ import type {
   AnalysisProjectMembersReplace,
   AnalysisProjectUpdate,
   AnalysisResult,
+  ApplyAutonomousDraftRequest,
   ApplyAutonomousDraftResponse,
   AutonomousBudgetSummaryResponse,
   AutonomousTaskItem,
@@ -10532,16 +10533,17 @@ export const getApplyAnalysisAutonomousDraftUrl = (taskId: string,) => {
 }
 
 /**
- * @summary 将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）
+ * @summary 将自主探索工作副本写入调用者个人草稿（强校验基线画布版本与草稿修订号，绝不覆写正式画布）
  */
-export const applyAnalysisAutonomousDraft = async (taskId: string, options?: RequestInit): Promise<applyAnalysisAutonomousDraftResponse> => {
+export const applyAnalysisAutonomousDraft = async (taskId: string,
+    applyAutonomousDraftRequestNull?: ApplyAutonomousDraftRequest | null, options?: RequestInit): Promise<applyAnalysisAutonomousDraftResponse> => {
 
   return apiFetch<applyAnalysisAutonomousDraftResponse>(getApplyAnalysisAutonomousDraftUrl(taskId),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(applyAutonomousDraftRequestNull)
   }
 );}
 
@@ -10566,9 +10568,9 @@ const {mutation: mutationOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>, ApplyAnalysisAutonomousDraftMutationVariables> = (props) => {
-          const {taskId} = props ?? {};
+          const {taskId,data} = props ?? {};
 
-          return  applyAnalysisAutonomousDraft(taskId,)
+          return  applyAnalysisAutonomousDraft(taskId,data,)
         }
 
 
@@ -10579,11 +10581,11 @@ const {mutation: mutationOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type ApplyAnalysisAutonomousDraftMutationResult = NonNullable<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>>
-
+    export type ApplyAnalysisAutonomousDraftMutationBody = ApplyAutonomousDraftRequest | null | undefined
     export type ApplyAnalysisAutonomousDraftMutationError = ErrorResponse
-    export type ApplyAnalysisAutonomousDraftMutationVariables = {taskId: string}
+    export type ApplyAnalysisAutonomousDraftMutationVariables = {taskId: string;data?: ApplyAutonomousDraftRequest | null}
 
-    /** @summary 将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布） */
+    /** @summary 将自主探索工作副本写入调用者个人草稿（强校验基线画布版本与草稿修订号，绝不覆写正式画布） */
 export const useApplyAnalysisAutonomousDraft = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>, TError,ApplyAnalysisAutonomousDraftMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<

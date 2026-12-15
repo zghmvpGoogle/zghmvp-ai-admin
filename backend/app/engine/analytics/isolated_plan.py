@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from typing import Any
 from uuid import UUID
 
 import polars as pl
@@ -71,6 +72,8 @@ class Checked(Strict):
     structure_parameters: list[Parameter] | None = None
     verify_right: bool = False
     full_target_rows: bool = False
+    cached_ports: list[tuple[str, str]] = Field(default_factory=list)
+    cached_port_meta: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 def _ports(node: Node, graph: PlanGraph, selected: str | None) -> Iterator[str]:
@@ -128,12 +131,14 @@ def execute(
     pipe: Pipe,
     cache: PortCache,
     org_lookups: dict[str, pl.DataFrame] | None = None,
+    preloaded_states: dict[Address, State] | None = None,
 ) -> None:
     graph = PlanGraph(request.plan, request.target)
     if graph.issues or request.plan.sources.keys() != views.keys():
         raise ValueError("受检计划无效")
     limits = request.limits
     lookups = org_lookups or {}
+    preloaded = preloaded_states or {}
     if request.verify_right and (not request.target or not request.port or any(v.person_key for v in views.values())):
         raise ValueError("维表复核只接受非涉人入口")
 
@@ -150,7 +155,9 @@ def execute(
         for port in _ports(node, graph, request.port):
             key = cache.key(graph, node, port)
             if key not in cache.states:
-                if isinstance(node, SourceNode):
+                if (node.id, port) in preloaded:
+                    state = preloaded[(node.id, port)]
+                elif isinstance(node, SourceNode):
                     state = State(views[node.source_id])
                 elif isinstance(node, JoinNode | UnionNode | LookupNode):
                     inputs = [cache.states[cache.keys[e.source, e.source_port]] for e in graph.inputs[node.id]]
@@ -227,6 +234,37 @@ def worker(pipe: Pipe) -> None:
     rows = 0 if declarations is not None else request.limits.source_max_rows
     views = {key: View(frame=pipe.read_frame(rows), **source.model_dump()) for key, source in request.sources.items()}
     lookups = {node_id: pipe.read_frame(rows) for node_id in request.org_lookups}
+    preloaded_states: dict[Address, State] = {}
+    for nid, pname in request.cached_ports:
+        c_frame = pipe.read_frame(rows)
+        meta = request.cached_port_meta.get(f"{nid}:{pname}", {})
+        raw_dom = meta.get("department_domain")
+        raw_auth = meta.get("authorized_departments")
+        c_view = View(
+            name=str(meta.get("name", "")),
+            frame=c_frame,
+            measures=frozenset(meta.get("measures", ())),
+            dimensions=tuple(meta.get("dimensions", ())),
+            person_key=None,
+            department_domain=UUID(raw_dom) if isinstance(raw_dom, str) else None,
+            department_identity=meta.get("department_identity"),
+            authorized_departments=frozenset(raw_auth) if isinstance(raw_auth, list) else None,
+            scope_kind=meta.get("scope_kind", "department_domain"),
+            combine_allowed=bool(meta.get("combine_allowed", True)),
+            cross_source_combine=bool(meta.get("cross_source_combine", False)),
+            code_allowed=bool(meta.get("code_allowed", True)),
+            restricted=bool(meta.get("restricted", False)),
+        )
+        preloaded_states[(nid, pname)] = State(
+            view=c_view,
+            grouped=bool(meta.get("grouped", False)),
+            small_groups=int(meta.get("small_groups", 0)),
+            person_aggregate=False,
+            label_sources=tuple(meta.get("label_sources", ())),
+            row_count=meta.get("row_count"),
+            notes=tuple(meta.get("notes", ())),
+            evaluation=meta.get("evaluation"),
+        )
     if declarations is not None:
         # 结构请求只推导空表，不进入运行时算子、Python 沙箱或结果缓存。
         graph = PlanGraph(request.plan)
@@ -238,7 +276,7 @@ def worker(pipe: Pipe) -> None:
             for port in node.info.outputs:
                 pipe.write_frame(graph.states[node.id, port.name].shape.visible(True), 0)
         return
-    execute(request, views, pipe, PortCache(request.scope), lookups)
+    execute(request, views, pipe, PortCache(request.scope), lookups, preloaded_states=preloaded_states)
 
 
 def _send_plan(
@@ -253,12 +291,52 @@ def _send_plan(
     verify_right: bool = False,
     org_lookups: dict[str, pl.DataFrame] | None = None,
     full_target_rows: bool = False,
+    cached_states: dict[Address, State] | None = None,
 ) -> None:
     # 只发送已校验的祖先闭包，旁支代码和无关数据集不离开父进程。
     lookups = org_lookups or {}
     needed_org_ids = sorted(n.id for n in graph.order if isinstance(n, OrgMatchNode))
     if any(node_id not in lookups for node_id in needed_org_ids):
         raise ValueError("缺少经办/部门匹配授权查找表")
+    valid_cached_ports: list[tuple[str, str]] = []
+    valid_cached_meta: dict[str, dict[str, Any]] = {}
+    if cached_states and parameters is None and not verify_right:
+        order_ids = {n.id for n in graph.order}
+        for (nid, pname), c_state in sorted(cached_states.items()):
+            if (
+                nid in order_ids
+                and (nid, pname) in graph.states
+                and c_state.view.person_key is None
+                and c_state.view.lookup is None
+                and not c_state.hidden
+                and not c_state.person_aggregate
+            ):
+                valid_cached_ports.append((nid, pname))
+                valid_cached_meta[f"{nid}:{pname}"] = {
+                    "name": c_state.view.name,
+                    "measures": sorted(c_state.view.measures),
+                    "dimensions": list(c_state.view.dimensions),
+                    "department_domain": (
+                        str(c_state.view.department_domain) if c_state.view.department_domain is not None else None
+                    ),
+                    "department_identity": c_state.view.department_identity,
+                    "authorized_departments": (
+                        sorted(c_state.view.authorized_departments)
+                        if c_state.view.authorized_departments is not None
+                        else None
+                    ),
+                    "scope_kind": c_state.view.scope_kind,
+                    "combine_allowed": c_state.view.combine_allowed,
+                    "cross_source_combine": c_state.view.cross_source_combine,
+                    "code_allowed": c_state.view.code_allowed,
+                    "restricted": c_state.view.restricted,
+                    "grouped": c_state.grouped,
+                    "small_groups": c_state.small_groups,
+                    "label_sources": list(c_state.label_sources),
+                    "row_count": c_state.row_count,
+                    "notes": list(c_state.notes),
+                    "evaluation": c_state.evaluation,
+                }
     request = Checked(
         plan=Plan(
             schema_version=graph.plan.schema_version,
@@ -275,12 +353,17 @@ def _send_plan(
         structure_parameters=parameters,
         verify_right=verify_right,
         full_target_rows=full_target_rows,
+        cached_ports=valid_cached_ports,
+        cached_port_meta=valid_cached_meta,
     )
     pipe.send(request.model_dump_json().encode())
     for key in request.sources:
         pipe.write_frame(views[key].frame, 0 if parameters is not None else limits.source_max_rows)
     for node_id in request.org_lookups:
         pipe.write_frame(lookups[node_id], 0 if parameters is not None else limits.source_max_rows)
+    if cached_states:
+        for nid, pname in valid_cached_ports:
+            pipe.write_frame(cached_states[nid, pname].view.frame, limits.source_max_rows)
 
 
 def _right_view(
@@ -400,11 +483,22 @@ def run(
     on_port: OnPort | None = None,
     org_lookups: dict[str, pl.DataFrame] | None = None,
     full_target_rows: bool = False,
+    cached_states: dict[Address, State] | None = None,
 ) -> dict[Address, State]:
     # 主计算与派生维表复核共用同一名额、取消信号和截止时间。只发布父进程已核准的端口。
     with job:
         return _run(
-            job, graph, views, scope, selected, progress, structure_parameters, on_port, org_lookups, full_target_rows
+            job,
+            graph,
+            views,
+            scope,
+            selected,
+            progress,
+            structure_parameters,
+            on_port,
+            org_lookups,
+            full_target_rows,
+            cached_states,
         )
 
 
@@ -419,6 +513,7 @@ def _run(
     on_port: OnPort | None,
     org_lookups: dict[str, pl.DataFrame] | None = None,
     full_target_rows: bool = False,
+    cached_states: dict[Address, State] | None = None,
 ) -> dict[Address, State]:
     limits = job.limits
     structure_only = structure_parameters is not None
@@ -439,6 +534,7 @@ def _run(
             parameters=structure_parameters,
             org_lookups=org_lookups,
             full_target_rows=full_target_rows,
+            cached_states=cached_states,
         )
         for node in graph.order:
             if pipe.receive() != node.id.encode():

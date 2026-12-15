@@ -20,11 +20,13 @@ class PortResults:
         schema_only: bool,
         stream: RunStream | None,
         evidence_context: EvidenceContext | None = None,
+        cached_addresses: frozenset[Address] = frozenset(),
     ) -> None:
         self.graph = graph
         self.limits = limits
         self.stream = stream
         self._evidence_context = evidence_context
+        self._cached_addresses = cached_addresses
         self._output_counts: dict[Address, int] = {}
         self.facts = None if schema_only else RunFacts(graph, limits.threshold)
         self.remaining = limits.output_bytes
@@ -76,6 +78,7 @@ class PortResults:
             dimensions=list(state.view.dimensions),
             schema_only=schema_only or state.view.person_key is not None,
             protected_display="—" if state.hidden and not schema_only else None,
+            cache_hit=(not schema_only) and ((node.id, port) in self._cached_addresses),
         )
         if self.stream:
             self.stream.stage(result, self.limits.output_bytes)

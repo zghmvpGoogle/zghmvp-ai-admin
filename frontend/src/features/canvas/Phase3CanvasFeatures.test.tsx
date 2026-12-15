@@ -1071,4 +1071,149 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
       expect(within(findingsList).getByTestId('epistemic-badge-limitation')).toHaveTextContent('方法局限')
     })
   })
+
+  it('写入个人草稿遇 409 过期画布阻断提示，遇已有草稿需二次确认并携带 expected_draft_revision 覆盖', async () => {
+    const user = userEvent.setup()
+    const onAppliedDraft = vi.fn()
+    const existingTask: AutonomousTaskItem = {
+      id: AUTO_TASK_ID,
+      canvas_id: savedCanvas.id,
+      project_id: null,
+      goal: '按 brand 求 revenue 总和',
+      mode: 'autonomous',
+      status: 'running',
+      max_steps: 5,
+      used_steps: 1,
+      remaining_steps: 4,
+      token_budget: 20_000,
+      used_tokens: 900,
+      remaining_tokens: 19_100,
+      estimated_cost_micro_usd: 2700,
+      model_access_level_ceiling: 'summary',
+      working_plan_json: savedCanvas.definition as unknown as Record<string, unknown>,
+      base_canvas_version: 3,
+      findings: ALL_FIVE_EPISTEMIC_FINDINGS,
+      applied_to_draft: false,
+      owner_employee_id: '00000000-0000-4000-8000-000000000801',
+      version: 2,
+      steps: [],
+      created_at: '2026-12-16T01:00:00Z',
+      updated_at: '2026-12-16T01:01:00Z',
+      finished_at: null,
+    }
+    const existingRev = '00000000-0000-4000-8000-000000000777'
+    const receivedBodies: Array<Record<string, unknown>> = []
+
+    // 1. 已有草稿需要二次确认 -> 点击「确认覆盖个人草稿」后携带 expected_draft_revision 成功
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [existingTask], total: 1 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(existingTask)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/apply-draft`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>
+        receivedBodies.push(body)
+        if (!body.expected_draft_revision) {
+          return HttpResponse.json(
+            {
+              code: 'OBJECT_VERSION_CONFLICT',
+              message: '检测到已有个人草稿',
+              detail: {
+                reason: 'existing_draft_confirmation_required',
+                current_draft_revision: existingRev,
+                current_canvas_version: 3,
+              },
+            },
+            { status: 409 },
+          )
+        }
+        return HttpResponse.json({
+          task_id: AUTO_TASK_ID,
+          canvas_id: savedCanvas.id,
+          draft_revision: '00000000-0000-4000-8000-000000000888',
+          applied_to_draft: true,
+          working_plan_json: savedCanvas.definition,
+          task: { ...existingTask, applied_to_draft: true, version: 3 },
+        })
+      }),
+    )
+
+    const client1 = createAppQueryClient()
+    const view1 = render(
+      <QueryClientProvider client={client1}>
+        <AutonomousExploreDrawer
+          isOpen
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+          onAppliedDraft={onAppliedDraft}
+        />
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByTestId('apply-autonomous-draft-btn'))
+    expect(await screen.findByTestId('confirm-overwrite-draft-banner')).toHaveTextContent('已存在未保存的个人草稿')
+    expect(onAppliedDraft).not.toHaveBeenCalled()
+
+    await user.click(screen.getByTestId('confirm-overwrite-draft-btn'))
+    await waitFor(() => {
+      expect(onAppliedDraft).toHaveBeenCalledTimes(1)
+    })
+    expect(receivedBodies).toHaveLength(2)
+    expect(receivedBodies[1]).toEqual(
+      expect.objectContaining({
+        expected_canvas_version: 3,
+        expected_draft_revision: existingRev,
+      }),
+    )
+    view1.unmount()
+
+    // 2. 正式画布已升级 -> 409 autonomous_canvas_version_stale 明确阻止并展示过期警告
+    server.use(
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/apply-draft`, () =>
+        HttpResponse.json(
+          {
+            code: 'OBJECT_VERSION_CONFLICT',
+            message: '正式画布已更新',
+            detail: {
+              reason: 'autonomous_canvas_version_stale',
+              base_canvas_version: 3,
+              current_canvas_version: 4,
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const client2 = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client2}>
+        <AutonomousExploreDrawer
+          isOpen
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByTestId('apply-autonomous-draft-btn'))
+    expect(await screen.findByText(/正式画布已升级新版本.*已阻止过期工作副本覆盖个人草稿/)).toBeVisible()
+  })
 })
