@@ -321,6 +321,7 @@ class DraftPlan(GraphFields):
 class DraftContent(Strict):
     canvas_id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
+    project_id: UUID | None = None
     dataset_versions: dict[UUID, Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=64)
     definition: DraftPlan
     parameters: list[Parameter] = Field(default_factory=list, max_length=32)

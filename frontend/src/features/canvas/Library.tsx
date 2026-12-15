@@ -164,7 +164,9 @@ export function SaveDialog({
   const requiresCheck = sql.length > 0
   const [name, setName] = useState(initialName ?? item?.name ?? '')
   const [recipe, setRecipe] = useState(!!item?.is_recipe || parameters.length > 0)
-  const editableProjects = (projects ?? []).filter((p) => p.status === 'active' && p.can_edit)
+  const editableProjects = (projects ?? []).filter(
+    (p) => p.status === 'active' && (p.can_edit || p.my_role === 'analyst'),
+  )
   const [projectId, setProjectId] = useState<string>(() => {
     if (item?.project_id) return item.project_id
     if (initialProjectId && editableProjects.some((p) => p.id === initialProjectId)) return initialProjectId

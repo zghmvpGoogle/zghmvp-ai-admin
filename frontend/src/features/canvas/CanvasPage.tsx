@@ -512,7 +512,7 @@ export function CanvasPage({
     execute,
     syncRouteCanvasId,
     effectiveCanvasId,
-    { specs: catalog, onVersionsChanged: handleVersionsChanged },
+    { specs: catalog, onVersionsChanged: handleVersionsChanged, projectId: activeProjectId },
   )
 
   // 切换租户或工作区前立即落盘防抖中的个人草稿；失败时暂停切换并交由界面确认。
@@ -728,7 +728,7 @@ export function CanvasPage({
           snapshot.beginRun(run_id, ports, !!candidate)
           if (candidate && target && output)
             return stream.preview({
-              ...contentOf(snapshot.current, candidate, item),
+              ...contentOf(snapshot.current, candidate, item, activeProjectId),
               excel_inputs: prepared.excel_inputs,
               run_id,
               node_id: target,

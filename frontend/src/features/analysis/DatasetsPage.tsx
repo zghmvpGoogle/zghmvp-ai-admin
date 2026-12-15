@@ -1,22 +1,31 @@
 import { Button, Chip, Input, InputGroup, Modal, Tabs } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import { ExternalLink, FileSpreadsheet, GitBranch, Layers, Plus, Search, ShieldAlert, X } from 'lucide-react'
+import { ExternalLink, FileSpreadsheet, GitBranch, Layers, Plus, Search, Shield, ShieldAlert, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
-import type { DatasetGrant, DatasetItem, DatasetSave, ExternalBinding } from '@/api/generated/model'
+import type {
+  AnalysisProjectItem,
+  DatasetGrant,
+  DatasetItem,
+  DatasetSave,
+  ExternalBinding,
+} from '@/api/generated/model'
 import {
   deleteAnalysisDataset,
   getListAnalysisCanvasesQueryKey,
   getListAnalysisDatasetsQueryKey,
+  getListAnalysisProjectsQueryKey,
   renameAnalysisDataset,
   saveAnalysisDataset,
   useListAnalysisCanvases,
   useListAnalysisDatasets,
+  useListAnalysisProjects,
 } from '@/api/generated/react-query/analysis/analysis'
 import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
+import { DatasetPoliciesModal } from '@/features/analysis/DatasetPoliciesModal'
 import { DataSourcePicker } from '@/features/analysis/DataSourcePicker'
 import { CreateFileDatasetModal, FileBatchesModal } from '@/features/analysis/FileDatasetModals'
 import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
@@ -36,10 +45,11 @@ const labels: Record<DatasetItem['kind'], string> = {
   file: '持久文件集',
 }
 const blank: ExternalBinding = { source_id: '', table: '', columns: {}, person_related: true }
+const STANDALONE_PROJECT = '__standalone__'
 type Dialog =
   | { mode: '新建'; initialSourceId?: string }
   | { mode: '保存文件' }
-  | { mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理'; item: DatasetItem }
+  | { mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理' | '五级授权'; item: DatasetItem }
 
 function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next: ExternalBinding) => void }) {
   const tables = useDataSourceTablesQuery(value.source_id)
@@ -351,10 +361,12 @@ function ReferencingCanvasesModal({
 
 function Editor({
   dialog,
+  projects,
   close,
   done,
 }: {
-  dialog: Exclude<Dialog, { mode: '引用画布' } | { mode: '保存文件' } | { mode: '批次管理' }>
+  dialog: Exclude<Dialog, { mode: '引用画布' } | { mode: '保存文件' } | { mode: '批次管理' } | { mode: '五级授权' }>
+  projects: readonly AnalysisProjectItem[]
   close: () => void
   done: () => void
 }) {
@@ -363,12 +375,28 @@ function Editor({
   const initialSourceId = dialog.mode === '新建' ? dialog.initialSourceId : undefined
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
   const [draft, setDraft] = useState<DatasetSave>(() => {
-    if (item?.management) return item.management
+    if (item?.management)
+      return { ...item.management, project_id: item.management.project_id ?? item.project_id ?? null }
     if (initialSourceId) {
-      return { name: '', definition: { kind: 'external', external: { ...blank, source_id: initialSourceId } } }
+      return {
+        name: '',
+        project_id: null,
+        definition: { kind: 'external', external: { ...blank, source_id: initialSourceId } },
+      }
     }
-    return { name: item?.name ?? '', definition: { kind: 'employees' } }
+    return { name: item?.name ?? '', project_id: item?.project_id ?? null, definition: { kind: 'employees' } }
   })
+  const projectOptions = useMemo(() => {
+    const opts = [{ value: STANDALONE_PROJECT, label: '独立分析（不归属项目）' }]
+    for (const p of projects) {
+      if (p.status === 'active' && p.can_edit) {
+        opts.push({ value: p.id, label: p.name })
+      } else if (draft.project_id && p.id === draft.project_id) {
+        opts.push({ value: p.id, label: p.status === 'archived' ? `${p.name}（已归档）` : p.name })
+      }
+    }
+    return opts
+  }, [projects, draft.project_id])
   const edit = mode === '新建' || mode === '编辑'
   const mutation = useMutation({
     mutationFn: async () => {
@@ -415,6 +443,17 @@ function Editor({
             )}
             {edit && (
               <>
+                {projectOptions.length > 1 && (
+                  <ProSelect
+                    label="所属项目"
+                    description="可选。归属项目后遵循项目成员角色与归档状态约束。"
+                    value={draft.project_id ?? STANDALONE_PROJECT}
+                    options={projectOptions}
+                    onChange={(v) => {
+                      setDraft({ ...draft, project_id: v === STANDALONE_PROJECT ? null : v })
+                    }}
+                  />
+                )}
                 <ProSelect
                   label="来源"
                   value={draft.definition.kind}
@@ -525,10 +564,34 @@ function TenantDatasets({
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
   const canReadCanvas = hasPermission(permissions, 'analysis:canvas:read')
   const canManageCanvas = hasPermission(permissions, 'analysis:canvas:manage')
+  const canManageDatasets = hasPermission(permissions, 'analysis:dataset:manage')
   const canManageDataSource = hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)
-  const query = useListAnalysisDatasets(undefined, {
-    query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant) },
+  const [projectScopeFilter, setProjectScopeFilter] = useState<string>(STANDALONE_PROJECT)
+  const listParams = useMemo(() => {
+    const next: { manage_view?: boolean; project_id?: string } = {}
+    if (canManageDatasets) next.manage_view = true
+    if (projectScopeFilter !== STANDALONE_PROJECT) next.project_id = projectScopeFilter
+    return Object.keys(next).length > 0 ? next : undefined
+  }, [canManageDatasets, projectScopeFilter])
+  const query = useListAnalysisDatasets(listParams, {
+    query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(listParams), tenant) },
   })
+  const projectsQuery = useListAnalysisProjects({
+    query: {
+      queryKey: withTenantQueryKey(getListAnalysisProjectsQueryKey(), tenant),
+      enabled: canReadCanvas,
+      retry: false,
+    },
+  })
+  const projects = useMemo(
+    () => (projectsQuery.data?.status === 200 ? projectsQuery.data.data.items : []),
+    [projectsQuery.data],
+  )
+  const projectNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const p of projects) map.set(p.id, p.name)
+    return map
+  }, [projects])
   const [dialog, show] = useState<Dialog | null>(null)
   const [dismissedSourceId, setDismissedSourceId] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState('')
@@ -590,48 +653,67 @@ function TenantDatasets({
           </Tabs.ListContainer>
         </Tabs>
 
-        <InputGroup className="h-8 w-full min-w-[200px] sm:w-64">
-          <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
-            <Search size={14} aria-hidden />
-          </InputGroup.Prefix>
-          <InputGroup.Input
-            aria-label="搜索数据集"
-            placeholder="搜索名称或来源…"
-            className="min-w-0 flex-1 text-xs"
-            value={searchInput}
-            onCompositionStart={() => {
-              composingRef.current = true
-            }}
-            onCompositionEnd={(e) => {
-              composingRef.current = false
-              setSearchInput(e.currentTarget.value)
-              setSearchQuery(e.currentTarget.value)
-            }}
-            onChange={(e) => {
-              setSearchInput(e.target.value)
-              if (!composingRef.current) {
-                setSearchQuery(e.target.value)
-              }
-            }}
-          />
-          {searchInput && (
-            <InputGroup.Suffix className="border-s-0 ps-0">
-              <Button
-                isIconOnly
+        <div className="flex flex-wrap items-center gap-2">
+          {projects.length > 0 && (
+            <div className="w-full min-w-[180px] sm:w-52">
+              <ProSelect
                 size="sm"
-                variant="ghost"
-                className="size-6 min-w-6"
-                aria-label="清空搜索"
-                onPress={() => {
-                  setSearchInput('')
-                  setSearchQuery('')
-                }}
-              >
-                <X size={12} aria-hidden />
-              </Button>
-            </InputGroup.Suffix>
+                aria-label="按分析项目查看授权数据集"
+                value={projectScopeFilter}
+                options={[
+                  {
+                    value: STANDALONE_PROJECT,
+                    label: canManageDatasets ? '全部范围（管理视图）' : '独立分析 / 全局授权',
+                  },
+                  ...projects.map((p) => ({ value: p.id, label: `项目：${p.name}` })),
+                ]}
+                onChange={setProjectScopeFilter}
+              />
+            </div>
           )}
-        </InputGroup>
+          <InputGroup className="h-8 w-full min-w-[200px] sm:w-64">
+            <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
+              <Search size={14} aria-hidden />
+            </InputGroup.Prefix>
+            <InputGroup.Input
+              aria-label="搜索数据集"
+              placeholder="搜索名称或来源…"
+              className="min-w-0 flex-1 text-xs"
+              value={searchInput}
+              onCompositionStart={() => {
+                composingRef.current = true
+              }}
+              onCompositionEnd={(e) => {
+                composingRef.current = false
+                setSearchInput(e.currentTarget.value)
+                setSearchQuery(e.currentTarget.value)
+              }}
+              onChange={(e) => {
+                setSearchInput(e.target.value)
+                if (!composingRef.current) {
+                  setSearchQuery(e.target.value)
+                }
+              }}
+            />
+            {searchInput && (
+              <InputGroup.Suffix className="border-s-0 ps-0">
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  className="size-6 min-w-6"
+                  aria-label="清空搜索"
+                  onPress={() => {
+                    setSearchInput('')
+                    setSearchQuery('')
+                  }}
+                >
+                  <X size={12} aria-hidden />
+                </Button>
+              </InputGroup.Suffix>
+            )}
+          </InputGroup>
+        </div>
       </div>
 
       <ProTable<DatasetItem>
@@ -704,6 +786,16 @@ function TenantDatasets({
                     无部门列
                   </Chip>
                 )}
+                {r.project_id && (
+                  <Chip size="sm" variant="soft" color="accent">
+                    项目：{projectNameById.get(r.project_id) ?? r.project_id.slice(0, 8)}
+                  </Chip>
+                )}
+                {r.scope_migration_status === 'pending_manual_review' && (
+                  <Chip size="sm" variant="soft" color="danger">
+                    待人工核对
+                  </Chip>
+                )}
               </div>
             ),
           },
@@ -769,6 +861,18 @@ function TenantDatasets({
                     批次
                   </Button>
                 )}
+                {data?.can_manage && (item.kind !== 'external' || canManageDataSource) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      show({ mode: '五级授权', item })
+                    }}
+                  >
+                    <Shield size={14} aria-hidden />
+                    五级授权
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -818,6 +922,7 @@ function TenantDatasets({
           />
         ) : activeDialog.mode === '保存文件' ? (
           <CreateFileDatasetModal
+            projects={projects}
             close={closeDialog}
             done={() => {
               closeDialog()
@@ -834,10 +939,22 @@ function TenantDatasets({
               void query.refetch()
             }}
           />
+        ) : activeDialog.mode === '五级授权' ? (
+          <DatasetPoliciesModal
+            tenant={tenant}
+            dataset={activeDialog.item}
+            projects={projects}
+            close={closeDialog}
+            onSaved={() => {
+              closeDialog()
+              void query.refetch()
+            }}
+          />
         ) : (
           <Editor
             key={activeDialog.mode === '新建' ? `new:${activeDialog.initialSourceId ?? ''}` : activeDialog.item.id}
             dialog={activeDialog}
+            projects={projects}
             close={closeDialog}
             done={() => {
               closeDialog()

@@ -1380,6 +1380,38 @@ async def evaluate(
 _NODE = TypeAdapter[Node](Node)
 
 
+async def resolve_draft_project_id(
+    db: AsyncSession,
+    ctx: TenantContext,
+    row: AnalysisCanvas | None,
+    payload: dto.DraftContent,
+    *,
+    require_create: bool = False,
+    require_run: bool = False,
+) -> UUID | None:
+    """解析草稿生效的项目范围并在新项目画布场景下强校验项目成员角色与归档状态。"""
+    if row is not None:
+        if payload.project_id is not None and payload.project_id != row.project_id:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "草稿所属分析项目与原画布不一致")
+        if row.project_id is not None and require_run:
+            proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+            if not proj.can_read:
+                raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+            if not proj.can_run:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
+        return row.project_id
+    if payload.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
+        if require_create and not proj.can_create_assets:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许在项目中保存草稿")
+        if require_run and not proj.can_run:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
+        return payload.project_id
+    return None
+
+
 async def validate_candidate(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1404,7 +1436,7 @@ async def validate_candidate(
                     str(loc[2]) if len(loc) > 2 and loc[1] == "config" and error["type"] != "extra_forbidden" else None
                 )
                 issues.append(Issue(code="invalid_config", node_id=item.id, field=field))
-    target_project_id = row.project_id if row is not None else None
+    target_project_id = await resolve_draft_project_id(db, ctx, row, payload)
     await check_draft_sources(ctx, db, payload.dataset_versions, project_id=target_project_id)
     if not any(isinstance(n, SourceNode) for n in nodes):
         return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")], sql_pending=[])

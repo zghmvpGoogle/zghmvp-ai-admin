@@ -49,6 +49,7 @@ const dataset: DatasetItem = {
 const server = setupServer(
   http.get(PENDING_ANNOUNCEMENTS_PATH, emptyPendingAnnouncementsResponse),
   http.get('/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+  http.get('/api/v1/tenant/analysis/projects', () => HttpResponse.json({ items: [], can_create: false })),
   http.get(`${sources}/:id`, ({ params }) => HttpResponse.json(rows.find((r) => r.id === params.id))),
   http.get(`${sources}/:id/tables`, ({ params }) =>
     HttpResponse.json({ ...makeTablesResponse(), data_source_id: params.id }),

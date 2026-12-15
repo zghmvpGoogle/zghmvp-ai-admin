@@ -148,6 +148,7 @@ from app.modules.analysis.validation import (
     node_types,
     readable,
     require_permission,
+    resolve_draft_project_id,
     stored_plan,
     validate_candidate,
     visible_fields_for_definition,
@@ -1172,6 +1173,11 @@ async def get_draft(
         ):
             return unavailable
         conflict = row.version != payload.version
+    elif payload.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+        if not proj.can_read or not proj.can_create_assets:
+            return unavailable
+        target_project_id = payload.project_id
     if any(node.type == "python" for node in payload.definition.nodes) and not has_permission(
         ctx, ANALYSIS_PYTHON_AUTHOR
     ):
@@ -1208,6 +1214,7 @@ async def save_draft(
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
     base_row = await draft_base(ctx, db, payload)
+    target_project_id = await resolve_draft_project_id(db, ctx, base_row, payload, require_create=True)
     for node in payload.definition.nodes:
         if node.type == "python":
             require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
@@ -1216,7 +1223,7 @@ async def save_draft(
         db,
         payload.dataset_versions,
         lock=True,
-        project_id=base_row.project_id if base_row is not None else None,
+        project_id=target_project_id,
     )
     revision = uuid4()
     content = payload.model_dump(mode="json", exclude={"revision"})
@@ -1356,10 +1363,7 @@ async def preview_draft(
         row, plan, validation = await validate_candidate(ctx, db, payload, box, settings)
         if validation.issues or plan is None:
             raise invalid_plan(validation.issues)
-        if row is not None and row.project_id is not None:
-            proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-            if not proj.can_run:
-                raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
+        target_project_id = await resolve_draft_project_id(db, ctx, row, payload, require_run=True)
         restored = _restore_code(row, plan, payload.parameters)
         request = dto.Run(
             run_id=payload.run_id,
@@ -1384,7 +1388,7 @@ async def preview_draft(
             sample_size=payload.sample_size,
             tracker=tracker,
             clock=clock,
-            project_id=row.project_id if row is not None else None,
+            project_id=target_project_id,
             platform=platform,
         )
     return dto.DraftResult(nodes=result.nodes, status=tracker.status)

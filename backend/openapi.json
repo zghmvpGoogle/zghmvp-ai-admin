@@ -47824,6 +47824,18 @@
             ],
             "title": "Version"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
           "dataset_versions": {
             "additionalProperties": {
               "type": "integer",
@@ -47970,6 +47982,18 @@
               }
             ],
             "title": "Version"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "dataset_versions": {
             "additionalProperties": {
@@ -48200,6 +48224,18 @@
               }
             ],
             "title": "Version"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "dataset_versions": {
             "additionalProperties": {
