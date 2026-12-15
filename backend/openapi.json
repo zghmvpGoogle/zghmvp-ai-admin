@@ -28959,6 +28959,16 @@
               ],
               "title": "Project Id"
             }
+          },
+          {
+            "name": "manage_view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Manage View"
+            }
           }
         ],
         "responses": {
@@ -29437,6 +29447,283 @@
         },
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/datasets/file": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "显式保存上传文件为持久化可复用文件数据集",
+        "operationId": "createAnalysisFileDataset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileDatasetCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDatasetChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001",
+                  "version": 1,
+                  "input_version": 1,
+                  "batch_id": "00000000-0000-0000-0000-000000000002",
+                  "batch_no": 1,
+                  "row_count": 3,
+                  "total_rows": 3
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/datasets/{dataset_id}/batches": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看持久化文件数据集的批次与输入版本",
+        "operationId": "listAnalysisDatasetBatches",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBatchList"
+                },
+                "example": {
+                  "dataset_id": "00000000-0000-0000-0000-000000000001",
+                  "dataset_version": 1,
+                  "input_version": 1,
+                  "total_rows": 0,
+                  "items": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "向持久化文件数据集追加批次（含结构与重复内容冲突校验）",
+        "operationId": "appendAnalysisDatasetBatch",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileBatchAppend"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBatchChange"
+                },
+                "example": {
+                  "dataset_id": "00000000-0000-0000-0000-000000000001",
+                  "version": 2,
+                  "input_version": 2,
+                  "batch_id": "00000000-0000-0000-0000-000000000003",
+                  "batch_no": 2,
+                  "row_count": 2,
+                  "total_rows": 5
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/datasets/{dataset_id}/batches/{batch_id}": {
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "删除持久化文件数据集中的指定批次并释放底层文件",
+        "operationId": "deleteAnalysisDatasetBatch",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBatchChange"
+                },
+                "example": {
+                  "dataset_id": "00000000-0000-0000-0000-000000000001",
+                  "version": 2,
+                  "input_version": 2,
+                  "batch_id": "00000000-0000-0000-0000-000000000003",
+                  "batch_no": 2,
+                  "row_count": 2,
+                  "total_rows": 5
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
       }
     },
     "/api/v1/tenant/analysis/datasets/{dataset_id}": {
@@ -38634,6 +38921,15 @@
         "type": "object",
         "title": "AnalysisConversationRequest"
       },
+      "AnalysisFileBatchStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "deleted"
+        ],
+        "title": "AnalysisFileBatchStatus",
+        "description": "持久化文件数据集批次状态枚举（ADR 0024 第四节）。"
+      },
       "AnalysisProjectChange": {
         "properties": {
           "id": {
@@ -43885,7 +44181,8 @@
             "enum": [
               "employees",
               "departments",
-              "external"
+              "external",
+              "file"
             ],
             "title": "Kind"
           },
@@ -43893,6 +44190,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ExternalBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileBinding"
               },
               {
                 "type": "null"
@@ -43966,7 +44273,8 @@
             "enum": [
               "employees",
               "departments",
-              "external"
+              "external",
+              "file"
             ],
             "title": "Kind"
           },
@@ -43997,6 +44305,13 @@
             "type": "object",
             "title": "Columns"
           },
+          "field_metadata": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldMeta"
+            },
+            "type": "object",
+            "title": "Field Metadata"
+          },
           "group_by": {
             "items": {
               "type": "string"
@@ -44021,6 +44336,44 @@
           "person_related": {
             "type": "boolean",
             "title": "Person Related"
+          },
+          "has_department_mapping": {
+            "type": "boolean",
+            "title": "Has Department Mapping",
+            "default": true
+          },
+          "input_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Version"
+          },
+          "batch_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Count"
+          },
+          "total_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Rows"
           },
           "can_edit": {
             "type": "boolean",
@@ -47978,6 +48331,16 @@
             "maxProperties": 64,
             "minProperties": 1,
             "title": "Columns"
+          },
+          "field_metadata": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/FieldMeta"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Field Metadata"
           }
         },
         "additionalProperties": false,
@@ -47989,6 +48352,38 @@
         ],
         "title": "ExternalBinding"
       },
+      "FieldMeta": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "Field Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "dimension",
+              "measure"
+            ],
+            "title": "Role"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_id",
+          "label",
+          "role"
+        ],
+        "title": "FieldMeta",
+        "description": "字段元数据：分离物理列标识、稳定字段标识、显示名称与分析角色（ADR 0024 第二节）。"
+      },
       "FieldPolicyLevel": {
         "type": "string",
         "enum": [
@@ -47998,6 +48393,349 @@
         ],
         "title": "FieldPolicyLevel",
         "description": "敏感字段可见级别，严格有序：plain > mask > hide。"
+      },
+      "FileBatchAppend": {
+        "properties": {
+          "original_filename": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Original Filename"
+          },
+          "batch_label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Batch Label",
+            "description": "本批次业务标签，如 2026-04-A批",
+            "default": "批次 1"
+          },
+          "xlsx": {
+            "type": "string",
+            "maxLength": 2796204,
+            "minLength": 1,
+            "title": "Xlsx",
+            "description": "Base64 编码的 .xlsx/.csv/.tsv 文件"
+          },
+          "sheet": {
+            "type": "string",
+            "maxLength": 31,
+            "minLength": 1,
+            "title": "Sheet"
+          },
+          "header": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Header",
+            "default": 1
+          },
+          "header_end": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header End"
+          },
+          "header_separator": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 1,
+            "title": "Header Separator",
+            "default": "_"
+          },
+          "data_start": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Start"
+          },
+          "skip_tail_rows": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Skip Tail Rows",
+            "default": 0
+          },
+          "fill_merged_cells": {
+            "type": "boolean",
+            "title": "Fill Merged Cells",
+            "default": true
+          },
+          "ignore_hidden": {
+            "type": "boolean",
+            "title": "Ignore Hidden",
+            "default": false
+          },
+          "formula_errors_as_null": {
+            "type": "boolean",
+            "title": "Formula Errors As Null",
+            "default": true
+          },
+          "file_format": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "xlsx",
+              "csv",
+              "tsv"
+            ],
+            "title": "File Format",
+            "default": "auto"
+          },
+          "selected_columns": {
+            "items": {
+              "$ref": "#/components/schemas/FileColumnSelection"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Selected Columns"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "allow_duplicate_content": {
+            "type": "boolean",
+            "title": "Allow Duplicate Content",
+            "description": "默认拒绝与现有活跃批次内容（SHA-256）完全一致的重复上传，显式确认后方可追加",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "original_filename",
+          "xlsx",
+          "sheet",
+          "selected_columns",
+          "expected_version"
+        ],
+        "title": "FileBatchAppend",
+        "description": "向已有持久文件数据集追加新批次（含乐观锁与重复内容冲突开关）。"
+      },
+      "FileBatchChange": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "input_version": {
+            "type": "integer",
+            "title": "Input Version"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "batch_no": {
+            "type": "integer",
+            "title": "Batch No"
+          },
+          "row_count": {
+            "type": "integer",
+            "title": "Row Count"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "version",
+          "input_version",
+          "batch_id",
+          "batch_no",
+          "row_count",
+          "total_rows"
+        ],
+        "title": "FileBatchChange"
+      },
+      "FileBatchItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "batch_no": {
+            "type": "integer",
+            "title": "Batch No"
+          },
+          "batch_label": {
+            "type": "string",
+            "title": "Batch Label"
+          },
+          "input_version": {
+            "type": "integer",
+            "title": "Input Version"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisFileBatchStatus"
+          },
+          "original_filename": {
+            "type": "string",
+            "title": "Original Filename"
+          },
+          "file_format": {
+            "type": "string",
+            "enum": [
+              "xlsx",
+              "csv",
+              "tsv"
+            ],
+            "title": "File Format"
+          },
+          "row_count": {
+            "type": "integer",
+            "title": "Row Count"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "source_sha256": {
+            "type": "string",
+            "title": "Source Sha256"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "batch_no",
+          "batch_label",
+          "input_version",
+          "status",
+          "original_filename",
+          "file_format",
+          "row_count",
+          "size_bytes",
+          "source_sha256",
+          "created_at"
+        ],
+        "title": "FileBatchItem"
+      },
+      "FileBatchList": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "input_version": {
+            "type": "integer",
+            "title": "Input Version"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FileBatchItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "input_version",
+          "total_rows",
+          "items"
+        ],
+        "title": "FileBatchList"
+      },
+      "FileBinding": {
+        "properties": {
+          "columns": {
+            "patternProperties": {
+              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                "type": "string",
+                "enum": [
+                  "dimension",
+                  "measure"
+                ]
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "minProperties": 1,
+            "title": "Columns"
+          },
+          "field_metadata": {
+            "patternProperties": {
+              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                "$ref": "#/components/schemas/FieldMeta"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Field Metadata"
+          },
+          "input_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Input Version",
+            "default": 1
+          },
+          "batch_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Batch Count",
+            "default": 0
+          },
+          "total_rows": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Rows",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "columns"
+        ],
+        "title": "FileBinding",
+        "description": "显式持久化文件数据集结构与批次版本摘要（与临时零落盘 ExcelNode 严格隔离）。"
       },
       "FileBoundObjectSummary": {
         "properties": {
@@ -48030,6 +48768,262 @@
         ],
         "title": "FileCategory",
         "description": "租户文件类别枚举。"
+      },
+      "FileColumnSelection": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "maximum": 65.0,
+            "minimum": 1.0,
+            "title": "Index",
+            "description": "原始表格中的 1-based 有效列序号"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "Name",
+            "description": "输出字段名（支持中文与英文）"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "dimension",
+              "measure"
+            ],
+            "title": "Kind",
+            "description": "字段分类：dimension（维度）或 measure（度量）"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "field_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index",
+          "name",
+          "kind"
+        ],
+        "title": "FileColumnSelection",
+        "description": "持久化文件数据集列选择：在列序号/字段名/角色外可附带稳定标识与显示名称。"
+      },
+      "FileDatasetChange": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "input_version": {
+            "type": "integer",
+            "title": "Input Version"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "batch_no": {
+            "type": "integer",
+            "title": "Batch No"
+          },
+          "row_count": {
+            "type": "integer",
+            "title": "Row Count"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "input_version",
+          "batch_id",
+          "batch_no",
+          "row_count",
+          "total_rows"
+        ],
+        "title": "FileDatasetChange"
+      },
+      "FileDatasetCreate": {
+        "properties": {
+          "original_filename": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Original Filename"
+          },
+          "batch_label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Batch Label",
+            "description": "本批次业务标签，如 2026-04-A批",
+            "default": "批次 1"
+          },
+          "xlsx": {
+            "type": "string",
+            "maxLength": 2796204,
+            "minLength": 1,
+            "title": "Xlsx",
+            "description": "Base64 编码的 .xlsx/.csv/.tsv 文件"
+          },
+          "sheet": {
+            "type": "string",
+            "maxLength": 31,
+            "minLength": 1,
+            "title": "Sheet"
+          },
+          "header": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Header",
+            "default": 1
+          },
+          "header_end": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header End"
+          },
+          "header_separator": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 1,
+            "title": "Header Separator",
+            "default": "_"
+          },
+          "data_start": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Start"
+          },
+          "skip_tail_rows": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Skip Tail Rows",
+            "default": 0
+          },
+          "fill_merged_cells": {
+            "type": "boolean",
+            "title": "Fill Merged Cells",
+            "default": true
+          },
+          "ignore_hidden": {
+            "type": "boolean",
+            "title": "Ignore Hidden",
+            "default": false
+          },
+          "formula_errors_as_null": {
+            "type": "boolean",
+            "title": "Formula Errors As Null",
+            "default": true
+          },
+          "file_format": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "xlsx",
+              "csv",
+              "tsv"
+            ],
+            "title": "File Format",
+            "default": "auto"
+          },
+          "selected_columns": {
+            "items": {
+              "$ref": "#/components/schemas/FileColumnSelection"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Selected Columns"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetPolicyInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Policies"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "original_filename",
+          "xlsx",
+          "sheet",
+          "selected_columns",
+          "name"
+        ],
+        "title": "FileDatasetCreate",
+        "description": "用户显式选择「保存为可复用文件数据集」时的请求体。"
       },
       "FileListSort": {
         "type": "string",

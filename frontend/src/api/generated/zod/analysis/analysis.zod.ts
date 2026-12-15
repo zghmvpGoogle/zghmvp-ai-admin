@@ -532,11 +532,19 @@ export const ReviewAnalysisProposalDefaultResponse = zod.object({
 /**
  * @summary 查看可用数据集与字段结构
  */
+export const listAnalysisDatasetsQueryManageViewDefault = false;
+
 export const ListAnalysisDatasetsQueryParams = zod.object({
-  "project_id": zod.union([zod.uuid(),zod.null()]).optional()
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "manage_view": zod.boolean().default(listAnalysisDatasetsQueryManageViewDefault)
 })
 
 export const listAnalysisDatasets200ResponseItemsItemScopeMigrationStatusDefault = `not_applicable`;
+export const listAnalysisDatasets200ResponseItemsItemFieldMetadataFieldIdRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisDatasets200ResponseItemsItemFieldMetadataLabelMin = 1;
+export const listAnalysisDatasets200ResponseItemsItemFieldMetadataLabelMax = 80;
+
+export const listAnalysisDatasets200ResponseItemsItemHasDepartmentMappingDefault = true;
 export const listAnalysisDatasets200ResponseItemsItemManagementOneNameMin = 1;
 export const listAnalysisDatasets200ResponseItemsItemManagementOneNameMax = 80;
 
@@ -545,6 +553,15 @@ export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionExte
 export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionExternalOneDepartmentIdColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionExternalOneEmployeeNoColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionExternalOnePersonRelatedDefault = true;
+export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneInputVersionDefault = 1;
+export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneInputVersionMin = 1;
+
+export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneBatchCountDefault = 0;
+export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneBatchCountMin = 0;
+
+export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneTotalRowsDefault = 0;
+export const listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneTotalRowsMin = 0;
+
 export const listAnalysisDatasets200ResponseItemsItemManagementOneGrantsItemIncludeDescendantsDefault = false;
 export const listAnalysisDatasets200ResponseItemsItemManagementOneGrantsMax = 200;
 
@@ -557,20 +574,29 @@ export const ListAnalysisDatasets200Response = zod.object({
   "id": zod.uuid(),
   "version": zod.int(),
   "name": zod.string(),
-  "kind": zod.enum(['employees', 'departments', 'external']),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file']),
   "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "scope_migration_status": zod.enum(['not_applicable', 'migrated_equivalent', 'pending_manual_review']).default(listAnalysisDatasets200ResponseItemsItemScopeMigrationStatusDefault).describe('存量外部表范围迁移状态枚举（ADR 0024 第七节）。'),
   "columns": zod.record(zod.string(), zod.enum(['dimension', 'measure'])),
+  "field_metadata": zod.record(zod.string(), zod.object({
+  "field_id": zod.string().regex(listAnalysisDatasets200ResponseItemsItemFieldMetadataFieldIdRegExp),
+  "label": zod.string().min(listAnalysisDatasets200ResponseItemsItemFieldMetadataLabelMin).max(listAnalysisDatasets200ResponseItemsItemFieldMetadataLabelMax),
+  "role": zod.enum(['dimension', 'measure'])
+}).describe('字段元数据：分离物理列标识、稳定字段标识、显示名称与分析角色（ADR 0024 第二节）。')).optional(),
   "group_by": zod.array(zod.string()),
   "filterable": zod.array(zod.string()),
   "masked_columns": zod.array(zod.string()).optional(),
   "person_related": zod.boolean(),
+  "has_department_mapping": zod.boolean().default(listAnalysisDatasets200ResponseItemsItemHasDepartmentMappingDefault),
+  "input_version": zod.union([zod.int(),zod.null()]).optional(),
+  "batch_count": zod.union([zod.int(),zod.null()]).optional(),
+  "total_rows": zod.union([zod.int(),zod.null()]).optional(),
   "can_edit": zod.boolean(),
   "management": zod.union([zod.object({
   "name": zod.string().min(listAnalysisDatasets200ResponseItemsItemManagementOneNameMin).max(listAnalysisDatasets200ResponseItemsItemManagementOneNameMax),
   "definition": zod.object({
   "schema_version": zod.literal(1).default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionSchemaVersionDefault).meta({ title: 'Schema Version' }),
-  "kind": zod.enum(['employees', 'departments', 'external']),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file']),
   "external": zod.union([zod.object({
   "source_id": zod.uuid(),
   "table": zod.string().regex(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionExternalOneTableRegExp),
@@ -579,8 +605,22 @@ export const ListAnalysisDatasets200Response = zod.object({
   "person_related": zod.boolean().default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionExternalOnePersonRelatedDefault),
   "columns": zod.looseObject({
 
-})
-}),zod.null()]).optional()
+}),
+  "field_metadata": zod.looseObject({
+
+}).optional()
+}),zod.null()]).optional(),
+  "file": zod.union([zod.object({
+  "columns": zod.looseObject({
+
+}),
+  "field_metadata": zod.looseObject({
+
+}).optional(),
+  "input_version": zod.int().min(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneInputVersionMin).default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneInputVersionDefault),
+  "batch_count": zod.int().min(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneBatchCountMin).default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneBatchCountDefault),
+  "total_rows": zod.int().min(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneTotalRowsMin).default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionFileOneTotalRowsDefault)
+}).describe('显式持久化文件数据集结构与批次版本摘要（与临时零落盘 ExcelNode 严格隔离）。'),zod.null()]).optional()
 }),
   "grants": zod.array(zod.object({
   "grantee_type": zod.enum(['employee', 'department']).describe('被授权主体类型枚举。'),
@@ -614,6 +654,15 @@ export const saveAnalysisDatasetBodyDefinitionExternalOneTableRegExp = new RegEx
 export const saveAnalysisDatasetBodyDefinitionExternalOneDepartmentIdColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisDatasetBodyDefinitionExternalOneEmployeeNoColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisDatasetBodyDefinitionExternalOnePersonRelatedDefault = true;
+export const saveAnalysisDatasetBodyDefinitionFileOneInputVersionDefault = 1;
+export const saveAnalysisDatasetBodyDefinitionFileOneInputVersionMin = 1;
+
+export const saveAnalysisDatasetBodyDefinitionFileOneBatchCountDefault = 0;
+export const saveAnalysisDatasetBodyDefinitionFileOneBatchCountMin = 0;
+
+export const saveAnalysisDatasetBodyDefinitionFileOneTotalRowsDefault = 0;
+export const saveAnalysisDatasetBodyDefinitionFileOneTotalRowsMin = 0;
+
 export const saveAnalysisDatasetBodyGrantsItemIncludeDescendantsDefault = false;
 export const saveAnalysisDatasetBodyGrantsMax = 200;
 
@@ -625,7 +674,7 @@ export const SaveAnalysisDatasetBody = zod.object({
   "name": zod.string().min(saveAnalysisDatasetBodyNameMin).max(saveAnalysisDatasetBodyNameMax),
   "definition": zod.object({
   "schema_version": zod.literal(1).default(saveAnalysisDatasetBodyDefinitionSchemaVersionDefault).meta({ title: 'Schema Version' }),
-  "kind": zod.enum(['employees', 'departments', 'external']),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file']),
   "external": zod.union([zod.object({
   "source_id": zod.uuid(),
   "table": zod.string().regex(saveAnalysisDatasetBodyDefinitionExternalOneTableRegExp),
@@ -634,8 +683,22 @@ export const SaveAnalysisDatasetBody = zod.object({
   "person_related": zod.boolean().default(saveAnalysisDatasetBodyDefinitionExternalOnePersonRelatedDefault),
   "columns": zod.looseObject({
 
-})
-}),zod.null()]).optional()
+}),
+  "field_metadata": zod.looseObject({
+
+}).optional()
+}),zod.null()]).optional(),
+  "file": zod.union([zod.object({
+  "columns": zod.looseObject({
+
+}),
+  "field_metadata": zod.looseObject({
+
+}).optional(),
+  "input_version": zod.int().min(saveAnalysisDatasetBodyDefinitionFileOneInputVersionMin).default(saveAnalysisDatasetBodyDefinitionFileOneInputVersionDefault),
+  "batch_count": zod.int().min(saveAnalysisDatasetBodyDefinitionFileOneBatchCountMin).default(saveAnalysisDatasetBodyDefinitionFileOneBatchCountDefault),
+  "total_rows": zod.int().min(saveAnalysisDatasetBodyDefinitionFileOneTotalRowsMin).default(saveAnalysisDatasetBodyDefinitionFileOneTotalRowsDefault)
+}).describe('显式持久化文件数据集结构与批次版本摘要（与临时零落盘 ExcelNode 严格隔离）。'),zod.null()]).optional()
 }),
   "grants": zod.array(zod.object({
   "grantee_type": zod.enum(['employee', 'department']).describe('被授权主体类型枚举。'),
@@ -954,6 +1017,308 @@ export const ReplaceAnalysisProjectMembers200Response = zod.object({
 })
 
 export const ReplaceAnalysisProjectMembersDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 显式保存上传文件为持久化可复用文件数据集
+ */
+export const createAnalysisFileDatasetBodyOriginalFilenameMin = 1;
+export const createAnalysisFileDatasetBodyOriginalFilenameMax = 255;
+
+export const createAnalysisFileDatasetBodyBatchLabelDefault = `\u6279\u6B21 1`;
+export const createAnalysisFileDatasetBodyBatchLabelMin = 1;
+export const createAnalysisFileDatasetBodyBatchLabelMax = 80;
+
+export const createAnalysisFileDatasetBodyXlsxMin = 1;
+export const createAnalysisFileDatasetBodyXlsxMax = 2796204;
+
+export const createAnalysisFileDatasetBodySheetMin = 1;
+export const createAnalysisFileDatasetBodySheetMax = 31;
+
+export const createAnalysisFileDatasetBodyHeaderDefault = 1;
+export const createAnalysisFileDatasetBodyHeaderMin = 1;
+export const createAnalysisFileDatasetBodyHeaderMax = 100;
+
+export const createAnalysisFileDatasetBodyHeaderEndOneMin = 1;
+export const createAnalysisFileDatasetBodyHeaderEndOneMax = 100;
+
+export const createAnalysisFileDatasetBodyHeaderSeparatorDefault = `_`;
+export const createAnalysisFileDatasetBodyHeaderSeparatorMin = 1;
+export const createAnalysisFileDatasetBodyHeaderSeparatorMax = 8;
+
+export const createAnalysisFileDatasetBodyDataStartOneMin = 2;
+export const createAnalysisFileDatasetBodyDataStartOneMax = 200;
+
+export const createAnalysisFileDatasetBodySkipTailRowsDefault = 0;
+export const createAnalysisFileDatasetBodySkipTailRowsMin = 0;
+export const createAnalysisFileDatasetBodySkipTailRowsMax = 50;
+
+export const createAnalysisFileDatasetBodyFillMergedCellsDefault = true;
+export const createAnalysisFileDatasetBodyIgnoreHiddenDefault = false;
+export const createAnalysisFileDatasetBodyFormulaErrorsAsNullDefault = true;
+export const createAnalysisFileDatasetBodyFileFormatDefault = `auto`;
+export const createAnalysisFileDatasetBodySelectedColumnsItemIndexMin = 1;
+export const createAnalysisFileDatasetBodySelectedColumnsItemIndexMax = 65;
+
+export const createAnalysisFileDatasetBodySelectedColumnsItemNameRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const createAnalysisFileDatasetBodySelectedColumnsItemLabelOneMin = 1;
+export const createAnalysisFileDatasetBodySelectedColumnsItemLabelOneMax = 80;
+
+export const createAnalysisFileDatasetBodySelectedColumnsItemFieldIdOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const createAnalysisFileDatasetBodySelectedColumnsMin = 1;
+export const createAnalysisFileDatasetBodySelectedColumnsMax = 64;
+
+export const createAnalysisFileDatasetBodyNameMin = 1;
+export const createAnalysisFileDatasetBodyNameMax = 80;
+
+export const createAnalysisFileDatasetBodyPoliciesItemIncludeDescendantsDefault = false;
+export const createAnalysisFileDatasetBodyPoliciesItemEffectDefault = `allow`;
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigValuesOneMax = 200;
+
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneItemColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneItemValuesMin = 1;
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneItemValuesMax = 200;
+
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneMax = 16;
+
+export const createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigDepartmentIdsOneMax = 200;
+
+export const createAnalysisFileDatasetBodyPoliciesItemAllowedOperationsMax = 16;
+
+export const createAnalysisFileDatasetBodyPoliciesItemModelAccessLevelDefault = `none`;
+export const createAnalysisFileDatasetBodyPoliciesMax = 200;
+
+
+
+export const CreateAnalysisFileDatasetBody = zod.object({
+  "original_filename": zod.string().min(createAnalysisFileDatasetBodyOriginalFilenameMin).max(createAnalysisFileDatasetBodyOriginalFilenameMax),
+  "batch_label": zod.string().min(createAnalysisFileDatasetBodyBatchLabelMin).max(createAnalysisFileDatasetBodyBatchLabelMax).default(createAnalysisFileDatasetBodyBatchLabelDefault).describe('本批次业务标签，如 2026-04-A批'),
+  "xlsx": zod.string().min(createAnalysisFileDatasetBodyXlsxMin).max(createAnalysisFileDatasetBodyXlsxMax).describe('Base64 编码的 .xlsx/.csv/.tsv 文件'),
+  "sheet": zod.string().min(createAnalysisFileDatasetBodySheetMin).max(createAnalysisFileDatasetBodySheetMax),
+  "header": zod.int().min(createAnalysisFileDatasetBodyHeaderMin).max(createAnalysisFileDatasetBodyHeaderMax).default(createAnalysisFileDatasetBodyHeaderDefault),
+  "header_end": zod.union([zod.int().min(createAnalysisFileDatasetBodyHeaderEndOneMin).max(createAnalysisFileDatasetBodyHeaderEndOneMax),zod.null()]).optional(),
+  "header_separator": zod.string().min(createAnalysisFileDatasetBodyHeaderSeparatorMin).max(createAnalysisFileDatasetBodyHeaderSeparatorMax).default(createAnalysisFileDatasetBodyHeaderSeparatorDefault),
+  "data_start": zod.union([zod.int().min(createAnalysisFileDatasetBodyDataStartOneMin).max(createAnalysisFileDatasetBodyDataStartOneMax),zod.null()]).optional(),
+  "skip_tail_rows": zod.int().min(createAnalysisFileDatasetBodySkipTailRowsMin).max(createAnalysisFileDatasetBodySkipTailRowsMax).default(createAnalysisFileDatasetBodySkipTailRowsDefault),
+  "fill_merged_cells": zod.boolean().default(createAnalysisFileDatasetBodyFillMergedCellsDefault),
+  "ignore_hidden": zod.boolean().default(createAnalysisFileDatasetBodyIgnoreHiddenDefault),
+  "formula_errors_as_null": zod.boolean().default(createAnalysisFileDatasetBodyFormulaErrorsAsNullDefault),
+  "file_format": zod.enum(['auto', 'xlsx', 'csv', 'tsv']).default(createAnalysisFileDatasetBodyFileFormatDefault),
+  "selected_columns": zod.array(zod.object({
+  "index": zod.int().min(createAnalysisFileDatasetBodySelectedColumnsItemIndexMin).max(createAnalysisFileDatasetBodySelectedColumnsItemIndexMax).describe('原始表格中的 1-based 有效列序号'),
+  "name": zod.string().regex(createAnalysisFileDatasetBodySelectedColumnsItemNameRegExp).describe('输出字段名（支持中文与英文）'),
+  "kind": zod.enum(['dimension', 'measure']).describe('字段分类：dimension（维度）或 measure（度量）'),
+  "label": zod.union([zod.string().min(createAnalysisFileDatasetBodySelectedColumnsItemLabelOneMin).max(createAnalysisFileDatasetBodySelectedColumnsItemLabelOneMax),zod.null()]).optional(),
+  "field_id": zod.union([zod.string().regex(createAnalysisFileDatasetBodySelectedColumnsItemFieldIdOneRegExp),zod.null()]).optional()
+}).describe('持久化文件数据集列选择：在列序号/字段名/角色外可附带稳定标识与显示名称。')).min(createAnalysisFileDatasetBodySelectedColumnsMin).max(createAnalysisFileDatasetBodySelectedColumnsMax),
+  "name": zod.string().min(createAnalysisFileDatasetBodyNameMin).max(createAnalysisFileDatasetBodyNameMax),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "policies": zod.array(zod.object({
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "grantee_type": zod.enum(['employee', 'department']).describe('被授权主体类型枚举。'),
+  "grantee_id": zod.uuid(),
+  "include_descendants": zod.boolean().default(createAnalysisFileDatasetBodyPoliciesItemIncludeDescendantsDefault),
+  "effect": zod.enum(['allow', 'deny']).default(createAnalysisFileDatasetBodyPoliciesItemEffectDefault).describe('分析数据集五级策略效果（拒绝优先）。'),
+  "row_scope_mode": zod.enum(['all_rows', 'business_key', 'department_domain', 'none']).describe('分析数据集行级范围模式（范围未知一律拒绝，绝不默认全租户可读）。'),
+  "row_scope_config": zod.object({
+  "column": zod.union([zod.string().regex(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigColumnOneRegExp),zod.null()]).optional(),
+  "values": zod.union([zod.array(zod.string()).max(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigValuesOneMax),zod.null()]).optional(),
+  "filters": zod.union([zod.array(zod.object({
+  "column": zod.string().regex(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneItemColumnRegExp),
+  "values": zod.array(zod.string()).min(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneItemValuesMin).max(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneItemValuesMax)
+})).max(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigFiltersOneMax),zod.null()]).optional(),
+  "department_ids": zod.union([zod.array(zod.uuid()).max(createAnalysisFileDatasetBodyPoliciesItemRowScopeConfigDepartmentIdsOneMax),zod.null()]).optional()
+}).optional(),
+  "field_policies": zod.looseObject({
+
+}).optional(),
+  "allowed_operations": zod.array(zod.enum(['read', 'run', 'edit', 'combine', 'code', 'export', 'share'])).max(createAnalysisFileDatasetBodyPoliciesItemAllowedOperationsMax).optional(),
+  "model_access_level": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).default(createAnalysisFileDatasetBodyPoliciesItemModelAccessLevelDefault).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。')
+})).max(createAnalysisFileDatasetBodyPoliciesMax).optional()
+}).describe('用户显式选择「保存为可复用文件数据集」时的请求体。')
+
+export const CreateAnalysisFileDataset200Response = zod.object({
+  "id": zod.uuid(),
+  "version": zod.int(),
+  "input_version": zod.int(),
+  "batch_id": zod.uuid(),
+  "batch_no": zod.int(),
+  "row_count": zod.int(),
+  "total_rows": zod.int()
+})
+
+export const CreateAnalysisFileDatasetDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看持久化文件数据集的批次与输入版本
+ */
+export const ListAnalysisDatasetBatchesParams = zod.object({
+  "dataset_id": zod.uuid()
+})
+
+export const ListAnalysisDatasetBatchesQueryParams = zod.object({
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional()
+})
+
+export const ListAnalysisDatasetBatches200Response = zod.object({
+  "dataset_id": zod.uuid(),
+  "dataset_version": zod.int(),
+  "input_version": zod.int(),
+  "total_rows": zod.int(),
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "batch_no": zod.int(),
+  "batch_label": zod.string(),
+  "input_version": zod.int(),
+  "status": zod.enum(['active', 'deleted']).describe('持久化文件数据集批次状态枚举（ADR 0024 第四节）。'),
+  "original_filename": zod.string(),
+  "file_format": zod.enum(['xlsx', 'csv', 'tsv']),
+  "row_count": zod.int(),
+  "size_bytes": zod.int(),
+  "source_sha256": zod.string(),
+  "created_at": zod.iso.datetime({"offset":true})
+}))
+})
+
+export const ListAnalysisDatasetBatchesDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 向持久化文件数据集追加批次（含结构与重复内容冲突校验）
+ */
+export const AppendAnalysisDatasetBatchParams = zod.object({
+  "dataset_id": zod.uuid()
+})
+
+export const appendAnalysisDatasetBatchBodyOriginalFilenameMin = 1;
+export const appendAnalysisDatasetBatchBodyOriginalFilenameMax = 255;
+
+export const appendAnalysisDatasetBatchBodyBatchLabelDefault = `\u6279\u6B21 1`;
+export const appendAnalysisDatasetBatchBodyBatchLabelMin = 1;
+export const appendAnalysisDatasetBatchBodyBatchLabelMax = 80;
+
+export const appendAnalysisDatasetBatchBodyXlsxMin = 1;
+export const appendAnalysisDatasetBatchBodyXlsxMax = 2796204;
+
+export const appendAnalysisDatasetBatchBodySheetMin = 1;
+export const appendAnalysisDatasetBatchBodySheetMax = 31;
+
+export const appendAnalysisDatasetBatchBodyHeaderDefault = 1;
+export const appendAnalysisDatasetBatchBodyHeaderMin = 1;
+export const appendAnalysisDatasetBatchBodyHeaderMax = 100;
+
+export const appendAnalysisDatasetBatchBodyHeaderEndOneMin = 1;
+export const appendAnalysisDatasetBatchBodyHeaderEndOneMax = 100;
+
+export const appendAnalysisDatasetBatchBodyHeaderSeparatorDefault = `_`;
+export const appendAnalysisDatasetBatchBodyHeaderSeparatorMin = 1;
+export const appendAnalysisDatasetBatchBodyHeaderSeparatorMax = 8;
+
+export const appendAnalysisDatasetBatchBodyDataStartOneMin = 2;
+export const appendAnalysisDatasetBatchBodyDataStartOneMax = 200;
+
+export const appendAnalysisDatasetBatchBodySkipTailRowsDefault = 0;
+export const appendAnalysisDatasetBatchBodySkipTailRowsMin = 0;
+export const appendAnalysisDatasetBatchBodySkipTailRowsMax = 50;
+
+export const appendAnalysisDatasetBatchBodyFillMergedCellsDefault = true;
+export const appendAnalysisDatasetBatchBodyIgnoreHiddenDefault = false;
+export const appendAnalysisDatasetBatchBodyFormulaErrorsAsNullDefault = true;
+export const appendAnalysisDatasetBatchBodyFileFormatDefault = `auto`;
+export const appendAnalysisDatasetBatchBodySelectedColumnsItemIndexMin = 1;
+export const appendAnalysisDatasetBatchBodySelectedColumnsItemIndexMax = 65;
+
+export const appendAnalysisDatasetBatchBodySelectedColumnsItemNameRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const appendAnalysisDatasetBatchBodySelectedColumnsItemLabelOneMin = 1;
+export const appendAnalysisDatasetBatchBodySelectedColumnsItemLabelOneMax = 80;
+
+export const appendAnalysisDatasetBatchBodySelectedColumnsItemFieldIdOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const appendAnalysisDatasetBatchBodySelectedColumnsMin = 1;
+export const appendAnalysisDatasetBatchBodySelectedColumnsMax = 64;
+
+export const appendAnalysisDatasetBatchBodyExpectedVersionMin = 1;
+
+export const appendAnalysisDatasetBatchBodyAllowDuplicateContentDefault = false;
+
+export const AppendAnalysisDatasetBatchBody = zod.object({
+  "original_filename": zod.string().min(appendAnalysisDatasetBatchBodyOriginalFilenameMin).max(appendAnalysisDatasetBatchBodyOriginalFilenameMax),
+  "batch_label": zod.string().min(appendAnalysisDatasetBatchBodyBatchLabelMin).max(appendAnalysisDatasetBatchBodyBatchLabelMax).default(appendAnalysisDatasetBatchBodyBatchLabelDefault).describe('本批次业务标签，如 2026-04-A批'),
+  "xlsx": zod.string().min(appendAnalysisDatasetBatchBodyXlsxMin).max(appendAnalysisDatasetBatchBodyXlsxMax).describe('Base64 编码的 .xlsx/.csv/.tsv 文件'),
+  "sheet": zod.string().min(appendAnalysisDatasetBatchBodySheetMin).max(appendAnalysisDatasetBatchBodySheetMax),
+  "header": zod.int().min(appendAnalysisDatasetBatchBodyHeaderMin).max(appendAnalysisDatasetBatchBodyHeaderMax).default(appendAnalysisDatasetBatchBodyHeaderDefault),
+  "header_end": zod.union([zod.int().min(appendAnalysisDatasetBatchBodyHeaderEndOneMin).max(appendAnalysisDatasetBatchBodyHeaderEndOneMax),zod.null()]).optional(),
+  "header_separator": zod.string().min(appendAnalysisDatasetBatchBodyHeaderSeparatorMin).max(appendAnalysisDatasetBatchBodyHeaderSeparatorMax).default(appendAnalysisDatasetBatchBodyHeaderSeparatorDefault),
+  "data_start": zod.union([zod.int().min(appendAnalysisDatasetBatchBodyDataStartOneMin).max(appendAnalysisDatasetBatchBodyDataStartOneMax),zod.null()]).optional(),
+  "skip_tail_rows": zod.int().min(appendAnalysisDatasetBatchBodySkipTailRowsMin).max(appendAnalysisDatasetBatchBodySkipTailRowsMax).default(appendAnalysisDatasetBatchBodySkipTailRowsDefault),
+  "fill_merged_cells": zod.boolean().default(appendAnalysisDatasetBatchBodyFillMergedCellsDefault),
+  "ignore_hidden": zod.boolean().default(appendAnalysisDatasetBatchBodyIgnoreHiddenDefault),
+  "formula_errors_as_null": zod.boolean().default(appendAnalysisDatasetBatchBodyFormulaErrorsAsNullDefault),
+  "file_format": zod.enum(['auto', 'xlsx', 'csv', 'tsv']).default(appendAnalysisDatasetBatchBodyFileFormatDefault),
+  "selected_columns": zod.array(zod.object({
+  "index": zod.int().min(appendAnalysisDatasetBatchBodySelectedColumnsItemIndexMin).max(appendAnalysisDatasetBatchBodySelectedColumnsItemIndexMax).describe('原始表格中的 1-based 有效列序号'),
+  "name": zod.string().regex(appendAnalysisDatasetBatchBodySelectedColumnsItemNameRegExp).describe('输出字段名（支持中文与英文）'),
+  "kind": zod.enum(['dimension', 'measure']).describe('字段分类：dimension（维度）或 measure（度量）'),
+  "label": zod.union([zod.string().min(appendAnalysisDatasetBatchBodySelectedColumnsItemLabelOneMin).max(appendAnalysisDatasetBatchBodySelectedColumnsItemLabelOneMax),zod.null()]).optional(),
+  "field_id": zod.union([zod.string().regex(appendAnalysisDatasetBatchBodySelectedColumnsItemFieldIdOneRegExp),zod.null()]).optional()
+}).describe('持久化文件数据集列选择：在列序号/字段名/角色外可附带稳定标识与显示名称。')).min(appendAnalysisDatasetBatchBodySelectedColumnsMin).max(appendAnalysisDatasetBatchBodySelectedColumnsMax),
+  "expected_version": zod.int().min(appendAnalysisDatasetBatchBodyExpectedVersionMin),
+  "allow_duplicate_content": zod.boolean().default(appendAnalysisDatasetBatchBodyAllowDuplicateContentDefault).describe('默认拒绝与现有活跃批次内容（SHA-256）完全一致的重复上传，显式确认后方可追加')
+}).describe('向已有持久文件数据集追加新批次（含乐观锁与重复内容冲突开关）。')
+
+export const AppendAnalysisDatasetBatch200Response = zod.object({
+  "dataset_id": zod.uuid(),
+  "version": zod.int(),
+  "input_version": zod.int(),
+  "batch_id": zod.uuid(),
+  "batch_no": zod.int(),
+  "row_count": zod.int(),
+  "total_rows": zod.int()
+})
+
+export const AppendAnalysisDatasetBatchDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 删除持久化文件数据集中的指定批次并释放底层文件
+ */
+export const DeleteAnalysisDatasetBatchParams = zod.object({
+  "dataset_id": zod.uuid(),
+  "batch_id": zod.uuid()
+})
+
+export const deleteAnalysisDatasetBatchQueryVersionMin = 1;
+
+
+
+export const DeleteAnalysisDatasetBatchQueryParams = zod.object({
+  "version": zod.int().min(deleteAnalysisDatasetBatchQueryVersionMin)
+})
+
+export const DeleteAnalysisDatasetBatch200Response = zod.object({
+  "dataset_id": zod.uuid(),
+  "version": zod.int(),
+  "input_version": zod.int(),
+  "batch_id": zod.uuid(),
+  "batch_no": zod.int(),
+  "row_count": zod.int(),
+  "total_rows": zod.int()
+})
+
+export const DeleteAnalysisDatasetBatchDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')

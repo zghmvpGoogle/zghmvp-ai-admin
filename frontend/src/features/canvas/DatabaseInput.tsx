@@ -179,18 +179,25 @@ export function DatabaseInput(props: Props) {
   const person = props.draft.plan.nodes.some(
     (n) => n.type === 'dataset' && props.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
   )
-  const tables = props.datasets.filter((d) => d.kind === 'external' && !(person && d.person_related))
+  const tables = props.datasets.filter(
+    (d) => (d.kind === 'external' || d.kind === 'file') && !(person && d.person_related),
+  )
   const dataset = tables.find((d) => d.id === id)
   const picker = tables.length ? (
     <ProSelect
-      label="只读外表"
+      label="只读外表与文件集"
       searchable
-      placeholder="选择已授权的外部数据集"
+      placeholder="选择已授权的外部表或持久文件集"
       value={id}
       options={tables.map((d) => ({
         value: d.id,
         label: d.name,
-        description: d.person_related ? '涉人 · 仅按部门汇总' : '非涉人 · 可预览',
+        description:
+          d.kind === 'file'
+            ? `持久文件集 · v${String(d.input_version ?? 1)} · ${String(d.batch_count ?? 1)} 批`
+            : d.person_related
+              ? '涉人 · 仅按部门汇总'
+              : '非涉人 · 可预览',
       }))}
       onChange={select}
     />

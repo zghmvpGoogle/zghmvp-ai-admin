@@ -20,6 +20,7 @@ from pydantic import (
 from app.auth.field_policy import FieldPolicyLevel
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import (
+    AnalysisFileBatchStatus,
     AnalysisProjectRole,
     AnalysisProjectStatus,
     DatasetModelAccessLevel,
@@ -41,8 +42,16 @@ class NodeTypes(Strict):
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
-Kind = Literal["employees", "departments", "external"]
+Kind = Literal["employees", "departments", "external", "file"]
 Classification = Literal["dimension", "measure"]
+
+
+class FieldMeta(Strict):
+    """字段元数据：分离物理列标识、稳定字段标识、显示名称与分析角色（ADR 0024 第二节）。"""
+
+    field_id: FieldName
+    label: Annotated[str, Field(min_length=1, max_length=80)]
+    role: Classification
 
 
 class DatasetGrant(BaseModel):
@@ -62,6 +71,7 @@ class ExternalBinding(BaseModel):
     employee_no_column: Identifier | None = None
     person_related: bool = True
     columns: dict[Identifier, Classification] = Field(min_length=1, max_length=64)
+    field_metadata: dict[Identifier, FieldMeta] = Field(default_factory=dict, max_length=64)
 
     @model_validator(mode="after")
     def validate_binding(self) -> Self:
@@ -69,12 +79,47 @@ class ExternalBinding(BaseModel):
             raise ValueError("字段与保护标记冲突")
         if self.person_related != bool(self.employee_no_column):
             raise ValueError("涉人表必须绑定稳定工号，非涉人表不得绑定工号")
-        if not (self.department_id_column or self.employee_no_column):
-            raise ValueError("必须绑定部门编号列或工号列")
         if {self.department_id_column, self.employee_no_column}.intersection(self.columns):
             raise ValueError("映射键不能作为展示字段")
         if self.department_id_column and self.department_id_column == self.employee_no_column:
             raise ValueError("部门与工号不能使用同一列")
+        if self.field_metadata:
+            if not set(self.field_metadata).issubset(self.columns):
+                raise ValueError("字段元数据引用了未声明的物理列")
+            seen_ids: set[str] = set()
+            for col, meta in self.field_metadata.items():
+                if meta.role != self.columns[col]:
+                    raise ValueError("字段元数据角色必须与列分类一致")
+                if meta.field_id in seen_ids:
+                    raise ValueError("稳定字段标识不能重复")
+                seen_ids.add(meta.field_id)
+        return self
+
+
+class FileBinding(BaseModel):
+    """显式持久化文件数据集结构与批次版本摘要（与临时零落盘 ExcelNode 严格隔离）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    columns: dict[FieldName, Classification] = Field(min_length=1, max_length=64)
+    field_metadata: dict[FieldName, FieldMeta] = Field(default_factory=dict, max_length=64)
+    input_version: int = Field(default=1, ge=1)
+    batch_count: int = Field(default=0, ge=0)
+    total_rows: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_file_binding(self) -> Self:
+        if "suppressed" in self.columns or "persons" in self.columns:
+            raise ValueError("字段与保护标记冲突")
+        if self.field_metadata:
+            if not set(self.field_metadata).issubset(self.columns):
+                raise ValueError("字段元数据引用了未声明的列")
+            seen_ids: set[str] = set()
+            for col, meta in self.field_metadata.items():
+                if meta.role != self.columns[col]:
+                    raise ValueError("字段元数据角色必须与列分类一致")
+                if meta.field_id in seen_ids:
+                    raise ValueError("稳定字段标识不能重复")
+                seen_ids.add(meta.field_id)
         return self
 
 
@@ -83,11 +128,14 @@ class DatasetDefinition(BaseModel):
     schema_version: Literal[1] = 1
     kind: Kind
     external: ExternalBinding | None = None
+    file: FileBinding | None = None
 
     @model_validator(mode="after")
     def check_source(self) -> Self:
         if (self.kind == "external") != (self.external is not None):
             raise ValueError("仅外部表必须提供映射和分类")
+        if (self.kind == "file") != (self.file is not None):
+            raise ValueError("仅文件数据集必须提供文件列结构")
         return self
 
 
@@ -115,10 +163,15 @@ class DatasetItem(BaseModel):
     project_id: UUID | None = None
     scope_migration_status: DatasetScopeMigrationStatus = DatasetScopeMigrationStatus.NOT_APPLICABLE
     columns: dict[str, Classification]
+    field_metadata: dict[str, FieldMeta] = Field(default_factory=dict)
     group_by: list[str]
     filterable: list[str]
     masked_columns: list[str] = Field(default_factory=list)
     person_related: bool
+    has_department_mapping: bool = True
+    input_version: int | None = None
+    batch_count: int | None = None
+    total_rows: int | None = None
     can_edit: bool
     management: DatasetSave | None = None
 
@@ -639,3 +692,98 @@ class DatasetPolicyList(Strict):
 class DatasetPolicyReplace(Strict):
     version: int = Field(ge=1)
     policies: list[DatasetPolicyInput] = Field(max_length=200)
+
+
+class FileColumnSelection(ExcelSelectedColumn):
+    """持久化文件数据集列选择：在列序号/字段名/角色外可附带稳定标识与显示名称。"""
+
+    label: Annotated[str, Field(min_length=1, max_length=80)] | None = None
+    field_id: FieldName | None = None
+
+
+class FileDatasetUploadBase(Strict):
+    """持久文件上传共享参数（与临时 ExcelInspection 使用同一隔离无网解析器）。"""
+
+    original_filename: Annotated[str, Field(min_length=1, max_length=255)]
+    batch_label: Name = Field(default="批次 1", description="本批次业务标签，如 2026-04-A批")
+    xlsx: str = Field(min_length=1, max_length=2796204, repr=False, description="Base64 编码的 .xlsx/.csv/.tsv 文件")
+    sheet: str = Field(min_length=1, max_length=31)
+    header: int = Field(1, ge=1, le=100)
+    header_end: int | None = Field(None, ge=1, le=100)
+    header_separator: str = Field("_", min_length=1, max_length=8)
+    data_start: int | None = Field(None, ge=2, le=200)
+    skip_tail_rows: int = Field(0, ge=0, le=50)
+    fill_merged_cells: bool = True
+    ignore_hidden: bool = False
+    formula_errors_as_null: bool = True
+    file_format: Literal["auto", "xlsx", "csv", "tsv"] = "auto"
+    selected_columns: list[FileColumnSelection] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> Self:
+        end = self.header_end if self.header_end is not None else self.header
+        if end < self.header:
+            raise ValueError("表头结束行不能小于表头起始行")
+        if self.data_start is not None and self.data_start <= end:
+            raise ValueError("数据起始行必须位于表头结束行之后")
+        return self
+
+
+class FileDatasetCreate(FileDatasetUploadBase):
+    """用户显式选择「保存为可复用文件数据集」时的请求体。"""
+
+    name: Name
+    project_id: UUID | None = None
+    policies: list[DatasetPolicyInput] = Field(default_factory=list, max_length=200)
+
+
+class FileBatchAppend(FileDatasetUploadBase):
+    """向已有持久文件数据集追加新批次（含乐观锁与重复内容冲突开关）。"""
+
+    expected_version: int = Field(ge=1)
+    allow_duplicate_content: bool = Field(
+        default=False,
+        description="默认拒绝与现有活跃批次内容（SHA-256）完全一致的重复上传，显式确认后方可追加",
+    )
+
+
+class FileBatchItem(Strict):
+    id: UUID
+    batch_no: int
+    batch_label: str
+    input_version: int
+    status: AnalysisFileBatchStatus
+    original_filename: str
+    file_format: Literal["xlsx", "csv", "tsv"]
+    row_count: int
+    size_bytes: int
+    source_sha256: str
+    created_at: datetime
+
+
+class FileBatchList(Strict):
+    dataset_id: UUID
+    dataset_version: int
+    input_version: int
+    total_rows: int
+    items: list[FileBatchItem]
+
+
+class FileDatasetChange(Strict):
+    id: UUID
+    version: int
+    input_version: int
+    batch_id: UUID
+    batch_no: int
+    row_count: int
+    total_rows: int
+
+
+class FileBatchChange(Strict):
+    dataset_id: UUID
+    version: int
+    input_version: int
+    batch_id: UUID
+    batch_no: int
+    row_count: int
+    total_rows: int

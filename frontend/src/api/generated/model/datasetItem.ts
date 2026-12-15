@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DatasetItemColumns } from './datasetItemColumns';
+import type { DatasetItemFieldMetadata } from './datasetItemFieldMetadata';
 import type { DatasetItemKind } from './datasetItemKind';
 import type { DatasetSave } from './datasetSave';
 import type { DatasetScopeMigrationStatus } from './datasetScopeMigrationStatus';
@@ -17,10 +18,15 @@ export interface DatasetItem {
   project_id?: string | null;
   scope_migration_status?: DatasetScopeMigrationStatus;
   columns: DatasetItemColumns;
+  field_metadata?: DatasetItemFieldMetadata;
   group_by: string[];
   filterable: string[];
   masked_columns?: string[];
   person_related: boolean;
+  has_department_mapping?: boolean;
+  input_version?: number | null;
+  batch_count?: number | null;
+  total_rows?: number | null;
   can_edit: boolean;
   management?: DatasetSave | null;
 }

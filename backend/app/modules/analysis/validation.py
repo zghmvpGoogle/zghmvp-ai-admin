@@ -73,11 +73,14 @@ from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, DEPARTMENT_NAME, ROW_DEPARTMENT, Limits, View
 from app.modules.analysis import excel, runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.file_datasets_service import load_file_dataset_frame
 from app.modules.analysis.results import PortResults
 from app.modules.analysis.schemas import (
     Classification,
     DatasetDefinition,
     ExternalBinding,
+    FieldMeta,
+    FileBinding,
 )
 from app.modules.data_sources.service import extract_analysis_columns
 
@@ -88,6 +91,7 @@ _READ = {
     "employees": USER_EMPLOYEE_READ,
     "departments": ORG_DEPARTMENT_READ,
     "external": ANALYSIS_DATASET_READ,
+    "file": ANALYSIS_DATASET_READ,
 }
 
 
@@ -102,6 +106,63 @@ def has_permission(ctx: TenantContext, permission: str) -> bool:
     return not ctx.is_support_session and ctx.grants.has_permission_anywhere(permission)
 
 
+def all_columns_for_definition(definition: DatasetDefinition) -> list[str]:
+    if definition.external:
+        return list(definition.external.columns)
+    if definition.file:
+        return list(definition.file.columns)
+    return list(BUILTIN_FIELDS[definition.kind])
+
+
+def file_fields_for_binding(
+    binding: FileBinding,
+    *,
+    policy_access: EffectiveDatasetAccess | None = None,
+) -> dict[str, Classification]:
+    base = dict(binding.columns)
+    if policy_access is None or policy_access.uses_legacy_object_grants:
+        return base
+    visible: dict[str, Classification] = {}
+    for col, cls in base.items():
+        lvl = policy_access.field_levels.get(col, FieldPolicyLevel.PLAIN)
+        if lvl is FieldPolicyLevel.HIDE:
+            continue
+        visible[col] = "dimension" if lvl is FieldPolicyLevel.MASK else cls
+    return visible
+
+
+def visible_fields_for_definition(
+    definition: DatasetDefinition,
+    *,
+    policy_access: EffectiveDatasetAccess | None = None,
+) -> dict[str, Classification]:
+    if definition.external:
+        return external_fields_for_binding(definition.external, policy_access=policy_access)
+    if definition.file:
+        return file_fields_for_binding(definition.file, policy_access=policy_access)
+    return builtin_fields_for_kind(definition.kind, policy_access=policy_access)
+
+
+def field_metadata_for_definition(
+    definition: DatasetDefinition,
+    visible_fields: dict[str, Classification],
+) -> dict[str, FieldMeta]:
+    declared: dict[str, FieldMeta] = {}
+    if definition.external:
+        declared = dict(definition.external.field_metadata)
+    elif definition.file:
+        declared = dict(definition.file.field_metadata)
+    result: dict[str, FieldMeta] = {}
+    for col, role in visible_fields.items():
+        if col in declared:
+            meta = declared[col]
+            result[col] = FieldMeta(field_id=meta.field_id, label=meta.label, role=role)
+        else:
+            default_label = "部门" if col == "department_name" else ("部门名称" if col == "name" else col)
+            result[col] = FieldMeta(field_id=col, label=default_label, role=role)
+    return result
+
+
 def readable(
     ctx: TenantContext,
     definition: DatasetDefinition,
@@ -112,17 +173,24 @@ def readable(
         return False
     if definition.kind == "employees" and not has_permission(ctx, ORG_DEPARTMENT_READ):
         return False
+    if definition.kind == "file":
+        return True
     if binding := definition.external:
         if binding.employee_no_column and not has_permission(ctx, USER_EMPLOYEE_READ):
             return False
-        # 五级策略下，非涉人外部表若经显式整表或业务键限行授权，不再强求组织部门读权；
+        # 五级策略下，无部门列的非涉人市场表或经显式整表/业务键限行授权的非涉人外表不再强求组织部门读权；
         # 涉人表与部门域等效范围仍严格要求 ORG_DEPARTMENT_READ。
-        needs_dept_perm = (
-            binding.person_related
-            or policy_access is None
-            or policy_access.uses_legacy_object_grants
-            or policy_access.requires_department_domain
-        )
+        if not binding.person_related and not binding.department_id_column:
+            needs_dept_perm = policy_access is not None and (
+                policy_access.uses_legacy_object_grants or policy_access.requires_department_domain
+            )
+        else:
+            needs_dept_perm = (
+                binding.person_related
+                or policy_access is None
+                or policy_access.uses_legacy_object_grants
+                or policy_access.requires_department_domain
+            )
         if needs_dept_perm and not has_permission(ctx, ORG_DEPARTMENT_READ):
             return False
     return True
@@ -273,6 +341,7 @@ async def external_view(
     execution_permissions: tuple[str, ...] = (),
     *,
     structure_only: bool = False,
+    validate_only: bool = False,
     policy_access: EffectiveDatasetAccess | None = None,
     dataset_id: UUID | None = None,
 ) -> tuple[pl.DataFrame, frozenset[str]]:
@@ -408,8 +477,12 @@ async def external_view(
         tagged = filtered.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
         return tagged, frozenset({scope_tag})
 
+    if validate_only and not binding.person_related and not dept:
+        # 无部门列非涉人市场表建集核验：已完成连接、白名单表、列存在与度量数值类型检查，读取仍受五级策略约束。
+        return frame.clear(), frozenset()
+
     if not dept:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射")
+        raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射或显式业务范围策略")
     departments = sa.select(sa.cast(Department.id, sa.String))
     _validate_keys(frame, dept, [str(n) for n in await db.scalars(departments)])
     visible = departments.where(
@@ -484,7 +557,7 @@ async def _load(
         raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
     definition = DatasetDefinition.model_validate(row.definition)
     kind = definition.kind
-    all_cols = list(definition.external.columns) if definition.external else list(BUILTIN_FIELDS[kind])
+    all_cols = all_columns_for_definition(definition)
     required_op = "read" if structure_only else "run"
     policy_access = await evaluate_dataset_access(
         db,
@@ -530,6 +603,31 @@ async def _load(
         else:
             fields.append(ROW_DEPARTMENT)
         return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column, allowed)
+
+    if file_binding := definition.file:
+        if policy_access.uses_legacy_object_grants or policy_access.requires_department_domain:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "文件数据集须通过显式整表或业务键策略授权")
+        file_fields = file_fields_for_binding(file_binding, policy_access=policy_access)
+        if not file_fields:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该数据集上没有可见字段")
+        frame = await load_file_dataset_frame(
+            ctx,
+            db,
+            dataset_id=row.id,
+            binding=file_binding,
+            settings=settings,
+            max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
+            structure_only=structure_only,
+        )
+        scope_tag = f"scope:{row.id}"
+        frame = frame.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+        filtered = _apply_policy_or_error(
+            frame,
+            policy_access,
+            preserve_internal_columns=(ROW_DEPARTMENT,),
+        )
+        selected = [*file_fields, ROW_DEPARTMENT]
+        return _input(ctx, filtered.select(selected), file_fields, None, frozenset({scope_tag}))
 
     builtin_fields = builtin_fields_for_kind(kind, policy_access=policy_access)
     if not builtin_fields:
@@ -739,7 +837,7 @@ async def authorized_dependency(
     if not dataset or not has_permission(ctx, ANALYSIS_DATASET_READ):
         return None
     definition = DatasetDefinition.model_validate(dataset.definition)
-    all_cols = list(definition.external.columns) if definition.external else list(BUILTIN_FIELDS[definition.kind])
+    all_cols = all_columns_for_definition(definition)
     policy_access = await evaluate_dataset_access(
         db,
         ctx=ctx,
@@ -766,11 +864,7 @@ async def authorized_dependency(
         return None
     if not readable(ctx, definition, policy_access=policy_access):
         return None
-    visible_fields = (
-        external_fields_for_binding(definition.external, policy_access=policy_access)
-        if definition.external
-        else builtin_fields_for_kind(definition.kind, policy_access=policy_access)
-    )
+    visible_fields = visible_fields_for_definition(definition, policy_access=policy_access)
     if not visible_fields:
         return None
     return definition

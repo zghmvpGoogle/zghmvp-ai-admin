@@ -257,7 +257,9 @@ function NodeForm({
       submit={submit}
       error={error}
       action={readOnly ? undefined : receiptFailed ? '补交回执' : '应用'}
-      large={code || (n.type === 'dataset' && selectedDataset?.kind === 'external')}
+      large={
+        code || (n.type === 'dataset' && (selectedDataset?.kind === 'external' || selectedDataset?.kind === 'file'))
+      }
     >
       {spec.deprecated && (
         <p
@@ -465,9 +467,11 @@ function NodeForm({
           />
         </div>
       )}
-      {n.type === 'dataset' && selectedDataset?.kind === 'external' && !readOnly && (
-        <DatabaseFields key={`${selectedDataset.id}-${String(selectedDataset.version)}`} dataset={selectedDataset} />
-      )}
+      {n.type === 'dataset' &&
+        (selectedDataset?.kind === 'external' || selectedDataset?.kind === 'file') &&
+        !readOnly && (
+          <DatabaseFields key={`${selectedDataset.id}-${String(selectedDataset.version)}`} dataset={selectedDataset} />
+        )}
       {ready && pivotWarning && <p className="text-sm text-muted">{pivotWarning}</p>}
     </Dialog>
   )

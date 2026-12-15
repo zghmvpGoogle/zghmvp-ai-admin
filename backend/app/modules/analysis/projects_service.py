@@ -45,7 +45,7 @@ from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantGranteeType
 from app.modules.analysis import schemas as dto
-from app.modules.analysis.validation import has_permission, require_permission
+from app.modules.analysis.validation import all_columns_for_definition, has_permission, require_permission
 
 
 async def _resolve_grantee_names(
@@ -508,11 +508,10 @@ async def replace_dataset_policies(
     is_org_or_person = definition.kind in ("employees", "departments") or bool(
         definition.external and definition.external.person_related
     )
-    known_columns = (
-        set(definition.external.columns)
-        if definition.external
-        else ({"department_name"} if definition.kind == "employees" else {"name"})
+    has_no_dept_column = definition.kind == "file" or bool(
+        definition.external and not definition.external.person_related and not definition.external.department_id_column
     )
+    known_columns = set(all_columns_for_definition(definition))
 
     # 校验策略唯一键、项目存在性、主体存在性、业务限行配置与涉人/组织保护红线
     seen_keys: set[tuple[UUID | None, ObjectGrantGranteeType, UUID, DatasetPolicyEffect]] = set()
@@ -536,6 +535,11 @@ async def replace_dataset_policies(
             raise AppError(
                 ErrorCode.VALIDATION_FAILED,
                 "涉人或内部组织数据集必须维持逐部门域保护，禁止放宽为整表或业务键范围",
+            )
+        if has_no_dept_column and policy.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "无内部部门列的数据集不支持部门域限行，请使用整表或业务键限行策略",
             )
         raw_cfg = policy.row_scope_config.model_dump(mode="json", exclude_none=True)
         if policy.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY:

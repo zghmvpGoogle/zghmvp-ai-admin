@@ -45,6 +45,7 @@ import type {
   DatasetRename,
   DatasetSave,
   DeleteAnalysisCanvasParams,
+  DeleteAnalysisDatasetBatchParams,
   DeleteAnalysisDatasetParams,
   DiscardAnalysisDraftParams,
   DraftContent,
@@ -55,10 +56,16 @@ import type {
   DraftWrite,
   ErrorResponse,
   ExcelPreview,
+  FileBatchAppend,
+  FileBatchChange,
+  FileBatchList,
+  FileDatasetChange,
+  FileDatasetCreate,
   GetAnalysisDraftParams,
   InspectAnalysisExcelBody,
   ListAnalysisCanvasRunsParams,
   ListAnalysisCanvasesParams,
+  ListAnalysisDatasetBatchesParams,
   ListAnalysisDatasetsParams,
   NodeTypes,
   ProposalRequest,
@@ -1140,6 +1147,422 @@ export const useReplaceAnalysisProjectMembers = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getReplaceAnalysisProjectMembersMutationOptions(options), queryClient);
+    }
+    export type createAnalysisFileDatasetResponse200 = {
+  data: FileDatasetChange
+  status: 200
+}
+
+export type createAnalysisFileDatasetResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type createAnalysisFileDatasetResponseSuccess = (createAnalysisFileDatasetResponse200) & {
+  headers: Headers;
+};
+export type createAnalysisFileDatasetResponseError = (createAnalysisFileDatasetResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAnalysisFileDatasetResponse = (createAnalysisFileDatasetResponseSuccess | createAnalysisFileDatasetResponseError)
+
+export const getCreateAnalysisFileDatasetUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/datasets/file`
+}
+
+/**
+ * @summary 显式保存上传文件为持久化可复用文件数据集
+ */
+export const createAnalysisFileDataset = async (fileDatasetCreate: FileDatasetCreate, options?: RequestInit): Promise<createAnalysisFileDatasetResponse> => {
+
+  return apiFetch<createAnalysisFileDatasetResponse>(getCreateAnalysisFileDatasetUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(fileDatasetCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateAnalysisFileDatasetMutationKey = () => ['createAnalysisFileDataset'] as const;
+
+export const getCreateAnalysisFileDatasetMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisFileDataset>>, TError,CreateAnalysisFileDatasetMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAnalysisFileDataset>>, TError,CreateAnalysisFileDatasetMutationVariables, TContext> => {
+
+const mutationKey = getCreateAnalysisFileDatasetMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnalysisFileDataset>>, CreateAnalysisFileDatasetMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAnalysisFileDataset(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnalysisFileDatasetMutationResult = NonNullable<Awaited<ReturnType<typeof createAnalysisFileDataset>>>
+    export type CreateAnalysisFileDatasetMutationBody = FileDatasetCreate
+    export type CreateAnalysisFileDatasetMutationError = ErrorResponse
+    export type CreateAnalysisFileDatasetMutationVariables = {data: FileDatasetCreate}
+
+    /** @summary 显式保存上传文件为持久化可复用文件数据集 */
+export const useCreateAnalysisFileDataset = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisFileDataset>>, TError,CreateAnalysisFileDatasetMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnalysisFileDataset>>,
+        TError,
+        CreateAnalysisFileDatasetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAnalysisFileDatasetMutationOptions(options), queryClient);
+    }
+    export type listAnalysisDatasetBatchesResponse200 = {
+  data: FileBatchList
+  status: 200
+}
+
+export type listAnalysisDatasetBatchesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisDatasetBatchesResponseSuccess = (listAnalysisDatasetBatchesResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisDatasetBatchesResponseError = (listAnalysisDatasetBatchesResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisDatasetBatchesResponse = (listAnalysisDatasetBatchesResponseSuccess | listAnalysisDatasetBatchesResponseError)
+
+export const getListAnalysisDatasetBatchesUrl = (datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/datasets/${datasetId}/batches?${stringifiedParams}` : `/api/v1/tenant/analysis/datasets/${datasetId}/batches`
+}
+
+/**
+ * @summary 查看持久化文件数据集的批次与输入版本
+ */
+export const listAnalysisDatasetBatches = async (datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams, options?: RequestInit): Promise<listAnalysisDatasetBatchesResponse> => {
+
+  return apiFetch<listAnalysisDatasetBatchesResponse>(getListAnalysisDatasetBatchesUrl(datasetId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisDatasetBatchesQueryKey = (datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams,) => {
+    return [
+    `/api/v1/tenant/analysis/datasets/${datasetId}/batches`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisDatasetBatchesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError = ErrorResponse>(datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisDatasetBatchesQueryKey(datasetId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>> = ({ signal }) => listAnalysisDatasetBatches(datasetId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: datasetId !== null && datasetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisDatasetBatchesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>>
+export type ListAnalysisDatasetBatchesQueryError = ErrorResponse
+
+
+/** @summary 查看持久化文件数据集的批次与输入版本 */
+export function useListAnalysisDatasetBatches<TData = Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError = ErrorResponse>(
+ datasetId: string,
+    params: undefined |  ListAnalysisDatasetBatchesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisDatasetBatches>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisDatasetBatches>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看持久化文件数据集的批次与输入版本 */
+export function useListAnalysisDatasetBatches<TData = Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError = ErrorResponse>(
+ datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisDatasetBatches>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisDatasetBatches>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看持久化文件数据集的批次与输入版本 */
+export function useListAnalysisDatasetBatches<TData = Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError = ErrorResponse>(
+ datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看持久化文件数据集的批次与输入版本 */
+export function useListAnalysisDatasetBatches<TData = Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError = ErrorResponse>(
+ datasetId: string,
+    params?: ListAnalysisDatasetBatchesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetBatches>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisDatasetBatchesQueryOptions(datasetId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type appendAnalysisDatasetBatchResponse200 = {
+  data: FileBatchChange
+  status: 200
+}
+
+export type appendAnalysisDatasetBatchResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type appendAnalysisDatasetBatchResponseSuccess = (appendAnalysisDatasetBatchResponse200) & {
+  headers: Headers;
+};
+export type appendAnalysisDatasetBatchResponseError = (appendAnalysisDatasetBatchResponseDefault) & {
+  headers: Headers;
+};
+
+export type appendAnalysisDatasetBatchResponse = (appendAnalysisDatasetBatchResponseSuccess | appendAnalysisDatasetBatchResponseError)
+
+export const getAppendAnalysisDatasetBatchUrl = (datasetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/datasets/${datasetId}/batches`
+}
+
+/**
+ * @summary 向持久化文件数据集追加批次（含结构与重复内容冲突校验）
+ */
+export const appendAnalysisDatasetBatch = async (datasetId: string,
+    fileBatchAppend: FileBatchAppend, options?: RequestInit): Promise<appendAnalysisDatasetBatchResponse> => {
+
+  return apiFetch<appendAnalysisDatasetBatchResponse>(getAppendAnalysisDatasetBatchUrl(datasetId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(fileBatchAppend)
+  }
+);}
+
+
+
+
+
+export const getAppendAnalysisDatasetBatchMutationKey = () => ['appendAnalysisDatasetBatch'] as const;
+
+export const getAppendAnalysisDatasetBatchMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof appendAnalysisDatasetBatch>>, TError,AppendAnalysisDatasetBatchMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof appendAnalysisDatasetBatch>>, TError,AppendAnalysisDatasetBatchMutationVariables, TContext> => {
+
+const mutationKey = getAppendAnalysisDatasetBatchMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof appendAnalysisDatasetBatch>>, AppendAnalysisDatasetBatchMutationVariables> = (props) => {
+          const {datasetId,data} = props ?? {};
+
+          return  appendAnalysisDatasetBatch(datasetId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AppendAnalysisDatasetBatchMutationResult = NonNullable<Awaited<ReturnType<typeof appendAnalysisDatasetBatch>>>
+    export type AppendAnalysisDatasetBatchMutationBody = FileBatchAppend
+    export type AppendAnalysisDatasetBatchMutationError = ErrorResponse
+    export type AppendAnalysisDatasetBatchMutationVariables = {datasetId: string;data: FileBatchAppend}
+
+    /** @summary 向持久化文件数据集追加批次（含结构与重复内容冲突校验） */
+export const useAppendAnalysisDatasetBatch = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof appendAnalysisDatasetBatch>>, TError,AppendAnalysisDatasetBatchMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof appendAnalysisDatasetBatch>>,
+        TError,
+        AppendAnalysisDatasetBatchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAppendAnalysisDatasetBatchMutationOptions(options), queryClient);
+    }
+    export type deleteAnalysisDatasetBatchResponse200 = {
+  data: FileBatchChange
+  status: 200
+}
+
+export type deleteAnalysisDatasetBatchResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type deleteAnalysisDatasetBatchResponseSuccess = (deleteAnalysisDatasetBatchResponse200) & {
+  headers: Headers;
+};
+export type deleteAnalysisDatasetBatchResponseError = (deleteAnalysisDatasetBatchResponseDefault) & {
+  headers: Headers;
+};
+
+export type deleteAnalysisDatasetBatchResponse = (deleteAnalysisDatasetBatchResponseSuccess | deleteAnalysisDatasetBatchResponseError)
+
+export const getDeleteAnalysisDatasetBatchUrl = (datasetId: string,
+    batchId: string,
+    params: DeleteAnalysisDatasetBatchParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/datasets/${datasetId}/batches/${batchId}?${stringifiedParams}` : `/api/v1/tenant/analysis/datasets/${datasetId}/batches/${batchId}`
+}
+
+/**
+ * @summary 删除持久化文件数据集中的指定批次并释放底层文件
+ */
+export const deleteAnalysisDatasetBatch = async (datasetId: string,
+    batchId: string,
+    params: DeleteAnalysisDatasetBatchParams, options?: RequestInit): Promise<deleteAnalysisDatasetBatchResponse> => {
+
+  return apiFetch<deleteAnalysisDatasetBatchResponse>(getDeleteAnalysisDatasetBatchUrl(datasetId,batchId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAnalysisDatasetBatchMutationKey = () => ['deleteAnalysisDatasetBatch'] as const;
+
+export const getDeleteAnalysisDatasetBatchMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisDatasetBatch>>, TError,DeleteAnalysisDatasetBatchMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisDatasetBatch>>, TError,DeleteAnalysisDatasetBatchMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAnalysisDatasetBatchMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAnalysisDatasetBatch>>, DeleteAnalysisDatasetBatchMutationVariables> = (props) => {
+          const {datasetId,batchId,params} = props ?? {};
+
+          return  deleteAnalysisDatasetBatch(datasetId,batchId,params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAnalysisDatasetBatchMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAnalysisDatasetBatch>>>
+
+    export type DeleteAnalysisDatasetBatchMutationError = ErrorResponse
+    export type DeleteAnalysisDatasetBatchMutationVariables = {datasetId: string;batchId: string;params: DeleteAnalysisDatasetBatchParams}
+
+    /** @summary 删除持久化文件数据集中的指定批次并释放底层文件 */
+export const useDeleteAnalysisDatasetBatch = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisDatasetBatch>>, TError,DeleteAnalysisDatasetBatchMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAnalysisDatasetBatch>>,
+        TError,
+        DeleteAnalysisDatasetBatchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAnalysisDatasetBatchMutationOptions(options), queryClient);
     }
     export type renameAnalysisDatasetResponse200 = {
   data: DatasetChange

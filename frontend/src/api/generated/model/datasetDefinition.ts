@@ -6,9 +6,11 @@
  */
 import type { DatasetDefinitionKind } from './datasetDefinitionKind';
 import type { ExternalBinding } from './externalBinding';
+import type { FileBinding } from './fileBinding';
 
 export interface DatasetDefinition {
   schema_version?: 1;
   kind: DatasetDefinitionKind;
   external?: ExternalBinding | null;
+  file?: FileBinding | null;
 }

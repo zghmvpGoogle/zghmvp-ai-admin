@@ -56,6 +56,13 @@ from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, SqlNode, r
 from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.file_datasets_service import (
+    append_dataset_batch,
+    create_file_dataset,
+    delete_dataset_batch,
+    list_dataset_batches,
+    release_all_dataset_file_batches,
+)
 from app.modules.analysis.projects_service import (
     create_project,
     get_project,
@@ -88,15 +95,14 @@ from app.modules.analysis.schemas import (
 )
 from app.modules.analysis.stream import RunStream
 from app.modules.analysis.validation import (
-    BUILTIN_FIELDS,
     CANVAS_OBJECT,
     DATASET_OBJECT,
     NodeLog,
+    all_columns_for_definition,
     analysis_limits,
     authorized_dependencies,
     authorized_dependency,
     authorized_sources,
-    builtin_fields_for_kind,
     canvas_access,
     check_constants,
     check_draft_sources,
@@ -105,8 +111,8 @@ from app.modules.analysis.validation import (
     draft_base,
     draft_owner,
     evaluate,
-    external_fields_for_binding,
     external_view,
+    field_metadata_for_definition,
     has_permission,
     invalid_plan,
     load_canvas,
@@ -115,21 +121,26 @@ from app.modules.analysis.validation import (
     require_permission,
     stored_plan,
     validate_candidate,
+    visible_fields_for_definition,
 )
 from app.modules.audit import service as audit_service
 
 __all__ = [
     "NODE_TYPES_EXAMPLE",
     "analysis_snapshot",
+    "append_dataset_batch",
     "canvases",
     "change",
+    "create_file_dataset",
     "create_project",
+    "delete_dataset_batch",
     "describe_analysis",
     "discard_draft",
     "get_canvas",
     "get_draft",
     "get_project",
     "list_canvas_runs",
+    "list_dataset_batches",
     "list_dataset_policies",
     "list_datasets",
     "list_projects",
@@ -216,6 +227,7 @@ async def list_datasets(
     platform: AsyncSession,
     *,
     project_id: UUID | None = None,
+    manage_view: bool = False,
 ) -> DatasetList:
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
@@ -226,11 +238,25 @@ async def list_datasets(
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
     manage = has_permission(ctx, ANALYSIS_DATASET_MANAGE)
+    if manage_view and not manage:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "管理视图需要数据集管理权限")
+    project_access_cache: dict[UUID, tuple[bool, bool]] = {}
+
+    async def _owner_project_access(pid: UUID) -> tuple[bool, bool]:
+        cached = project_access_cache.get(pid)
+        if cached is not None:
+            return cached
+        res = await evaluate_project_access(db, ctx=ctx, project_id=pid)
+        pair = (res.can_read, res.can_edit_assets)
+        project_access_cache[pid] = pair
+        return pair
+
     items = []
     for row in await db.scalars(sa.select(AnalysisDataset).order_by(AnalysisDataset.name, AnalysisDataset.id)):
         definition = DatasetDefinition.model_validate(row.definition)
         binding = definition.external
-        all_cols = list(binding.columns) if binding else list(BUILTIN_FIELDS[definition.kind])
+        file_binding = definition.file
+        all_cols = all_columns_for_definition(definition)
         policy_access = await evaluate_dataset_access(
             db,
             ctx=ctx,
@@ -239,28 +265,49 @@ async def list_datasets(
             required_operation="read",
             all_columns=all_cols,
         )
+        can_manage_this = manage and (not binding or has_permission(ctx, DATA_SOURCE_MANAGE))
+        owner_proj_can_read = True
+        owner_proj_can_edit = True
+        if row.project_id is not None:
+            owner_proj_can_read, owner_proj_can_edit = await _owner_project_access(row.project_id)
+        can_manage_in_scope = (
+            manage_view
+            and can_manage_this
+            and owner_proj_can_read
+            and (project_id is None or row.project_id == project_id)
+        )
         if not policy_access.allowed:
-            continue
-        if policy_access.uses_legacy_object_grants:
-            access = await check_object_access(
-                db,
-                ctx=ctx,
-                object_type=DATASET_OBJECT,
-                object_id=row.id,
-                owner_employee_id=row.owner_employee_id,
-                manage_permission=ANALYSIS_DATASET_MANAGE,
-            )
-            if not access.can_read:
+            if not can_manage_in_scope:
                 continue
-            can_edit_item = access.can_edit
+            can_edit_item = owner_proj_can_edit
+            fields = visible_fields_for_definition(definition, policy_access=None)
+            masked: list[str] = []
         else:
-            can_edit_item = manage or (
-                row.owner_employee_id == ctx.employee_id and "edit" in policy_access.allowed_operations
-            )
-        if not readable(ctx, definition, policy_access=policy_access):
-            continue
+            if policy_access.uses_legacy_object_grants:
+                access = await check_object_access(
+                    db,
+                    ctx=ctx,
+                    object_type=DATASET_OBJECT,
+                    object_id=row.id,
+                    owner_employee_id=row.owner_employee_id,
+                    manage_permission=ANALYSIS_DATASET_MANAGE,
+                )
+                if not access.can_read:
+                    if not can_manage_in_scope:
+                        continue
+                    can_edit_item = owner_proj_can_edit
+                else:
+                    can_edit_item = access.can_edit
+            else:
+                can_edit_item = (manage and owner_proj_can_edit) or (
+                    row.owner_employee_id == ctx.employee_id and "edit" in policy_access.allowed_operations
+                )
+            if not readable(ctx, definition, policy_access=policy_access) and not can_manage_in_scope:
+                continue
+            fields = visible_fields_for_definition(definition, policy_access=policy_access)
+            masked = sorted(col for col in policy_access.masked_columns if col in fields)
         management = None
-        if manage and (not binding or has_permission(ctx, DATA_SOURCE_MANAGE)):
+        if can_manage_this and owner_proj_can_read and definition.kind != "file":
             grants = await grant_names(ctx, db, DATASET_OBJECT, row.id)
             management = DatasetSave(
                 id=row.id,
@@ -270,15 +317,14 @@ async def list_datasets(
                 version=row.version,
                 grants=grants,
             )
-        fields = (
-            external_fields_for_binding(binding, policy_access=policy_access)
-            if binding
-            else builtin_fields_for_kind(definition.kind, policy_access=policy_access)
-        )
         if not fields:
             continue
-        person = binding.person_related if binding else definition.kind != "departments"
-        masked = sorted(col for col in policy_access.masked_columns if col in fields)
+        person = binding.person_related if binding else (definition.kind == "employees")
+        has_dept_mapping = (
+            bool(binding.department_id_column or binding.employee_no_column)
+            if binding
+            else definition.kind in ("employees", "departments")
+        )
         items.append(
             DatasetItem(
                 id=row.id,
@@ -288,8 +334,13 @@ async def list_datasets(
                 project_id=row.project_id,
                 scope_migration_status=DatasetScopeMigrationStatus(row.scope_migration_status),
                 columns=fields,
+                field_metadata=field_metadata_for_definition(definition, fields),
                 group_by=dimensions(fields),
                 person_related=person,
+                has_department_mapping=has_dept_mapping,
+                input_version=file_binding.input_version if file_binding else None,
+                batch_count=file_binding.batch_count if file_binding else None,
+                total_rows=file_binding.total_rows if file_binding else None,
                 filterable=[] if person else list(fields),
                 masked_columns=masked,
                 can_edit=can_edit_item,
@@ -359,16 +410,26 @@ async def save(
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_DATASET_MANAGE, clock=clock)
     ).ctx
     definition = payload.definition
+    if definition.kind == "file":
+        raise AppError(ErrorCode.VALIDATION_FAILED, "持久化文件数据集请通过文件保存接口创建与管理批次")
     if not readable(ctx, definition):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问底层业务视图")
     if payload.id:
         row = await _locked(db, payload.id, ctx)
+        existing_def = DatasetDefinition.model_validate(row.definition)
+        if existing_def.kind == "file":
+            raise AppError(ErrorCode.VALIDATION_FAILED, "持久化文件数据集请通过重命名或批次接口维护")
         _check_version(row, payload.version)
-        if payload.project_id is not None and payload.project_id != row.project_id:
-            proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
-            if not proj.can_edit_assets:
-                raise AppError(ErrorCode.PERMISSION_DENIED, "无权将数据集归属到目标项目")
-        row.project_id = payload.project_id
+        if "project_id" in payload.model_fields_set and payload.project_id != row.project_id:
+            if row.project_id is not None:
+                old_proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+                if not old_proj.can_edit_assets:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权将数据集移出原项目")
+            if payload.project_id is not None:
+                proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+                if not proj.can_edit_assets:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "无权将数据集归属到目标项目")
+            row.project_id = payload.project_id
         row.version += 1
     else:
         if payload.version is not None:
@@ -383,7 +444,11 @@ async def save(
         raise AppError(ErrorCode.PERMISSION_DENIED, "外表配置需要数据源管理权限")
     await _validate_grants(db, payload.grants)
     if binding:
-        await external_view(ctx, db, binding, box, settings)
+        is_deptless_market = (not binding.person_related) and (not binding.department_id_column)
+        await external_view(ctx, db, binding, box, settings, validate_only=is_deptless_market)
+        if is_deptless_market and row.scope_migration_status == DatasetScopeMigrationStatus.NOT_APPLICABLE.value:
+            # 无部门列的外部市场表强制纳入五级策略管理，绝不回退旧对象授权，未授策略前一律拒绝读取。
+            row.scope_migration_status = DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value
     row.name = payload.name
     row.source_id = binding.source_id if binding else None
     row.definition = definition.model_dump(mode="json")
@@ -423,6 +488,11 @@ async def change(
             raise AppError(ErrorCode.PERMISSION_DENIED, "删除外表需要数据源管理权限")
         if await db.scalar(sa.select(CanvasDataset.canvas_id).where(CanvasDataset.dataset_id == dataset_id).limit(1)):
             raise AppError(ErrorCode.VALIDATION_FAILED, "请先解除画布对数据集的引用")
+        existing_def = DatasetDefinition.model_validate(row.definition)
+        if existing_def.kind == "file":
+            await release_all_dataset_file_batches(
+                db, tenant_id=ctx.tenant_id, dataset_id=row.id, now=read_clock(clock)
+            )
         await delete_object_grants(db, object_type=DATASET_OBJECT, object_id=row.id)
         await db.delete(row)
     await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_WRITE, dataset_id)
@@ -505,7 +575,7 @@ async def analysis_snapshot(
             continue
         definition = DatasetDefinition.model_validate(row.definition)
         binding = definition.external
-        all_cols = list(binding.columns) if binding else list(BUILTIN_FIELDS[definition.kind])
+        all_cols = all_columns_for_definition(definition)
         policy_access = await evaluate_dataset_access(
             db,
             ctx=ctx,
@@ -516,11 +586,7 @@ async def analysis_snapshot(
         )
         if not policy_access.allowed:
             continue
-        fields = (
-            external_fields_for_binding(binding, policy_access=policy_access)
-            if binding
-            else builtin_fields_for_kind(definition.kind, policy_access=policy_access)
-        )
+        fields = visible_fields_for_definition(definition, policy_access=policy_access)
         if not fields:
             continue
         datasets.append(
