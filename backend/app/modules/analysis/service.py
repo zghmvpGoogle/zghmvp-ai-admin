@@ -63,6 +63,7 @@ from app.modules.analysis.file_datasets_service import (
     list_dataset_batches,
     release_all_dataset_file_batches,
 )
+from app.modules.analysis.node_evidence import EvidenceContext
 from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.projects_service import (
     create_project,
@@ -107,6 +108,7 @@ from app.modules.analysis.validation import (
     canvas_access,
     check_constants,
     check_draft_sources,
+    collect_source_refs,
     dataset_versions,
     dimensions,
     draft_base,
@@ -1349,6 +1351,7 @@ async def _run(
         clock=clock,
         project_id=project_id,
     )
+    source_refs = await collect_source_refs(db, graph)
     other_sources = {
         k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
     }
@@ -1364,10 +1367,21 @@ async def _run(
         execution_permissions=org_exec_perms,
         raise_on_denied=True,
     )
+    source_full_counts: dict[UUID, int] = {}
     if sample_size is not None:
         ((key, source),) = views.items()
+        if source.person_key is None:
+            source_full_counts[key] = source.frame.height
         # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
         views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
+    execution_mode: dto.ExecutionMode = "schema_only" if schema_only else "sample_preview" if candidate else "full"
+    evidence_context = EvidenceContext(
+        run_id=str(request.run_id),
+        execution_mode=execution_mode,
+        source_refs=source_refs,
+        sample_size=sample_size,
+        source_full_counts=source_full_counts,
+    )
     binding = None
     execution = None
     if not schema_only:
@@ -1411,6 +1425,7 @@ async def _run(
             tracker=tracker,
             other_sources=other_sources,
             org_lookups=org_lookups,
+            evidence_context=evidence_context,
         )
         if binding is not None:
             evidence.attach_evidence(result, plan, box, binding, clock)
@@ -1440,6 +1455,7 @@ async def _run(
             logs,
             other_sources=other_sources,
             org_lookups=org_lookups,
+            evidence_context=evidence_context,
         )
         success = True
         return result

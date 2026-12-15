@@ -7,6 +7,7 @@ import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
 import { formatNumber } from '@/lib/format'
 import { modes, protection, rowSummary, type Display, type PortResult, type Step } from './model'
+import { extractNodeEvidence, NodeEvidencePanel, type PortResultWithEvidence } from './NodeEvidencePanel'
 import { stateLabels } from './run'
 import { formatDataType } from './schema'
 
@@ -385,7 +386,7 @@ export function ResultPanel({
 }: {
   node?: Step
   label?: string
-  result?: PortResult
+  result?: PortResultWithEvidence
   input?: boolean
   status?: NodeStatus
   allProgress?: NodeStatus[]
@@ -436,6 +437,7 @@ export function ResultPanel({
           ? '正在等待端口结果…'
           : undefined
   const state = status ? stateLabels[status.state] : undefined
+  const nodeEvidence = extractNodeEvidence(result)
 
   const renderContent = () => {
     if (view === '数据') {
@@ -450,6 +452,9 @@ export function ResultPanel({
               {showSchemaNotice && <span>当前仅有列结构，运行后可查看数据。</span>}
               {showIssueNotice && <span role="status">{issue}</span>}
             </div>
+          )}
+          {!message && !stale && nodeEvidence && (
+            <NodeEvidencePanel evidence={nodeEvidence} displayedRows={result?.rows.length} compact />
           )}
           {message ? (
             <p role="status" className="m-auto px-3 py-4 text-center text-muted">
@@ -508,6 +513,7 @@ export function ResultPanel({
         {allProgress && allProgress.length > 0 && !stale && (
           <RunProgressList progress={allProgress} nodeNames={nodeNames} locateNode={locateNode} />
         )}
+        {!stale && nodeEvidence && <NodeEvidencePanel evidence={nodeEvidence} displayedRows={result?.rows.length} />}
       </div>
     )
   }

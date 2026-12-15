@@ -6,15 +6,26 @@ from app.engine.analytics.isolation import LimitExceeded
 from app.engine.analytics.nodes import ChartNode, Node
 from app.engine.analytics.plan import State, result_rows
 from app.engine.analytics.sandbox import Limits
+from app.modules.analysis.node_evidence import EvidenceContext, build_node_evidence
 from app.modules.analysis.schemas import AnalysisResult, NodeResult
 from app.modules.analysis.stream import RunStream
 
 
 class PortResults:
-    def __init__(self, graph: PlanGraph, limits: Limits, *, schema_only: bool, stream: RunStream | None) -> None:
+    def __init__(
+        self,
+        graph: PlanGraph,
+        limits: Limits,
+        *,
+        schema_only: bool,
+        stream: RunStream | None,
+        evidence_context: EvidenceContext | None = None,
+    ) -> None:
         self.graph = graph
         self.limits = limits
         self.stream = stream
+        self._evidence_context = evidence_context
+        self._output_counts: dict[Address, int] = {}
         self.facts = None if schema_only else RunFacts(graph, limits.threshold)
         self.remaining = limits.output_bytes
         self.nodes: dict[Address, NodeResult] = {}
@@ -28,11 +39,30 @@ class PortResults:
         if isinstance(node, ChartNode) and self.facts:
             visible = self.facts.chart_data(node.id, port, visible.clear())
         count = state.row_count
+        columns = {k: str(v) for k, v in visible.schema.items()}
+        node_ev = (
+            build_node_evidence(
+                graph=self.graph,
+                node=node,
+                port=port,
+                state=state,
+                output_columns=list(columns),
+                display_row_count=visible.height,
+                limits=self.limits,
+                upstream_counts=self._output_counts,
+                context=self._evidence_context,
+            )
+            if self._evidence_context is not None
+            else None
+        )
+        if not schema_only and state.view.person_key is None and not state.hidden:
+            self._output_counts[(node.id, port)] = count if count is not None else visible.height
         result = NodeResult(
+            node_evidence=node_ev,
             insight=insight,
             node_id=node.id,
             port=port,
-            columns={k: str(v) for k, v in visible.schema.items()},
+            columns=columns,
             rows=result_rows(visible),
             row_count=count,
             truncated=count > visible.height if count is not None else None,
