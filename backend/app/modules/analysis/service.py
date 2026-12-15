@@ -240,6 +240,17 @@ async def list_datasets(
     manage = has_permission(ctx, ANALYSIS_DATASET_MANAGE)
     if manage_view and not manage:
         raise AppError(ErrorCode.PERMISSION_DENIED, "管理视图需要数据集管理权限")
+    project_access_cache: dict[UUID, tuple[bool, bool]] = {}
+
+    async def _owner_project_access(pid: UUID) -> tuple[bool, bool]:
+        cached = project_access_cache.get(pid)
+        if cached is not None:
+            return cached
+        res = await evaluate_project_access(db, ctx=ctx, project_id=pid)
+        pair = (res.can_read, res.can_edit_assets)
+        project_access_cache[pid] = pair
+        return pair
+
     items = []
     for row in await db.scalars(sa.select(AnalysisDataset).order_by(AnalysisDataset.name, AnalysisDataset.id)):
         definition = DatasetDefinition.model_validate(row.definition)
@@ -255,12 +266,20 @@ async def list_datasets(
             all_columns=all_cols,
         )
         can_manage_this = manage and (not binding or has_permission(ctx, DATA_SOURCE_MANAGE))
+        owner_proj_can_read = True
+        owner_proj_can_edit = True
+        if row.project_id is not None:
+            owner_proj_can_read, owner_proj_can_edit = await _owner_project_access(row.project_id)
+        can_manage_in_scope = (
+            manage_view
+            and can_manage_this
+            and owner_proj_can_read
+            and (project_id is None or row.project_id == project_id)
+        )
         if not policy_access.allowed:
-            if not (manage_view and can_manage_this):
+            if not can_manage_in_scope:
                 continue
-            if project_id is not None and row.project_id != project_id:
-                continue
-            can_edit_item = True
+            can_edit_item = owner_proj_can_edit
             fields = visible_fields_for_definition(definition, policy_access=None)
             masked: list[str] = []
         else:
@@ -274,21 +293,21 @@ async def list_datasets(
                     manage_permission=ANALYSIS_DATASET_MANAGE,
                 )
                 if not access.can_read:
-                    if not (manage_view and can_manage_this):
+                    if not can_manage_in_scope:
                         continue
-                    can_edit_item = True
+                    can_edit_item = owner_proj_can_edit
                 else:
                     can_edit_item = access.can_edit
             else:
-                can_edit_item = manage or (
+                can_edit_item = (manage and owner_proj_can_edit) or (
                     row.owner_employee_id == ctx.employee_id and "edit" in policy_access.allowed_operations
                 )
-            if not readable(ctx, definition, policy_access=policy_access) and not (manage_view and can_manage_this):
+            if not readable(ctx, definition, policy_access=policy_access) and not can_manage_in_scope:
                 continue
             fields = visible_fields_for_definition(definition, policy_access=policy_access)
             masked = sorted(col for col in policy_access.masked_columns if col in fields)
         management = None
-        if can_manage_this and definition.kind != "file":
+        if can_manage_this and owner_proj_can_read and definition.kind != "file":
             grants = await grant_names(ctx, db, DATASET_OBJECT, row.id)
             management = DatasetSave(
                 id=row.id,

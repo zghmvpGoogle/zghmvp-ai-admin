@@ -760,3 +760,148 @@ def test_persistent_file_dataset_batches_versions_conflicts_and_zero_disk_temp_i
         finally:
             t_engine.dispose()
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_manage_view_does_not_leak_private_project_datasets_to_non_member(
+    platform_admin_url: str,
+) -> None:
+    """PR #323 阻塞回归：持有 analysis:dataset:manage 的非项目成员不可经 manage_view=true 枚举私有项目数据集。"""
+    ext_db_name = f"ext_p105_priv_{uuid4().hex[:8]}"
+    with (
+        temporary_platform_database(platform_admin_url) as (_, url),
+        _temporary_external_pg_db(
+            platform_admin_url,
+            db_name=ext_db_name,
+            init_sql=["CREATE TABLE priv_market (sku TEXT NOT NULL, price NUMERIC(10, 2) NOT NULL)"],
+        ) as (biz_host, biz_port, biz_db, biz_user, biz_pass),
+    ):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key())
+
+        owner_acc = sample.accounts["李华"]
+        other_mgr_acc = sample.accounts["赵磊"]
+        for acc, dept_key in ((owner_acc, "sales_1"), (other_mgr_acc, "sales_2")):
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=acc.employee_ids_by_tenant["A"],
+                department_id=tenant_a.departments[dept_key],
+                permission_codes=[
+                    DATA_SOURCE_MANAGE,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_DATASET_MANAGE,
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_MANAGE,
+                ],
+            )
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                owner_h = _auth(_login_tenant(client, username=owner_acc.username, tenant_id=tenant_a.tenant_id))
+                other_h = _auth(_login_tenant(client, username=other_mgr_acc.username, tenant_id=tenant_a.tenant_id))
+
+                # 1. 李华创建私有项目 P1（仅李华本人为成员）
+                proj_resp = client.post(
+                    f"{ANALYSIS}/projects",
+                    headers=owner_h,
+                    json={"name": "绝密市场调研项目", "description": "仅项目成员可见"},
+                )
+                assert proj_resp.status_code == 200, proj_resp.text
+                project_id = proj_resp.json()["id"]
+
+                # 2. 在 P1 内创建外部表数据集与持久文件数据集
+                src_resp = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=owner_h,
+                    json={
+                        "code": "priv_market_src",
+                        "name": "私有市场库",
+                        "db_kind": "postgresql",
+                        "host": biz_host,
+                        "port": biz_port,
+                        "database_name": biz_db,
+                        "schema_name": "public",
+                        "username": biz_user,
+                        "password": biz_pass,
+                        "ssl_mode": "disable",
+                        "allowed_tables": ["priv_market"],
+                    },
+                )
+                assert src_resp.status_code == 201, src_resp.text
+                source_id = src_resp.json()["id"]
+
+                ext_ds = client.post(
+                    f"{ANALYSIS}/datasets",
+                    headers=owner_h,
+                    json={
+                        "name": "绝密外部报价表",
+                        "project_id": project_id,
+                        "definition": {
+                            "kind": "external",
+                            "external": {
+                                "source_id": source_id,
+                                "table": "priv_market",
+                                "person_related": False,
+                                "columns": {"sku": "dimension", "price": "measure"},
+                            },
+                        },
+                    },
+                )
+                assert ext_ds.status_code == 200, ext_ds.text
+                ext_ds_id = ext_ds.json()["id"]
+
+                csv_text = "sku,price\nA1,18.5\n"
+                file_ds = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=owner_h,
+                    json={
+                        "name": "绝密文件报价集",
+                        "project_id": project_id,
+                        "original_filename": "secret.csv",
+                        "batch_label": "首批",
+                        "xlsx": _b64(csv_text),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "sku", "kind": "dimension"},
+                            {"index": 2, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert file_ds.status_code == 200, file_ds.text
+                file_ds_id = file_ds.json()["id"]
+
+                # 3. 非项目成员赵磊（虽持有 analysis:dataset:manage + data_source:manage）不可枚举 P1 内数据集
+                other_list = client.get(
+                    f"{ANALYSIS}/datasets",
+                    headers=other_h,
+                    params={"manage_view": "true"},
+                )
+                assert other_list.status_code == 200, other_list.text
+                other_ids = {item["id"] for item in other_list.json()["items"]}
+                assert ext_ds_id not in other_ids
+                assert file_ds_id not in other_ids
+
+                other_proj_list = client.get(
+                    f"{ANALYSIS}/datasets",
+                    headers=other_h,
+                    params={"manage_view": "true", "project_id": project_id},
+                )
+                assert other_proj_list.status_code == 404
+
+                other_batches = client.get(f"{ANALYSIS}/datasets/{file_ds_id}/batches", headers=other_h)
+                assert other_batches.status_code == 404
+
+                # 4. 项目成员李华在管理视图下可正常看到两个数据集
+                owner_list = client.get(
+                    f"{ANALYSIS}/datasets",
+                    headers=owner_h,
+                    params={"manage_view": "true", "project_id": project_id},
+                )
+                assert owner_list.status_code == 200, owner_list.text
+                owner_ids = {item["id"] for item in owner_list.json()["items"]}
+                assert {ext_ds_id, file_ds_id} <= owner_ids
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
