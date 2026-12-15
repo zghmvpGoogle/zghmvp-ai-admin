@@ -963,10 +963,6 @@ _UPSTREAM_AGG_REF_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:前置汇总|上游汇总|当前汇总|汇总结果|上游结果|当前结果|输出结果)"
 )
 _CN_FRAGMENT_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]+")
-_EXPLICIT_NUMERIC_AGG_OP_RE: Final[re.Pattern[str]] = re.compile(
-    r"平均|均值|总和|求和|加总|合计|总额|总计|最大|最高|峰值|最小|最低|\b(?:avg|mean|sum|min|max)\b",
-    re.IGNORECASE,
-)
 _DEPARTMENT_REQUEST_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:按|分|各|以)\s*部门|部门\s*(?:维度|分组|汇总|统计|对比)"
 )
@@ -1001,9 +997,9 @@ class _StepFieldBinding:
     explicit_field_binding: bool
 
 
-def _infer_agg_op(text: str | None) -> str:
+def _infer_agg_op_explicit(text: str | None) -> str | None:
     if not text:
-        return "sum"
+        return None
     lowered = text.lower()
     if re.search(r"平均|均值|\bavg\b|\bmean\b", lowered):
         return "avg"
@@ -1013,9 +1009,9 @@ def _infer_agg_op(text: str | None) -> str:
         return "min"
     if re.search(r"总和|求和|加总|合计|总额|总计|\bsum\b", lowered):
         return "sum"
-    if re.search(r"计数|条数|笔数|次数|\bcount\b", lowered):
+    if re.search(r"计数|条数|笔数|行数|记录数|\bcount\b", lowered):
         return "count"
-    return "sum"
+    return None
 
 
 def _trace_node_schema(
@@ -1271,7 +1267,6 @@ def _resolve_step_field_bindings(
     node_by_id = {str(n["id"]): n for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
     source_by_id = {s.node_id: s for s in canvas_ctx.source_nodes}
     latest_agg = _find_latest_node_of_types(nodes, {"aggregate"})
-    agg_op = _infer_agg_op(instruction if (instruction and instruction.strip()) else goal)
 
     # 收集可忽略的节点标识与来源名称（不误判为未知列名）
     ignored_ids = {nid.lower() for nid in node_by_id}
@@ -1324,7 +1319,7 @@ def _resolve_step_field_bindings(
             measures=canvas_ctx.measures,
             bound_groups=(),
             bound_measures=(),
-            bound_agg_op=agg_op,
+            bound_agg_op="sum",
             explicit_field_binding=False,
         )
 
@@ -1471,6 +1466,13 @@ def _resolve_step_field_bindings(
         if goal_mentioned:
             mentioned_fields = goal_mentioned
             explicit_field_binding = True
+
+    # 聚合运算推导与字段绑定严格共用同一语义来源：优先读取步骤指令中的显式聚合词；
+    # 若步骤指令未指定聚合词且本次回退使用了 goal，则同步从 goal 推导聚合词与数值聚合必填校验。
+    inferred_agg_op = _infer_agg_op_explicit(instruction) if has_instruction else None
+    if inferred_agg_op is None and used_goal_text:
+        inferred_agg_op = _infer_agg_op_explicit(goal)
+    agg_op = inferred_agg_op or "sum"
 
     # 若未显式指定来源节点，检查文本是否点名单一来源、分流叶子节点与多来源消歧
     if chosen_node_id is None:
@@ -1642,9 +1644,8 @@ def _resolve_step_field_bindings(
                 available_measures=chosen_measures,
                 source_node_id=chosen_node_id,
             )
-        probe_op_text = instruction if (instruction and instruction.strip()) else goal
         is_person_summary = chosen_person or canvas_ctx.person_related
-        if not is_person_summary and not bound_measures and _EXPLICIT_NUMERIC_AGG_OP_RE.search(probe_op_text):
+        if not is_person_summary and not bound_measures and inferred_agg_op in ("avg", "max", "min", "sum"):
             hint = _format_available_columns_hint(chosen_dims, chosen_measures)
             _raise_field_clarification(
                 f"汇总指令指定了数值聚合方式（{agg_op}），但未明确目标度量列名，请澄清度量列（{hint}）",

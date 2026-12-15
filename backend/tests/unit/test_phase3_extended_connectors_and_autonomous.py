@@ -1966,11 +1966,13 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             await ts.rollback()
 
                             # 反例 1c（步骤指令非空但仅写动作词时必须回退读取 goal，
-                            # 既不丢弃 goal 精确列，也不放过 goal 中文业务词）
-                            for g_text, g_action, g_inst, expect_col in (
-                                ("检测 ad_spend 异常", "add_anomaly_check", "做异常检测", "ad_spend"),
-                                ("预测 ad_spend 走势", "add_forecast", "做趋势预测", "ad_spend"),
-                                ("按 month 汇总 ad_spend", "add_summary", "做汇总", "ad_spend"),
+                            # 既不丢弃 goal 精确列与聚合算子，也不放过 goal 中文业务词或缺失度量）
+                            for g_text, g_action, g_inst, expect_col, expect_op in (
+                                ("检测 ad_spend 异常", "add_anomaly_check", "做异常检测", "ad_spend", None),
+                                ("预测 ad_spend 走势", "add_forecast", "做趋势预测", "ad_spend", None),
+                                ("按 month 汇总 ad_spend", "add_summary", "做汇总", "ad_spend", "sum"),
+                                ("按 month 求 ad_spend 平均", "add_summary", "做汇总", "ad_spend", "avg"),
+                                ("按 month 求 ad_spend 平均", "add_summary", "求总和", "ad_spend", "sum"),
                             ):
                                 g_tk = await autonomous_service.start_autonomous_task(
                                     alice_ctx,
@@ -2000,8 +2002,30 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 if g_action == "add_summary":
                                     assert last_node["config"]["groups"] == ["month"]
                                     assert last_node["config"]["measures"][0]["column"] == expect_col
+                                    assert last_node["config"]["measures"][0]["op"] == expect_op
                                 else:
                                     assert last_node["config"]["value_column"] == expect_col
+
+                            # goal 指定数值聚合“按 month 求平均”（缺度量）+ instruction 仅写“做汇总” -> 必须 422 澄清
+                            g_miss_measure_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=cid, goal="按 month 求平均", max_steps=4),
+                            )
+                            with pytest.raises(AppError) as g_mm_exc:
+                                await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_miss_measure_tk.id,
+                                    p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction="做汇总"),
+                                )
+                            assert g_mm_exc.value.code is ErrorCode.VALIDATION_FAILED
+                            assert (g_mm_exc.value.detail or {}).get("reason") == (
+                                "autonomous_field_clarification_required"
+                            )
+                            await ts.rollback()
 
                             # goal 含中文业务词 + instruction 仅写“做异常检测” -> 即使上游有 revenue_avg 也必须 422 澄清
                             g_cn_anom_tk = await autonomous_service.start_autonomous_task(
