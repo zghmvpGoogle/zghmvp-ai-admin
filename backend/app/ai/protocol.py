@@ -25,6 +25,7 @@ from pydantic_ai.ui.vercel_ai.response_types import AbortChunk, BaseChunk, DataC
 
 from app.core.errors import AppError, ErrorCode
 from app.db.ai_enums import AiConfirmationDecision, AiConfirmationOutcome, AiConfirmationState
+from app.db.tenant.analysis import DatasetModelAccessLevel
 
 logger = logging.getLogger(__name__)
 
@@ -195,10 +196,77 @@ class AnalysisProgressPart(BaseModel):
     data: AnalysisProgress
 
 
+class AnalysisFieldBinding(BaseModel):
+    """已绑定的业务字段元信息：显式绑定来源节点/数据集、输出端口与稳定字段标识。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_node_id: str | None = None
+    dataset_id: UUID | None = None
+    source_kind: Literal["excel", "file", "external", "employees", "departments"]
+    port: str = "output"
+    field_id: str
+    column: str
+    label: str
+    role: Literal["dimension", "measure"]
+    usage: Literal[
+        "group_by",
+        "measure",
+        "axis",
+        "join_key",
+        "filter",
+        "sort",
+        "select",
+        "code_input",
+        "candidate",
+    ] = "group_by"
+
+
+class AnalysisFactCitation(BaseModel):
+    """单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    node_code: str
+    source: str
+    group_label: str
+    metric_label: str
+    operation: Literal["distinct_person", "count", "sum", "avg", "ratio", "share"]
+    value: str
+    numerator: str | None = None
+    denominator: str | None = None
+    unit: str | None = None
+    scope_kind: Literal["full", "sample"] = "full"
+    sample_limitation: str | None = None
+
+
+class AnalysisClarification(BaseModel):
+    """缺失业务维度、分母、时间口径或跨表匹配关系时的结构化澄清载荷。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["clarification_needed"] = "clarification_needed"
+    reason_code: str
+    missing_items: list[str] = Field(default_factory=list)
+    clarification_questions: list[str] = Field(min_length=1)
+    available_dimensions: list[AnalysisFieldBinding] = Field(default_factory=list)
+    available_measures: list[AnalysisFieldBinding] = Field(default_factory=list)
+
+
+class AnalysisClarificationPart(BaseModel):
+    type: Literal["data-analysis-clarification"] = "data-analysis-clarification"
+    data: AnalysisClarification
+
+
 class AnalysisProposal(BaseModel):
     proposal_id: UUID
     turn_id: UUID
     base_version: int | None = Field(ge=1)
+    plan_revision: UUID | None = None
+    source_versions: dict[str, int] = Field(default_factory=dict)
+    effective_model_access_level: DatasetModelAccessLevel | None = None
+    used_model_id: UUID | None = None
+    field_bindings: list[AnalysisFieldBinding] = Field(default_factory=list)
 
 
 class AnalysisProposalPart(BaseModel):
@@ -211,6 +279,11 @@ class AnalysisAnswer(BaseModel):
     text: str
     node_code: str | None = None
     suppressed: bool = False
+    status: Literal["answered", "clarification_needed"] = "answered"
+    clarification_questions: list[str] = Field(default_factory=list)
+    effective_model_access_level: DatasetModelAccessLevel | None = None
+    used_model_id: UUID | None = None
+    fact_citations: list[AnalysisFactCitation] = Field(default_factory=list)
 
 
 class AnalysisAnswerPart(BaseModel):
@@ -223,6 +296,7 @@ AiDataPart = Annotated[
     | AiContextDataPart
     | AiErrorDataPart
     | AnalysisProgressPart
+    | AnalysisClarificationPart
     | AnalysisProposalPart
     | AnalysisAnswerPart,
     Field(discriminator="type"),
@@ -455,6 +529,14 @@ __all__ = [
     "AiDataPart",
     "AiErrorDataPart",
     "AiErrorPayload",
+    "AnalysisAnswer",
+    "AnalysisAnswerPart",
+    "AnalysisClarification",
+    "AnalysisClarificationPart",
+    "AnalysisFactCitation",
+    "AnalysisFieldBinding",
+    "AnalysisProposal",
+    "AnalysisProposalPart",
     "AnnouncementGateInterruptedError",
     "build_adapter_request_data",
     "build_chat_stream_example",

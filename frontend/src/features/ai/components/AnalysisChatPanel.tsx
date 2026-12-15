@@ -1,13 +1,24 @@
 import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { ProposalBase } from '@/api/generated/model'
+import type { DatasetModelAccessLevel, ProposalBase } from '@/api/generated/model'
 import { contentOf } from '@/features/canvas/drafts'
 import { createWorkspace, type Draft } from '@/features/canvas/model'
-import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
 import {
+  captureBase,
+  captureSourceVersions,
+  type FactCitationSummary,
+  type FieldBindingSummary,
+  type ProposalEditor,
+} from '@/features/canvas/proposal'
+import {
+  excelSourceColumns,
   hasConfirmedDepartmentDimension,
+  hasPureFileSources,
+  isClarificationCandidateQuestion,
   isDepartmentProposalQuestion,
+  isFieldProposalQuestion,
+  modelAccessLevelLabel,
   type AssistantContext,
 } from '@/features/canvas/assistant'
 import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
@@ -45,6 +56,20 @@ interface SlashCommandItem {
   readonly prompt: string
 }
 
+interface ClarificationState {
+  status: 'clarification_needed'
+  reason_code: string
+  missing_items: string[]
+  clarification_questions: string[]
+  available_dimensions: FieldBindingSummary[]
+  available_measures: FieldBindingSummary[]
+}
+
+interface AnswerMetadata {
+  accessLevel?: DatasetModelAccessLevel | null
+  citations: FactCitationSummary[]
+}
+
 const EMPTY_WORKSPACE = createWorkspace()
 
 const PROPOSAL_PATTERNS = [
@@ -72,22 +97,25 @@ export function isProposalQuestion(question: string): boolean {
   const normalized = question
     .normalize('NFKC')
     .replace(/\s+/g, '')
-    .replace(/[?。!.！]+$/u, '')
+    .replace(/[?。!.！?？]+$/u, '')
     .replace(/^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?/, '')
     .replace(/^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?/, '')
-  return PROPOSAL_PATTERNS.some((pattern) => pattern.test(normalized))
+  return PROPOSAL_PATTERNS.some((pattern) => pattern.test(normalized)) || isFieldProposalQuestion(question)
 }
 
 function failureMessage(error: Error | undefined) {
   if (error instanceof ApiError) {
     const serverMessage = error.response.message.trim()
+    if (error.response.code === 'PLAN_LIMIT_EXCEEDED') {
+      return serverMessage || '本月平台 AI 配额已用尽，已停止新增调用并保留已有画布草稿与审计记录。'
+    }
     if (error.status === 422)
       return (
         serverMessage ||
         '可询问画布结构、字段、节点类型或汇总结果。暂不支持筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
       )
     if (error.status === 403 || error.status === 404)
-      return serverMessage || '无法访问这段对话，请检查画布和数据集权限。'
+      return serverMessage || '无法访问这段对话，请检查画布、数据集权限或模型访问授权档位。'
     if (error.status === 429) return serverMessage || '已达到问答使用上限，请稍后再试或联系管理员。'
     if (error.status === 409) return serverMessage || '对话仍在处理中，请稍后再试。'
     if (serverMessage) return serverMessage
@@ -125,6 +153,24 @@ export function NodeAssistant({ target, ...props }: AssistantProps & { target: T
   return <Conversation {...props} canvasId={props.editor.store.getState().saved?.id} target={target} />
 }
 
+function parseClarificationData(raw: unknown): ClarificationState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const obj = raw as Record<string, unknown>
+  if (obj.status !== 'clarification_needed' || !Array.isArray(obj.clarification_questions)) return undefined
+  return {
+    status: 'clarification_needed',
+    reason_code: typeof obj.reason_code === 'string' ? obj.reason_code : 'clarification_needed',
+    missing_items: Array.isArray(obj.missing_items)
+      ? obj.missing_items.filter((v): v is string => typeof v === 'string')
+      : [],
+    clarification_questions: obj.clarification_questions.filter((v): v is string => typeof v === 'string'),
+    available_dimensions: Array.isArray(obj.available_dimensions)
+      ? (obj.available_dimensions as FieldBindingSummary[])
+      : [],
+    available_measures: Array.isArray(obj.available_measures) ? (obj.available_measures as FieldBindingSummary[]) : [],
+  }
+}
+
 function Conversation({
   target,
   tenant,
@@ -145,7 +191,13 @@ function Conversation({
 }) {
   const answers = useAnalysisAnswers(evidence)
   const client = useQueryClient()
-  const hasNodes = useStore(editor?.store ?? EMPTY_WORKSPACE, (s) => s.current.plan.nodes.length > 0)
+  const currentDraft = useStore(editor?.store ?? EMPTY_WORKSPACE, (s) => s.current)
+  const hasNodes = currentDraft.plan.nodes.length > 0
+  const pureFileSource = useMemo(
+    () =>
+      hasPureFileSources(currentDraft.plan) ? excelSourceColumns(currentDraft.plan, currentDraft.selected) : undefined,
+    [currentDraft.plan, currentDraft.selected],
+  )
   const [datasetId, setDatasetId] = useState('')
   const dataset =
     editor?.dataset ??
@@ -156,9 +208,12 @@ function Conversation({
         : editor?.datasets.find((d) => d.id === datasetId))
   const hasDepartmentDimension = hasConfirmedDepartmentDimension(dataset)
   const [ticket, setTicket] = useState<Ticket>()
+  const [clarification, setClarification] = useState<ClarificationState>()
+  const [answerMeta, setAnswerMeta] = useState<AnswerMetadata>()
   const sending = useRef<Ticket | undefined>(undefined)
   const received = useRef(false)
   const answered = useRef(false)
+  const clarified = useRef(false)
   const [id, setId] = useState('')
   const [input, setInput] = useState('')
   const [pending, setPending] = useState(false)
@@ -194,23 +249,62 @@ function Conversation({
   const { messages, status, sendMessage, setMessages, stop, clearError, error } = useChat({
     transport,
     onData: (part) => {
+      if (part.type === 'data-analysis-clarification') {
+        const parsed = parseClarificationData(part.data)
+        if (parsed) {
+          clarified.current = true
+          setClarification(parsed)
+          setTicket(undefined)
+        }
+        return
+      }
       if (
         part.type === 'data-analysis-proposal' &&
         part.data &&
         typeof part.data === 'object' &&
         'turn_id' in part.data &&
         part.data.turn_id === sending.current?.base.turn_id
-      )
+      ) {
         received.current = true
-      if (part.type === 'data-analysis-answer') answered.current = true
+        const data = part.data as Record<string, unknown>
+        if (sending.current) {
+          sending.current = {
+            ...sending.current,
+            effectiveModelAccessLevel:
+              typeof data.effective_model_access_level === 'string'
+                ? (data.effective_model_access_level as DatasetModelAccessLevel)
+                : sending.current.effectiveModelAccessLevel,
+            usedModelId: typeof data.used_model_id === 'string' ? data.used_model_id : sending.current.usedModelId,
+            fieldBindings: Array.isArray(data.field_bindings)
+              ? (data.field_bindings as FieldBindingSummary[])
+              : sending.current.fieldBindings,
+            capturedSourceVersions:
+              data.source_versions && typeof data.source_versions === 'object'
+                ? (data.source_versions as Record<string, number>)
+                : sending.current.capturedSourceVersions,
+          }
+        }
+      }
+      if (part.type === 'data-analysis-answer') {
+        answered.current = true
+        if (part.data && typeof part.data === 'object') {
+          const data = part.data as Record<string, unknown>
+          const accessLevel =
+            typeof data.effective_model_access_level === 'string'
+              ? (data.effective_model_access_level as DatasetModelAccessLevel)
+              : null
+          const citations = Array.isArray(data.fact_citations) ? (data.fact_citations as FactCitationSummary[]) : []
+          setAnswerMeta(accessLevel || citations.length ? { accessLevel, citations } : undefined)
+        }
+      }
     },
     onFinish: ({ message, isAbort, isDisconnect, isError }) => {
       if (!isAbort && !isDisconnect && !isError && answered.current) answers.complete(message)
       const active = sending.current
       sending.current = undefined
-      if (isDisconnect && !received.current && !answered.current) {
+      if (isDisconnect && !received.current && !answered.current && !clarified.current) {
         setFailure('分析对话连接已中断，请重试。')
-      } else if (active && (received.current || (isAbort && !answered.current && !isError))) {
+      } else if (active && !clarified.current && (received.current || (isAbort && !answered.current && !isError))) {
         editor?.store.setState({ comparison: undefined })
         setTicket({ ...active, cancelled: isAbort })
       }
@@ -228,11 +322,25 @@ function Conversation({
   }, [stop])
   useEffect(() => {
     const list = log.current
-    if (list && (messages.length || ticket)) list.scrollTop = list.scrollHeight
-  }, [messages, ticket, status])
+    if (list && (messages.length || ticket || clarification)) list.scrollTop = list.scrollHeight
+  }, [messages, ticket, clarification, status])
 
   const hasEditorDataset = Boolean(editor?.dataset)
   const canAddPython = Boolean(editor?.specs.python?.can_add)
+  const firstBusinessDim = useMemo(() => {
+    if (pureFileSource?.dimensions.length) return pureFileSource.dimensions[0]
+    if (dataset && !hasDepartmentDimension && dataset.group_by.length > 0) return dataset.group_by[0]
+    return undefined
+  }, [pureFileSource, dataset, hasDepartmentDimension])
+
+  const firstBusinessMeasure = useMemo(() => {
+    if (pureFileSource?.measures.length) return pureFileSource.measures[0]
+    if (dataset && !hasDepartmentDimension) {
+      return Object.entries(dataset.columns).find(([, role]) => role === 'measure')?.[0]
+    }
+    return undefined
+  }, [pureFileSource, dataset, hasDepartmentDimension])
+
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
     const list: SlashCommandItem[] = []
     if (dataset && hasDepartmentDimension) {
@@ -241,6 +349,15 @@ function Conversation({
           ? { command: '/按部门统计人数', label: '按部门统计人数并画柱状图', prompt: '按部门统计人数并画柱状图' }
           : { command: '/按部门统计数量', label: '按部门统计数量并画柱状图', prompt: '按部门统计数量并画柱状图' },
       )
+    } else if (firstBusinessDim) {
+      const prompt = firstBusinessMeasure
+        ? `按 ${firstBusinessDim} 统计 ${firstBusinessMeasure} 平均值并画柱状图`
+        : `按 ${firstBusinessDim} 统计数量并画柱状图`
+      list.push({
+        command: `/按${firstBusinessDim}汇总`,
+        label: prompt,
+        prompt,
+      })
     }
     if (hasEditorDataset) {
       list.push(
@@ -254,6 +371,12 @@ function Conversation({
           : []),
         { command: '/起草公式', label: '起草公式将度量乘以二', prompt: '起草公式将度量乘以二' },
       )
+    } else if (pureFileSource) {
+      list.push({
+        command: '/添加输出',
+        label: '在当前文件节点后添加一个输出节点',
+        prompt: '在当前节点后添加一个输出节点',
+      })
     }
     list.push(
       { command: '/字段', label: '查看有哪些可用字段', prompt: '有哪些可用字段' },
@@ -266,7 +389,17 @@ function Conversation({
       list.push({ command: '/解读结果', label: '解读本次汇总结果', prompt: '解读本次汇总结果' })
     }
     return list
-  }, [canvasId, dataset, hasDepartmentDimension, hasEditorDataset, canAddPython, evidence])
+  }, [
+    canvasId,
+    dataset,
+    hasDepartmentDimension,
+    firstBusinessDim,
+    firstBusinessMeasure,
+    hasEditorDataset,
+    pureFileSource,
+    canAddPython,
+    evidence,
+  ])
 
   const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : null
   const matchingSlashCommands = useMemo(() => {
@@ -294,6 +427,8 @@ function Conversation({
       setMessages(restored)
       setId(next)
       setTicket(undefined)
+      setClarification(undefined)
+      setAnswerMeta(undefined)
       editor?.store.setState({ comparison: undefined })
       setInput('')
     } catch {
@@ -321,15 +456,24 @@ function Conversation({
       }
       return
     }
+    const wantsClarification = !target && isClarificationCandidateQuestion(text)
     const wantsProposal = Boolean(target) || isProposalQuestion(text)
     if (wantsProposal && editor?.blocked) {
       clearError()
       setFailure('草稿同步未完成或页面正在处理操作，暂不能发起改图提案，但可继续只读问答。')
       return
     }
-    if (!target && wantsProposal && hasNodes && !dataset) {
+    // 纯文件画布禁止走「按部门」提案且绝不挂靠后台无关数据集；仅允许使用当前画布文件列结构发起业务字段提案。
+    if (!target && pureFileSource && isDepartmentProposalQuestion(text)) {
       clearError()
-      setFailure('当前画布未绑定可用数据库数据集，暂不能发起改图提案，请在画布中按实际字段手动编排。')
+      setFailure(
+        '纯文件画布未绑定组织部门数据集，禁止误选后台无关数据集。请改按当前文件的实际字段提问，例如「按维度名统计数量并画柱状图」。',
+      )
+      return
+    }
+    if (!target && wantsProposal && hasNodes && !dataset && !pureFileSource) {
+      clearError()
+      setFailure('当前画布未绑定可用数据库数据集或本地文件列结构，暂不能发起改图提案，请在画布中先配置输入节点。')
       return
     }
     if (!target && dataset && !hasDepartmentDimension && isDepartmentProposalQuestion(text)) {
@@ -341,6 +485,8 @@ function Conversation({
     }
     setPending(true)
     setFailure('')
+    setClarification(undefined)
+    setAnswerMeta(undefined)
     clearError()
     try {
       let conversationId = id
@@ -355,8 +501,9 @@ function Conversation({
         setId(conversationId)
         if (!target) void history.refetch()
       }
-      const proposal =
-        wantsProposal && editor && dataset && !editor.blocked ? await captureBase(editor, dataset) : undefined
+      const canCaptureProposal =
+        (wantsProposal || wantsClarification) && editor && !editor.blocked && (dataset || pureFileSource)
+      const proposal = canCaptureProposal ? await captureBase(editor, dataset) : undefined
       if (controller.current.signal.aborted) return
       if (target && proposal && dataset && editor) {
         const snapshot = target.snapshot()
@@ -377,9 +524,16 @@ function Conversation({
       answers.begin()
       received.current = false
       answered.current = false
-      sending.current = proposal
-        ? { base: proposal, conversation: conversationId, decision: crypto.randomUUID() }
-        : undefined
+      clarified.current = false
+      sending.current =
+        proposal && wantsProposal && editor
+          ? {
+              base: proposal,
+              conversation: conversationId,
+              decision: crypto.randomUUID(),
+              capturedSourceVersions: captureSourceVersions(editor, proposal),
+            }
+          : undefined
       setInput('')
       await sendMessage({ text }, { body: { conversationId, evidence, proposal } })
     } catch (err) {
@@ -486,11 +640,13 @@ function Conversation({
       </div>
       <p className="text-xs leading-relaxed text-muted">
         {editor
-          ? '先预览差异，再应用到草稿。可撤销，正式保存需另行确认。'
+          ? pureFileSource
+            ? '纯文件协作模式：仅使用当前本地文件已批准的列结构，不触碰后台无关库表。可预览差异并撤销。'
+            : '先预览差异，再应用到工作副本。可一键撤销，绝不自动覆盖正式版。'
           : canvasId
             ? '只读已保存的画布。'
             : '打开或保存画布后可询问结构。'}
-        模型仅接收受控指令、代号和获准的汇总事实。
+        模型仅在已授权档位内按最小必要原则访问数据。
       </p>
       {editor && !hasNodes && !editor.dataset && editor.datasets.length > 1 && (
         <ProSelect
@@ -524,6 +680,13 @@ function Conversation({
             {[
               ...(dataset && hasDepartmentDimension && !context
                 ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图']
+                : []),
+              ...(firstBusinessDim && !context
+                ? [
+                    firstBusinessMeasure
+                      ? `按 ${firstBusinessDim} 统计 ${firstBusinessMeasure} 平均值并画柱状图`
+                      : `按 ${firstBusinessDim} 统计数量并画柱状图`,
+                  ]
                 : []),
               ...(editor?.dataset
                 ? ['起草 SQL 按维度统计数量', ...(editor.specs.python?.can_add ? ['起草 Python 将度量乘以二'] : [])]
@@ -567,6 +730,58 @@ function Conversation({
             )
           })
         })()}
+        {clarification && (
+          <section
+            aria-label="口径澄清"
+            className="flex flex-col gap-2 rounded-lg border border-separator bg-surface-secondary p-3 text-xs leading-relaxed"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold text-foreground">需要澄清分析口径</h3>
+              <span className="rounded-sm bg-surface px-1.5 py-0.5 text-[11px] text-muted">未猜测字段</span>
+            </div>
+            <ol className="list-decimal space-y-1 pl-4 text-foreground">
+              {clarification.clarification_questions.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ol>
+            {clarification.available_dimensions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-1">
+                <span className="text-muted">可选维度：</span>
+                {clarification.available_dimensions.map((dim) => (
+                  <Button
+                    key={`${dim.source_node_id ?? dim.dataset_id ?? ''}-${dim.field_id}`}
+                    size="sm"
+                    variant="outline"
+                    onPress={() => {
+                      setInput(`按 ${dim.column} 统计数量并画柱状图`)
+                    }}
+                  >
+                    {dim.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {answerMeta && !clarification && (
+          <section
+            aria-label="回答依据与模型档位"
+            className="grid gap-1 rounded-md border border-separator bg-surface-secondary/70 p-2 text-xs text-muted"
+          >
+            {answerMeta.accessLevel && <p>本次模型数据访问档位：{modelAccessLevelLabel(answerMeta.accessLevel)}</p>}
+            {answerMeta.citations.length > 0 && (
+              <ul className="grid gap-0.5">
+                {answerMeta.citations.slice(0, 6).map((c, idx) => (
+                  <li key={`${c.node_code}-${c.group_label}-${c.metric_label}-${String(idx)}`}>
+                    {c.group_label} · {c.metric_label}：{c.value}
+                    {c.unit ?? ''}
+                    {c.numerator && c.denominator ? `（分子：${c.numerator} / 分母：${c.denominator}）` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
         {ticket && editor && <ProposalCard key={ticket.base.turn_id} ticket={ticket} editor={editor} />}
         {streaming && (
           <p role="status" className="text-xs text-muted">

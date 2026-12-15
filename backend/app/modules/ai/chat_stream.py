@@ -25,7 +25,7 @@ from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.ai.agent import AiRunDeps
-from app.ai.protocol import AiErrorPayload, AnalysisAnswer, AnalysisProposal
+from app.ai.protocol import AiErrorPayload, AnalysisAnswer, AnalysisClarification, AnalysisProposal
 from app.ai.tools.registry import verify_live_ai_session_state
 from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.core.cancellation import await_completion
@@ -248,6 +248,27 @@ async def guarded_event_stream(
         )
 
 
+_PASSTHROUGH_ANALYSIS_ERROR_REASONS = frozenset({"model_access_denied", "fallback_model_tier_insufficient"})
+
+
+def _safe_analysis_error_payload(event: BaseChunk) -> AiErrorPayload:
+    if isinstance(event, DataChunk) and event.type == "data-ai-error":
+        try:
+            parsed = AiErrorPayload.model_validate(event.data)
+        except Exception:
+            parsed = None
+        if parsed is not None:
+            reason = parsed.detail.get("reason") if isinstance(parsed.detail, dict) else None
+            if parsed.code is ErrorCode.PLAN_LIMIT_EXCEEDED or (
+                parsed.code is ErrorCode.PERMISSION_DENIED and reason in _PASSTHROUGH_ANALYSIS_ERROR_REASONS
+            ):
+                return parsed
+    return AiErrorPayload(
+        code=ErrorCode.AI_UNAVAILABLE,
+        message="分析问答未完成，请检查权限或重新运行汇总节点",
+    )
+
+
 async def analysis_event_stream(stream: AsyncGenerator[BaseChunk], *, run_id: UUID) -> AsyncIterator[BaseChunk]:
     # 只放行提交后由服务端生成的答案。工具参数、思考、原始文本和错误绝不进入浏览器。
     async with contextlib.aclosing(stream) as chunks:
@@ -255,6 +276,11 @@ async def analysis_event_stream(stream: AsyncGenerator[BaseChunk], *, run_id: UU
             if isinstance(event, StartChunk):
                 yield StartChunk(message_id=str(run_id))
                 yield DataChunk(type="data-analysis-progress", data={"stage": "reading"})
+            elif isinstance(event, DataChunk) and event.type == "data-analysis-clarification":
+                yield DataChunk(
+                    type=event.type,
+                    data=AnalysisClarification.model_validate(event.data).model_dump(mode="json"),
+                )
             elif isinstance(event, DataChunk) and event.type == "data-analysis-proposal":
                 yield DataChunk(
                     type=event.type, data=AnalysisProposal.model_validate(event.data).model_dump(mode="json")
@@ -269,12 +295,12 @@ async def analysis_event_stream(stream: AsyncGenerator[BaseChunk], *, run_id: UU
             elif (isinstance(event, DataChunk) and event.type == "data-ai-error") or isinstance(
                 event, ErrorChunk | AbortChunk
             ):
-                message = "分析问答未完成，请检查权限或重新运行汇总节点"
+                safe_payload = _safe_analysis_error_payload(event)
                 yield DataChunk(
                     type="data-ai-error",
-                    data=AiErrorPayload(code=ErrorCode.AI_UNAVAILABLE, message=message).model_dump(mode="json"),
+                    data=safe_payload.model_dump(mode="json"),
                 )
-                yield ErrorChunk(error_text=message)
+                yield ErrorChunk(error_text=safe_payload.message)
                 yield DoneChunk()
                 return
             elif isinstance(event, FinishChunk):

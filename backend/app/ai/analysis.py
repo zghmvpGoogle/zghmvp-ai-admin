@@ -6,6 +6,7 @@ import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 from pydantic_ai import ModelRetry
@@ -35,6 +36,8 @@ type Intent = Literal[
     "facts",
     "summary",
     "bar",
+    "field_summary",
+    "field_bar",
     "line",
     "branch",
     "remove",
@@ -131,6 +134,8 @@ QUESTIONS: dict[Intent, str] = {
     "formula_year": "起草公式提取年份",
     "summary": "按部门统计数量",
     "bar": "按部门统计数量并画柱状图",
+    "field_summary": "按指定业务维度统计指标",
+    "field_bar": "按指定业务维度统计指标并画柱状图",
     "line": "改为折线图",
     "branch": "从选中节点分支添加输出",
     "remove": "删除选中节点",
@@ -201,20 +206,193 @@ _GUIDANCE = (
 )
 
 
-def parse_question(question: str) -> tuple[Intent, Comparison | None]:
-    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question)).rstrip("?。!.！")
+@dataclass(frozen=True, slots=True)
+class FieldProposalSpec:
+    """本地解析的业务字段绑定提案请求骨架（仅留在服务端，绝不将原始字段名发给模型）。"""
+
+    group_field: str
+    measure_field: str | None
+    operation: Literal["count", "sum", "avg"]
+    wants_chart: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ClarificationPrompt:
+    """缺失业务口径时的结构化澄清提示（服务端本地直接生成，不调用外部模型盲猜）。"""
+
+    reason_code: Literal[
+        "missing_denominator",
+        "missing_dimension",
+        "missing_time_window",
+        "missing_join_key",
+        "unresolved_field",
+        "ambiguous_field",
+    ]
+    missing_items: tuple[str, ...]
+    questions: tuple[str, ...]
+
+
+_STRIP_FIELD_WRAP = str.maketrans("", "", "[]【】「」`\"'()")
+_FIELD_TOKEN_LAZY = r"(?:[\[\【「`\"']?[\w\u4e00-\u9fff-]+?[\]\】」`\"']?)"
+_FIELD_CHART_SUFFIX = r"(?:,?(?:并|再|然后|并用)?(?:画|绘制|生成|做)?(?:一张|个)?(?P<chart>柱状图)(?:展示)?)?"
+_FIELD_COUNT_RE = re.compile(
+    rf"^按(?P<group>{_FIELD_TOKEN_LAZY})(?:分组)?(?:统计|汇总|计算)?(?:数量|记录数|计数|条数|笔数){_FIELD_CHART_SUFFIX}$"
+)
+_FIELD_METRIC_RE = re.compile(
+    rf"^按(?P<group>{_FIELD_TOKEN_LAZY})(?:分组)?(?:统计|汇总|计算|求)(?P<measure>{_FIELD_TOKEN_LAZY})的?"
+    rf"(?P<op>平均值|均值|均价|合计|总和|总额){_FIELD_CHART_SUFFIX}$"
+)
+_FIELD_PREFIX_OP_RE = re.compile(
+    rf"^按(?P<group>{_FIELD_TOKEN_LAZY})(?:分组)?(?:统计|汇总|计算|求)(?P<op>平均|均值|合计|总|总和)(?P<measure>{_FIELD_TOKEN_LAZY})"
+    rf"{_FIELD_CHART_SUFFIX}$"
+)
+_GENERIC_DIM_TOKENS = frozenset({"维度", "业务维度", "字段", "列", "分类", "分组", "默认维度", "首个维度"})
+_MISSING_DENOM_RE = re.compile(r"(?:覆盖率|渗透率|达成率|完成率|转化率|市占率|占有率)")
+_MISSING_DIM_RE = re.compile(
+    r"^(?:分组(?:汇总|统计)|做(?:一个|个)?(?:分组)?汇总|汇总一下|统计一下(?:数量|均价|平均值|合计|价格|销售额)?"
+    r"|按(?:维度|默认维度|首个维度|某个维度)(?:分组)?(?:统计|汇总).*"
+    r"|(?:统计|汇总|计算|求)(?:一下)?(?:平均|总)?(?:价格|销售额|金额|数量|均价)?(?:平均值|均值|合计|总和)?,?(?:并|再)?(?:画|绘制|生成|做)?(?:一张|个)?柱状图(?:展示)?"
+    r"|(?:画|绘制|生成|做)(?:一张|个)?柱状图(?:展示)?)$"
+)
+_MISSING_TIME_RE = re.compile(r"(?:同比|环比|按时间(?:统计|汇总|看)|月度趋势|时间趋势|按月(?:趋势|对比))")
+_MISSING_JOIN_RE = re.compile(r"^(?:关联两张表|合并两张表|跨表(?:关联|合并|汇总|统计).*|把文件和库表(?:关联|合并).*)$")
+
+
+def _normalize_question_text(question: str) -> str:
+    text = re.sub(r"[?。!.！?？]+$", "", re.sub(r"\s+", "", unicodedata.normalize("NFKC", question)))
     text = re.sub(r"^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?", "", text)
-    text = re.sub(r"^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?", "", text)
+    return re.sub(r"^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?", "", text)
+
+
+def _clean_field_token(raw: str) -> str:
+    return raw.translate(_STRIP_FIELD_WRAP).strip()
+
+
+def detect_question_clarification(question: str) -> ClarificationPrompt | None:
+    """在调用任何模型前识别缺失分母、业务维度、时间口径或跨表匹配关系的提问，禁止猜首维或造伪精确百分比。"""
+    text = _normalize_question_text(question)
+    if not text:
+        return None
+    if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
+        return None
+
+    # 1. 覆盖率/渗透率/达成率等比率问题缺少明确分子/分母定义（典型反例：门店覆盖率缺少目标门店全集分母）
+    if _MISSING_DENOM_RE.search(text) and "/" not in text:
+        if "门店覆盖率" in text or ("门店" in text and "覆盖率" in text):
+            return ClarificationPrompt(
+                reason_code="missing_denominator",
+                missing_items=("目标门店全集分母", "统计业务维度与时间口径"),
+                questions=(
+                    "当前画布缺少「目标门店全集」分母数据，无法计算门店覆盖率（禁止生成伪精确百分比）。请补充目标门店总表或指定已存在的分母字段。",
+                    "请明确门店覆盖率的分子口径（如去重采集门店数）与分组业务维度（如城市、区域或品牌）。",
+                ),
+            )
+        return ClarificationPrompt(
+            reason_code="missing_denominator",
+            missing_items=("比率分母全集字段", "分子与统计维度口径"),
+            questions=(
+                "当前问题涉及比率/覆盖类指标，但输入中未明确分母全集来源或分母字段，无法计算准确百分比。请先指定分子字段与分母字段。",
+                "如需按业务维度分组比较，请同时明确分组维度与统计时间范围。",
+            ),
+        )
+
+    # 2. 缺少跨表匹配键
+    if _MISSING_JOIN_RE.fullmatch(text):
+        return ClarificationPrompt(
+            reason_code="missing_join_key",
+            missing_items=("左表与右表的关联匹配键", "关联方式（左关联/内关联）"),
+            questions=(
+                "跨表关联需要明确左表和右表的匹配字段（如门店编号、品牌编码或工号），当前未指定匹配关系。",
+                "请确认关联方式（默认建议以业务采集表为左表做左关联）以及发生右键重复时的处理方式。",
+            ),
+        )
+
+    # 3. 缺少时间口径与对比期
+    if _MISSING_TIME_RE.search(text):
+        return ClarificationPrompt(
+            reason_code="missing_time_window",
+            missing_items=("时间字段与统计粒度", "对比基准周期"),
+            questions=(
+                "当前问题涉及时间趋势或同环比计算，请明确使用哪个时间/日期字段以及聚合粒度（日/周/月）。",
+                "如涉及同比或环比，请确认基准对比期与空缺周期的处理口径。",
+            ),
+        )
+
+    # 4. 缺少业务分组维度（含泛称「按维度...」）
+    if _MISSING_DIM_RE.fullmatch(text):
+        return ClarificationPrompt(
+            reason_code="missing_dimension",
+            missing_items=("具体业务分组维度字段",),
+            questions=(
+                (
+                    "尚未明确要按哪个业务维度分组（系统禁止猜测首个维度）。"
+                    "请从当前可见维度字段中选择一个具体字段，例如「按 brand 统计数量」。"
+                ),
+                "如需汇总数值指标，请同时指明度量字段与统计方式（计数、合计或平均值）。",
+            ),
+        )
+    return None
+
+
+def parse_field_proposal_request(question: str) -> FieldProposalSpec | None:
+    """在服务端本地解析带具体业务维度/度量的改图提案请求（不匹配「按部门」，保持部门路径独立）。"""
+    text = _normalize_question_text(question)
+    if not text or re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
+        return None
+    if _MISSING_DENOM_RE.search(text):
+        return None
+
+    for pattern, kind in (
+        (_FIELD_COUNT_RE, "count"),
+        (_FIELD_METRIC_RE, "metric"),
+        (_FIELD_PREFIX_OP_RE, "prefix"),
+    ):
+        match = pattern.fullmatch(text)
+        if not match:
+            continue
+        group_name = _clean_field_token(match.group("group"))
+        if not group_name or group_name == "部门" or group_name in _GENERIC_DIM_TOKENS:
+            return None
+        wants_chart = bool(match.group("chart"))
+        if kind == "count":
+            return FieldProposalSpec(
+                group_field=group_name,
+                measure_field=None,
+                operation="count",
+                wants_chart=wants_chart,
+            )
+        measure_name = _clean_field_token(match.group("measure"))
+        raw_op = match.group("op")
+        if not measure_name:
+            return None
+        op: Literal["sum", "avg"] = "avg" if raw_op in {"平均值", "均值", "均价", "平均"} else "sum"
+        return FieldProposalSpec(
+            group_field=group_name,
+            measure_field=measure_name,
+            operation=op,
+            wants_chart=wants_chart,
+        )
+    return None
+
+
+def parse_question(question: str) -> tuple[Intent, Comparison | None]:
+    text = _normalize_question_text(question)
     # 保留整句匹配，不能把筛选条件当成中文列名。
     if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
         raise AppError(ErrorCode.VALIDATION_FAILED, "分析对话不支持筛选条件或执行指令")
     if re.fullmatch(r"(?:本次|当前|这个)?(?:节点|分组汇总|汇总)的结果(?:是什么|如何|怎么样)?", text):
         return "facts", None
     for intent, pattern in _PATTERNS.items():
-        if intent == "facts" and (comparison := parse_comparison(text, question)):
-            return "facts", comparison
+        if intent == "facts":
+            # 先识别带业务维度/度量的改图提案（如按品牌统计价格平均值），避免被 facts 正则误吞。
+            if field_spec := parse_field_proposal_request(question):
+                return ("field_bar" if field_spec.wants_chart else "field_summary"), None
+            if comparison := parse_comparison(text, question):
+                return "facts", comparison
         if re.fullmatch(pattern, text):
             return intent, None
+    if field_spec := parse_field_proposal_request(question):
+        return ("field_bar" if field_spec.wants_chart else "field_summary"), None
     raise AppError(ErrorCode.VALIDATION_FAILED, _GUIDANCE + "请去掉代码和筛选条件。")
 
 
@@ -262,6 +440,12 @@ class AnalysisTurn:
     anchor: NodeCode | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
     department_field: str | None = None
+    target_group_ref: str | None = None
+    target_measure_ref: str | None = None
+    target_operation: Literal["distinct_person", "count", "sum", "avg"] | None = None
+    authorize_target: Callable[[UUID, str, str, bool], Awaitable[tuple[str, UUID]]] | None = None
+    effective_model_access_level: str | None = None
+    used_model_id: UUID | None = None
     batch: ProposalBatch | DraftCode | None = None
     node_input: AssistantInput | None = None
     input_names: tuple[str, ...] = ()
@@ -269,7 +453,7 @@ class AnalysisTurn:
     retry_final: bool = False
     returned: set[str] = field(default_factory=set)
     attempts: int = 0
-    audit: dict[str, int] = field(default_factory=dict)
+    audit: dict[str, int | str] = field(default_factory=dict)
 
     @property
     def proposal_tool(self) -> str:
@@ -313,6 +497,28 @@ class AnalysisTurn:
             if self.intent == "bar":
                 instruction += (
                     f"再新增 chart，chart_type 为 bar，axis 必须为 D1.{field_code}（或 {field_code}），"
+                    'measures 为 ["M1"]，从新增汇总连入。'
+                )
+        if self.intent in {"field_summary", "field_bar"}:
+            if not self.target_group_ref or not self.target_operation:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "缺少已确认的业务分组维度与统计方式，禁止猜测首个维度。",
+                )
+            group_code = TypeAdapter(FieldCode).validate_python(self.target_group_ref)
+            measure_clause = "省略 column"
+            if self.target_measure_ref is not None:
+                measure_code = TypeAdapter(FieldCode).validate_python(self.target_measure_ref)
+                measure_clause = f"column 必须为 D1.{measure_code}（或 {measure_code}）"
+            instruction += (
+                "从 D1 的首个 roots 节点新建独立分支，空图才新增 dataset。不要从已有汇总或图表再汇总。"
+                f"新增 aggregate，groups 只放已确认业务维度代号 D1.{group_code}（或 {group_code}），"
+                f"operation 为 {self.target_operation}，{measure_clause}，严禁猜测其他维度。"
+                "用 add_edge 连接来源与汇总。"
+            )
+            if self.intent == "field_bar":
+                instruction += (
+                    f"再新增 chart，chart_type 为 bar，axis 必须为 D1.{group_code}（或 {group_code}），"
                     'measures 为 ["M1"]，从新增汇总连入。'
                 )
         return instruction

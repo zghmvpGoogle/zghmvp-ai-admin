@@ -1,6 +1,15 @@
-import type { DatasetItem, NodeResult, NodeStatus } from '@/api/generated/model'
+import type { DatasetItem, DatasetModelAccessLevel, NodeResult, NodeStatus } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
-import { incoming, issueMessage, nodeDisplayName, safeAncestors, type Draft, type Issue, type Step } from './model'
+import {
+  excelColumnsOf,
+  incoming,
+  issueMessage,
+  nodeDisplayName,
+  safeAncestors,
+  type Draft,
+  type Issue,
+  type Step,
+} from './model'
 import type { Catalogue } from './schema'
 
 // 侧栏只消费目录、连线和终态标记。行、洞察原文、参数、错误正文和业务名称均不参与诊断。
@@ -37,22 +46,118 @@ export interface AssistantContext {
   started?: number
 }
 
+export interface ExcelSourceSummary {
+  nodeId: string
+  columns: Record<string, 'dimension' | 'measure'>
+  dimensions: string[]
+  measures: string[]
+}
+
+const MODEL_ACCESS_LABELS: Record<DatasetModelAccessLevel, string> = {
+  none: '禁止外发',
+  schema: '结构',
+  summary: '汇总',
+  sample: '样本',
+  detail: '明细',
+}
+
+export function modelAccessLevelLabel(level?: string | null): string {
+  if (!level) return '未标注'
+  return Object.hasOwn(MODEL_ACCESS_LABELS, level) ? MODEL_ACCESS_LABELS[level as DatasetModelAccessLevel] : level
+}
+
+/** 提取画布中当前选中或首个已批准列结构的本地文件（excel）节点信息。 */
+export function excelSourceColumns(plan: Draft['plan'], selectedNodeId?: string): ExcelSourceSummary | undefined {
+  const excelNodes = plan.nodes.filter((n) => {
+    const cols = excelColumnsOf(n)
+    return cols !== undefined && Object.keys(cols).length > 0
+  })
+  if (!excelNodes.length) return undefined
+  const target = excelNodes.find((n) => n.id === selectedNodeId) ?? excelNodes[0]
+  if (!target) return undefined
+  const columns = excelColumnsOf(target)
+  if (!columns) return undefined
+  const dimensions = Object.entries(columns)
+    .filter(([, kind]) => kind === 'dimension')
+    .map(([name]) => name)
+  const measures = Object.entries(columns)
+    .filter(([, kind]) => kind === 'measure')
+    .map(([name]) => name)
+  return { nodeId: target.id, columns, dimensions, measures }
+}
+
+/** 判断当前画布是否为纯文件画布（仅含已配置列结构的本地文件节点，不含数据库数据集节点）。 */
+export function hasPureFileSources(plan: Draft['plan']): boolean {
+  const hasDatasetNode = plan.nodes.some((n) => n.type === 'dataset')
+  return !hasDatasetNode && excelSourceColumns(plan) !== undefined
+}
+
 /** 仅内置员工、部门及系统绑定的涉人工号映射表具备可确认的部门维度；非涉人外表不得猜首维为部门。 */
 export function hasConfirmedDepartmentDimension(dataset?: DatasetItem): boolean {
   if (!dataset) return false
   return dataset.kind === 'employees' || dataset.kind === 'departments' || dataset.person_related
 }
 
-export function isDepartmentProposalQuestion(question: string): boolean {
-  const normalized = question
+function normalizeQuestion(question: string): string {
+  return question
     .normalize('NFKC')
     .replace(/\s+/g, '')
-    .replace(/[?。!.！]+$/u, '')
+    .replace(/[?。!.！?？]+$/u, '')
     .replace(/^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?/, '')
     .replace(/^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?/, '')
+}
+
+export function isDepartmentProposalQuestion(question: string): boolean {
+  const normalized = normalizeQuestion(question)
   return /^按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)(?:,?(?:并|再|然后|并用)?(?:画|绘制|生成|做)?(?:一张|个)?柱状图(?:展示)?)?$/.test(
     normalized,
   )
+}
+
+const FIELD_TOKEN = '(?:[a-zA-Z_][a-zA-Z0-9_.]{0,63}|[\\u4e00-\\u9fff]{1,24})'
+const FIELD_REF = `(?:${FIELD_TOKEN}|[\\[【「\`"(]${FIELD_TOKEN}[\\]】」\`")])`
+const CHART_TAIL = '(?:,?(?:并|再|然后|并用)?(?:画|绘制|生成|做)?(?:一张|个)?柱状图(?:展示)?)?'
+const FIELD_COUNT_RE = new RegExp(
+  `^按(${FIELD_REF})(?:分组)?(?:统计|汇总|计算)?(?:数量|记录数|计数|条数|笔数)${CHART_TAIL}$`,
+)
+const FIELD_METRIC_RE = new RegExp(
+  `^按(${FIELD_REF})(?:分组)?(?:统计|汇总|计算|求)(${FIELD_REF})的?(?:平均值|均值|均价|合计|总和|总额)${CHART_TAIL}$`,
+)
+const FIELD_PREFIX_OP_RE = new RegExp(
+  `^按(${FIELD_REF})(?:分组)?(?:统计|汇总|计算|求)(?:平均|均值|合计|总|总和)(${FIELD_REF})${CHART_TAIL}$`,
+)
+const GENERIC_DIM_SET = new Set(['部门', '维度', '业务维度', '字段', '列', '分类', '分组', '默认维度', '首个维度'])
+
+export function isFieldProposalQuestion(question: string): boolean {
+  const normalized = normalizeQuestion(question)
+  if (!normalized || /覆盖率|渗透率|达成率|完成率|转化率|市占率|占有率/.test(normalized)) return false
+  for (const re of [FIELD_COUNT_RE, FIELD_METRIC_RE, FIELD_PREFIX_OP_RE]) {
+    const match = re.exec(normalized)
+    if (match) {
+      const group = (match[1] ?? '').replace(/[[\]【】「」`"'()]/g, '').trim()
+      if (group && !GENERIC_DIM_SET.has(group)) return true
+    }
+  }
+  return false
+}
+
+export function isClarificationCandidateQuestion(question: string): boolean {
+  const normalized = normalizeQuestion(question)
+  if (!normalized) return false
+  if (/(?:覆盖率|渗透率|达成率|完成率|转化率|市占率|占有率)/.test(normalized) && !normalized.includes('/')) {
+    return true
+  }
+  if (
+    /^(?:分组(?:汇总|统计)|做(?:一个|个)?(?:分组)?汇总|汇总一下|按(?:维度|默认维度|首个维度|某个维度).*|(?:画|绘制|生成|做)(?:一张|个)?柱状图(?:展示)?)$/.test(
+      normalized,
+    )
+  ) {
+    return true
+  }
+  if (/(?:同比|环比|按时间(?:统计|汇总|看)|月度趋势|时间趋势|按月(?:趋势|对比))/.test(normalized)) {
+    return true
+  }
+  return /^(?:关联两张表|合并两张表|跨表(?:关联|合并|汇总|统计).*|把文件和库表(?:关联|合并).*)$/.test(normalized)
 }
 
 function explain(node: Step, description: string) {
