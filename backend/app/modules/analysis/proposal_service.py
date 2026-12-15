@@ -263,7 +263,11 @@ async def proposal_input(
                     has_explicit_policy=not policy_access.uses_legacy_object_grants,
                     uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
                     person_related=is_person_related,
-                    has_masked_or_hidden_columns=bool(policy_access.masked_columns or policy_access.hidden_columns),
+                    has_masked_or_hidden_columns=bool(
+                        policy_access.masked_columns
+                        or policy_access.hidden_columns
+                        or policy_access.partially_hidden_columns
+                    ),
                 )
             )
             datasets.append(

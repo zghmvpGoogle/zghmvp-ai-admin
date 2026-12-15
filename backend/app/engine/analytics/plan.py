@@ -219,12 +219,13 @@ def _derived(
     label_sources: tuple[str, ...] | None = None,
     *,
     restricted: bool = False,
+    code_allowed: bool,
 ) -> State:
     if "suppressed" in frame.columns or (person_aggregate and DEPARTMENT_KEY in frame.columns) or frame.width > 64:
         raise ValueError("输出列无效")
     # 分类来自上游授权；数值型部门编号等维度不能因为排序或改名变成度量。
     measures = frozenset(k for k, d in frame.schema.items() if k not in dimensions and d.is_numeric())
-    # 汇总、SQL 和 Python 输出不再有可证明的逐行部门归属，禁止再次组合；但受限标记须单调保留。
+    # 汇总、SQL 和 Python 输出不再有可证明的逐行部门归属，禁止再次组合；但受限与代码许可须单调保留。
     return State(
         View(
             "dataset",
@@ -234,6 +235,7 @@ def _derived(
             None,
             combine_allowed=False,
             cross_source_combine=False,
+            code_allowed=code_allowed,
             restricted=restricted,
         ),
         grouped,
@@ -292,6 +294,7 @@ def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool, run:
         tuple(groups) if v.person_key else v.dimensions,
         bool(v.person_key),
         restricted=v.restricted,
+        code_allowed=v.code_allowed,
     )
 
 
@@ -367,7 +370,9 @@ def step(
         predicate = _OPS[condition.op](pl.col(condition.column), pl.lit(value)).fill_null(False)
         filtered = frame.lazy().filter(~predicate if port == "unmatched" else predicate).collect()
         return replace(state, view=replace(v, frame=filtered))
-    if isinstance(node, SqlNode | AggregateNode | PythonNode):
+    if isinstance(node, SqlNode | PythonNode | AggregateNode):
+        if isinstance(node, SqlNode | PythonNode) and not v.code_allowed:
+            raise ValueError("当前数据来源未授予代码分析权限（code）")
         if state.person_aggregate:
             raise ValueError("不能再次汇总已保护的统计")
         if isinstance(node, PythonNode):
@@ -384,7 +389,15 @@ def step(
             dimensions = tuple(frame.columns[: frame.columns.index("metric_0")])
         else:
             dimensions = tuple(g for g in v.dimensions if g in frame.columns)
-        return _derived(frame, True, small_groups, dimensions, bool(v.person_key), restricted=v.restricted)
+        return _derived(
+            frame,
+            True,
+            small_groups,
+            dimensions,
+            bool(v.person_key),
+            restricted=v.restricted,
+            code_allowed=v.code_allowed,
+        )
     if v.person_key:
         raise ValueError("涉人数据须先汇总")
     dimensions = v.dimensions
@@ -435,4 +448,5 @@ def step(
         state.person_aggregate,
         label_sources,
         restricted=v.restricted,
+        code_allowed=v.code_allowed,
     )

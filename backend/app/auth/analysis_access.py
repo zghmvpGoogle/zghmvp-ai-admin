@@ -10,7 +10,7 @@
 4. 字段策略在进入执行视图前物理生效（hide 物理剔除列、mask 向量化脱敏），无法通过改名/公式/导出绕过。
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -20,7 +20,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantContext
-from app.auth.field_policy import FieldPolicyLevel, cap_field_level, widest_field_level
+from app.auth.field_policy import FieldPolicyLevel, cap_field_level, is_field_level_at_least
 from app.auth.object_access import _load_employee_department_sets
 from app.db.tenant.analysis import (
     AnalysisDataset,
@@ -84,6 +84,18 @@ class RowScopeFilterGroup:
 
 
 @dataclass(frozen=True, slots=True)
+class EffectiveAllowGrant:
+    """单条命中且经 deny 压降后的 allow 授权项，严格绑定自身行范围、字段级别、操作与模型档位。"""
+
+    row_scope_mode: DatasetRowScopeMode
+    row_scope_group: RowScopeFilterGroup | None
+    allowed_department_ids: frozenset[str] | None
+    field_levels: Mapping[str, FieldPolicyLevel]
+    allowed_operations: frozenset[str]
+    model_access_level: DatasetModelAccessLevel
+
+
+@dataclass(frozen=True, slots=True)
 class EffectiveDatasetAccess:
     """五级授权统一判定结果（供数据集目录、图编译、取数与 AI 外发共同消费）。"""
 
@@ -99,6 +111,8 @@ class EffectiveDatasetAccess:
     field_levels: Mapping[str, FieldPolicyLevel]
     allowed_operations: frozenset[str]
     model_access_level: DatasetModelAccessLevel
+    policy_grants: tuple[EffectiveAllowGrant, ...] = ()
+    partially_hidden_columns: frozenset[str] = frozenset()
 
     @property
     def requires_department_domain(self) -> bool:
@@ -111,6 +125,35 @@ class EffectiveDatasetAccess:
     @property
     def masked_columns(self) -> frozenset[str]:
         return frozenset(col for col, lvl in self.field_levels.items() if lvl is FieldPolicyLevel.MASK)
+
+    @property
+    def effective_grants(self) -> tuple[EffectiveAllowGrant, ...]:
+        if self.policy_grants:
+            return self.policy_grants
+        if not self.allowed:
+            return ()
+        if self.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY:
+            return tuple(
+                EffectiveAllowGrant(
+                    row_scope_mode=DatasetRowScopeMode.BUSINESS_KEY,
+                    row_scope_group=grp,
+                    allowed_department_ids=None,
+                    field_levels=self.field_levels,
+                    allowed_operations=self.allowed_operations,
+                    model_access_level=self.model_access_level,
+                )
+                for grp in self.allowed_row_groups
+            )
+        return (
+            EffectiveAllowGrant(
+                row_scope_mode=self.row_scope_mode,
+                row_scope_group=None,
+                allowed_department_ids=self.allowed_department_ids,
+                field_levels=self.field_levels,
+                allowed_operations=self.allowed_operations,
+                model_access_level=self.model_access_level,
+            ),
+        )
 
 
 def parse_business_key_group(config: Mapping[str, Any]) -> RowScopeFilterGroup | None:
@@ -420,9 +463,14 @@ def evaluate_policies_in_memory(
     if required_operation in denied_ops:
         return _deny("operation_denied")
 
-    # 2. 合并合法的 allow 策略
-    effective_allows: list[AnalysisDatasetPolicy] = []
-    allowed_ops: set[str] = set()
+    # 2. 逐条构造命中且经 deny 压降后的 allow 授权项，严格保持单条授权的行、列、操作与模型档位绑定
+    all_mentioned_cols = set(columns)
+    for policy in (*matched_allows, *matched_denies):
+        all_mentioned_cols.update((policy.field_policies or {}).keys())
+    sorted_cols = tuple(sorted(all_mentioned_cols))
+
+    grants: list[EffectiveAllowGrant] = []
+    dept_columns: set[str] = set()
     for allow in matched_allows:
         ops = {op for op in (allow.allowed_operations or []) if op in ANALYSIS_OPERATIONS} - denied_ops
         if required_operation not in ops:
@@ -430,96 +478,420 @@ def evaluate_policies_in_memory(
         mode = DatasetRowScopeMode(allow.row_scope_mode)
         if mode is DatasetRowScopeMode.NONE:
             continue
-        if mode is DatasetRowScopeMode.BUSINESS_KEY and parse_business_key_group(allow.row_scope_config or {}) is None:
-            continue
-        effective_allows.append(allow)
-        allowed_ops.update(ops)
+        grp: RowScopeFilterGroup | None = None
+        grant_dept_ids: frozenset[str] | None = None
+        if mode is DatasetRowScopeMode.BUSINESS_KEY:
+            grp = parse_business_key_group(allow.row_scope_config or {})
+            if grp is None:
+                continue
+        elif mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
+            cfg = allow.row_scope_config or {}
+            col = cfg.get("column")
+            if isinstance(col, str) and col.strip():
+                dept_columns.add(col.strip())
+            raw_ids = cfg.get("department_ids")
+            if isinstance(raw_ids, list) and raw_ids:
+                clean_depts = frozenset(str(v) for v in raw_ids if v is not None and str(v) != "")
+                if not clean_depts:
+                    continue
+                grant_dept_ids = clean_depts
 
-    if not effective_allows:
+        raw_map = allow.field_policies or {}
+        grant_fields: dict[str, FieldPolicyLevel] = {}
+        for col in sorted_cols:
+            if col in raw_map:
+                parsed_lvl = _parse_field_level(raw_map[col])
+                lvl = parsed_lvl if parsed_lvl is not None else FieldPolicyLevel.HIDE
+            else:
+                lvl = FieldPolicyLevel.PLAIN
+            if col in field_deny_caps:
+                lvl = cap_field_level(lvl, field_deny_caps[col])
+            grant_fields[col] = lvl
+
+        grant_model = _parse_model_level(allow.model_access_level)
+        if model_deny_cap is not None and MODEL_ACCESS_RANK[model_deny_cap] < MODEL_ACCESS_RANK[grant_model]:
+            grant_model = model_deny_cap
+
+        grants.append(
+            EffectiveAllowGrant(
+                row_scope_mode=mode,
+                row_scope_group=grp,
+                allowed_department_ids=grant_dept_ids,
+                field_levels=grant_fields,
+                allowed_operations=frozenset(ops),
+                model_access_level=grant_model,
+            )
+        )
+
+    if not grants:
         return _deny("no_matching_policy")
 
-    # 3. 合成行级范围（范围未知一律拒绝）
-    has_all_rows = any(DatasetRowScopeMode(p.row_scope_mode) is DatasetRowScopeMode.ALL_ROWS for p in effective_allows)
-    allowed_groups: list[RowScopeFilterGroup] = []
-    dept_columns: set[str] = set()
-    explicit_dept_ids: set[str] | None = None
-    has_dept_domain = False
+    return _assemble_effective_access(
+        grants=grants,
+        columns=sorted_cols,
+        dept_columns=dept_columns,
+        denied_row_groups=tuple(denied_row_groups),
+        denied_department_ids=frozenset(denied_dept_ids),
+    )
+
+
+def _group_covered_by_groups(
+    target: RowScopeFilterGroup,
+    candidates: Sequence[RowScopeFilterGroup],
+) -> bool:
+    """保守判定候选业务限行组并集是否完整覆盖目标组（支持单组覆盖与单列值并集拆分，无法证明则返 False）。"""
+    if not candidates:
+        return False
+    target_map: dict[str, frozenset[str]] = {flt.column: frozenset(flt.values) for flt in target.filters}
+    cand_maps: list[dict[str, frozenset[str]]] = [
+        {flt.column: frozenset(flt.values) for flt in grp.filters} for grp in candidates
+    ]
+
+    def _single_covers(t_map: Mapping[str, frozenset[str]]) -> bool:
+        return any(all(col in t_map and t_map[col] <= vals for col, vals in c_map.items()) for c_map in cand_maps)
+
+    if _single_covers(target_map):
+        return True
+
+    # 对目标中的单列逐值拆分覆盖校验（如 city=A 与 city=B 共同覆盖 city in {A, B}）
+    for split_col, split_vals in target_map.items():
+        if len(split_vals) <= 1 or len(split_vals) > 64:
+            continue
+        if all(_single_covers({**target_map, split_col: frozenset((val,))}) for val in split_vals):
+            return True
+    return False
+
+
+def _grants_cover_grant(
+    candidates: Sequence[EffectiveAllowGrant],
+    target: EffectiveAllowGrant,
+) -> bool:
+    """保守判定候选授权集合的行范围并集是否完整覆盖目标授权项的行范围。"""
+    if not candidates:
+        return False
+    if any(c.row_scope_mode is DatasetRowScopeMode.ALL_ROWS for c in candidates):
+        return True
+    if target.row_scope_mode is DatasetRowScopeMode.ALL_ROWS:
+        return False
+    if target.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY:
+        if target.row_scope_group is None:
+            return False
+        cand_groups = [
+            c.row_scope_group
+            for c in candidates
+            if c.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY and c.row_scope_group is not None
+        ]
+        return _group_covered_by_groups(target.row_scope_group, cand_groups)
+    if target.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
+        dept_cands = [c for c in candidates if c.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN]
+        if not dept_cands:
+            return False
+        if any(c.allowed_department_ids is None for c in dept_cands):
+            return True
+        if target.allowed_department_ids is None:
+            return False
+        covered_depts: set[str] = set()
+        for c in dept_cands:
+            if c.allowed_department_ids is not None:
+                covered_depts.update(c.allowed_department_ids)
+        return target.allowed_department_ids <= covered_depts
+    return False
+
+
+def _grants_cover_all(
+    candidates: Sequence[EffectiveAllowGrant],
+    targets: Sequence[EffectiveAllowGrant],
+) -> bool:
+    return all(_grants_cover_grant(candidates, target) for target in targets)
+
+
+def _intersect_row_groups(a: RowScopeFilterGroup, b: RowScopeFilterGroup) -> RowScopeFilterGroup | None:
+    """计算两组 AND 业务限行条件的精确交集；任意列交集为空返回 None。"""
+    map_a: dict[str, frozenset[str]] = {flt.column: frozenset(flt.values) for flt in a.filters}
+    map_b: dict[str, frozenset[str]] = {flt.column: frozenset(flt.values) for flt in b.filters}
+    merged: list[BusinessKeyFilter] = []
+    for col in sorted(set(map_a) | set(map_b)):
+        if col in map_a and col in map_b:
+            common = map_a[col] & map_b[col]
+            if not common:
+                return None
+            vals = tuple(sorted(common))
+        else:
+            vals = tuple(sorted(map_a[col] if col in map_a else map_b[col]))
+        merged.append(BusinessKeyFilter(column=col, values=vals))
+    return RowScopeFilterGroup(filters=tuple(merged)) if merged else None
+
+
+def _assemble_effective_access(
+    *,
+    grants: Sequence[EffectiveAllowGrant],
+    columns: Sequence[str],
+    dept_columns: set[str],
+    denied_row_groups: tuple[RowScopeFilterGroup, ...],
+    denied_department_ids: frozenset[str],
+) -> EffectiveDatasetAccess:
+    """由逐条绑定授权项汇总最终 EffectiveDatasetAccess：严禁跨行范围拉宽操作、字段或模型档位。"""
+    col_tuple = tuple(columns)
+
+    def _deny_assembled(reason: str) -> EffectiveDatasetAccess:
+        return EffectiveDatasetAccess(
+            allowed=False,
+            denied_reason=reason,
+            uses_legacy_object_grants=False,
+            row_scope_mode=DatasetRowScopeMode.NONE,
+            allowed_row_groups=(),
+            denied_row_groups=(),
+            department_column=None,
+            allowed_department_ids=None,
+            denied_department_ids=frozenset(),
+            field_levels=dict.fromkeys(col_tuple, FieldPolicyLevel.HIDE),
+            allowed_operations=frozenset(),
+            model_access_level=DatasetModelAccessLevel.NONE,
+        )
+
+    if not grants:
+        return _deny_assembled("no_matching_policy")
+
+    has_all_rows = any(g.row_scope_mode is DatasetRowScopeMode.ALL_ROWS for g in grants)
+    has_bk = any(g.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY for g in grants)
+    has_dept_domain = any(g.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN for g in grants)
+    if has_bk and has_dept_domain:
+        # 同一主体同时具备业务键与部门域策略时拒绝静默降宽，要求显式统一口径。
+        return _deny_assembled("mixed_row_scope_modes")
+    if len(dept_columns) > 1:
+        return _deny_assembled("ambiguous_department_column")
+
+    allowed_groups = tuple(
+        g.row_scope_group
+        for g in grants
+        if g.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY and g.row_scope_group is not None
+    )
+    explicit_dept_ids: frozenset[str] | None = None
+    if has_dept_domain:
+        has_unbounded_dept = any(
+            g.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN and g.allowed_department_ids is None
+            for g in grants
+        )
+        if not has_unbounded_dept:
+            union_depts: set[str] = set()
+            for g in grants:
+                if g.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN and g.allowed_department_ids is not None:
+                    union_depts.update(g.allowed_department_ids)
+            explicit_dept_ids = frozenset(union_depts)
 
     if has_all_rows:
         final_mode = DatasetRowScopeMode.ALL_ROWS
+    elif allowed_groups:
+        final_mode = DatasetRowScopeMode.BUSINESS_KEY
+    elif has_dept_domain:
+        final_mode = DatasetRowScopeMode.DEPARTMENT_DOMAIN
     else:
-        for allow in effective_allows:
-            mode = DatasetRowScopeMode(allow.row_scope_mode)
-            if mode is DatasetRowScopeMode.BUSINESS_KEY:
-                grp = parse_business_key_group(allow.row_scope_config or {})
-                if grp is not None:
-                    allowed_groups.append(grp)
-            elif mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
-                has_dept_domain = True
-                cfg = allow.row_scope_config or {}
-                col = cfg.get("column")
-                if isinstance(col, str) and col.strip():
-                    dept_columns.add(col.strip())
-                raw_ids = cfg.get("department_ids")
-                if isinstance(raw_ids, list) and raw_ids:
-                    dept_set = {str(v) for v in raw_ids if v is not None and str(v) != ""}
-                    explicit_dept_ids = dept_set if explicit_dept_ids is None else (explicit_dept_ids | dept_set)
+        return _deny_assembled("unknown_row_scope")
 
-        if allowed_groups and not has_dept_domain:
-            final_mode = DatasetRowScopeMode.BUSINESS_KEY
-        elif has_dept_domain and not allowed_groups:
-            if len(dept_columns) > 1:
-                return _deny("ambiguous_department_column")
-            final_mode = DatasetRowScopeMode.DEPARTMENT_DOMAIN
-        elif allowed_groups and has_dept_domain:
-            # 同一主体同时具备业务键与部门域策略时拒绝静默降宽，要求显式统一口径。
-            return _deny("mixed_row_scope_modes")
-        else:
-            return _deny("unknown_row_scope")
+    # 操作授权仅在所有实际贡献行均获准该操作时生效（防止仅 A 区可 combine/code/export 却作用于 A+B）
+    effective_ops = frozenset(
+        op for op in ANALYSIS_OPERATIONS if _grants_cover_all([g for g in grants if op in g.allowed_operations], grants)
+    )
 
-    # 4. 合成字段级策略（多条 allow 取最宽，默认 plain；再经所有命中 deny 压降，不可恢复）
-    all_mentioned_cols = set(columns)
-    for policy in (*effective_allows, *matched_denies):
-        all_mentioned_cols.update((policy.field_policies or {}).keys())
-
-    merged_fields: dict[str, FieldPolicyLevel] = {}
-    for col in sorted(all_mentioned_cols):
-        allow_levels: list[FieldPolicyLevel] = []
-        for allow in effective_allows:
-            raw_map = allow.field_policies or {}
-            if col in raw_map:
-                parsed_lvl = _parse_field_level(raw_map[col])
-                allow_levels.append(parsed_lvl if parsed_lvl is not None else FieldPolicyLevel.HIDE)
-            else:
-                allow_levels.append(FieldPolicyLevel.PLAIN)
-        level = widest_field_level(allow_levels)
-        if col in field_deny_caps:
-            level = cap_field_level(level, field_deny_caps[col])
-        merged_fields[col] = level
-
-    # 5. 合成模型访问档位
+    # 模型访问档位取覆盖全部贡献行的最高档位（例如 B 区 none + A 区 detail -> 合并结果必须为 none）
     best_model = DatasetModelAccessLevel.NONE
-    for allow in effective_allows:
-        lvl = _parse_model_level(allow.model_access_level)
-        if MODEL_ACCESS_RANK[lvl] > MODEL_ACCESS_RANK[best_model]:
-            best_model = lvl
-    if model_deny_cap is not None and MODEL_ACCESS_RANK[model_deny_cap] < MODEL_ACCESS_RANK[best_model]:
-        best_model = model_deny_cap
+    for candidate_lvl in (
+        DatasetModelAccessLevel.DETAIL,
+        DatasetModelAccessLevel.SAMPLE,
+        DatasetModelAccessLevel.SUMMARY,
+        DatasetModelAccessLevel.SCHEMA,
+    ):
+        covering = [g for g in grants if MODEL_ACCESS_RANK[g.model_access_level] >= MODEL_ACCESS_RANK[candidate_lvl]]
+        if _grants_cover_all(covering, grants):
+            best_model = candidate_lvl
+            break
+
+    # 字段目录级别：
+    # - 全部贡献授权均为 hide -> 物理剔除列（HIDE）；
+    # - 任一贡献授权为 mask（且非全 hide）-> 列转为受控脱敏字符串（MASK，度量降为维度）；
+    # - 否则为 PLAIN；若部分行 hide 且部分行 plain/mask，记入 partially_hidden_columns 并按行置空隐藏行。
+    merged_fields: dict[str, FieldPolicyLevel] = {}
+    partially_hidden: set[str] = set()
+    for col in col_tuple:
+        levels = [g.field_levels.get(col, FieldPolicyLevel.PLAIN) for g in grants]
+        if all(lvl is FieldPolicyLevel.HIDE for lvl in levels):
+            merged_fields[col] = FieldPolicyLevel.HIDE
+        elif any(lvl is FieldPolicyLevel.MASK for lvl in levels):
+            merged_fields[col] = FieldPolicyLevel.MASK
+            if any(lvl is FieldPolicyLevel.HIDE for lvl in levels):
+                partially_hidden.add(col)
+        else:
+            merged_fields[col] = FieldPolicyLevel.PLAIN
+            if any(lvl is FieldPolicyLevel.HIDE for lvl in levels):
+                partially_hidden.add(col)
 
     return EffectiveDatasetAccess(
         allowed=True,
         denied_reason=None,
         uses_legacy_object_grants=False,
         row_scope_mode=final_mode,
-        allowed_row_groups=tuple(allowed_groups),
-        denied_row_groups=tuple(denied_row_groups),
+        allowed_row_groups=allowed_groups,
+        denied_row_groups=denied_row_groups,
         department_column=next(iter(dept_columns), None),
-        allowed_department_ids=frozenset(explicit_dept_ids) if explicit_dept_ids is not None else None,
-        denied_department_ids=frozenset(denied_dept_ids),
+        allowed_department_ids=explicit_dept_ids,
+        denied_department_ids=denied_department_ids,
         field_levels=merged_fields,
-        allowed_operations=frozenset(allowed_ops),
+        allowed_operations=effective_ops,
         model_access_level=best_model,
+        policy_grants=tuple(grants),
+        partially_hidden_columns=frozenset(partially_hidden),
     )
+
+
+def intersect_dataset_access(
+    left: EffectiveDatasetAccess,
+    right: EffectiveDatasetAccess,
+    *,
+    satisfied_operations: frozenset[str] = frozenset(),
+) -> EffectiveDatasetAccess:
+    """计算两份有效授权（如 run 与 export）的逐行、逐列、逐操作精确交集；不相交或口径冲突一律拒绝。"""
+    all_cols = tuple(sorted(set(left.field_levels) | set(right.field_levels)))
+
+    def _deny_inter(reason: str) -> EffectiveDatasetAccess:
+        return EffectiveDatasetAccess(
+            allowed=False,
+            denied_reason=reason,
+            uses_legacy_object_grants=False,
+            row_scope_mode=DatasetRowScopeMode.NONE,
+            allowed_row_groups=(),
+            denied_row_groups=(),
+            department_column=None,
+            allowed_department_ids=None,
+            denied_department_ids=frozenset(),
+            field_levels=dict.fromkeys(all_cols, FieldPolicyLevel.HIDE),
+            allowed_operations=frozenset(),
+            model_access_level=DatasetModelAccessLevel.NONE,
+        )
+
+    if not left.allowed:
+        return _deny_inter(left.denied_reason or "access_denied")
+    if not right.allowed:
+        return _deny_inter(right.denied_reason or "access_denied")
+    if left.uses_legacy_object_grants or right.uses_legacy_object_grants:
+        return _deny_inter("legacy_grant_intersection_unsupported")
+
+    dept_columns = {c for c in (left.department_column, right.department_column) if c}
+    if len(dept_columns) > 1:
+        return _deny_inter("ambiguous_department_column")
+
+    intersected_grants: list[EffectiveAllowGrant] = []
+    for ga in left.effective_grants:
+        for gb in right.effective_grants:
+            mode: DatasetRowScopeMode
+            grp: RowScopeFilterGroup | None = None
+            dept_ids: frozenset[str] | None = None
+            if ga.row_scope_mode is DatasetRowScopeMode.ALL_ROWS:
+                mode = gb.row_scope_mode
+                grp = gb.row_scope_group
+                dept_ids = gb.allowed_department_ids
+            elif gb.row_scope_mode is DatasetRowScopeMode.ALL_ROWS:
+                mode = ga.row_scope_mode
+                grp = ga.row_scope_group
+                dept_ids = ga.allowed_department_ids
+            elif (
+                ga.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY
+                and gb.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY
+            ):
+                if ga.row_scope_group is None or gb.row_scope_group is None:
+                    continue
+                inter_grp = _intersect_row_groups(ga.row_scope_group, gb.row_scope_group)
+                if inter_grp is None:
+                    continue
+                mode = DatasetRowScopeMode.BUSINESS_KEY
+                grp = inter_grp
+            elif (
+                ga.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN
+                and gb.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN
+            ):
+                mode = DatasetRowScopeMode.DEPARTMENT_DOMAIN
+                if ga.allowed_department_ids is None:
+                    dept_ids = gb.allowed_department_ids
+                elif gb.allowed_department_ids is None:
+                    dept_ids = ga.allowed_department_ids
+                else:
+                    common_depts = ga.allowed_department_ids & gb.allowed_department_ids
+                    if not common_depts:
+                        continue
+                    dept_ids = common_depts
+            else:
+                return _deny_inter("mixed_row_scope_modes")
+
+            inter_fields = {
+                col: cap_field_level(
+                    ga.field_levels.get(col, FieldPolicyLevel.PLAIN),
+                    gb.field_levels.get(col, FieldPolicyLevel.PLAIN),
+                )
+                for col in all_cols
+            }
+            inter_ops = (ga.allowed_operations & gb.allowed_operations) | satisfied_operations
+            inter_model = (
+                ga.model_access_level
+                if MODEL_ACCESS_RANK[ga.model_access_level] <= MODEL_ACCESS_RANK[gb.model_access_level]
+                else gb.model_access_level
+            )
+            intersected_grants.append(
+                EffectiveAllowGrant(
+                    row_scope_mode=mode,
+                    row_scope_group=grp,
+                    allowed_department_ids=dept_ids,
+                    field_levels=inter_fields,
+                    allowed_operations=frozenset(inter_ops),
+                    model_access_level=inter_model,
+                )
+            )
+
+    if not intersected_grants:
+        return _deny_inter("export_run_scope_disjoint")
+
+    merged_denied_groups = tuple(dict.fromkeys((*left.denied_row_groups, *right.denied_row_groups)))
+    merged_denied_depts = left.denied_department_ids | right.denied_department_ids
+    return _assemble_effective_access(
+        grants=intersected_grants,
+        columns=all_cols,
+        dept_columns=dept_columns,
+        denied_row_groups=merged_denied_groups,
+        denied_department_ids=merged_denied_depts,
+    )
+
+
+def access_covers_baseline(
+    current: EffectiveDatasetAccess,
+    baseline: EffectiveDatasetAccess,
+) -> bool:
+    """保守判定 current 是否在每一条允许行与每一个可见字段上均覆盖 baseline（用于 code/export 复核）。"""
+    if not current.allowed:
+        return False
+    if not baseline.allowed:
+        return True
+    if not (current.denied_department_ids <= baseline.denied_department_ids):
+        return False
+    for cur_deny in current.denied_row_groups:
+        if not _group_covered_by_groups(cur_deny, baseline.denied_row_groups):
+            return False
+
+    cur_grants = current.effective_grants
+    base_grants = baseline.effective_grants
+    if not cur_grants or not base_grants:
+        return False
+    for bg in base_grants:
+        if not _grants_cover_grant(cur_grants, bg):
+            return False
+        for col, b_lvl in bg.field_levels.items():
+            if b_lvl is FieldPolicyLevel.HIDE:
+                continue
+            cur_at_least = [
+                cg
+                for cg in cur_grants
+                if is_field_level_at_least(cg.field_levels.get(col, FieldPolicyLevel.HIDE), b_lvl)
+            ]
+            if not _grants_cover_grant(cur_at_least, bg):
+                return False
+    return True
 
 
 async def evaluate_dataset_access(
@@ -594,6 +966,39 @@ def _mask_column_expr(column: str, dtype: pl.DataType) -> pl.Expr:
     return masked.alias(column)
 
 
+def _grant_row_expr(
+    grant: EffectiveAllowGrant,
+    *,
+    available: set[str],
+    department_column: str | None,
+    allowed_department_ids: frozenset[str] | None,
+    denied_department_ids: frozenset[str],
+) -> pl.Expr:
+    if grant.row_scope_mode is DatasetRowScopeMode.ALL_ROWS:
+        return pl.lit(True)
+    if grant.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY:
+        if grant.row_scope_group is None:
+            raise ValueError("业务限行模式缺少允许条件")
+        return _group_expr(grant.row_scope_group, available).fill_null(False)
+    if grant.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
+        if not department_column or department_column not in available:
+            raise ValueError("部门域限行缺少有效部门映射列")
+        effective_depts = allowed_department_ids if allowed_department_ids is not None else frozenset()
+        if grant.allowed_department_ids is not None:
+            effective_depts = effective_depts & grant.allowed_department_ids
+        if denied_department_ids:
+            effective_depts = effective_depts - denied_department_ids
+        return pl.col(department_column).cast(pl.String).is_in(list(effective_depts)).fill_null(False)
+    raise ValueError("未知行级范围，拒绝读取")
+
+
+def _or_exprs(exprs: Sequence[pl.Expr]) -> pl.Expr:
+    combined = exprs[0]
+    for item in exprs[1:]:
+        combined = combined | item
+    return combined
+
+
 def apply_dataset_row_and_field_policy(
     frame: pl.DataFrame,
     access: EffectiveDatasetAccess,
@@ -602,62 +1007,91 @@ def apply_dataset_row_and_field_policy(
     department_id_column: str | None = None,
     preserve_internal_columns: Iterable[str] = (),
 ) -> pl.DataFrame:
-    """使用纯 Polars 表达式对业务表执行行级范围裁剪与字段级 hide/mask 策略。"""
+    """使用纯 Polars 向量化表达式执行行级范围裁剪与逐行绑定字段级 hide/mask 策略（严禁跨授权拉宽字段）。"""
     if not access.allowed:
         raise ValueError(f"数据集访问被拒绝：{access.denied_reason or 'denied'}")
+    if access.row_scope_mode is DatasetRowScopeMode.NONE:
+        raise ValueError("未知行级范围，拒绝读取")
 
     available = set(frame.columns)
     lazy = frame.lazy()
+    dept_col = access.department_column or department_id_column
+    grants = access.effective_grants
+    if not grants:
+        raise ValueError("缺少有效授权条目，拒绝读取")
 
-    # 1. 行级允许范围
-    if access.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY:
-        if not access.allowed_row_groups:
-            raise ValueError("业务限行模式缺少允许条件")
-        allow_expr: pl.Expr | None = None
-        for grp in access.allowed_row_groups:
-            g_expr = _group_expr(grp, available)
-            allow_expr = g_expr if allow_expr is None else (allow_expr | g_expr)
-        if allow_expr is None:
-            raise ValueError("业务限行条件不能为空")
-        lazy = lazy.filter(allow_expr)
-    elif access.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
-        col = access.department_column or department_id_column
-        if not col or col not in available:
-            raise ValueError("部门域限行缺少有效部门映射列")
-        effective_depts = allowed_department_ids if allowed_department_ids is not None else frozenset()
-        if access.allowed_department_ids is not None:
-            effective_depts = effective_depts & access.allowed_department_ids
-        if access.denied_department_ids:
-            effective_depts = effective_depts - access.denied_department_ids
-        lazy = lazy.filter(pl.col(col).cast(pl.String).is_in(list(effective_depts)))
-    elif access.row_scope_mode is DatasetRowScopeMode.NONE:
-        raise ValueError("未知行级范围，拒绝读取")
+    # 1. 行级允许范围（逐条授权并集；非 all_rows 时严格过滤）
+    grant_exprs = [
+        _grant_row_expr(
+            grant,
+            available=available,
+            department_column=dept_col,
+            allowed_department_ids=allowed_department_ids,
+            denied_department_ids=access.denied_department_ids,
+        )
+        for grant in grants
+    ]
+    if access.row_scope_mode is not DatasetRowScopeMode.ALL_ROWS:
+        lazy = lazy.filter(_or_exprs(grant_exprs))
 
     # 2. 行级拒绝排除（拒绝优先：支持业务键拒绝与部门域拒绝）
     if access.denied_department_ids and access.row_scope_mode is not DatasetRowScopeMode.DEPARTMENT_DOMAIN:
-        col = access.department_column or department_id_column
-        if not col or col not in available:
+        if not dept_col or dept_col not in available:
             raise ValueError("部门域拒绝策略缺少有效部门映射列")
-        lazy = lazy.filter(~pl.col(col).cast(pl.String).is_in(list(access.denied_department_ids)).fill_null(False))
+        lazy = lazy.filter(~pl.col(dept_col).cast(pl.String).is_in(list(access.denied_department_ids)).fill_null(False))
     for deny_grp in access.denied_row_groups:
         d_expr = _group_expr(deny_grp, available)
         lazy = lazy.filter(~d_expr.fill_null(False))
 
-    # 3. 字段级脱敏与隐藏（物理 drop 隐藏列，防止改名/公式/SQL/导出绕过）
+    # 3. 按每条授权绑定逐行应用字段级 plain / mask / hide：
+    #    全部列在同一 with_columns 中基于原始值计算，再物理 drop 全隐藏列
     protected_internals = set(preserve_internal_columns)
-    mask_exprs = [
-        _mask_column_expr(col, frame.schema[col])
-        for col, lvl in access.field_levels.items()
-        if lvl is FieldPolicyLevel.MASK and col in available and col not in protected_internals
-    ]
-    if mask_exprs:
-        lazy = lazy.with_columns(mask_exprs)
+    col_exprs: list[pl.Expr] = []
+    hide_cols: list[str] = []
+    for col in frame.columns:
+        if col in protected_internals:
+            continue
+        col_levels = [g.field_levels.get(col, FieldPolicyLevel.PLAIN) for g in grants]
+        distinct = set(col_levels)
+        if distinct == {FieldPolicyLevel.HIDE}:
+            hide_cols.append(col)
+            continue
+        if distinct == {FieldPolicyLevel.PLAIN}:
+            continue
+        if distinct == {FieldPolicyLevel.MASK}:
+            col_exprs.append(_mask_column_expr(col, frame.schema[col]))
+            continue
 
-    hide_cols = [
-        col
-        for col, lvl in access.field_levels.items()
-        if lvl is FieldPolicyLevel.HIDE and col in available and col not in protected_internals
-    ]
+        plain_exprs = [grant_exprs[i] for i, lvl in enumerate(col_levels) if lvl is FieldPolicyLevel.PLAIN]
+        mask_exprs_for_col = [grant_exprs[i] for i, lvl in enumerate(col_levels) if lvl is FieldPolicyLevel.MASK]
+        if plain_exprs and not mask_exprs_for_col:
+            # 部分行明文、部分行隐藏：保留原始数值/文本类型，隐藏行严格置空（null），杜绝跨区泄露原值
+            col_exprs.append(
+                pl.when(_or_exprs(plain_exprs))
+                .then(pl.col(col))
+                .otherwise(pl.lit(None, dtype=frame.schema[col]))
+                .alias(col)
+            )
+        elif mask_exprs_for_col and not plain_exprs:
+            col_exprs.append(
+                pl.when(_or_exprs(mask_exprs_for_col))
+                .then(_mask_column_expr(col, frame.schema[col]))
+                .otherwise(pl.lit(None, dtype=pl.String))
+                .alias(col)
+            )
+        else:
+            # 同时含明文行与脱敏行（可兼含隐藏行）：统一转为受控字符串，按行判定明文/脱敏/置空
+            col_exprs.append(
+                pl.when(_or_exprs(plain_exprs))
+                .then(pl.col(col).cast(pl.String))
+                .when(_or_exprs(mask_exprs_for_col))
+                .then(_mask_column_expr(col, frame.schema[col]))
+                .otherwise(pl.lit(None, dtype=pl.String))
+                .alias(col)
+            )
+
+    if col_exprs:
+        lazy = lazy.with_columns(col_exprs)
     if hide_cols:
         lazy = lazy.drop(hide_cols)
 
@@ -669,13 +1103,16 @@ __all__ = [
     "MODEL_ACCESS_RANK",
     "PROJECT_ROLE_RANK",
     "BusinessKeyFilter",
+    "EffectiveAllowGrant",
     "EffectiveDatasetAccess",
     "ProjectAccessResult",
     "RowScopeFilterGroup",
+    "access_covers_baseline",
     "apply_dataset_row_and_field_policy",
     "evaluate_dataset_access",
     "evaluate_policies_in_memory",
     "evaluate_project_access",
+    "intersect_dataset_access",
     "list_accessible_project_ids",
     "parse_business_key_group",
 ]

@@ -248,7 +248,14 @@ async def guarded_event_stream(
         )
 
 
-_PASSTHROUGH_ANALYSIS_ERROR_REASONS = frozenset({"model_access_denied", "fallback_model_tier_insufficient"})
+_PASSTHROUGH_ANALYSIS_ERROR_REASONS = frozenset(
+    {
+        "model_access_denied",
+        "fallback_model_tier_insufficient",
+        "tenant_tier_not_allowed",
+        "fallback_tenant_tier_not_allowed",
+    }
+)
 
 
 def _safe_analysis_error_payload(event: BaseChunk) -> AiErrorPayload:

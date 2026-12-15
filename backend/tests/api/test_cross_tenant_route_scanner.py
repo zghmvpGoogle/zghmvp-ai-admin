@@ -914,6 +914,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 tb_headers2 = _auth_headers(tb_token2)
                 preserved = client.get(datasets_url, headers=tb_headers2).json()["items"]
+                assert len(preserved) == 2
                 assert {(item["id"], item["name"], item["version"]) for item in preserved} == {
                     (tb_dataset_id, canary_dataset, 1),
                     (tb_file_ds_id, canary_file_ds, 1),

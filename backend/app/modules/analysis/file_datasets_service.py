@@ -221,6 +221,8 @@ async def create_file_dataset(
 
     if payload.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "目标分析项目不存在或无权访问")
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标项目中创建文件数据集")
 
@@ -228,6 +230,8 @@ async def create_file_dataset(
         await _validate_file_policies(db, payload.policies, set(columns))
         for ref_pid in {p.project_id for p in payload.policies if p.project_id is not None}:
             ref_proj = await evaluate_project_access(db, ctx=ctx, project_id=ref_pid)
+            if not ref_proj.can_read:
+                raise AppError(ErrorCode.NOT_FOUND, "策略引用的分析项目不存在或无权访问")
             if not ref_proj.can_edit_assets:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "无权为目标分析项目配置数据集策略")
 
@@ -485,6 +489,8 @@ async def append_dataset_batch(
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
     if dataset.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=dataset.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权向该项目下的文件数据集追加批次")
     if dataset.version != payload.expected_version:
@@ -667,6 +673,8 @@ async def delete_dataset_batch(
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
     if dataset.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=dataset.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权管理该项目下的文件数据集批次")
     if dataset.version != version:

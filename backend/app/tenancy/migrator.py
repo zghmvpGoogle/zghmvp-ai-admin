@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.auth.catalog_sync import sync_permission_catalog
-from app.auth.policy_version import PolicyChangePublisher
+from app.auth.policy_version import PolicyChangePublisher, bump_policy_version
 from app.core.cancellation import await_completion
 from app.core.config_store import read_platform_attachment_retention_days
 from app.db.platform import accounts as _platform_accounts  # noqa: F401  # 确保 Tenant 外键目标表已注册
@@ -330,6 +330,7 @@ async def _sync_permission_catalog_after_migration(
     platform_engine: AsyncEngine,
     session_factory: async_sessionmaker[AsyncSession],
     engine_pool: TenantEnginePool | None,
+    schema_upgraded: bool = False,
 ) -> None:
     """非开通期逐库迁移 DDL 成功后同步权限目录与内置 tenant_admin 角色。"""
     async with (
@@ -355,12 +356,19 @@ async def _sync_permission_catalog_after_migration(
         sync_exc_captured: BaseException | None = None
         try:
             sync_now = datetime.now(UTC)
-            await sync_permission_catalog(
+            sync_result = await sync_permission_catalog(
                 tenant_session,
                 now=sync_now,
                 publisher=publisher,
                 tenant_id=tenant_id,
             )
+            if schema_upgraded and not sync_result.changed:
+                # 真实结构迁移完成后即使权限目录无增量变化，也确定性推进 policy_version 并广播 NOTIFY 淘汰旧缓存。
+                await bump_policy_version(
+                    tenant_session,
+                    tenant_id=tenant_id,
+                    publisher=publisher,
+                )
             await sync_builtin_dictionaries(tenant_session, now=sync_now)
             await tenant_session.commit()
         except Exception as exc:
@@ -770,6 +778,7 @@ async def _migrate_locked_tenant(
                     platform_engine=run.platform_engine,
                     session_factory=run.session_factory,
                     engine_pool=run.engine_pool,
+                    schema_upgraded=(migrated_revision != previous_revision),
                 ),
                 cancel_sink=run.cancellations,
             )
