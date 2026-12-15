@@ -71,6 +71,7 @@ import {
   validateDraft,
   type Step,
 } from './model'
+import { ExportModal } from './ExportModal'
 import { NodeCommentsPanel, type NodeCommentCountsSummary } from './NodeCommentsPanel'
 import { NodeEditor } from './NodeEditor'
 import { NodeInspector, type InspectorTab } from './NodeInspector'
@@ -88,6 +89,7 @@ type ModalState =
   | { type: 'save'; saveAsNew?: boolean; runAfterSave?: boolean }
   | { type: 'remove'; nodeId: string }
   | { type: 'edit'; node: Step }
+  | { type: 'export'; nodeId: string; port: string }
   | { type: 'run'; target?: string; port?: string }
   | { type: 'delete' | 'share'; item: CanvasItem }
   | { type: 'replace'; item?: CanvasItem; run: boolean }
@@ -217,6 +219,7 @@ export function CanvasPage({
   const [revealRequest, requestReveal] = useState<{ id: string }>()
   const [liveMessage, setLiveMessage] = useState('')
   const [toastMessage, setToastMessage] = useState('')
+  const [modal, show] = useState<ModalState | null>(null)
   const narrow = useRef<boolean | undefined>(undefined)
   const wideForInspector = useRef<boolean | undefined>(undefined)
 
@@ -405,6 +408,7 @@ export function CanvasPage({
     store.setState({ schema: {}, sqlPending: undefined })
     excel.clearAll()
     setCommentCountsState({ summary: EMPTY_COMMENT_COUNTS })
+    show(null)
     clearAnalysisCaches()
     announce('访问权限已变更，已清理本地运行结果与查询缓存')
   }, [announce, clearAnalysisCaches, excel, execution, store])
@@ -549,7 +553,6 @@ export function CanvasPage({
   const info = connectedRoot && dataset && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
   const problems = useMemo(() => (ready ? draftIssues(plan, specs, issues) : issues), [ready, issues, plan, specs])
   const selectedProblem = problems.find((i) => i.node_id === selected)
-  const [modal, show] = useState<ModalState | null>(null)
   const busy = action.isPending || (manage && Boolean(catalog) && !draftReady && !draftError)
 
   const locateNode = useCallback(
@@ -1707,6 +1710,14 @@ export function CanvasPage({
               preview={(target, output) => {
                 preview(target, output, !!inputEdge)
               }}
+              onExport={
+                saved && execute && !comparison
+                  ? (target, output) => {
+                      show({ type: 'export', nodeId: target, port: output })
+                    }
+                  : undefined
+              }
+              exportDisabled={blocked || busy || execution.running}
               progress={progress}
               stale={stale}
               running={execution.running}
@@ -2328,6 +2339,22 @@ export function CanvasPage({
               announce('Python 代码已确认')
             })
           }}
+        />
+      )}
+      {modal?.type === 'export' && saved && (
+        <ExportModal
+          isOpen
+          onClose={() => {
+            show(null)
+          }}
+          canvasId={saved.id}
+          canvasName={saved.name}
+          canvasVersion={saved.version}
+          nodeId={modal.nodeId}
+          nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
+          port={modal.port}
+          plan={plan}
+          hasUnsavedChanges={dirty}
         />
       )}
     </div>

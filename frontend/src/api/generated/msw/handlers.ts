@@ -822,6 +822,58 @@ export const responseExamples = {
       "created_at": "2026-12-06T08:00:00Z"
     }
   },
+  "createAnalysisExport": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "canvas_id": "00000000-0000-4000-8000-000000000002",
+      "project_id": null,
+      "canvas_version": 1,
+      "node_id": "agg",
+      "port": "output",
+      "export_format": "xlsx",
+      "file_name": "市场价格分析_agg.xlsx",
+      "file_size_bytes": 4096,
+      "owner_account_id": "00000000-0000-4000-8000-000000000003",
+      "owner_employee_id": "00000000-0000-4000-8000-000000000004",
+      "run_id": "00000000-0000-4000-8000-000000000005",
+      "row_count": 3,
+      "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidence": {
+        "canvas_id": "00000000-0000-4000-8000-000000000002",
+        "canvas_name": "市场价格分析",
+        "canvas_version": 1,
+        "project_id": null,
+        "node_id": "agg",
+        "port": "output",
+        "node_type": "aggregate",
+        "is_recipe": false,
+        "run_id": "00000000-0000-4000-8000-000000000005",
+        "export_format": "xlsx",
+        "row_count": 3,
+        "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "order_sensitive": false,
+        "plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "parameters": {},
+        "auth_policy_revision": 1,
+        "platform_config_version": 1,
+        "tenant_config_version": 1,
+        "min_group_size": 5,
+        "columns": {
+          "city": "String",
+          "avg_price": "Float64"
+        },
+        "dimensions": [
+          "city"
+        ],
+        "measures": [
+          "avg_price"
+        ],
+        "suppressed": false,
+        "sources": []
+      },
+      "created_at": "2026-12-15T00:00:00Z"
+    }
+  },
   "createAnalysisFileDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001",
@@ -2941,6 +2993,29 @@ export const responseExamples = {
     "404": {
       "code": "NOT_FOUND",
       "message": "通知不存在",
+      "detail": null
+    }
+  },
+  "downloadAnalysisExport": {
+    "200": "UEsDBBQAAAAI",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "导出记录不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "EXPORT_STALE",
+      "message": "导出依赖的数据集已变更或被删除，旧导出文件不可下载，请重新生成",
       "detail": null
     }
   },
@@ -5476,6 +5551,62 @@ export const responseExamples = {
     "200": {
       "items": [],
       "can_manage": true
+    }
+  },
+  "listAnalysisExports": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "canvas_id": "00000000-0000-4000-8000-000000000002",
+          "project_id": null,
+          "canvas_version": 1,
+          "node_id": "agg",
+          "port": "output",
+          "export_format": "xlsx",
+          "file_name": "市场价格分析_agg.xlsx",
+          "file_size_bytes": 4096,
+          "owner_account_id": "00000000-0000-4000-8000-000000000003",
+          "owner_employee_id": "00000000-0000-4000-8000-000000000004",
+          "run_id": "00000000-0000-4000-8000-000000000005",
+          "row_count": 3,
+          "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "evidence": {
+            "canvas_id": "00000000-0000-4000-8000-000000000002",
+            "canvas_name": "市场价格分析",
+            "canvas_version": 1,
+            "project_id": null,
+            "node_id": "agg",
+            "port": "output",
+            "node_type": "aggregate",
+            "is_recipe": false,
+            "run_id": "00000000-0000-4000-8000-000000000005",
+            "export_format": "xlsx",
+            "row_count": 3,
+            "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "order_sensitive": false,
+            "plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "parameters": {},
+            "auth_policy_revision": 1,
+            "platform_config_version": 1,
+            "tenant_config_version": 1,
+            "min_group_size": 5,
+            "columns": {
+              "city": "String",
+              "avg_price": "Float64"
+            },
+            "dimensions": [
+              "city"
+            ],
+            "measures": [
+              "avg_price"
+            ],
+            "suppressed": false,
+            "sources": []
+          },
+          "created_at": "2026-12-15T00:00:00Z"
+        }
+      ]
     }
   },
   "listAnalysisNodeComments": {
@@ -12974,6 +13105,22 @@ export const responseExamples = {
       "issues": [],
       "sql_pending": []
     }
+  },
+  "verifyAnalysisExport": {
+    "200": {
+      "export_id": "00000000-0000-4000-8000-000000000001",
+      "verified": true,
+      "status": "verified",
+      "reason": "从当前源数据重算复核通过：行数、结果规范化哈希与核心数值指标均与导出证据完全一致",
+      "hash_matched": true,
+      "row_count_matched": true,
+      "metrics_matched": true,
+      "expected_row_count": 3,
+      "recomputed_row_count": 3,
+      "expected_result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "recomputed_result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "verified_at": "2026-12-15T00:00:00Z"
+    }
   }
 } as const
 
@@ -13355,6 +13502,12 @@ export const errorHandlers = {
     "401": http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/me/notifications/:notification_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyNotificationBanner"]["404"], { status: 404 })),
+  },
+  "downloadAnalysisExport": {
+    "401": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["404"], { status: 404 })),
+    "409": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["409"], { status: 409 })),
   },
   "downloadAnnouncementAsset": {
     "401": http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementAsset"]["401"], { status: 401 })),
@@ -14243,6 +14396,7 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["listAnalysisNodeComments"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["createAnalysisNodeComment"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/exports", () => HttpResponse.json(responseExamples["createAnalysisExport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/runs", () => HttpResponse.json(responseExamples["listAnalysisCanvasRuns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/schema", () => HttpResponse.json(responseExamples["deriveAnalysisSchema"]["200"], { status: 200 })),
@@ -14250,6 +14404,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/datasets/:dataset_id/batches", () => HttpResponse.json(responseExamples["appendAnalysisDatasetBatch"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets/:dataset_id/policies", () => HttpResponse.json(responseExamples["listAnalysisDatasetPolicies"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/datasets/:dataset_id/policies", () => HttpResponse.json(responseExamples["replaceAnalysisDatasetPolicies"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.post("*/api/v1/tenant/analysis/exports/:export_id/verify", () => HttpResponse.json(responseExamples["verifyAnalysisExport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/projects/:project_id/members", () => HttpResponse.json(responseExamples["replaceAnalysisProjectMembers"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/runs/:run_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisRun"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
@@ -14336,6 +14492,7 @@ export const handlers = [
   http.delete("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["discardAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["getAnalysisDraft"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["saveAnalysisDraft"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/exports", () => HttpResponse.json(responseExamples["listAnalysisExports"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["listAnalysisProjects"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["createAnalysisProject"]["200"], { status: 200 })),

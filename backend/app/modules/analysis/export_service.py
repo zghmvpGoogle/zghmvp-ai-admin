@@ -90,6 +90,7 @@ from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import ProcessingError
 from app.modules.analysis import runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.validation import (
     DATASET_OBJECT,
     all_columns_for_definition,
@@ -707,6 +708,17 @@ async def _execute_target_node_full(
         k: (dataset_personal[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
     }
     limits = analysis_limits(ctx)
+    org_lookups, org_issues = await load_org_match_lookups(
+        ctx,
+        db,
+        None,
+        graph,
+        max_rows=limits.source_max_rows,
+        structure_only=False,
+        execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+    )
+    if org_issues:
+        raise invalid_plan(org_issues)
     versions = await dataset_versions(db, plan.dataset_ids)
     config = get_active_config_store()
     execution = Execution(
@@ -721,6 +733,7 @@ async def _execute_target_node_full(
         values=parameter_values,
         threshold=limits.threshold,
         mode="run",
+        org_lookups=org_lookups,
     )
     # 结束只读快照，隔离执行不持有数据库事务连接
     await db.rollback()
@@ -749,6 +762,7 @@ async def _execute_target_node_full(
                     execution.scope,
                     port,
                     progress,
+                    org_lookups=org_lookups or None,
                     full_target_rows=True,
                 )
 

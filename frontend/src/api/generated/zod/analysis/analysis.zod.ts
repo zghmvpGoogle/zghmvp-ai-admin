@@ -4292,3 +4292,290 @@ export const ExecuteAnalysisCanvasDefaultResponse = zod.object({
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
 })
 
+/**
+ * @summary 在服务端全量计算目标节点并生成可复核 Excel/CSV 导出
+ */
+export const CreateAnalysisExportParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const createAnalysisExportBodyVersionMin = 1;
+
+export const createAnalysisExportBodyNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const createAnalysisExportBodyPortDefault = `output`;
+export const createAnalysisExportBodyPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const createAnalysisExportBodyExportFormatDefault = `xlsx`;
+
+export const CreateAnalysisExportBody = zod.object({
+  "version": zod.int().min(createAnalysisExportBodyVersionMin),
+  "node_id": zod.string().regex(createAnalysisExportBodyNodeIdRegExp),
+  "port": zod.string().regex(createAnalysisExportBodyPortRegExp).default(createAnalysisExportBodyPortDefault),
+  "export_format": zod.enum(['xlsx', 'csv']).default(createAnalysisExportBodyExportFormatDefault).describe('分析结果可复核导出格式枚举（ADR 0024 第六节）。'),
+  "parameters": zod.looseObject({
+
+}).optional(),
+  "run_id": zod.uuid().optional()
+}).describe('发起后端可复核分析结果导出请求（仅接受已保存画布与持久来源节点）。')
+
+export const createAnalysisExport200ResponseCanvasVersionMin = 1;
+
+export const createAnalysisExport200ResponseFileSizeBytesMin = 0;
+
+export const createAnalysisExport200ResponseRowCountMin = 0;
+
+export const createAnalysisExport200ResponseResultSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const createAnalysisExport200ResponseEvidenceCanvasVersionMin = 1;
+
+export const createAnalysisExport200ResponseEvidenceIsRecipeDefault = false;
+export const createAnalysisExport200ResponseEvidenceRowCountMin = 0;
+
+export const createAnalysisExport200ResponseEvidenceResultSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const createAnalysisExport200ResponseEvidenceOrderSensitiveDefault = false;
+export const createAnalysisExport200ResponseEvidencePlanSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const createAnalysisExport200ResponseEvidenceAuthPolicyRevisionMin = 0;
+
+export const createAnalysisExport200ResponseEvidencePlatformConfigVersionMin = 0;
+
+export const createAnalysisExport200ResponseEvidenceTenantConfigVersionMin = 0;
+
+export const createAnalysisExport200ResponseEvidenceMinGroupSizeMin = 5;
+
+export const createAnalysisExport200ResponseEvidenceSuppressedDefault = false;
+export const createAnalysisExport200ResponseEvidenceSourcesItemVersionMin = 1;
+
+export const createAnalysisExport200ResponseEvidenceSourcesItemInputVersionOneMin = 1;
+
+
+
+export const CreateAnalysisExport200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "canvas_version": zod.int().min(createAnalysisExport200ResponseCanvasVersionMin),
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "export_format": zod.enum(['xlsx', 'csv']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节）。'),
+  "file_name": zod.string(),
+  "file_size_bytes": zod.int().min(createAnalysisExport200ResponseFileSizeBytesMin),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "run_id": zod.uuid(),
+  "row_count": zod.int().min(createAnalysisExport200ResponseRowCountMin),
+  "result_sha256": zod.string().regex(createAnalysisExport200ResponseResultSha256RegExp),
+  "evidence": zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "canvas_name": zod.string(),
+  "canvas_version": zod.int().min(createAnalysisExport200ResponseEvidenceCanvasVersionMin),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "node_type": zod.string(),
+  "is_recipe": zod.boolean().default(createAnalysisExport200ResponseEvidenceIsRecipeDefault),
+  "run_id": zod.uuid(),
+  "export_format": zod.enum(['xlsx', 'csv']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节）。'),
+  "row_count": zod.int().min(createAnalysisExport200ResponseEvidenceRowCountMin),
+  "result_sha256": zod.string().regex(createAnalysisExport200ResponseEvidenceResultSha256RegExp),
+  "order_sensitive": zod.boolean().default(createAnalysisExport200ResponseEvidenceOrderSensitiveDefault),
+  "plan_sha256": zod.string().regex(createAnalysisExport200ResponseEvidencePlanSha256RegExp),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "auth_policy_revision": zod.int().min(createAnalysisExport200ResponseEvidenceAuthPolicyRevisionMin),
+  "platform_config_version": zod.int().min(createAnalysisExport200ResponseEvidencePlatformConfigVersionMin),
+  "tenant_config_version": zod.int().min(createAnalysisExport200ResponseEvidenceTenantConfigVersionMin),
+  "min_group_size": zod.int().min(createAnalysisExport200ResponseEvidenceMinGroupSizeMin),
+  "columns": zod.record(zod.string(), zod.string()).optional(),
+  "dimensions": zod.array(zod.string()).optional(),
+  "measures": zod.array(zod.string()).optional(),
+  "suppressed": zod.boolean().default(createAnalysisExport200ResponseEvidenceSuppressedDefault),
+  "sources": zod.array(zod.object({
+  "dataset_id": zod.uuid(),
+  "name": zod.string(),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file']),
+  "version": zod.int().min(createAnalysisExport200ResponseEvidenceSourcesItemVersionMin),
+  "input_version": zod.union([zod.int().min(createAnalysisExport200ResponseEvidenceSourcesItemInputVersionOneMin),zod.null()]).optional(),
+  "row_scope_mode": zod.enum(['all_rows', 'business_key', 'department_domain', 'none']).describe('分析数据集行级范围模式（范围未知一律拒绝，绝不默认全租户可读）。'),
+  "row_scope_signature": zod.string(),
+  "field_levels": zod.record(zod.string(), zod.enum(['plain', 'mask', 'hide']).describe('敏感字段可见级别，严格有序：plain > mask > hide。')).optional()
+}).describe('单个依赖来源数据集的导出证据快照。')).optional()
+}).describe('可复核分析导出证据摘要（不含原始业务行或敏感凭据）。'),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('后端可复核分析导出记录。')
+
+export const CreateAnalysisExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 列出当前用户可见的可复核分析导出记录与证据摘要
+ */
+export const listAnalysisExportsQueryLimitDefault = 50;
+export const listAnalysisExportsQueryLimitMin = 1;
+export const listAnalysisExportsQueryLimitMax = 200;
+
+
+
+export const ListAnalysisExportsQueryParams = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "limit": zod.int().min(listAnalysisExportsQueryLimitMin).max(listAnalysisExportsQueryLimitMax).default(listAnalysisExportsQueryLimitDefault)
+})
+
+export const listAnalysisExports200ResponseItemsItemCanvasVersionMin = 1;
+
+export const listAnalysisExports200ResponseItemsItemFileSizeBytesMin = 0;
+
+export const listAnalysisExports200ResponseItemsItemRowCountMin = 0;
+
+export const listAnalysisExports200ResponseItemsItemResultSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const listAnalysisExports200ResponseItemsItemEvidenceCanvasVersionMin = 1;
+
+export const listAnalysisExports200ResponseItemsItemEvidenceIsRecipeDefault = false;
+export const listAnalysisExports200ResponseItemsItemEvidenceRowCountMin = 0;
+
+export const listAnalysisExports200ResponseItemsItemEvidenceResultSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const listAnalysisExports200ResponseItemsItemEvidenceOrderSensitiveDefault = false;
+export const listAnalysisExports200ResponseItemsItemEvidencePlanSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const listAnalysisExports200ResponseItemsItemEvidenceAuthPolicyRevisionMin = 0;
+
+export const listAnalysisExports200ResponseItemsItemEvidencePlatformConfigVersionMin = 0;
+
+export const listAnalysisExports200ResponseItemsItemEvidenceTenantConfigVersionMin = 0;
+
+export const listAnalysisExports200ResponseItemsItemEvidenceMinGroupSizeMin = 5;
+
+export const listAnalysisExports200ResponseItemsItemEvidenceSuppressedDefault = false;
+export const listAnalysisExports200ResponseItemsItemEvidenceSourcesItemVersionMin = 1;
+
+export const listAnalysisExports200ResponseItemsItemEvidenceSourcesItemInputVersionOneMin = 1;
+
+
+
+export const ListAnalysisExports200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "canvas_version": zod.int().min(listAnalysisExports200ResponseItemsItemCanvasVersionMin),
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "export_format": zod.enum(['xlsx', 'csv']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节）。'),
+  "file_name": zod.string(),
+  "file_size_bytes": zod.int().min(listAnalysisExports200ResponseItemsItemFileSizeBytesMin),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "run_id": zod.uuid(),
+  "row_count": zod.int().min(listAnalysisExports200ResponseItemsItemRowCountMin),
+  "result_sha256": zod.string().regex(listAnalysisExports200ResponseItemsItemResultSha256RegExp),
+  "evidence": zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "canvas_name": zod.string(),
+  "canvas_version": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceCanvasVersionMin),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "node_type": zod.string(),
+  "is_recipe": zod.boolean().default(listAnalysisExports200ResponseItemsItemEvidenceIsRecipeDefault),
+  "run_id": zod.uuid(),
+  "export_format": zod.enum(['xlsx', 'csv']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节）。'),
+  "row_count": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceRowCountMin),
+  "result_sha256": zod.string().regex(listAnalysisExports200ResponseItemsItemEvidenceResultSha256RegExp),
+  "order_sensitive": zod.boolean().default(listAnalysisExports200ResponseItemsItemEvidenceOrderSensitiveDefault),
+  "plan_sha256": zod.string().regex(listAnalysisExports200ResponseItemsItemEvidencePlanSha256RegExp),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "auth_policy_revision": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceAuthPolicyRevisionMin),
+  "platform_config_version": zod.int().min(listAnalysisExports200ResponseItemsItemEvidencePlatformConfigVersionMin),
+  "tenant_config_version": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceTenantConfigVersionMin),
+  "min_group_size": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceMinGroupSizeMin),
+  "columns": zod.record(zod.string(), zod.string()).optional(),
+  "dimensions": zod.array(zod.string()).optional(),
+  "measures": zod.array(zod.string()).optional(),
+  "suppressed": zod.boolean().default(listAnalysisExports200ResponseItemsItemEvidenceSuppressedDefault),
+  "sources": zod.array(zod.object({
+  "dataset_id": zod.uuid(),
+  "name": zod.string(),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file']),
+  "version": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceSourcesItemVersionMin),
+  "input_version": zod.union([zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceSourcesItemInputVersionOneMin),zod.null()]).optional(),
+  "row_scope_mode": zod.enum(['all_rows', 'business_key', 'department_domain', 'none']).describe('分析数据集行级范围模式（范围未知一律拒绝，绝不默认全租户可读）。'),
+  "row_scope_signature": zod.string(),
+  "field_levels": zod.record(zod.string(), zod.enum(['plain', 'mask', 'hide']).describe('敏感字段可见级别，严格有序：plain > mask > hide。')).optional()
+}).describe('单个依赖来源数据集的导出证据快照。')).optional()
+}).describe('可复核分析导出证据摘要（不含原始业务行或敏感凭据）。'),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('后端可复核分析导出记录。'))
+}).describe('当前用户可见的可复核分析导出清单。')
+
+export const ListAnalysisExportsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 二次复核当前授权、来源与字段策略并交付可复核分析导出文件
+ */
+export const DownloadAnalysisExportParams = zod.object({
+  "export_id": zod.uuid()
+})
+
+export const DownloadAnalysisExport200Response = zod.unknown()
+
+export const DownloadAnalysisExport401Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAnalysisExport403Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAnalysisExport404Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAnalysisExport409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const DownloadAnalysisExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 按当前调用者实时权限从源数据重算复核导出结果一致性
+ */
+export const VerifyAnalysisExportParams = zod.object({
+  "export_id": zod.uuid()
+})
+
+export const VerifyAnalysisExport200Response = zod.object({
+  "export_id": zod.uuid(),
+  "verified": zod.boolean(),
+  "status": zod.enum(['verified', 'data_changed', 'scope_narrower', 'insufficient_permission', 'source_unavailable', 'canvas_unavailable']),
+  "reason": zod.string(),
+  "hash_matched": zod.boolean(),
+  "row_count_matched": zod.boolean(),
+  "metrics_matched": zod.boolean(),
+  "expected_row_count": zod.union([zod.int(),zod.null()]).optional(),
+  "recomputed_row_count": zod.union([zod.int(),zod.null()]).optional(),
+  "expected_result_sha256": zod.union([zod.string(),zod.null()]).optional(),
+  "recomputed_result_sha256": zod.union([zod.string(),zod.null()]).optional(),
+  "verified_at": zod.iso.datetime({"offset":true})
+}).describe('从源数据重算复核分析导出一致性结果（权限更窄时不泄露超范围数值）。')
+
+export const VerifyAnalysisExportDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+

@@ -9,34 +9,41 @@ import { Alert, Button, Chip, Modal, Spinner } from '@heroui/react'
 import { CheckCircle2, Download, FileSpreadsheet, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { ErrorCode, type Plan } from '@/api/generated/model'
-import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import {
-  createAnalysisExport,
-  downloadAnalysisExport,
-  listAnalysisExports,
-  verifyAnalysisExport,
-  type AnalysisExportCreateRequest,
-  type AnalysisExportDatasetKind,
-  type AnalysisExportDownloadPayload,
+  ErrorCode,
+  type AnalysisExportCreate,
   type AnalysisExportFormat,
   type AnalysisExportItem,
   type AnalysisExportList,
-  type AnalysisExportRowScopeMode,
-  type AnalysisExportScalar,
+  type AnalysisExportSourceEvidenceKind,
   type AnalysisExportVerifyResponse,
-  type AnalysisExportVerifyStatus,
+  type AnalysisExportVerifyResponseStatus,
+  type DatasetRowScopeMode,
   type ListAnalysisExportsParams,
-} from '@/features/canvas/exportsApi'
+  type Plan,
+  type RunParameters,
+} from '@/api/generated/model'
+import {
+  createAnalysisExport as createAnalysisExportRaw,
+  downloadAnalysisExport as downloadAnalysisExportRaw,
+  listAnalysisExports as listAnalysisExportsRaw,
+  verifyAnalysisExport as verifyAnalysisExportRaw,
+} from '@/api/generated/react-query/analysis/analysis'
+import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { safeAncestors } from '@/features/canvas/model'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
-import { triggerBrowserBlobDownload } from '@/lib/download'
+import { parseContentDispositionFileName, triggerBrowserBlobDownload } from '@/lib/download'
 import { EMPTY_DISPLAY, formatBytes, formatDateTime, formatNumber } from '@/lib/format'
+
+export interface AnalysisExportDownloadPayload {
+  blob: Blob
+  fileName: string | null
+}
 
 export interface AnalysisExportApi {
   createExport: (
     canvasId: string,
-    payload: AnalysisExportCreateRequest,
+    payload: AnalysisExportCreate,
     options?: { signal?: AbortSignal },
   ) => Promise<AnalysisExportItem>
   listExports: (params?: ListAnalysisExportsParams, options?: { signal?: AbortSignal }) => Promise<AnalysisExportList>
@@ -45,10 +52,29 @@ export interface AnalysisExportApi {
 }
 
 const DEFAULT_ANALYSIS_EXPORT_API: AnalysisExportApi = {
-  createExport: createAnalysisExport,
-  listExports: listAnalysisExports,
-  downloadExport: downloadAnalysisExport,
-  verifyExport: verifyAnalysisExport,
+  createExport: async (canvasId, payload, options) => {
+    const res = await createAnalysisExportRaw(canvasId, payload, { signal: options?.signal })
+    if (res.status !== 200) throw new Error('生成导出失败')
+    return res.data
+  },
+  listExports: async (params, options) => {
+    const res = await listAnalysisExportsRaw(params, { signal: options?.signal })
+    if (res.status !== 200) throw new Error('加载导出记录失败')
+    return res.data
+  },
+  downloadExport: async (exportId, options) => {
+    const res = await downloadAnalysisExportRaw(exportId, { signal: options?.signal })
+    if (res.status !== 200) throw new Error('下载导出失败')
+    return {
+      blob: res.data instanceof Blob ? res.data : new Blob([String(res.data)]),
+      fileName: parseContentDispositionFileName(res.headers.get('content-disposition')),
+    }
+  },
+  verifyExport: async (exportId, options) => {
+    const res = await verifyAnalysisExportRaw(exportId, { signal: options?.signal })
+    if (res.status !== 200) throw new Error('复核导出失败')
+    return res.data
+  },
 }
 
 const FORMAT_OPTIONS: readonly ProSelectOption[] = [
@@ -64,25 +90,23 @@ const FORMAT_OPTIONS: readonly ProSelectOption[] = [
   },
 ] as const
 
-const DATASET_KIND_LABELS: Readonly<Record<AnalysisExportDatasetKind, string>> = {
+const DATASET_KIND_LABELS: Readonly<Record<AnalysisExportSourceEvidenceKind, string>> = {
   file: '持久文件集',
-  table: '外部数据表',
-  sql: '外部 SQL 视图',
+  external: '外部数据表',
   employees: '员工授权视图',
   departments: '部门授权视图',
 }
 
-const ROW_SCOPE_LABELS: Readonly<Record<AnalysisExportRowScopeMode, string>> = {
+const ROW_SCOPE_LABELS: Readonly<Record<DatasetRowScopeMode, string>> = {
   all_rows: '全部数据',
   department_domain: '按部门域',
-  attribute_filter: '属性条件限行',
-  creator_only: '仅创建者',
-  project_member: '项目成员范围',
+  business_key: '业务键限行',
+  none: '无行级权限',
 }
 
 const VERIFY_STATUS_META: Readonly<
   Record<
-    AnalysisExportVerifyStatus,
+    AnalysisExportVerifyResponseStatus,
     { label: string; chipColor: 'success' | 'warning' | 'danger'; alertStatus: 'success' | 'warning' | 'danger' }
   >
 > = {
@@ -163,7 +187,7 @@ export interface ExportModalProps {
   nodeId: string
   nodeLabel?: string
   port?: string
-  parameters?: Record<string, AnalysisExportScalar>
+  parameters?: RunParameters
   /** 可选传入当前画布图，用于在前端提前识别目标节点是否依赖零落盘临时 Excel 输入 */
   plan?: Plan | null
   /** 显式指定目标节点是否依赖未持久化临时表格输入（若传入则优先使用） */
@@ -240,7 +264,7 @@ function ExportModalContent({
     const token = sessionTokenRef.current
     setLoadingList(true)
     void api
-      .listExports({ canvasId, limit: 20 })
+      .listExports({ canvas_id: canvasId, limit: 20 })
       .then((response) => {
         if (sessionTokenRef.current !== token) {
           return
@@ -268,7 +292,7 @@ function ExportModalContent({
     const token = sessionTokenRef.current + 1
     sessionTokenRef.current = token
     void api
-      .listExports({ canvasId, limit: 20 })
+      .listExports({ canvas_id: canvasId, limit: 20 })
       .then((response) => {
         if (!active || sessionTokenRef.current !== token) {
           return
@@ -601,13 +625,13 @@ function ExportModalContent({
                   {/* 依赖来源清单 */}
                   <div className="grid gap-1.5">
                     <div className="text-xs font-medium text-muted">
-                      依赖来源数据集（{formatNumber(selectedExport.evidence.sources.length)} 项）
+                      依赖来源数据集（{formatNumber((selectedExport.evidence.sources ?? []).length)} 项）
                     </div>
-                    {selectedExport.evidence.sources.length === 0 ? (
+                    {(selectedExport.evidence.sources ?? []).length === 0 ? (
                       <p className="text-xs text-muted">{EMPTY_DISPLAY}</p>
                     ) : (
                       <ul className="grid gap-1.5" data-testid="evidence-sources-list">
-                        {selectedExport.evidence.sources.map((src) => (
+                        {(selectedExport.evidence.sources ?? []).map((src) => (
                           <li
                             key={src.dataset_id}
                             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs"
@@ -623,7 +647,7 @@ function ExportModalContent({
                             </div>
                             <div className="flex items-center gap-2 text-muted tabular-nums">
                               <span>版本 v{formatNumber(src.version)}</span>
-                              {src.input_version !== null && (
+                              {src.input_version != null && (
                                 <span data-testid={`source-input-version-${src.dataset_id}`}>
                                   输入版本 v{formatNumber(src.input_version)}
                                 </span>
@@ -688,7 +712,7 @@ function ExportModalContent({
                             <span>哈希比对：{verifyResult.hash_matched ? '一致' : '不一致'}</span>
                             <span>行数比对：{verifyResult.row_count_matched ? '一致' : '不一致'}</span>
                             <span>核心指标：{verifyResult.metrics_matched ? '一致' : '不一致'}</span>
-                            {verifyResult.expected_row_count !== null && verifyResult.recomputed_row_count !== null && (
+                            {verifyResult.expected_row_count != null && verifyResult.recomputed_row_count != null && (
                               <span>
                                 行数：{formatNumber(verifyResult.expected_row_count)} →{' '}
                                 {formatNumber(verifyResult.recomputed_row_count)}

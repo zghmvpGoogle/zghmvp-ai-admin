@@ -2,50 +2,50 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ErrorCode, type Plan } from '@/api/generated/model'
+import { ErrorCode, type AnalysisExportItem, type AnalysisExportVerifyResponse, type Plan } from '@/api/generated/model'
+import { operationContracts } from '@/api/generated/response-schemas'
 import { ExportModal, detectTempExcelDependency, type AnalysisExportApi } from '@/features/canvas/ExportModal'
-import {
-  analysisExportContracts,
-  createAnalysisExport,
-  downloadAnalysisExport,
-  listAnalysisExports,
-  verifyAnalysisExport,
-  type AnalysisExportItem,
-  type AnalysisExportVerifyResponse,
-} from '@/features/canvas/exportsApi'
 import { ApiError, ContractError, createApiFetch } from '@/lib/api-client'
+import { parseContentDispositionFileName } from '@/lib/download'
 
 const SAMPLE_SHA256 = 'a'.repeat(64)
 const SAMPLE_PLAN_SHA256 = 'b'.repeat(64)
+const SAMPLE_EXPORT_ID = '00000000-0000-4000-8000-000000000901'
+const SAMPLE_CANVAS_ID = '00000000-0000-4000-8000-000000000902'
+const SAMPLE_PROJECT_ID = '00000000-0000-4000-8000-000000000903'
+const SAMPLE_ACCOUNT_ID = '00000000-0000-4000-8000-000000000904'
+const SAMPLE_EMPLOYEE_ID = '00000000-0000-4000-8000-000000000905'
+const SAMPLE_RUN_ID = '00000000-0000-4000-8000-000000000906'
+const SAMPLE_DATASET_ID = '00000000-0000-4000-8000-000000000907'
 
 function makeExportItem(overrides?: Partial<AnalysisExportItem>): AnalysisExportItem {
   const format = overrides?.export_format ?? 'xlsx'
   return {
-    id: 'exp-001',
-    canvas_id: 'canvas-001',
-    project_id: 'proj-001',
+    id: SAMPLE_EXPORT_ID,
+    canvas_id: SAMPLE_CANVAS_ID,
+    project_id: SAMPLE_PROJECT_ID,
     canvas_version: 3,
     node_id: 'agg_city',
     port: 'output',
     export_format: format,
     file_name: format === 'xlsx' ? '门店均价分析_agg_city_v3.xlsx' : '门店均价分析_agg_city_v3.csv',
     file_size_bytes: 18432,
-    owner_account_id: 'acc-001',
-    owner_employee_id: 'emp-001',
-    run_id: 'run-20261215-001',
+    owner_account_id: SAMPLE_ACCOUNT_ID,
+    owner_employee_id: SAMPLE_EMPLOYEE_ID,
+    run_id: SAMPLE_RUN_ID,
     row_count: 128,
     result_sha256: SAMPLE_SHA256,
     created_at: '2026-12-15T08:30:00Z',
     evidence: {
-      canvas_id: 'canvas-001',
+      canvas_id: SAMPLE_CANVAS_ID,
       canvas_name: '华东门店均价分析',
       canvas_version: 3,
-      project_id: 'proj-001',
+      project_id: SAMPLE_PROJECT_ID,
       node_id: 'agg_city',
       port: 'output',
       node_type: 'aggregate',
       is_recipe: false,
-      run_id: 'run-20261215-001',
+      run_id: SAMPLE_RUN_ID,
       export_format: format,
       row_count: 128,
       result_sha256: SAMPLE_SHA256,
@@ -62,14 +62,14 @@ function makeExportItem(overrides?: Partial<AnalysisExportItem>): AnalysisExport
       suppressed: false,
       sources: [
         {
-          dataset_id: 'ds-file-01',
+          dataset_id: SAMPLE_DATASET_ID,
           name: '华东采集持久文件集',
           kind: 'file',
           version: 2,
           input_version: 4,
-          row_scope_mode: 'attribute_filter',
+          row_scope_mode: 'business_key',
           row_scope_signature: 'sig-east-only',
-          field_levels: { city: 'visible', price: 'visible' },
+          field_levels: { city: 'plain', price: 'plain' },
         },
       ],
     },
@@ -88,7 +88,7 @@ function makeMockApi(overrides?: Partial<AnalysisExportApi>): AnalysisExportApi 
       fileName: '服务端复核_门店均价分析.xlsx',
     }),
     verifyExport: vi.fn<AnalysisExportApi['verifyExport']>().mockResolvedValue({
-      export_id: 'exp-001',
+      export_id: SAMPLE_EXPORT_ID,
       verified: true,
       status: 'verified',
       reason: '源数据重算结果与导出证据完全一致',
@@ -186,7 +186,7 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
     )
 
     await waitFor(() => {
-      expect(api.listExports).toHaveBeenCalledWith({ canvasId: 'canvas-001', limit: 20 })
+      expect(api.listExports).toHaveBeenCalledWith({ canvas_id: 'canvas-001', limit: 20 })
     })
 
     // 1. 触发后端生成导出
@@ -203,14 +203,14 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
     // 2. 校验复核依据面板内容：画布版本、输入版本、运行标识、SHA-256
     const evidencePanel = await screen.findByTestId('export-evidence-panel')
     expect(evidencePanel).toHaveTextContent('v3')
-    expect(screen.getByTestId('evidence-run-id')).toHaveTextContent('run-20261215-001')
+    expect(screen.getByTestId('evidence-run-id')).toHaveTextContent(SAMPLE_RUN_ID)
     expect(screen.getByTestId('evidence-result-sha256')).toHaveTextContent(SAMPLE_SHA256)
-    expect(screen.getByTestId('source-input-version-ds-file-01')).toHaveTextContent('输入版本 v4')
+    expect(screen.getByTestId(`source-input-version-${SAMPLE_DATASET_ID}`)).toHaveTextContent('输入版本 v4')
 
     // 3. 触发后端复核下载：只交付后端返回的 Blob，不在浏览器生成表格
     await user.click(screen.getByTestId('download-analysis-export-btn'))
     await waitFor(() => {
-      expect(api.downloadExport).toHaveBeenCalledWith('exp-001')
+      expect(api.downloadExport).toHaveBeenCalledWith(SAMPLE_EXPORT_ID)
     })
     expect(triggerDownload).toHaveBeenCalledTimes(1)
     const [downloadedBlob, downloadedName] = triggerDownload.mock.calls[0] ?? []
@@ -221,7 +221,7 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
     // 4. 触发源数据重算复核
     await user.click(screen.getByTestId('verify-analysis-export-btn'))
     await waitFor(() => {
-      expect(api.verifyExport).toHaveBeenCalledWith('exp-001')
+      expect(api.verifyExport).toHaveBeenCalledWith(SAMPLE_EXPORT_ID)
     })
     expect(await screen.findByTestId('verify-status-chip')).toHaveTextContent('复核一致')
     expect(screen.getByTestId('export-verify-result')).toHaveTextContent('哈希比对：一致')
@@ -374,25 +374,39 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
         }),
       )
 
-    const testFetcher = createApiFetch(analysisExportContracts, { fetchImpl: fetchMock })
+    const testFetcher = createApiFetch(operationContracts, { fetchImpl: fetchMock })
 
-    const created = await createAnalysisExport(
-      'canvas-001',
-      { version: 3, node_id: 'agg_city', export_format: 'xlsx' },
-      { fetcher: testFetcher },
+    const created = await testFetcher<{ data: AnalysisExportItem }>(
+      `/api/v1/tenant/analysis/canvases/${SAMPLE_CANVAS_ID}/exports`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: 3, node_id: 'agg_city', export_format: 'xlsx' }),
+      },
     )
-    expect(created.result_sha256).toBe(SAMPLE_SHA256)
+    expect(created.data.result_sha256).toBe(SAMPLE_SHA256)
 
-    const listed = await listAnalysisExports({ canvasId: 'canvas-001', limit: 10 }, { fetcher: testFetcher })
-    expect(listed.items).toHaveLength(1)
+    const listed = await testFetcher<{ data: { items: AnalysisExportItem[] } }>(
+      `/api/v1/tenant/analysis/exports?canvas_id=${SAMPLE_CANVAS_ID}&limit=10`,
+      { method: 'GET' },
+    )
+    expect(listed.data.items).toHaveLength(1)
 
-    const downloaded = await downloadAnalysisExport(sampleItem.id, { fetcher: testFetcher })
-    expect(downloaded.fileName).toBe('回放导出.xlsx')
-    expect(downloaded.blob.size).toBeGreaterThan(0)
+    const downloaded = await testFetcher<{ data: Blob; headers: Headers }>(
+      `/api/v1/tenant/analysis/exports/${sampleItem.id}/download`,
+      { method: 'GET' },
+    )
+    expect(parseContentDispositionFileName(downloaded.headers.get('content-disposition'))).toBe('回放导出.xlsx')
+    expect(downloaded.data.size).toBeGreaterThan(0)
 
-    const verified = await verifyAnalysisExport(sampleItem.id, { fetcher: testFetcher })
-    expect(verified.verified).toBe(true)
+    const verified = await testFetcher<{ data: AnalysisExportVerifyResponse }>(
+      `/api/v1/tenant/analysis/exports/${sampleItem.id}/verify`,
+      { method: 'POST' },
+    )
+    expect(verified.data.verified).toBe(true)
 
-    await expect(verifyAnalysisExport(sampleItem.id, { fetcher: testFetcher })).rejects.toBeInstanceOf(ContractError)
+    await expect(
+      testFetcher(`/api/v1/tenant/analysis/exports/${sampleItem.id}/verify`, { method: 'POST' }),
+    ).rejects.toBeInstanceOf(ContractError)
   })
 })
