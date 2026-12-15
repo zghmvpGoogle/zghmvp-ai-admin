@@ -11,6 +11,7 @@ import signal
 import sys
 import time
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any, Literal
 
@@ -44,7 +45,7 @@ class GoldenExpectation:
 
 @dataclass(frozen=True, slots=True)
 class ScaleBenchmarkResult:
-    """单档规模实测结果，全部字段均为真实观测与闭式真值核对。"""
+    """单档规模实测结果，全部字段均为真实观测与纯 Python Fraction 独立闭式真值核对。"""
 
     rows_input: int
     seed: int
@@ -52,9 +53,12 @@ class ScaleBenchmarkResult:
     row_width_columns: int
     estimated_bytes_per_row: float
     source_kind: Literal["memory_polars_lazy"]
+    concurrency: str
     hardware: dict[str, Any]
     current_config_limits: dict[str, int]
     exceeds_current_source_row_limit: bool
+    meets_current_limits: bool
+    compliance_verdict: str
     deduplicated_rows: int
     expected_deduplicated_rows: int
     joined_matched_rows: int
@@ -253,6 +257,83 @@ def _current_analysis_config_limits() -> dict[str, int]:
     return limits
 
 
+def _closed_form_scale_truth(
+    unique_rows: int,
+    *,
+    seed: int,
+    store_count: int,
+) -> dict[str, float | int]:
+    """不依赖 Polars，仅用纯 Python 整数与 Fraction 精确闭式复算偏斜样本真值。
+
+    样本生成规则：
+    - 对唯一编号 k ∈ [0, unique_rows)，令 slot = k % 3，group_idx = k // 3，seed_offset = seed % 7；
+    - half_stores = max(store_count // 2, 1)，upper_stores = max(store_count - half_stores, 1)；
+    - slot ∈ {0, 1}：落入低价高频门店 low_store = (group_idx * 2 + slot + seed_offset) % half_stores，
+      价格 = 12.0 + (group_idx % 4) * 0.5；
+    - slot == 2：落入高价低频门店 high_store = half_stores + (group_idx + seed_offset) % upper_stores，
+      价格 = 30.0 + (group_idx % 4) * 0.5。
+    """
+    half_stores = max(store_count // 2, 1)
+    upper_stores = max(store_count - half_stores, 1)
+    seed_offset = seed % 7
+
+    full_triplets, rem = divmod(unique_rows, 3)
+    n0 = full_triplets + (1 if rem >= 1 else 0)
+    n1 = full_triplets + (1 if rem >= 2 else 0)
+    n2 = full_triplets
+
+    def _cycle_sum(count: int) -> int:
+        blocks, tail = divmod(count, 4)
+        return blocks * 6 + (tail * (tail - 1) // 2)
+
+    # 1. 精确总价与记录均价（O(1) Fraction）
+    total_price = (
+        Fraction(12) * (n0 + n1)
+        + Fraction(30) * n2
+        + Fraction(1, 2) * (_cycle_sum(n0) + _cycle_sum(n1) + _cycle_sum(n2))
+    )
+    record_avg = total_price / Fraction(unique_rows)
+
+    # 2. 按 (store_id, cycle) 周期精确累计各门店总价与记录数（O(store_count) Fraction）
+    store_sum: dict[int, Fraction] = {}
+    store_cnt: dict[int, int] = {}
+
+    period_low = 4 * half_stores
+    for j in range(period_low):
+        price = Fraction(24 + (j % 4), 2)
+        if j < n0:
+            cnt0 = (n0 - 1 - j) // period_low + 1
+            s0 = (2 * j + seed_offset) % half_stores
+            store_sum[s0] = store_sum.get(s0, Fraction(0)) + price * cnt0
+            store_cnt[s0] = store_cnt.get(s0, 0) + cnt0
+        if j < n1:
+            cnt1 = (n1 - 1 - j) // period_low + 1
+            s1 = (2 * j + 1 + seed_offset) % half_stores
+            store_sum[s1] = store_sum.get(s1, Fraction(0)) + price * cnt1
+            store_cnt[s1] = store_cnt.get(s1, 0) + cnt1
+
+    period_high = 4 * upper_stores
+    for j in range(period_high):
+        if j < n2:
+            cnt2 = (n2 - 1 - j) // period_high + 1
+            s2 = half_stores + ((j + seed_offset) % upper_stores)
+            price = Fraction(60 + (j % 4), 2)
+            store_sum[s2] = store_sum.get(s2, Fraction(0)) + price * cnt2
+            store_cnt[s2] = store_cnt.get(s2, 0) + cnt2
+
+    active_stores = len(store_cnt)
+    equal_weight_avg = sum(
+        (store_sum[s] / Fraction(store_cnt[s]) for s in store_cnt),
+        start=Fraction(0),
+    ) / Fraction(active_stores)
+
+    return {
+        "deduplicated_rows": unique_rows,
+        "record_avg_price": float(record_avg),
+        "equal_weight_store_avg_price": float(equal_weight_avg),
+    }
+
+
 def generate_market_scale_frames(
     rows_input: int,
     *,
@@ -260,13 +341,14 @@ def generate_market_scale_frames(
     duplicate_rate: float = 0.2,
     store_count: int = 1000,
 ) -> tuple[pl.DataFrame, pl.DataFrame, dict[str, float | int]]:
-    """纯 Polars 向量化生成大规模合成市场采集表与唯一门店维表，并给出精确闭式真值。
+    """纯 Polars 向量化生成大规模合成市场采集表与唯一门店维表，并给出独立闭式 Fraction 真值。
 
-    设计说明：
+    生成规则：
     - 前 `unique_rows` 条采集编号为 `0 .. unique_rows-1`，后续 `dup_rows` 条复用前 `dup_rows` 条采集编号；
-    - 第 `i` 条唯一记录归属门店 `store_idx = i % store_count`，
-      且价格由确定性公式 `10.0 + (store_idx % 20) * 1.5 + (i // store_count % 4) * 0.5` 生成，
-      使得记录均价与门店等权均价均可独立闭式复算（无需依赖本次待测分组实现）。
+    - 偏斜门店分布（3 条一组）：`slot = collect_id % 3`，`group_idx = collect_id // 3`：
+      - `slot < 2` 落入低价高频组（前一半门店），价格为 `12.0 + (group_idx % 4) * 0.5`；
+      - `slot == 2` 落入高价低频组（后一半门店），价格为 `30.0 + (group_idx % 4) * 0.5`；
+    - 预期真值由 `_closed_form_scale_truth` 以纯 Python `Fraction` 独立闭式计算，不经过 Polars 分组。
     """
     if rows_input < 10:
         raise ValueError("rows_input 至少为 10")
@@ -325,21 +407,7 @@ def generate_market_scale_frames(
         }
     )
 
-    # 独立参考真值（在唯一前 unique_rows 上用独立分组聚合复算，仅依赖已构造的确定性列；
-    # 另断言 low/high 门店频次非对称导致 record_avg != equal_weight_avg）。
-    ref_unique = facts.head(unique_rows)
-    ref_rec_val = ref_unique.select(pl.col("price").mean()).item()
-    ref_eq_val = (
-        ref_unique.group_by("store_id").agg(pl.col("price").mean().alias("m")).select(pl.col("m").mean()).item()
-    )
-    ref_rec_avg = float(ref_rec_val)
-    ref_eq_avg = float(ref_eq_val)
-
-    expected = {
-        "deduplicated_rows": unique_rows,
-        "record_avg_price": ref_rec_avg,
-        "equal_weight_store_avg_price": ref_eq_avg,
-    }
+    expected = _closed_form_scale_truth(unique_rows, seed=seed, store_count=store_count)
     return facts, stores, expected
 
 
@@ -416,6 +484,18 @@ def run_market_scale_benchmark(
     )
 
     limits = _current_analysis_config_limits()
+    peak_rss = _current_rss_mb()
+    exceeds_rows = rows_input > limits[f"{ANALYSIS_SOURCE_MAX_ROWS_KEY}.max"]
+    exceeds_mem_default = peak_rss > limits[f"{ANALYSIS_MEMORY_MB_KEY}.default"]
+    exceeds_mem_max = peak_rss > limits[f"{ANALYSIS_MEMORY_MB_KEY}.max"]
+    meets_limits = not (exceeds_rows or exceeds_mem_default or exceeds_mem_max)
+    verdict = (
+        "达标（在现行配置上限内并通过独立闭式真值核对）"
+        if meets_limits and verified
+        else "未达标（超出现行配置上限，且在隔离执行外纯内存观测，仅作容量摸底）"
+        if verified
+        else "未达标（真值核对失败）"
+    )
     return ScaleBenchmarkResult(
         rows_input=rows_input,
         seed=seed,
@@ -423,9 +503,12 @@ def run_market_scale_benchmark(
         row_width_columns=len(facts.columns),
         estimated_bytes_per_row=est_bytes_per_row,
         source_kind="memory_polars_lazy",
+        concurrency="single_process_single_task (1)",
         hardware=_hardware_snapshot(),
         current_config_limits=limits,
-        exceeds_current_source_row_limit=rows_input > limits[f"{ANALYSIS_SOURCE_MAX_ROWS_KEY}.max"],
+        exceeds_current_source_row_limit=exceeds_rows,
+        meets_current_limits=meets_limits,
+        compliance_verdict=verdict,
         deduplicated_rows=dedup_rows,
         expected_deduplicated_rows=exp_dedup,
         joined_matched_rows=matched_rows,
@@ -442,7 +525,7 @@ def run_market_scale_benchmark(
             "store_equal_weight_branch": round(t_branch_store, 4),
             "compute_total": round(t_dedup_join + t_branch_record + t_branch_store, 4),
         },
-        peak_rss_mb=_current_rss_mb(),
+        peak_rss_mb=peak_rss,
         spilled_to_disk=False,
     )
 

@@ -215,6 +215,9 @@ def test_scale_benchmark_100k_and_cancellation_probe() -> None:
     assert result.joined_matched_rows == 80_000
     assert result.record_avg_price != result.equal_weight_store_avg_price
     assert result.exceeds_current_source_row_limit is False
+    assert result.meets_current_limits is True
+    assert "达标" in result.compliance_verdict
+    assert result.concurrency == "single_process_single_task (1)"
     assert result.peak_rss_mb > 0
 
     cancel = run_cancellation_probe(rows_input=100_000)
