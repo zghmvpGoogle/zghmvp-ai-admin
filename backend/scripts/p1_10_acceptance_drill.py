@@ -57,6 +57,9 @@ from app.core.config_store import ConfigStore, bind_config_store
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, build_secret_aad, generate_encryption_key
 from app.core.settings import AppEnv, Settings
+from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
+from app.db.platform.plans import Plan, PlanStatus
+from app.db.platform.tenants import Tenant, TenantLifecycleStatus, TenantMigrationStatus
 from app.db.tenant.analysis import (
     AnalysisDataset,
     AnalysisDatasetPolicy,
@@ -104,9 +107,11 @@ from app.tenancy.backup import (
     restore_dump_into_new_database,
 )
 from app.tenancy.migration_engine import create_migration_sync_engine
+from app.tenancy.migrator import TenantMigrationOutcome, migrate_tenant
 from app.tenancy.naming import tenant_identity_marker
 from app.tenancy.schema_version import (
     DEFAULT_ALEMBIC_INI,
+    PLATFORM_ALEMBIC_SECTION,
     TENANT_ALEMBIC_SECTION,
     get_migration_head,
     load_alembic_config,
@@ -1161,7 +1166,9 @@ async def _run_migration_and_restore_drill(admin_url: URL) -> MigrationAndRestor
     tenant_id = uuid4()
     tenant_marker = tenant_identity_marker(tenant_id)
     suffix = uuid4().hex[:8]
+    tenant_code = f"p110_mig_{suffix}"
     tenant_db_name = f"tenant_p110_mig_{suffix}"
+    plat_db_name = f"plat_p110_mig_{suffix}"
     restored_db_name = f"tenant_p110_rst_{suffix}"
     ext_db_name = f"ext_p110_mig_{suffix}"
 
@@ -1172,11 +1179,23 @@ async def _run_migration_and_restore_drill(admin_url: URL) -> MigrationAndRestor
 
     try:
         with (
+            _temporary_pg_database(admin_url, db_name=plat_db_name) as plat_url,
             _temporary_pg_database(admin_url, db_name=tenant_db_name, comment=tenant_marker) as tenant_url,
             _temporary_pg_database(admin_url, db_name=ext_db_name) as ext_url,
         ):
+            plat_sync_str = plat_url.render_as_string(hide_password=False)
             tenant_sync_str = tenant_url.render_as_string(hide_password=False)
-            # 1. 先将演练租户库迁移至升级前版本 ade912340010
+            # 1. 初始化临时平台库至 head，并将演练租户库迁移至升级前版本 ade912340010
+            plat_cfg = load_alembic_config(DEFAULT_ALEMBIC_INI, ini_section=PLATFORM_ALEMBIC_SECTION)
+            plat_sync_engine = create_migration_sync_engine(plat_sync_str)
+            try:
+                with plat_sync_engine.connect() as conn:
+                    plat_cfg.attributes["connection"] = conn
+                    command.upgrade(plat_cfg, "head")
+                    conn.commit()
+            finally:
+                plat_sync_engine.dispose()
+
             cfg = load_alembic_config(DEFAULT_ALEMBIC_INI, ini_section=TENANT_ALEMBIC_SECTION)
             sync_engine = create_migration_sync_engine(tenant_sync_str)
             try:
@@ -1429,25 +1448,63 @@ async def _run_migration_and_restore_drill(admin_url: URL) -> MigrationAndRestor
             finally:
                 await pre_async.dispose()
 
-            # 5. 核验租户库身份标记并升级至 tenant head：绝不手动 bump_policy_version，
-            #    验证真实迁移路径自动递增 policy_version 与 analysis_datasets.version 使旧分析凭据必然失效。
-            up_engine = create_migration_sync_engine(tenant_sync_str)
+            # 5. 通过真实 migrate_tenant 执行租户升级至 tenant head（含库身份标记核验、迁移链
+            #    ade912340011..ade912340015、权限目录同步、policy_version 递增与 NOTIFY），绝不手动 bump。
+            plat_async = create_async_engine(_to_async_url(plat_url), poolclass=NullPool)
             try:
-                with up_engine.connect() as conn:
-                    actual_marker = conn.execute(
-                        sa.text(
-                            "SELECT shobj_description(oid, 'pg_database') "
-                            "FROM pg_database WHERE datname = current_database()"
+                plat_sf = async_sessionmaker(plat_async, expire_on_commit=False)
+                plan_id = uuid4()
+                async with plat_sf() as p_sess:
+                    p_sess.add(
+                        PlatformAccount(
+                            id=emp_a_account,
+                            username=f"p110_admin_{suffix}",
+                            display_name="迁移复演管理员",
+                            email=f"p110_{suffix}@example.com",
+                            password_hash="not-used-in-drill",
+                            status=PlatformAccountStatus.ACTIVE,
+                            password_change_required=False,
                         )
-                    ).scalar_one_or_none()
-                    if actual_marker != tenant_marker:
-                        raise RuntimeError(f"演练租户库身份标记不匹配：{actual_marker!r}")
-                    conn.rollback()
-                    cfg.attributes["connection"] = conn
-                    command.upgrade(cfg, "head")
-                    conn.commit()
+                    )
+                    p_sess.add(
+                        Plan(
+                            id=plan_id,
+                            code=f"plan_{suffix}",
+                            name="迁移复演套餐",
+                            status=PlanStatus.ENABLED,
+                            max_users=100,
+                            storage_quota_gb=10,
+                            permission_codes=sorted(list_permission_codes(scope=PermissionScope.TENANT)),
+                        )
+                    )
+                    await p_sess.flush()
+                    p_sess.add(
+                        Tenant(
+                            id=tenant_id,
+                            code=tenant_code,
+                            name="迁移复演租户",
+                            plan_id=plan_id,
+                            lifecycle_status=TenantLifecycleStatus.READY,
+                            migration_status=TenantMigrationStatus.COMPLETED,
+                            schema_revision=_PRE_UPGRADE_REVISION,
+                            database_name=tenant_db_name,
+                            initial_admin_account_id=emp_a_account,
+                            initiated_by_account_id=emp_a_account,
+                            ready_at=fixed_now,
+                        )
+                    )
+                    await p_sess.commit()
+
+                with bind_config_store(ConfigStore.create_defaults_store(secret_box=box)):
+                    mig_res = await migrate_tenant(
+                        tenant_id,
+                        platform_engine=plat_async,
+                        migration_database_url=plat_sync_str,
+                    )
+                if mig_res.outcome is not TenantMigrationOutcome.SUCCEEDED:
+                    raise RuntimeError(f"演练 migrate_tenant 升级失败：{mig_res.error_message}")
             finally:
-                up_engine.dispose()
+                await plat_async.dispose()
             upgraded_rev = read_database_alembic_revision(admin_url_str, database_name=tenant_db_name) or ""
             post_check_async = create_async_engine(_to_async_url(tenant_url), poolclass=NullPool)
             try:

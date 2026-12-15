@@ -308,6 +308,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
             scope_kind="business_scope",
             combine_allowed=combine_allowed,
             cross_source_combine=cross_source_combine,
+            code_allowed=code_allowed,
             restricted=restricted,
         )
     )

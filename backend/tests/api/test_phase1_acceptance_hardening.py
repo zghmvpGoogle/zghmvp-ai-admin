@@ -73,6 +73,10 @@ from app.db.tenant.object_grants import (
     ObjectGrantGranteeType,
     ObjectGrantObjectType,
 )
+from app.engine.analytics.combine import combine as engine_combine
+from app.engine.analytics.nodes import JoinNode
+from app.engine.analytics.plan import State as EngineState
+from app.engine.analytics.sandbox import ROW_DEPARTMENT, Limits, View
 from app.main import create_app
 from app.modules.analysis.evidence import Receipt, binding, open_evidence
 from app.modules.analysis.model_access import (
@@ -1160,11 +1164,14 @@ def test_blocker3_project_dataset_write_blocked_after_removal_demotion_archive_a
             asyncio.run(cleanup_golden_sample(sample))
 
 
+@pytest.mark.parametrize("start_revision", ["ade912340010", "ade912340014"])
 def test_blocker6_real_tenant_upgrade_zero_catalog_diff_invalidates_receipt_and_cache(
     platform_admin_url: str,
+    start_revision: str,
 ) -> None:
-    """Blocker 6 真实升级回归：无权限目录差异租户经真实 migrate_tenant 升级（无手动 bump），
-    自动推进 analysis_datasets.version 与 policy_version、使未过期旧 AI 凭据失效并经 NOTIFY 淘汰缓存。
+    """Blocker 6 真实升级回归：无论是从 ade912340010 升级还是从已合入的 ade912340014 增量升级，
+    无权限目录差异租户经真实 migrate_tenant 升级（无手动 bump），均自动推进 analysis_datasets.version 与
+    policy_version、使未过期旧 AI 凭据失效并经 NOTIFY 淘汰缓存。
     """
 
     async def _run() -> None:
@@ -1196,18 +1203,18 @@ def test_blocker6_real_tenant_upgrade_zero_catalog_diff_invalidates_receipt_and_
                 tenant_sync_url = (
                     make_url(platform_admin_url).set(database=tenant_db_name).render_as_string(hide_password=False)
                 )
-                # 1. 升级租户库到 ade912340010（升级前基线）
+                # 1. 升级租户库到目标起点版本（升级前基线）
                 cfg = Config(str(DEFAULT_ALEMBIC_INI), ini_section=TENANT_ALEMBIC_SECTION)
                 sync_eng = create_migration_sync_engine(tenant_sync_url)
                 try:
                     with sync_eng.connect() as conn:
                         cfg.attributes["connection"] = conn
-                        command.upgrade(cfg, "ade912340010")
+                        command.upgrade(cfg, start_revision)
                         conn.commit()
                 finally:
                     sync_eng.dispose()
 
-                # 2. 登记平台库租户（schema_revision=ade912340010, lifecycle=READY）
+                # 2. 登记平台库租户（schema_revision=start_revision, lifecycle=READY）
                 async with p_sf() as p_sess:
                     p_sess.add(
                         Plan(
@@ -1240,7 +1247,7 @@ def test_blocker6_real_tenant_upgrade_zero_catalog_diff_invalidates_receipt_and_
                             plan_id=plan_id,
                             lifecycle_status=TenantLifecycleStatus.READY,
                             migration_status=TenantMigrationStatus.COMPLETED,
-                            schema_revision="ade912340010",
+                            schema_revision=start_revision,
                             database_name=tenant_db_name,
                             initial_admin_account_id=admin_acc_id,
                             initiated_by_account_id=admin_acc_id,
@@ -1297,32 +1304,62 @@ def test_blocker6_real_tenant_upgrade_zero_catalog_diff_invalidates_receipt_and_
                         await t_sess.flush()
                         import json as _json
 
-                        await t_sess.execute(
-                            sa.text(
-                                "INSERT INTO analysis_datasets "
-                                "(id, name, owner_employee_id, source_id, definition, version) "
-                                "VALUES (:id, :name, :owner_id, :source_id, CAST(:defn AS jsonb), 1)"
-                            ),
-                            {
-                                "id": ds_id,
-                                "name": "存量旧外部表",
-                                "owner_id": emp_a_id,
-                                "source_id": source_id,
-                                "defn": _json.dumps(
-                                    {
-                                        "kind": "external",
-                                        "external": {
-                                            "source_id": str(source_id),
-                                            "table": "sales_tbl",
-                                            "department_id_column": "dept_id",
-                                            "person_related": False,
-                                            "columns": {"amount": "measure"},
-                                        },
-                                    },
-                                    ensure_ascii=False,
+                        if start_revision == "ade912340010":
+                            await t_sess.execute(
+                                sa.text(
+                                    "INSERT INTO analysis_datasets "
+                                    "(id, name, owner_employee_id, source_id, definition, version) "
+                                    "VALUES (:id, :name, :owner_id, :source_id, CAST(:defn AS jsonb), 1)"
                                 ),
-                            },
-                        )
+                                {
+                                    "id": ds_id,
+                                    "name": "存量旧外部表",
+                                    "owner_id": emp_a_id,
+                                    "source_id": source_id,
+                                    "defn": _json.dumps(
+                                        {
+                                            "kind": "external",
+                                            "external": {
+                                                "source_id": str(source_id),
+                                                "table": "sales_tbl",
+                                                "department_id_column": "dept_id",
+                                                "person_related": False,
+                                                "columns": {"amount": "measure"},
+                                            },
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                },
+                            )
+                        else:
+                            await t_sess.execute(
+                                sa.text(
+                                    "INSERT INTO analysis_datasets "
+                                    "(id, name, owner_employee_id, source_id, definition, version, "
+                                    "scope_migration_status) "
+                                    "VALUES (:id, :name, :owner_id, :source_id, CAST(:defn AS jsonb), 1, "
+                                    "'migrated_equivalent')"
+                                ),
+                                {
+                                    "id": ds_id,
+                                    "name": "已过0011旧外部表",
+                                    "owner_id": emp_a_id,
+                                    "source_id": source_id,
+                                    "defn": _json.dumps(
+                                        {
+                                            "kind": "external",
+                                            "external": {
+                                                "source_id": str(source_id),
+                                                "table": "sales_tbl",
+                                                "department_id_column": "dept_id",
+                                                "person_related": False,
+                                                "columns": {"amount": "measure"},
+                                            },
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                },
+                            )
                         await t_sess.commit()
 
                     # 复核升级前权限目录确为零差异，记录升级前 policy_version 并签发未过期旧 AI 凭据
@@ -1435,3 +1472,47 @@ def test_blocker6_real_tenant_upgrade_zero_catalog_diff_invalidates_receipt_and_
                 )
 
     asyncio.run(_run())
+
+
+def test_blocker4_business_join_propagates_code_allowed_false_unit() -> None:
+    """Blocker 4 引擎纵深防御：业务范围关联中右表 code_allowed=False 必须传播至结果 View。"""
+    domain_id = uuid4()
+    left_view = View(
+        name="left_biz",
+        frame=pl.DataFrame({ROW_DEPARTMENT: ["biz", "biz"], "sku": ["S1", "S2"], "price": [10.0, 20.0]}),
+        dimensions=("sku",),
+        measures=frozenset({"price"}),
+        person_key=None,
+        department_domain=domain_id,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"biz"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+        code_allowed=True,
+    )
+    right_view = View(
+        name="right_biz",
+        frame=pl.DataFrame({ROW_DEPARTMENT: ["biz", "biz"], "sku": ["S1", "S2"], "cost": [5.0, 8.0]}),
+        dimensions=("sku",),
+        measures=frozenset({"cost"}),
+        person_key=None,
+        department_domain=domain_id,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"biz"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+        code_allowed=False,
+    )
+    node = JoinNode.model_validate(
+        {
+            "id": "jn",
+            "type": "join",
+            "config_version": 1,
+            "config": {"how": "left", "left_key": "sku", "right_key": "sku"},
+        }
+    )
+    limits = Limits(threshold=5, memory_mb=128, threads=1, timeout_seconds=5.0, max_rows=1000)
+    out = engine_combine(node, [EngineState(left_view), EngineState(right_view)], limits)
+    assert out.view.code_allowed is False
