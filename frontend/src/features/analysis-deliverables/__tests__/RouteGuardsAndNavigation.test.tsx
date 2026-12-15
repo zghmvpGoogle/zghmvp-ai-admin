@@ -11,7 +11,7 @@ describe('成果中心路由权限守卫与导航菜单装配', () => {
     window.localStorage.clear()
   })
 
-  it('路由权限守卫：/analysis/rules、/analysis/dashboards、/analysis/reports 均严格校验 analysis:canvas:read', () => {
+  it('路由权限守卫：/analysis/rules、/analysis/dashboards、/analysis/reports、/analysis/schedules 均严格校验 analysis:canvas:read', () => {
     const deliverablePaths = [
       '/analysis/rules',
       '/analysis/rules/',
@@ -19,6 +19,8 @@ describe('成果中心路由权限守卫与导航菜单装配', () => {
       '/analysis/dashboards/sub',
       '/analysis/reports',
       '/analysis/reports/',
+      '/analysis/schedules',
+      '/analysis/schedules/',
     ]
 
     for (const path of deliverablePaths) {
@@ -28,7 +30,7 @@ describe('成果中心路由权限守卫与导航菜单装配', () => {
     }
   })
 
-  it('会话菜单包含 tenant.analysis.canvas 时自动补充成果中心 3 项导航且不重复追加', () => {
+  it('会话菜单包含 tenant.analysis.canvas 时自动补充成果中心与自动化调度 4 项导航且不重复追加', () => {
     const withoutCanvas: SessionMenuItem[] = [
       { key: 'tenant.analysis.datasets', title: '数据集', path: '/analysis/datasets' },
     ]
@@ -45,13 +47,14 @@ describe('成果中心路由权限守卫与导航菜单装配', () => {
       'tenant.analysis.rules',
       'tenant.analysis.dashboards',
       'tenant.analysis.reports',
+      'tenant.analysis.schedules',
     ])
 
     // 幂等性：再次解析不会重复添加
     expect(resolveTenantMenus(resolved)).toEqual(resolved)
   })
 
-  it('SidebarTreeMenu「数据分析」分组完整呈现成果中心三项菜单并支持高亮与跳转', async () => {
+  it('SidebarTreeMenu「数据分析」分组完整呈现成果中心与自动化调度菜单并支持高亮与跳转', async () => {
     const user = userEvent.setup()
     const navigated: string[] = []
     const menus = resolveTenantMenus([
@@ -78,8 +81,10 @@ describe('成果中心路由权限守卫与导航菜单装配', () => {
     expect(within(nav).getByRole('link', { name: '多画布仪表盘' })).toHaveAttribute('aria-current', 'page')
     expect(within(nav).getByRole('link', { name: '标准化规则库' })).toHaveAttribute('href', '/analysis/rules')
     expect(within(nav).getByRole('link', { name: '协作分析报告' })).toHaveAttribute('href', '/analysis/reports')
+    expect(within(nav).getByRole('link', { name: '自动化调度' })).toHaveAttribute('href', '/analysis/schedules')
 
     await user.click(within(nav).getByRole('link', { name: '协作分析报告' }))
-    expect(navigated).toEqual(['/analysis/reports'])
+    await user.click(within(nav).getByRole('link', { name: '自动化调度' }))
+    expect(navigated).toEqual(['/analysis/reports', '/analysis/schedules'])
   })
 })

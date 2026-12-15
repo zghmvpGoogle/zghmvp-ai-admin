@@ -1,13 +1,13 @@
-import { Button, Tabs } from '@heroui/react'
-import { Crosshair } from 'lucide-react'
+import { Button, Chip, Tabs } from '@heroui/react'
+import { AlertTriangle, ChevronDown, ChevronUp, Crosshair, Gauge, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { ChartConfig, NodeResult, NodeStatus, Scalar } from '@/api/generated/model'
+import type { ChartConfig, NodeResult, NodeResultEvaluation, NodeStatus, Scalar } from '@/api/generated/model'
 import { Chart } from '@/components/charts/Chart'
 import { readChartThemeTokens } from '@/components/charts/chart-theme'
 import { KpiCard } from '@/components/charts/KpiCard'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
-import { formatNumber } from '@/lib/format'
+import { EMPTY_DISPLAY, formatNumber, formatPercent } from '@/lib/format'
 import { modes, protection, rowSummary, type Display, type PortResult, type Step } from './model'
 import { extractNodeEvidence, NodeEvidencePanel, type PortResultWithEvidence } from './NodeEvidencePanel'
 import { stateLabels } from './run'
@@ -782,6 +782,207 @@ export function defaultDisplayForNode(node?: Step, input?: boolean): Display {
   return 'table'
 }
 
+const EVALUATION_OPERATOR_LABELS: Record<string, string> = {
+  ml_cluster: 'K-Means 聚类分群',
+  ml_supervised: '受控分类/回归模型',
+  anomaly_detect: '异常检测',
+  ts_forecast: '时间序列预测',
+  association_rules: '关联规则挖掘',
+}
+
+interface EvaluationMetricDef {
+  key: string
+  label: string
+  format?: 'number' | 'percent' | 'boolean' | 'text'
+  digits?: number
+}
+
+const EVALUATION_METRIC_DEFS: readonly EvaluationMetricDef[] = [
+  { key: 'silhouette_score', label: '轮廓系数', format: 'number', digits: 4 },
+  { key: 'r2', label: '决定系数 R²', format: 'number', digits: 4 },
+  { key: 'accuracy', label: '准确率', format: 'percent', digits: 2 },
+  { key: 'precision', label: '精确率', format: 'percent', digits: 2 },
+  { key: 'recall', label: '召回率', format: 'percent', digits: 2 },
+  { key: 'f1', label: 'F1 分数', format: 'percent', digits: 2 },
+  { key: 'rmse', label: '均方根误差 RMSE', format: 'number', digits: 4 },
+  { key: 'mae', label: '平均绝对误差 MAE', format: 'number', digits: 4 },
+  { key: 'backtest_rmse', label: '回测 RMSE', format: 'number', digits: 4 },
+  { key: 'backtest_mae', label: '回测 MAE', format: 'number', digits: 4 },
+  { key: 'backtest_mape', label: '回测 MAPE', format: 'percent', digits: 2 },
+  { key: 'anomaly_count', label: '异常条数', format: 'number', digits: 0 },
+  { key: 'anomaly_ratio', label: '异常占比', format: 'percent', digits: 2 },
+  { key: 'rule_count', label: '挖掘规则数', format: 'number', digits: 0 },
+  { key: 'transaction_count', label: '有效事务数', format: 'number', digits: 0 },
+  { key: 'frequent_item_count', label: '高频项数', format: 'number', digits: 0 },
+  { key: 'frequent_pair_count', label: '高频项对数', format: 'number', digits: 0 },
+  { key: 'k', label: '聚类簇数 k', format: 'number', digits: 0 },
+  { key: 'n_samples', label: '有效样本量', format: 'number', digits: 0 },
+  { key: 'train_size', label: '训练集样本', format: 'number', digits: 0 },
+  { key: 'test_size', label: '留出测试集', format: 'number', digits: 0 },
+  { key: 'valid_rows', label: '有效检测行', format: 'number', digits: 0 },
+  { key: 'total_rows', label: '总行数', format: 'number', digits: 0 },
+  { key: 'horizon', label: '预测步长（期）', format: 'number', digits: 0 },
+  { key: 'confidence_level', label: '预测区间置信水平', format: 'percent', digits: 1 },
+  { key: 'history_points', label: '历史样本点', format: 'number', digits: 0 },
+  { key: 'backtest_points', label: '回测样本点', format: 'number', digits: 0 },
+  { key: 'inertia', label: '簇内误差平方和', format: 'number', digits: 2 },
+  { key: 'iterations', label: '迭代轮数', format: 'number', digits: 0 },
+  { key: 'converged', label: '收敛状态', format: 'boolean' },
+  { key: 'threshold', label: '判定阈值', format: 'number', digits: 2 },
+]
+
+function formatEvaluationMetric(def: EvaluationMetricDef, raw: unknown): string {
+  if (raw === null || raw === undefined) return EMPTY_DISPLAY
+  if (def.format === 'boolean') return raw === true ? '已收敛' : '未完全收敛'
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (def.format === 'percent') {
+      return formatPercent(raw, { maximumFractionDigits: def.digits ?? 2 })
+    }
+    return formatNumber(raw, { maximumFractionDigits: def.digits ?? 4 })
+  }
+  if (typeof raw === 'string') return raw
+  return EMPTY_DISPLAY
+}
+
+export function NodeEvaluationCard({
+  evaluation,
+  defaultExpanded = true,
+}: {
+  evaluation: NonNullable<NodeResultEvaluation>
+  defaultExpanded?: boolean
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded)
+  const operator = typeof evaluation.operator === 'string' ? evaluation.operator : ''
+  const taskKind = typeof evaluation.task_kind === 'string' ? evaluation.task_kind : ''
+  const operatorLabel =
+    operator === 'ml_supervised'
+      ? taskKind === 'binary_classification'
+        ? '受控二分类模型'
+        : '受控回归模型'
+      : (EVALUATION_OPERATOR_LABELS[operator] ?? '高级分析模型')
+  const limitationNotice =
+    typeof evaluation.limitation_notice === 'string' && evaluation.limitation_notice.trim()
+      ? evaluation.limitation_notice.trim()
+      : '模型与预测结果仅反映当前样本统计规律，不代表绝对事实或因果关系，请结合业务复核。'
+
+  const metricItems = EVALUATION_METRIC_DEFS.flatMap((def) => {
+    if (!Object.hasOwn(evaluation, def.key)) return []
+    const val = evaluation[def.key]
+    if (val === undefined) return []
+    return [{ key: def.key, label: def.label, display: formatEvaluationMetric(def, val) }]
+  })
+
+  const clusterSizes =
+    evaluation.cluster_sizes && typeof evaluation.cluster_sizes === 'object' && !Array.isArray(evaluation.cluster_sizes)
+      ? Object.entries(evaluation.cluster_sizes as Record<string, unknown>).filter(
+          (entry): entry is [string, number] => typeof entry[1] === 'number',
+        )
+      : []
+
+  const featureImportance =
+    evaluation.feature_importance &&
+    typeof evaluation.feature_importance === 'object' &&
+    !Array.isArray(evaluation.feature_importance)
+      ? Object.entries(evaluation.feature_importance as Record<string, unknown>)
+          .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
+          .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+          .slice(0, 6)
+      : []
+
+  return (
+    <section
+      aria-label="模型评估与方法局限"
+      data-testid="node-evaluation-card"
+      className="flex shrink-0 flex-col gap-2 border-b border-separator bg-surface-secondary/50 px-3 py-2 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Gauge className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+          <span className="font-semibold text-foreground">模型评估与方法局限</span>
+          <Chip size="sm" variant="soft" color="accent">
+            {operatorLabel}
+          </Chip>
+          {!expanded &&
+            metricItems.slice(0, 3).map((item) => (
+              <Chip key={item.key} size="sm" variant="soft" className="tabular-nums">
+                {item.label}：{item.display}
+              </Chip>
+            ))}
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 gap-1 px-1.5 text-xs"
+          aria-expanded={expanded}
+          onPress={() => {
+            setExpanded((prev) => !prev)
+          }}
+        >
+          {expanded ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+          <span>{expanded ? '收起评估' : '展开评估'}</span>
+        </Button>
+      </div>
+
+      {expanded && (
+        <div className="grid gap-2">
+          {metricItems.length > 0 && (
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
+              {metricItems.map((item) => (
+                <div
+                  key={item.key}
+                  className="rounded-md border border-separator/80 bg-surface px-2.5 py-1.5"
+                  data-testid={`eval-metric-${item.key}`}
+                >
+                  <div className="truncate text-[11px] text-muted" title={item.label}>
+                    {item.label}
+                  </div>
+                  <div className="mt-0.5 truncate text-xs font-semibold text-foreground tabular-nums">
+                    {item.display}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {clusterSizes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+              <span>各簇样本分布：</span>
+              {clusterSizes.map(([clusterKey, count]) => (
+                <Chip key={clusterKey} size="sm" variant="soft" className="tabular-nums">
+                  簇 {clusterKey}：{formatNumber(count)} 条
+                </Chip>
+              ))}
+            </div>
+          )}
+
+          {featureImportance.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+              <span>置换特征重要性：</span>
+              {featureImportance.map(([feat, score]) => (
+                <Chip key={feat} size="sm" variant="soft" className="font-mono tabular-nums">
+                  {feat}：{formatNumber(score, { maximumFractionDigits: 4 })}
+                </Chip>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div
+        role="note"
+        data-testid="evaluation-limitation-notice"
+        className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1.5 text-[11px] leading-relaxed text-warning-soft-foreground"
+      >
+        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <span className="font-semibold">预测与方法局限：</span>
+          <span>{limitationNotice}</span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export function ResultPanel({
   node,
   label,
@@ -861,6 +1062,11 @@ export function ResultPanel({
           : undefined
   const state = status ? stateLabels[status.state] : undefined
   const nodeEvidence = extractNodeEvidence(result)
+  const evaluation =
+    result?.evaluation && typeof result.evaluation === 'object' && Object.keys(result.evaluation).length > 0
+      ? result.evaluation
+      : null
+  const cacheHit = Boolean(result?.cache_hit && !stale && !message)
 
   const renderContent = () => {
     if (view === '数据') {
@@ -879,6 +1085,7 @@ export function ResultPanel({
           {!message && !stale && nodeEvidence && (
             <NodeEvidencePanel evidence={nodeEvidence} displayedRows={result?.rows.length} compact />
           )}
+          {!message && !stale && evaluation && <NodeEvaluationCard evaluation={evaluation} />}
           {message ? (
             <p role="status" className="m-auto px-3 py-4 text-center text-muted">
               {message}
@@ -931,12 +1138,19 @@ export function ResultPanel({
         {status && !stale && (
           <p className="mt-1 text-xs text-muted">
             节点状态 · {state} · 耗时 {formatNumber(status.duration_ms)} 毫秒
+            {cacheHit ? ' · 增量缓存命中' : ''}
           </p>
         )}
+        {!status && cacheHit && <p className="mt-1 text-xs text-success-soft-foreground">缓存状态 · 增量缓存命中</p>}
         {allProgress && allProgress.length > 0 && !stale && (
           <RunProgressList progress={allProgress} nodeNames={nodeNames} locateNode={locateNode} />
         )}
         {!stale && nodeEvidence && <NodeEvidencePanel evidence={nodeEvidence} displayedRows={result?.rows.length} />}
+        {!stale && evaluation && (
+          <div className="mt-2 overflow-hidden rounded-md border border-separator">
+            <NodeEvaluationCard evaluation={evaluation} />
+          </div>
+        )}
       </div>
     )
   }
@@ -973,6 +1187,18 @@ export function ResultPanel({
         {hideHeader && <span className="me-auto" />}
         {!hideHeader && visible && !message && view !== '日志' && (visible.row_count != null || visible.truncated) && (
           <span className="text-xs text-muted tabular-nums">{rowSummary(visible)}</span>
+        )}
+        {!hideHeader && cacheHit && (
+          <Chip
+            size="sm"
+            variant="soft"
+            color="success"
+            data-testid="node-cache-hit-badge"
+            className="gap-1 whitespace-nowrap"
+          >
+            <Zap size={11} aria-hidden />
+            增量缓存命中
+          </Chip>
         )}
         {view === '数据' && canToggleChartTable && (
           <Button

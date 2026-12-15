@@ -50,6 +50,7 @@ import {
 } from './model'
 import { OrgMatchNotice } from './OrgMatchNotice'
 import { StandardizeNodeEditor, SubflowNodeInspectorEditor } from './Phase2NodeEditors'
+import { isPhase3MlNode, Phase3MlNodeEditor } from './Phase3NodeEditors'
 import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, formatDataType, iconFor, isOrgMatchNode, specFor, type Catalogue } from './schema'
 
@@ -581,6 +582,16 @@ function SelectedNodeBody({
                 const nextNode = { ...effectiveNode, config } as Step
                 setLocalNode(nextNode)
                 commitNode(nextNode, kind, 0)
+              }}
+            />
+          ) : isPhase3MlNode(effectiveNode) ? (
+            <Phase3MlNodeEditor
+              node={effectiveNode}
+              upstream={s}
+              readOnly={readOnly}
+              onChange={(nextNode) => {
+                setLocalNode(nextNode)
+                commitNode(nextNode, kind, 250)
               }}
             />
           ) : (

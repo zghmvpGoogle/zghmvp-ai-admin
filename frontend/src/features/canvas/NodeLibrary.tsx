@@ -3,7 +3,15 @@ import { ChevronDown, ChevronRight, PlusCircle, Search, X } from 'lucide-react'
 import { useState } from 'react'
 import { formatNumber } from '@/lib/format'
 import type { Structure } from './model'
-import { allowed, iconFor, normalizeCategory, type Catalogue, type Spec } from './schema'
+import {
+  allowed,
+  iconFor,
+  isPhase3MlNodeType,
+  normalizeCategory,
+  PHASE3_ML_NODE_LABELS,
+  type Catalogue,
+  type Spec,
+} from './schema'
 
 const LIBRARY_GROUPS = [
   '数据来源',
@@ -11,6 +19,7 @@ const LIBRARY_GROUPS = [
   '数据清洗',
   '组合与关联',
   '汇总与计算',
+  '高级分析',
   '复用流程',
   '代码与展示',
 ] as const
@@ -23,12 +32,14 @@ const CLEAN_STANDARDIZE_TYPES = new Set(['clean', 'standardize'])
 const DEFAULT_COLLAPSED_GROUPS = new Set<string>(['数据清洗'])
 
 function libraryGroupOf(spec: Spec): LibraryGroup {
+  if (isPhase3MlNodeType(spec.type)) return '高级分析'
   if (spec.type === 'subflow') return '复用流程'
   if (spec.type === 'window_stats') return '汇总与计算'
   if (CLEAN_STANDARDIZE_TYPES.has(spec.type)) return '数据清洗'
   const base = normalizeCategory(spec.category, spec)
   if (base === '数据来源') return '数据来源'
   if (base === '汇总与计算') return '汇总与计算'
+  if (base === '高级分析') return '高级分析'
   if (base === '复用流程') return '复用流程'
   if (base === '代码' || base === '输出与展示') return '代码与展示'
   if (FILTER_ORGANIZE_TYPES.has(spec.type)) return '筛选与整理'
@@ -41,13 +52,16 @@ function groupIconColor(group: LibraryGroup, type: string): string {
   if (group === '筛选与整理' || group === '数据清洗') return 'text-[var(--chart-2)]'
   if (group === '组合与关联') return 'text-[var(--chart-5)]'
   if (group === '汇总与计算') return 'text-[var(--chart-3)]'
+  if (group === '高级分析') return 'text-[var(--chart-8)]'
   if (group === '复用流程') return 'text-[var(--chart-7)]'
   if (type === 'sql' || type === 'python') return 'text-[var(--chart-4)]'
   return 'text-[var(--chart-6)]'
 }
 
 function libraryLabel(spec: Spec) {
-  return spec.type === 'dataset' ? '空白数据源' : spec.label
+  if (spec.type === 'dataset') return '空白数据源'
+  if (isPhase3MlNodeType(spec.type)) return PHASE3_ML_NODE_LABELS[spec.type]
+  return spec.label
 }
 
 function libraryDescription(spec: Spec) {

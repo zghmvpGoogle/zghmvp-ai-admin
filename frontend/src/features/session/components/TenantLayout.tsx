@@ -31,6 +31,7 @@ const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission:
   { prefix: '/analysis/rules', permission: 'analysis:canvas:read' },
   { prefix: '/analysis/dashboards', permission: 'analysis:canvas:read' },
   { prefix: '/analysis/reports', permission: 'analysis:canvas:read' },
+  { prefix: '/analysis/schedules', permission: 'analysis:canvas:read' },
   { prefix: '/analysis/data-sources', permission: 'data_source:read' },
   { prefix: '/system/departments', permission: 'org:department:read' },
   { prefix: '/system/users', permission: 'user:employee:read' },
@@ -79,6 +80,7 @@ const ANALYSIS_DELIVERABLE_MENUS: readonly SessionMenuItem[] = [
   { key: 'tenant.analysis.rules', title: '标准化规则库', path: '/analysis/rules' },
   { key: 'tenant.analysis.dashboards', title: '多画布仪表盘', path: '/analysis/dashboards' },
   { key: 'tenant.analysis.reports', title: '协作分析报告', path: '/analysis/reports' },
+  { key: 'tenant.analysis.schedules', title: '自动化调度', path: '/analysis/schedules' },
 ]
 
 export function resolveTenantMenus(rawMenus: readonly SessionMenuItem[]): readonly SessionMenuItem[] {

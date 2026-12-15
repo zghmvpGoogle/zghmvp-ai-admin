@@ -40,6 +40,7 @@ import { Route as TenantAnalysisDataSourcesRouteImport } from './routes/_tenant/
 import { Route as TenantAnalysisDatasetsRouteImport } from './routes/_tenant/analysis/datasets'
 import { Route as TenantAnalysisReportsRouteImport } from './routes/_tenant/analysis/reports'
 import { Route as TenantAnalysisRulesRouteImport } from './routes/_tenant/analysis/rules'
+import { Route as TenantAnalysisSchedulesRouteImport } from './routes/_tenant/analysis/schedules'
 import { Route as TenantMeDelegationsRouteImport } from './routes/_tenant/me/delegations'
 import { Route as TenantSystemAccessReviewsRouteImport } from './routes/_tenant/system/access-reviews'
 import { Route as TenantSystemAiSettingsRouteImport } from './routes/_tenant/system/ai-settings'
@@ -229,6 +230,11 @@ const TenantAnalysisReportsRoute = TenantAnalysisReportsRouteImport.update({
 const TenantAnalysisRulesRoute = TenantAnalysisRulesRouteImport.update({
   id: '/analysis/rules',
   path: '/analysis/rules',
+  getParentRoute: () => TenantRouteRoute,
+} as any)
+const TenantAnalysisSchedulesRoute = TenantAnalysisSchedulesRouteImport.update({
+  id: '/analysis/schedules',
+  path: '/analysis/schedules',
   getParentRoute: () => TenantRouteRoute,
 } as any)
 const TenantMeDelegationsRoute = TenantMeDelegationsRouteImport.update({
@@ -428,6 +434,7 @@ export interface FileRoutesByFullPath {
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/analysis/reports': typeof TenantAnalysisReportsRoute
   '/analysis/rules': typeof TenantAnalysisRulesRoute
+  '/analysis/schedules': typeof TenantAnalysisSchedulesRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
   '/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -488,6 +495,7 @@ export interface FileRoutesByTo {
   '/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/analysis/reports': typeof TenantAnalysisReportsRoute
   '/analysis/rules': typeof TenantAnalysisRulesRoute
+  '/analysis/schedules': typeof TenantAnalysisSchedulesRoute
   '/me/delegations': typeof TenantMeDelegationsRoute
   '/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -552,6 +560,7 @@ export interface FileRoutesById {
   '/_tenant/analysis/datasets': typeof TenantAnalysisDatasetsRoute
   '/_tenant/analysis/reports': typeof TenantAnalysisReportsRoute
   '/_tenant/analysis/rules': typeof TenantAnalysisRulesRoute
+  '/_tenant/analysis/schedules': typeof TenantAnalysisSchedulesRoute
   '/_tenant/me/delegations': typeof TenantMeDelegationsRoute
   '/_tenant/system/access-reviews': typeof TenantSystemAccessReviewsRoute
   '/_tenant/system/ai-settings': typeof TenantSystemAiSettingsRoute
@@ -614,6 +623,7 @@ export interface FileRouteTypes {
     | '/analysis/datasets'
     | '/analysis/reports'
     | '/analysis/rules'
+    | '/analysis/schedules'
     | '/me/delegations'
     | '/system/access-reviews'
     | '/system/ai-settings'
@@ -674,6 +684,7 @@ export interface FileRouteTypes {
     | '/analysis/datasets'
     | '/analysis/reports'
     | '/analysis/rules'
+    | '/analysis/schedules'
     | '/me/delegations'
     | '/system/access-reviews'
     | '/system/ai-settings'
@@ -737,6 +748,7 @@ export interface FileRouteTypes {
     | '/_tenant/analysis/datasets'
     | '/_tenant/analysis/reports'
     | '/_tenant/analysis/rules'
+    | '/_tenant/analysis/schedules'
     | '/_tenant/me/delegations'
     | '/_tenant/system/access-reviews'
     | '/_tenant/system/ai-settings'
@@ -993,6 +1005,13 @@ declare module '@tanstack/react-router' {
       path: '/analysis/rules'
       fullPath: '/analysis/rules'
       preLoaderRoute: typeof TenantAnalysisRulesRouteImport
+      parentRoute: typeof TenantRouteRoute
+    }
+    '/_tenant/analysis/schedules': {
+      id: '/_tenant/analysis/schedules'
+      path: '/analysis/schedules'
+      fullPath: '/analysis/schedules'
+      preLoaderRoute: typeof TenantAnalysisSchedulesRouteImport
       parentRoute: typeof TenantRouteRoute
     }
     '/_tenant/me/delegations': {
@@ -1287,6 +1306,7 @@ interface TenantRouteRouteChildren {
   TenantAnalysisDatasetsRoute: typeof TenantAnalysisDatasetsRoute
   TenantAnalysisReportsRoute: typeof TenantAnalysisReportsRoute
   TenantAnalysisRulesRoute: typeof TenantAnalysisRulesRoute
+  TenantAnalysisSchedulesRoute: typeof TenantAnalysisSchedulesRoute
   TenantMeDelegationsRoute: typeof TenantMeDelegationsRoute
   TenantSystemAccessReviewsRoute: typeof TenantSystemAccessReviewsRoute
   TenantSystemAiSettingsRoute: typeof TenantSystemAiSettingsRoute
@@ -1325,6 +1345,7 @@ const TenantRouteRouteChildren: TenantRouteRouteChildren = {
   TenantAnalysisDatasetsRoute: TenantAnalysisDatasetsRoute,
   TenantAnalysisReportsRoute: TenantAnalysisReportsRoute,
   TenantAnalysisRulesRoute: TenantAnalysisRulesRoute,
+  TenantAnalysisSchedulesRoute: TenantAnalysisSchedulesRoute,
   TenantMeDelegationsRoute: TenantMeDelegationsRoute,
   TenantSystemAccessReviewsRoute: TenantSystemAccessReviewsRoute,
   TenantSystemAiSettingsRoute: TenantSystemAiSettingsRoute,
