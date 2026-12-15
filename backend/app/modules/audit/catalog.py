@@ -234,6 +234,9 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_NODE_COMMENT_CREATE: "发表画布节点评论",
         TenantAuditAction.ANALYSIS_NODE_COMMENT_RESOLVE: "更新画布节点评论解决状态",
         TenantAuditAction.ANALYSIS_NODE_COMMENT_DELETE: "删除画布节点评论",
+        TenantAuditAction.ANALYSIS_EXPORT_CREATE: "生成可复核分析导出",
+        TenantAuditAction.ANALYSIS_EXPORT_DOWNLOAD: "复核并下载分析导出文件",
+        TenantAuditAction.ANALYSIS_EXPORT_VERIFY: "从源数据重算复核分析导出",
     }
 )
 
@@ -635,6 +638,10 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "stored_file_id": "托管文件编号",
         "comment_id": "节点评论编号",
         "resolved": "是否已解决",
+        "canvas_version": "画布版本号",
+        "export_format": "导出格式",
+        "result_sha256": "导出结果摘要哈希",
+        "verified": "重算复核是否一致",
     }
 )
 

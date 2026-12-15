@@ -21,6 +21,7 @@ from app.ai.protocol import AnalysisFactCitation, AnalysisFieldBinding
 from app.auth.field_policy import FieldPolicyLevel
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import (
+    AnalysisExportFormat,
     AnalysisFileBatchStatus,
     AnalysisProjectRole,
     AnalysisProjectStatus,
@@ -920,3 +921,109 @@ class AnalysisNodeCommentDelete(Strict):
     id: UUID
     canvas_id: UUID
     node_id: Identifier
+
+
+class AnalysisExportCreate(CanvasVersion):
+    """发起后端可复核分析结果导出请求（仅接受已保存画布与持久来源节点）。"""
+
+    node_id: Identifier
+    port: Identifier = "output"
+    export_format: AnalysisExportFormat = AnalysisExportFormat.XLSX
+    parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
+    run_id: UUID = Field(default_factory=uuid4)
+
+
+class AnalysisExportSourceEvidence(Strict):
+    """单个依赖来源数据集的导出证据快照。"""
+
+    dataset_id: UUID
+    name: str
+    kind: Kind
+    version: int = Field(ge=1)
+    input_version: int | None = Field(default=None, ge=1)
+    row_scope_mode: DatasetRowScopeMode
+    row_scope_signature: str
+    field_levels: dict[str, FieldPolicyLevel] = Field(default_factory=dict)
+
+
+class AnalysisExportEvidenceSummary(Strict):
+    """可复核分析导出证据摘要（不含原始业务行或敏感凭据）。"""
+
+    canvas_id: UUID | None = None
+    canvas_name: str
+    canvas_version: int = Field(ge=1)
+    project_id: UUID | None = None
+    node_id: str
+    port: str
+    node_type: str
+    is_recipe: bool = False
+    run_id: UUID
+    export_format: AnalysisExportFormat
+    row_count: int = Field(ge=0)
+    result_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    order_sensitive: bool = False
+    plan_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    parameters: dict[str, Scalar] = Field(default_factory=dict)
+    auth_policy_revision: int = Field(ge=0)
+    platform_config_version: int = Field(ge=0)
+    tenant_config_version: int = Field(ge=0)
+    min_group_size: int = Field(ge=5)
+    columns: dict[str, str] = Field(default_factory=dict)
+    dimensions: list[str] = Field(default_factory=list)
+    measures: list[str] = Field(default_factory=list)
+    suppressed: bool = False
+    sources: list[AnalysisExportSourceEvidence] = Field(default_factory=list)
+
+
+class AnalysisExportItem(Strict):
+    """后端可复核分析导出记录。"""
+
+    id: UUID
+    canvas_id: UUID | None = None
+    project_id: UUID | None = None
+    canvas_version: int = Field(ge=1)
+    node_id: str
+    port: str
+    export_format: AnalysisExportFormat
+    file_name: str
+    file_size_bytes: int = Field(ge=0)
+    owner_account_id: UUID
+    owner_employee_id: UUID
+    run_id: UUID
+    row_count: int = Field(ge=0)
+    result_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    evidence: AnalysisExportEvidenceSummary
+    created_at: datetime
+
+
+class AnalysisExportList(Strict):
+    """当前用户可见的可复核分析导出清单。"""
+
+    items: list[AnalysisExportItem]
+
+
+AnalysisExportVerifyStatus = Literal[
+    "verified",
+    "data_changed",
+    "scope_narrower",
+    "insufficient_permission",
+    "source_unavailable",
+    "canvas_unavailable",
+]
+
+
+class AnalysisExportVerifyResponse(Strict):
+    """从源数据重算复核分析导出一致性结果（权限更窄时不泄露超范围数值）。"""
+
+    export_id: UUID
+    verified: bool
+    status: AnalysisExportVerifyStatus
+    reason: str
+    hash_matched: bool
+    row_count_matched: bool
+    metrics_matched: bool
+    expected_row_count: int | None = None
+    recomputed_row_count: int | None = None
+    expected_result_sha256: str | None = None
+    recomputed_result_sha256: str | None = None
+    verified_at: datetime

@@ -80,6 +80,13 @@ class AnalysisFileBatchStatus(StrEnum):
     DELETED = "deleted"
 
 
+class AnalysisExportFormat(StrEnum):
+    """分析结果可复核导出格式枚举（ADR 0024 第六节）。"""
+
+    XLSX = "xlsx"
+    CSV = "csv"
+
+
 class AnalysisProject(TenantBase):
     """分析项目：组织项目成员、项目内数据集与画布；project_id 为空时为独立分析。"""
 
@@ -445,3 +452,58 @@ class AnalysisNodeComment(TenantBase):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AnalysisExport(TenantBase):
+    """后端可复核分析结果导出记录：绑定托管导出文件、结果哈希与完整复核依据（ADR 0004 / ADR 0024 第六节）。"""
+
+    __tablename__ = "analysis_exports"
+    __table_args__ = (
+        CheckConstraint("canvas_version >= 1", name="canvas_version_positive"),
+        CheckConstraint("btrim(node_id) <> '' AND char_length(node_id) <= 64", name="node_id_not_blank"),
+        CheckConstraint("btrim(port) <> '' AND char_length(port) <= 64", name="port_not_blank"),
+        CheckConstraint("export_format IN ('xlsx', 'csv')", name="export_format"),
+        CheckConstraint("row_count >= 0", name="row_count_non_negative"),
+        CheckConstraint("char_length(result_sha256) = 64 AND result_sha256 ~ '^[0-9a-f]{64}$'", name="result_sha256"),
+        Index("ix_analysis_exports_canvas_created", "canvas_id", "created_at"),
+        Index("ix_analysis_exports_project_created", "project_id", "created_at"),
+        Index("ix_analysis_exports_owner_created", "owner_account_id", "created_at"),
+        Index("ix_analysis_exports_stored_file_id", "stored_file_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    canvas_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    canvas_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    port: Mapped[str] = mapped_column(String(64), nullable=False)
+    export_format: Mapped[str] = mapped_column(String(16), nullable=False)
+    stored_file_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    owner_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    result_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

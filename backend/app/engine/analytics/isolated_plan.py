@@ -10,7 +10,7 @@ from pydantic import Field
 from app.engine.analytics.combine import CombinationError, combine, lookup_table
 from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
-from app.engine.analytics.isolation import Job, Pipe
+from app.engine.analytics.isolation import Job, LimitExceeded, Pipe
 from app.engine.analytics.nodes import (
     FilterNode,
     JoinNode,
@@ -64,6 +64,7 @@ class Checked(Strict):
     org_lookups: list[str] = Field(default_factory=list)
     structure_parameters: list[Parameter] | None = None
     verify_right: bool = False
+    full_target_rows: bool = False
 
 
 def _ports(node: Node, graph: PlanGraph, selected: str | None) -> Iterator[str]:
@@ -187,8 +188,15 @@ def execute(
             visible = state.visible(False)
             if not state.grouped and state.view.person_key is None:
                 pipe.send(visible.height.to_bytes(4))
-                size = _sample_limit(limits)
-                pipe.write_frame(visible.head(size), size)
+                if (
+                    request.full_target_rows
+                    and node.id == request.target
+                    and (request.port is None or port == request.port)
+                ):
+                    pipe.write_frame(visible, limits.max_rows)
+                else:
+                    size = _sample_limit(limits)
+                    pipe.write_frame(visible.head(size), size)
             else:
                 pipe.write_frame(visible, limits.max_rows)
 
@@ -224,6 +232,7 @@ def _send_plan(
     parameters: list[Parameter] | None = None,
     verify_right: bool = False,
     org_lookups: dict[str, pl.DataFrame] | None = None,
+    full_target_rows: bool = False,
 ) -> None:
     # 只发送已校验的祖先闭包，旁支代码和无关数据集不离开父进程。
     lookups = org_lookups or {}
@@ -245,6 +254,7 @@ def _send_plan(
         org_lookups=needed_org_ids,
         structure_parameters=parameters,
         verify_right=verify_right,
+        full_target_rows=full_target_rows,
     )
     pipe.send(request.model_dump_json().encode())
     for key in request.sources:
@@ -369,10 +379,13 @@ def run(
     structure_parameters: list[Parameter] | None = None,
     on_port: OnPort | None = None,
     org_lookups: dict[str, pl.DataFrame] | None = None,
+    full_target_rows: bool = False,
 ) -> dict[Address, State]:
     # 主计算与派生维表复核共用同一名额、取消信号和截止时间。只发布父进程已核准的端口。
     with job:
-        return _run(job, graph, views, scope, selected, progress, structure_parameters, on_port, org_lookups)
+        return _run(
+            job, graph, views, scope, selected, progress, structure_parameters, on_port, org_lookups, full_target_rows
+        )
 
 
 def _run(
@@ -385,6 +398,7 @@ def _run(
     structure_parameters: list[Parameter] | None,
     on_port: OnPort | None,
     org_lookups: dict[str, pl.DataFrame] | None = None,
+    full_target_rows: bool = False,
 ) -> dict[Address, State]:
     limits = job.limits
     structure_only = structure_parameters is not None
@@ -404,6 +418,7 @@ def _run(
             selected,
             parameters=structure_parameters,
             org_lookups=org_lookups,
+            full_target_rows=full_target_rows,
         )
         for node in graph.order:
             if pipe.receive() != node.id.encode():
@@ -444,10 +459,17 @@ def _run(
                     raw_count = pipe.receive()
                     if len(raw_count) != 4 or (row_count := int.from_bytes(raw_count)) > limits.source_max_rows:
                         raise ValueError("明细行数无效")
-                    size = min(row_count, _sample_limit(limits))
-                    frame = pipe.read_frame(size)
-                    if frame.height != size:
-                        raise ValueError("明细样本行数不一致")
+                    if full_target_rows and node.id == graph.target and (selected is None or port == selected):
+                        if row_count > limits.max_rows:
+                            raise LimitExceeded("导出结果超过行数上限")
+                        frame = pipe.read_frame(limits.max_rows)
+                        if frame.height != row_count:
+                            raise ValueError("明细全量行数不一致")
+                    else:
+                        size = min(row_count, _sample_limit(limits))
+                        frame = pipe.read_frame(size)
+                        if frame.height != size:
+                            raise ValueError("明细样本行数不一致")
                 else:
                     frame = pipe.read_frame(0 if shape.view.person_key else limits.max_rows)
                 _check_schema(graph, address, frame, shape)

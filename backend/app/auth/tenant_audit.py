@@ -198,6 +198,9 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_NODE_COMMENT_CREATE = "analysis_node_comment.create"
     ANALYSIS_NODE_COMMENT_RESOLVE = "analysis_node_comment.resolve"
     ANALYSIS_NODE_COMMENT_DELETE = "analysis_node_comment.delete"
+    ANALYSIS_EXPORT_CREATE = "analysis_export.create"
+    ANALYSIS_EXPORT_DOWNLOAD = "analysis_export.download"
+    ANALYSIS_EXPORT_VERIFY = "analysis_export.verify"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1836,6 +1839,53 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "canvas_id": str,
                     "node_id": str,
                     "comment_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_EXPORT_CREATE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "canvas_id": str,
+                    "canvas_version": int,
+                    "node_id": str,
+                    "port": str,
+                    "export_format": str,
+                    "run_id": str,
+                    "row_count": int,
+                    "result_sha256": str,
+                    "stored_file_id": str,
+                    "dataset_ids": str,
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_EXPORT_DOWNLOAD: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "export_id": str,
+                    "canvas_id": (str, type(None)),
+                    "export_format": str,
+                    "row_count": int,
+                    "result_sha256": str,
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_EXPORT_VERIFY: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "export_id": str,
+                    "canvas_id": (str, type(None)),
+                    "verified": bool,
+                    "row_count": int,
+                    "result_sha256": (str, type(None)),
+                    "reason": (str, type(None)),
                 }
             ),
         ),

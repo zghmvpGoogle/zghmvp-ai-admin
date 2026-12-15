@@ -327,7 +327,7 @@ async def create_file_dataset(
                     row_scope_mode=DatasetRowScopeMode.ALL_ROWS.value,
                     row_scope_config={},
                     field_policies={},
-                    allowed_operations=["read", "run", "edit"],
+                    allowed_operations=["read", "run", "edit", "export"],
                     model_access_level=DatasetModelAccessLevel.SUMMARY.value,
                     granted_by_employee_id=ctx.employee_id,
                     granted_at=now,

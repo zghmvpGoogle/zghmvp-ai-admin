@@ -18,7 +18,7 @@ from app.auth.permissions import (
 )
 from app.auth.routes import RouteCategory, route_policy
 from app.core.deps import PlatformSessionDep, SecretBoxDep, SettingsDep, TenantWriteSession
-from app.core.errors import AppError, ErrorCode
+from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
@@ -882,3 +882,205 @@ async def execute_canvas(
         ctx, db, platform, canvas_id, payload, box, settings, clock, schema_only=False, stream=stream
     )
     return await stream.open(work) if stream else await work
+
+
+_SAMPLE_EXPORT_ITEM = dto.AnalysisExportItem.model_validate(
+    {
+        "id": UUID(int=1, version=4),
+        "canvas_id": UUID(int=2, version=4),
+        "project_id": None,
+        "canvas_version": 1,
+        "node_id": "agg",
+        "port": "output",
+        "export_format": "xlsx",
+        "file_name": "市场价格分析_agg.xlsx",
+        "file_size_bytes": 4096,
+        "owner_account_id": UUID(int=3, version=4),
+        "owner_employee_id": UUID(int=4, version=4),
+        "run_id": UUID(int=5, version=4),
+        "row_count": 3,
+        "result_sha256": "a" * 64,
+        "evidence": {
+            "canvas_id": UUID(int=2, version=4),
+            "canvas_name": "市场价格分析",
+            "canvas_version": 1,
+            "project_id": None,
+            "node_id": "agg",
+            "port": "output",
+            "node_type": "aggregate",
+            "is_recipe": False,
+            "run_id": UUID(int=5, version=4),
+            "export_format": "xlsx",
+            "row_count": 3,
+            "result_sha256": "a" * 64,
+            "order_sensitive": False,
+            "plan_sha256": "b" * 64,
+            "parameters": {},
+            "auth_policy_revision": 1,
+            "platform_config_version": 1,
+            "tenant_config_version": 1,
+            "min_group_size": 5,
+            "columns": {"city": "String", "avg_price": "Float64"},
+            "dimensions": ["city"],
+            "measures": ["avg_price"],
+            "suppressed": False,
+            "sources": [],
+        },
+        "created_at": "2026-12-15T00:00:00Z",
+    }
+)
+
+_SAMPLE_VERIFY = dto.AnalysisExportVerifyResponse.model_validate(
+    {
+        "export_id": UUID(int=1, version=4),
+        "verified": True,
+        "status": "verified",
+        "reason": "从当前源数据重算复核通过：行数、结果规范化哈希与核心数值指标均与导出证据完全一致",
+        "hash_matched": True,
+        "row_count_matched": True,
+        "metrics_matched": True,
+        "expected_row_count": 3,
+        "recomputed_row_count": 3,
+        "expected_result_sha256": "a" * 64,
+        "recomputed_result_sha256": "a" * 64,
+        "verified_at": "2026-12-15T00:00:00Z",
+    }
+)
+
+_EXPORT_DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
+    200: {
+        "description": "经二次授权复核后的可复核分析导出文件流（.xlsx 或 UTF-8-SIG .csv）",
+        "headers": {
+            "Content-Disposition": {
+                "description": "RFC 5987 中文附件下载头",
+                "schema": {"type": "string"},
+            }
+        },
+        "content": {
+            "application/octet-stream": {
+                "schema": {"type": "string", "format": "binary"},
+                "example": "UEsDBBQAAAAI",
+            }
+        },
+    },
+    401: {
+        "model": ErrorResponse,
+        "content": {
+            "application/json": {
+                "example": ErrorResponse(code=ErrorCode.AUTH_REQUIRED, message="请先登录").model_dump(mode="json")
+            }
+        },
+    },
+    403: {
+        "model": ErrorResponse,
+        "content": {
+            "application/json": {
+                "example": ErrorResponse(
+                    code=ErrorCode.PERMISSION_DENIED,
+                    message="依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+                ).model_dump(mode="json")
+            }
+        },
+    },
+    404: {
+        "model": ErrorResponse,
+        "content": {
+            "application/json": {
+                "example": ErrorResponse(code=ErrorCode.NOT_FOUND, message="导出记录不存在").model_dump(mode="json")
+            }
+        },
+    },
+    409: {
+        "model": ErrorResponse,
+        "content": {
+            "application/json": {
+                "example": ErrorResponse(
+                    code=ErrorCode.EXPORT_STALE,
+                    message="导出依赖的数据集已变更或被删除，旧导出文件不可下载，请重新生成",
+                ).model_dump(mode="json")
+            }
+        },
+    },
+}
+
+
+@router.post(
+    "/canvases/{canvas_id}/exports",
+    operation_id="createAnalysisExport",
+    summary="在服务端全量计算目标节点并生成可复核 Excel/CSV 导出",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_EXPORT_ITEM),
+)
+async def create_export(
+    canvas_id: UUID,
+    payload: dto.AnalysisExportCreate,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.AnalysisExportItem:
+    return await service.create_analysis_export(ctx, db, platform, canvas_id, payload, box, settings, clock)
+
+
+@router.get(
+    "/exports",
+    operation_id="listAnalysisExports",
+    summary="列出当前用户可见的可复核分析导出记录与证据摘要",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(dto.AnalysisExportList(items=[_SAMPLE_EXPORT_ITEM])),
+)
+async def list_exports(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    canvas_id: UUID | None = None,
+    project_id: UUID | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dto.AnalysisExportList:
+    return await service.list_analysis_exports(
+        ctx, db, platform, canvas_id=canvas_id, project_id=project_id, limit=limit
+    )
+
+
+@router.get(
+    "/exports/{export_id}/download",
+    operation_id="downloadAnalysisExport",
+    summary="二次复核当前授权、来源与字段策略并交付可复核分析导出文件",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=_EXPORT_DOWNLOAD_RESPONSES,
+)
+async def download_export(
+    export_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    return await service.download_analysis_export(
+        ctx, db, platform, export_id=export_id, settings=settings, clock=clock
+    )
+
+
+@router.post(
+    "/exports/{export_id}/verify",
+    operation_id="verifyAnalysisExport",
+    summary="按当前调用者实时权限从源数据重算复核导出结果一致性",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_VERIFY),
+)
+async def verify_export(
+    export_id: UUID,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.AnalysisExportVerifyResponse:
+    return await service.verify_analysis_export(
+        ctx, db, platform, export_id=export_id, box=box, settings=settings, clock=clock
+    )
