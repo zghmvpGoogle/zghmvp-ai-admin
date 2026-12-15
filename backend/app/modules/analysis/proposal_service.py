@@ -89,10 +89,13 @@ async def proposal_input(
         raise _conflict()
     if lock and canvas_id:
         await db.get(AnalysisCanvas, canvas_id, with_for_update={"read": True})
-    await validation.draft_base(ctx, db, draft)
+    from app.auth.analysis_access import evaluate_dataset_access
+
+    base_canvas = await validation.draft_base(ctx, db, draft)
+    target_project_id = base_canvas.project_id if base_canvas is not None else None
     # 与正式保存、自动保存保持相同锁序：画布、按编号排序的数据集、个人草稿。
     versions = base.dataset_versions
-    await validation.check_draft_sources(ctx, db, versions, lock=lock)
+    await validation.check_draft_sources(ctx, db, versions, lock=lock, project_id=target_project_id)
     query = sa.select(AnalysisDraft.revision).where(*validation.draft_owner(ctx, canvas_id))
     revision = await db.scalar(query.with_for_update(read=True) if lock else query)
     if revision != base.draft_revision:
@@ -122,9 +125,20 @@ async def proposal_input(
             raise _conflict()
         definition = dto.DatasetDefinition.model_validate(row.definition)
         binding = definition.external
-        fields = (
-            validation.external_fields_for_binding(binding) if binding else validation.BUILTIN_FIELDS[definition.kind]
+        all_cols = validation.all_columns_for_definition(definition)
+        policy_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=row,
+            target_project_id=target_project_id,
+            required_operation="read",
+            all_columns=all_cols,
         )
+        if not policy_access.allowed:
+            raise _conflict()
+        fields = validation.visible_fields_for_definition(definition, policy_access=policy_access)
+        if not fields:
+            raise _conflict()
         code = f"D{index}"
         names = {f"F{i}": name for i, name in enumerate(fields, 1)}
         columns.update({f"{code}.{ref}": name for ref, name in names.items()})

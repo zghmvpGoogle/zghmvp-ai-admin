@@ -10,6 +10,7 @@
 """
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -51,6 +52,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "announcement_id",
         "approval_id",
         "assignment_id",
+        "batch_id",
         "campaign_id",
         "confirmation_id",
         "conversation_id",
@@ -227,6 +229,30 @@ def _build_minimal_payload(
         "updateAnalysisProject": {"version": 1, "name": "跨租户篡改项目"},
         "replaceAnalysisProjectMembers": {"version": 1, "members": []},
         "replaceAnalysisDatasetPolicies": {"version": 1, "policies": []},
+        "createAnalysisFileDataset": {
+            "name": "跨租户探测文件集",
+            "original_filename": "probe.csv",
+            "batch_label": "探测批",
+            "xlsx": base64.b64encode(b"city,price\nA,10\n").decode(),
+            "sheet": "CSV",
+            "file_format": "csv",
+            "selected_columns": [
+                {"index": 1, "name": "city", "kind": "dimension"},
+                {"index": 2, "name": "price", "kind": "measure"},
+            ],
+        },
+        "appendAnalysisDatasetBatch": {
+            "expected_version": 1,
+            "original_filename": "probe2.csv",
+            "batch_label": "探测批2",
+            "xlsx": base64.b64encode(b"city,price\nB,20\n").decode(),
+            "sheet": "CSV",
+            "file_format": "csv",
+            "selected_columns": [
+                {"index": 1, "name": "city", "kind": "dimension"},
+                {"index": 2, "name": "price", "kind": "measure"},
+            ],
+        },
         "updateDepartment": {"name": "跨租户篡改部门", "sort_order": 1, "version": 1},
         "moveDepartment": {"target_parent_id": tb_dept, "version": 1},
         "updateEmployee": {"display_name": "跨租户篡改员工", "version": 1},
@@ -566,6 +592,27 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert project_resp.status_code == 200, project_resp.text
                 tb_project_id = project_resp.json()["id"]
 
+                canary_file_ds = f"租户乙文件集_{uuid4().hex[:8]}"
+                file_ds_resp = client.post(
+                    "/api/v1/tenant/analysis/datasets/file",
+                    headers=tb_headers,
+                    json={
+                        "name": canary_file_ds,
+                        "original_filename": "tb_quotes.csv",
+                        "batch_label": "乙方首批",
+                        "xlsx": base64.b64encode("city,price\n华南,99\n".encode()).decode(),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "city", "kind": "dimension"},
+                            {"index": 2, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert file_ds_resp.status_code == 200, file_ds_resp.text
+                tb_file_ds_id = file_ds_resp.json()["id"]
+                tb_batch_id = file_ds_resp.json()["batch_id"]
+
                 canary_dataset = f"租户乙数据集_{uuid4().hex[:8]}"
                 datasets_url = "/api/v1/tenant/analysis/datasets"
                 dataset = client.post(
@@ -607,6 +654,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
                     "assignment_id": str(uuid4()),
+                    "batch_id": tb_batch_id,
                     "campaign_id": tb_campaign_id,
                     "confirmation_id": str(uuid4()),
                     "conversation_id": tb_conv_id,
@@ -652,6 +700,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tb_canvas_id,
                     tb_project_id,
                     canary_project,
+                    tb_batch_id,
+                    canary_file_ds,
                     tb_run_id,
                     "乙方专属画布",
                     tb_dataset_id,
@@ -682,6 +732,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
 
                 required_query_params: dict[str, dict[str, str]] = {
                     "deleteAnalysisDataset": {"version": "1"},
+                    "deleteAnalysisDatasetBatch": {"version": "1"},
                     "deleteAnalysisCanvas": {"version": "1"},
                     "discardAnalysisDraft": {"revision": tenant_b_ids["canvas_id"]},
                     "listAnnouncementTargetOptions": {"type": "department"},
@@ -809,9 +860,10 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 tb_headers2 = _auth_headers(tb_token2)
                 preserved = client.get(datasets_url, headers=tb_headers2).json()["items"]
-                assert [(item["id"], item["name"], item["version"]) for item in preserved] == [
-                    (tb_dataset_id, canary_dataset, 1)
-                ]
+                assert {(item["id"], item["name"], item["version"]) for item in preserved} == {
+                    (tb_dataset_id, canary_dataset, 1),
+                    (tb_file_ds_id, canary_file_ds, 1),
+                }
 
                 assert (
                     client.get(f"/api/v1/tenant/roles/{tb_role_id}", headers=tb_headers2).json()["name"] == canary_role

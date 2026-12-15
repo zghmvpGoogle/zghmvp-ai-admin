@@ -1,6 +1,6 @@
 import { Button, Chip, Input, InputGroup, Modal, Tabs } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import { ExternalLink, GitBranch, Plus, Search, ShieldAlert, X } from 'lucide-react'
+import { ExternalLink, FileSpreadsheet, GitBranch, Layers, Plus, Search, ShieldAlert, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 
@@ -18,6 +18,7 @@ import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
 import { DataSourcePicker } from '@/features/analysis/DataSourcePicker'
+import { CreateFileDatasetModal, FileBatchesModal } from '@/features/analysis/FileDatasetModals'
 import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
 import { useDataSourceTablesQuery } from '@/features/data-sources/hooks'
 import { useDepartmentTreeQuery } from '@/features/org/hooks'
@@ -28,15 +29,17 @@ import { formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 
-const labels = {
+const labels: Record<DatasetItem['kind'], string> = {
   employees: '员工',
   departments: '部门',
   external: '外部只读表',
+  file: '持久文件集',
 }
 const blank: ExternalBinding = { source_id: '', table: '', columns: {}, person_related: true }
 type Dialog =
   | { mode: '新建'; initialSourceId?: string }
-  | { mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布'; item: DatasetItem }
+  | { mode: '保存文件' }
+  | { mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理'; item: DatasetItem }
 
 function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next: ExternalBinding) => void }) {
   const tables = useDataSourceTablesQuery(value.source_id)
@@ -67,7 +70,7 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
             value={value.person_related ? 'yes' : 'no'}
             options={[
               { value: 'yes', label: '涉人，按工号去重' },
-              { value: 'no', label: '不涉人，按部门编号映射' },
+              { value: 'no', label: '不涉人，独立业务表（部门列可选）' },
             ]}
             onChange={(v) => {
               onChange({ ...value, person_related: v === 'yes', employee_no_column: null, columns: {} })
@@ -85,7 +88,7 @@ function Binding({ value, onChange }: { value: ExternalBinding; onChange: (next:
           )}
           <ProSelect
             label="部门编号列"
-            description="使用系统部门编号。涉人表留空时按工号匹配主部门。"
+            description="可选。非涉人市场表留空后按五级策略授权；涉人表留空时按工号匹配主部门。"
             clearable
             value={value.department_id_column ?? ''}
             options={fields}
@@ -351,7 +354,7 @@ function Editor({
   close,
   done,
 }: {
-  dialog: Exclude<Dialog, { mode: '引用画布' }>
+  dialog: Exclude<Dialog, { mode: '引用画布' } | { mode: '保存文件' } | { mode: '批次管理' }>
   close: () => void
   done: () => void
 }) {
@@ -416,7 +419,11 @@ function Editor({
                   label="来源"
                   value={draft.definition.kind}
                   options={Object.entries(labels)
-                    .filter(([key]) => key !== 'external' || hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage))
+                    .filter(
+                      ([key]) =>
+                        key !== 'file' &&
+                        (key !== 'external' || hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)),
+                    )
                     .map(([value, label]) => ({ value, label }))}
                   onChange={(v) => {
                     setDraft({
@@ -658,19 +665,48 @@ function TenantDatasets({
         onRefresh={() => void query.refetch()}
         primaryActions={
           data?.can_manage && (
-            <Button
-              onPress={() => {
-                show({ mode: '新建' })
-              }}
-            >
-              <Plus size={16} />
-              新建数据集
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                onPress={() => {
+                  show({ mode: '保存文件' })
+                }}
+              >
+                <FileSpreadsheet size={16} aria-hidden />
+                保存文件数据集
+              </Button>
+              <Button
+                onPress={() => {
+                  show({ mode: '新建' })
+                }}
+              >
+                <Plus size={16} aria-hidden />
+                新建数据集
+              </Button>
+            </div>
           )
         }
         columns={[
           { id: 'name', header: '数据集名称', isRowHeader: true, cell: (r) => r.name },
-          { id: 'source', header: '来源', cell: (r) => labels[r.kind] },
+          {
+            id: 'source',
+            header: '来源',
+            cell: (r) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span>{labels[r.kind]}</span>
+                {r.kind === 'file' && r.input_version != null && (
+                  <Chip size="sm" variant="soft" color="accent" className="tabular-nums">
+                    v{formatNumber(r.input_version)} · {formatNumber(r.batch_count ?? 0)} 批
+                  </Chip>
+                )}
+                {r.kind === 'external' && r.has_department_mapping === false && (
+                  <Chip size="sm" variant="soft">
+                    无部门列
+                  </Chip>
+                )}
+              </div>
+            ),
+          },
           {
             id: 'privacy',
             header: '隐私口径',
@@ -721,6 +757,18 @@ function TenantDatasets({
                     引用画布
                   </Button>
                 )}
+                {item.kind === 'file' && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      show({ mode: '批次管理', item })
+                    }}
+                  >
+                    <Layers size={14} aria-hidden />
+                    批次
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -741,7 +789,7 @@ function TenantDatasets({
                     {item.management ? '编辑' : '重命名'}
                   </Button>
                 )}
-                {item.management && (
+                {(item.management || (item.kind === 'file' && data?.can_manage)) && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -767,6 +815,24 @@ function TenantDatasets({
             onAnalyzeInCanvas={onAnalyzeInCanvas}
             onOpenCanvas={onOpenCanvas}
             close={closeDialog}
+          />
+        ) : activeDialog.mode === '保存文件' ? (
+          <CreateFileDatasetModal
+            close={closeDialog}
+            done={() => {
+              closeDialog()
+              void query.refetch()
+            }}
+          />
+        ) : activeDialog.mode === '批次管理' ? (
+          <FileBatchesModal
+            tenant={tenant}
+            dataset={activeDialog.item}
+            canManage={Boolean(data?.can_manage)}
+            close={closeDialog}
+            onChanged={() => {
+              void query.refetch()
+            }}
           />
         ) : (
           <Editor

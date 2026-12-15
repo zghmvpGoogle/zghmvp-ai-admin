@@ -124,11 +124,12 @@ _TABLE_LITERAL_RULES: tuple[_TableLiteralRule, ...] = (
                 "app.db.tenant.files",
                 "app.db.tenant.exports",
                 "app.db.tenant.announcements",
+                "app.db.tenant.analysis",
                 "app.db.platform.files",
                 "app.db.platform.announcements",
             }
         ),
-        scope_label="app.modules.files、文件/导出/公告外键模型定义与迁移目录",
+        scope_label="app.modules.files、文件/导出/公告/分析外键模型定义与迁移目录",
     ),
     _TableLiteralRule(
         tokens=("platform_stored_files",),

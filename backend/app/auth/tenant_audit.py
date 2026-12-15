@@ -192,6 +192,9 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_PROJECT_WRITE = "analysis_project.write"
     ANALYSIS_PROJECT_MEMBER_WRITE = "analysis_project.member_write"
     ANALYSIS_DATASET_POLICY_WRITE = "analysis_dataset.policy_write"
+    ANALYSIS_FILE_DATASET_CREATE = "analysis_file_dataset.create"
+    ANALYSIS_FILE_BATCH_APPEND = "analysis_file_batch.append"
+    ANALYSIS_FILE_BATCH_DELETE = "analysis_file_batch.delete"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1758,6 +1761,45 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
             category=TenantAuditCategory.AUTHORIZATION,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
             detail_field_types=MappingProxyType({"policy_count": int, "migration_status": str}),
+        ),
+        TenantAuditAction.ANALYSIS_FILE_DATASET_CREATE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "batch_no": int,
+                    "input_version": int,
+                    "row_count": int,
+                    "file_format": str,
+                    "source_sha256": str,
+                    "stored_file_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_FILE_BATCH_APPEND: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "batch_no": int,
+                    "input_version": int,
+                    "row_count": int,
+                    "file_format": str,
+                    "source_sha256": str,
+                    "stored_file_id": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_FILE_BATCH_DELETE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "batch_no": int,
+                    "input_version": int,
+                    "stored_file_id": str,
+                }
+            ),
         ),
     }
 )

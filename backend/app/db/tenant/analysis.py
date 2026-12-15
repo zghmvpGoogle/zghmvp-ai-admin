@@ -72,6 +72,13 @@ class DatasetModelAccessLevel(StrEnum):
     DETAIL = "detail"
 
 
+class AnalysisFileBatchStatus(StrEnum):
+    """持久化文件数据集批次状态枚举（ADR 0024 第四节）。"""
+
+    ACTIVE = "active"
+    DELETED = "deleted"
+
+
 class AnalysisProject(TenantBase):
     """分析项目：组织项目成员、项目内数据集与画布；project_id 为空时为独立分析。"""
 
@@ -268,6 +275,68 @@ class AnalysisDataset(TenantBase):
     legacy_scope_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
     version: Mapped[int] = mapped_column(default=1)
+
+
+class AnalysisFileBatch(TenantBase):
+    """显式持久化文件数据集输入批次：与租户文件命名空间 stored_files 绑定，支持批次追加、版本标记与冲突校验。"""
+
+    __tablename__ = "analysis_file_batches"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "batch_no", name="uq_analysis_file_batches_dataset_batch_no"),
+        CheckConstraint("batch_no >= 1", name="batch_no_positive"),
+        CheckConstraint("input_version >= 1", name="input_version_positive"),
+        CheckConstraint("btrim(batch_label) <> '' AND char_length(batch_label) <= 80", name="batch_label_not_blank"),
+        CheckConstraint("status IN ('active', 'deleted')", name="status"),
+        CheckConstraint(
+            "btrim(original_filename) <> '' AND char_length(original_filename) <= 255",
+            name="original_filename_not_blank",
+        ),
+        CheckConstraint("file_format IN ('xlsx', 'csv', 'tsv')", name="file_format"),
+        CheckConstraint("char_length(source_sha256) = 64 AND source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256"),
+        CheckConstraint("row_count >= 0", name="row_count_non_negative"),
+        CheckConstraint("status <> 'deleted' OR deleted_at IS NOT NULL", name="deleted_requires_deleted_at"),
+        Index("ix_analysis_file_batches_dataset_status", "dataset_id", "status"),
+        Index("ix_analysis_file_batches_dataset_sha256", "dataset_id", "source_sha256"),
+        Index("ix_analysis_file_batches_stored_file_id", "stored_file_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    dataset_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    batch_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    batch_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    input_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AnalysisFileBatchStatus.ACTIVE.value,
+        server_default=text("'active'"),
+    )
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_format: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    stored_file_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    column_schema: Mapped[dict[str, str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    uploaded_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AnalysisRun(TenantBase):

@@ -12,4 +12,5 @@ export const DatasetDefinitionKind = {
   employees: 'employees',
   departments: 'departments',
   external: 'external',
+  file: 'file',
 } as const;

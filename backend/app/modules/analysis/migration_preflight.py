@@ -25,6 +25,7 @@ from app.modules.analysis.schemas import DatasetDefinition
 DatasetCategory = Literal[
     "builtin_employees",
     "builtin_departments",
+    "persistent_file_dataset",
     "external_person_related",
     "external_department_domain",
     "unclassified_or_ambiguous",
@@ -33,6 +34,7 @@ DatasetCategory = Literal[
 MigrationDisposition = Literal[
     "keep_protected_builtin",
     "keep_builtin_departments",
+    "keep_five_level_file_dataset",
     "keep_person_protected_external",
     "derive_equivalent_department_scope",
     "blocked_pending_manual_review",
@@ -235,6 +237,25 @@ async def inspect_tenant_analysis_inventory(db: AsyncSession) -> TenantAnalysisI
                     kind=parsed.kind,
                     category="builtin_departments",
                     disposition="keep_builtin_departments",
+                    source_id=None,
+                    source_status=None,
+                    person_related=False,
+                    has_department_column=False,
+                    has_employee_no_column=False,
+                    grant_count=len(ds_grants),
+                    reasons=(),
+                )
+            )
+            continue
+
+        if parsed.kind == "file":
+            dataset_items.append(
+                DatasetInventoryItem(
+                    dataset_id=str(ds.id),
+                    version=ds.version,
+                    kind=parsed.kind,
+                    category="persistent_file_dataset",
+                    disposition="keep_five_level_file_dataset",
                     source_id=None,
                     source_status=None,
                     person_related=False,

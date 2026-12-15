@@ -437,3 +437,117 @@ test('支持带 source_id 预填外部表新建弹窗，以及查看可见引用
   await user.click(refDialog.getByRole('button', { name: '打开画布' }))
   expect(onOpenCanvas).toHaveBeenCalledWith(canvasId)
 })
+
+test('持久文件数据集展示版本与批次弹窗，无部门市场表标注无部门列，显式保存文件弹窗提示零落盘边界', async () => {
+  const user = userEvent.setup()
+  const fileDsId = '00000000-0000-4000-8000-000000000799'
+  const marketDsId = '00000000-0000-4000-8000-000000000798'
+  const items: DatasetItem[] = [
+    {
+      id: fileDsId,
+      name: '门店价格采集文件集',
+      kind: 'file',
+      version: 2,
+      columns: { 采集编号: 'dimension', 门店: 'dimension', 价格: 'measure' },
+      group_by: ['采集编号', '门店'],
+      filterable: ['采集编号', '门店', '价格'],
+      person_related: false,
+      has_department_mapping: false,
+      input_version: 2,
+      batch_count: 2,
+      total_rows: 4,
+      can_edit: true,
+    },
+    {
+      id: marketDsId,
+      name: '独立市场报价表',
+      kind: 'external',
+      version: 1,
+      columns: { city: 'dimension', price: 'measure' },
+      group_by: ['city'],
+      filterable: ['city', 'price'],
+      person_related: false,
+      has_department_mapping: false,
+      can_edit: true,
+    },
+  ]
+
+  server.use(
+    http.get('/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items, can_manage: true })),
+    http.get(`/api/v1/tenant/analysis/datasets/${fileDsId}/batches`, () =>
+      HttpResponse.json({
+        dataset_id: fileDsId,
+        dataset_version: 2,
+        input_version: 2,
+        total_rows: 4,
+        items: [
+          {
+            id: '00000000-0000-4000-8000-000000000801',
+            batch_no: 1,
+            batch_label: 'A批',
+            input_version: 1,
+            status: 'active',
+            original_filename: 'batch_a.csv',
+            file_format: 'csv',
+            row_count: 2,
+            size_bytes: 1024,
+            source_sha256: 'a'.repeat(64),
+            created_at: '2026-12-15T06:00:00Z',
+          },
+          {
+            id: '00000000-0000-4000-8000-000000000802',
+            batch_no: 2,
+            batch_label: 'B批',
+            input_version: 2,
+            status: 'active',
+            original_filename: 'batch_b.csv',
+            file_format: 'csv',
+            row_count: 2,
+            size_bytes: 1024,
+            source_sha256: 'b'.repeat(64),
+            created_at: '2026-12-15T06:10:00Z',
+          },
+        ],
+      }),
+    ),
+  )
+
+  const session = makeSession(['data_source:read', 'data_source:manage', 'analysis:dataset:manage'])
+  const store = sessionManager.store.getState()
+  store.setAccessToken('test-token', 600, Date.now(), {
+    sessionType: session.session_type,
+    sessionVersion: 2,
+    tenantId: TENANT_ID,
+  })
+  store.setSession(session)
+  store.setInitialized(true)
+  setDefaultApiRuntime(sessionManager.apiRuntime)
+  const client = createAppQueryClient()
+
+  render(
+    <QueryClientProvider client={client}>
+      <DatasetsPage />
+    </QueryClientProvider>,
+  )
+
+  const fileRow = await screen.findByRole('row', { name: /门店价格采集文件集/ })
+  expect(within(fileRow).getByText('持久文件集')).toBeVisible()
+  expect(within(fileRow).getByText('v2 · 2 批')).toBeVisible()
+
+  const marketRow = await screen.findByRole('row', { name: /独立市场报价表/ })
+  expect(within(marketRow).getByText('无部门列')).toBeVisible()
+
+  // 打开批次管理弹窗
+  await user.click(within(fileRow).getByRole('button', { name: '批次' }))
+  const batchDialog = within(await screen.findByRole('dialog'))
+  expect(await batchDialog.findByText('输入版本 v2')).toBeVisible()
+  expect(batchDialog.getByText(/第 1 批 · A批/)).toBeVisible()
+  expect(batchDialog.getByText(/第 2 批 · B批/)).toBeVisible()
+  await user.click(batchDialog.getByRole('button', { name: '关闭' }))
+
+  // 打开显式保存文件数据集弹窗
+  await user.click(screen.getByRole('button', { name: '保存文件数据集' }))
+  const createFileDialog = within(await screen.findByRole('dialog'))
+  expect(createFileDialog.getByText(/零落盘/)).toBeVisible()
+  expect(createFileDialog.getByRole('button', { name: '保存到持久文件数据集' })).toBeDisabled()
+})

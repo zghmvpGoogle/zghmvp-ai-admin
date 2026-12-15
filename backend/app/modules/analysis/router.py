@@ -60,8 +60,9 @@ async def list_datasets(
     db: TenantWriteSession,
     platform: PlatformSessionDep,
     project_id: UUID | None = None,
+    manage_view: bool = False,
 ) -> DatasetList:
-    return await service.list_datasets(ctx, db, platform, project_id=project_id)
+    return await service.list_datasets(ctx, db, platform, project_id=project_id, manage_view=manage_view)
 
 
 @router.get(
@@ -225,6 +226,122 @@ async def save_dataset(
     clock: ClockDep,
 ) -> DatasetChange:
     return await service.save(ctx, db, platform, payload, box, settings, clock)
+
+
+_FILE_CHANGE = dto.FileDatasetChange(
+    id=UUID(int=1),
+    version=1,
+    input_version=1,
+    batch_id=UUID(int=2),
+    batch_no=1,
+    row_count=3,
+    total_rows=3,
+)
+_BATCH_CHANGE = dto.FileBatchChange(
+    dataset_id=UUID(int=1),
+    version=2,
+    input_version=2,
+    batch_id=UUID(int=3),
+    batch_no=2,
+    row_count=2,
+    total_rows=5,
+)
+
+
+@router.post(
+    "/datasets/file",
+    operation_id="createAnalysisFileDataset",
+    summary="显式保存上传文件为持久化可复用文件数据集",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(_FILE_CHANGE),
+)
+async def create_file_dataset(
+    request: Request,
+    payload: dto.FileDatasetCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> dto.FileDatasetChange:
+    return await service.create_file_dataset(
+        ctx,
+        db,
+        platform,
+        payload,
+        settings,
+        service.analysis_limits(ctx),
+        clock,
+        request.is_disconnected,
+    )
+
+
+@router.get(
+    "/datasets/{dataset_id}/batches",
+    operation_id="listAnalysisDatasetBatches",
+    summary="查看持久化文件数据集的批次与输入版本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_READ),
+    responses=contract_examples(
+        dto.FileBatchList(dataset_id=UUID(int=1), dataset_version=1, input_version=1, total_rows=0, items=[])
+    ),
+)
+async def list_dataset_batches(
+    dataset_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+) -> dto.FileBatchList:
+    return await service.list_dataset_batches(ctx, db, platform, dataset_id, project_id=project_id)
+
+
+@router.post(
+    "/datasets/{dataset_id}/batches",
+    operation_id="appendAnalysisDatasetBatch",
+    summary="向持久化文件数据集追加批次（含结构与重复内容冲突校验）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(_BATCH_CHANGE),
+)
+async def append_dataset_batch(
+    request: Request,
+    dataset_id: UUID,
+    payload: dto.FileBatchAppend,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> dto.FileBatchChange:
+    return await service.append_dataset_batch(
+        ctx,
+        db,
+        platform,
+        dataset_id,
+        payload,
+        settings,
+        service.analysis_limits(ctx),
+        clock,
+        request.is_disconnected,
+    )
+
+
+@router.delete(
+    "/datasets/{dataset_id}/batches/{batch_id}",
+    operation_id="deleteAnalysisDatasetBatch",
+    summary="删除持久化文件数据集中的指定批次并释放底层文件",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(_BATCH_CHANGE),
+)
+async def delete_dataset_batch(
+    dataset_id: UUID,
+    batch_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    version: int = Query(ge=1),
+) -> dto.FileBatchChange:
+    return await service.delete_dataset_batch(ctx, db, platform, dataset_id, batch_id, version, clock)
 
 
 @router.patch(

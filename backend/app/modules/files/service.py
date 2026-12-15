@@ -542,6 +542,56 @@ async def release_specific_files(
     return len(rows)
 
 
+def sanitize_attachment_filename(filename: str) -> tuple[str, str]:
+    """净化上传或保存的业务文件名，返回 (安全文件名, 小写扩展名)。"""
+    return sanitize_filename(filename)
+
+
+# 不注册为 AI 工具：按文件编号批量读取字节大小仅供受控业务服务内部展示元数据。
+async def get_file_sizes_by_ids(
+    tenant_session: AsyncSession,
+    file_ids: Sequence[UUID],
+) -> dict[UUID, int]:
+    """批量查询指定租户文件的字节数映射。"""
+    unique_ids = list(dict.fromkeys(file_ids))
+    if not unique_ids:
+        return {}
+    rows = (
+        await tenant_session.execute(select(StoredFile.id, StoredFile.size_bytes).where(StoredFile.id.in_(unique_ids)))
+    ).all()
+    return {file_id: int(size_bytes) for file_id, size_bytes in rows}
+
+
+# 不注册为 AI 工具：读取已绑定对象原始字节仅供持久文件数据集等受控业务服务内部调用。
+async def read_bound_file_bytes(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    file_id: UUID,
+    object_type: str,
+    object_id: str,
+    storage_root: Path,
+) -> bytes:
+    """按租户命名空间读取已绑定至指定业务对象的文件字节，并核验绑定关系与 SHA-256 完整性。"""
+    sf = await tenant_session.get(StoredFile, file_id)
+    if (
+        sf is None
+        or sf.status != FileStatus.BOUND.value
+        or sf.bound_object_type != object_type
+        or sf.bound_object_id != object_id
+    ):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定文件存储状态异常")
+    namespace = StorageNamespace.tenant(tenant_id)
+    try:
+        with open_file_nofollow(storage_root, namespace, sf.storage_key, file_id=sf.id) as handle:
+            raw = handle.read()
+    except OSError:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件不可读，请联系管理员") from None
+    if hashlib.sha256(raw).hexdigest() != sf.sha256:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件完整性校验失败")
+    return raw
+
+
 # 不注册为 AI 工具：复制已绑定文件并计入租户配额仅供复制公告草稿等业务服务内部调用。
 async def duplicate_files(
     tenant_session: AsyncSession,

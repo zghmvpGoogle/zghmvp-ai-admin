@@ -28,6 +28,7 @@ from app.modules.analysis.schemas import (
     ExcelInspection,
     ExcelMergedSpan,
     ExcelPreview,
+    ExcelSelectedColumn,
     ExcelSuggestedColumn,
 )
 
@@ -187,6 +188,65 @@ def _build_suggestions(layout: Layout, columns: list[str], frame: pl.DataFrame) 
     return suggestions
 
 
+def normalize_selected_columns(
+    layout: Layout,
+    frame: pl.DataFrame,
+    selected_columns: list[ExcelSelectedColumn],
+) -> tuple[pl.DataFrame, dict[str, Literal["数值", "文本"]]]:
+    """核对所选列序号/字段名，并以纯 Polars 向量化转换度量列与维度列（供临时预检与持久文件数据集共用）。"""
+    if layout.header_warning:
+        raise AppError(ErrorCode.VALIDATION_FAILED, layout.header_warning)
+    if frame.is_empty():
+        raise AppError(ErrorCode.VALIDATION_FAILED, ERROR_MESSAGES["empty_data"])
+
+    indices = [col.index for col in selected_columns]
+    names = [col.name for col in selected_columns]
+    max_index = len(layout.headers)
+    if (
+        len(set(indices)) != len(indices)
+        or len(set(names)) != len(names)
+        or any(idx < 1 or idx > max_index for idx in indices)
+    ):
+        raise AppError(ErrorCode.VALIDATION_FAILED, "所选列序号或输出字段名存在重复或越界，请检查列配置")
+
+    fields: dict[str, Classification] = {col.name: col.kind for col in selected_columns}
+    data = (
+        frame.lazy()
+        .select(
+            pl.col(SHEET_ROW),
+            *(pl.col(str(col.index)).alias(col.name) for col in selected_columns),
+        )
+        .collect()
+    )
+
+    normalized_cols: list[pl.Expr] = []
+    detected_types: dict[str, Literal["数值", "文本"]] = {}
+    for col in selected_columns:
+        non_empty = data.select(
+            pl.col(SHEET_ROW),
+            pl.col(col.name).cast(pl.String).str.strip_chars().alias("_raw"),
+            _parse_numeric_expr(col.name).alias("_num"),
+        ).filter(pl.col("_raw").is_not_null() & (pl.col("_raw") != ""))
+        invalid_rows = non_empty.filter(pl.col("_num").is_null() | ~pl.col("_num").is_finite())[SHEET_ROW]
+        is_number = non_empty.height > 0 and len(invalid_rows) == 0
+        if col.kind == "measure":
+            if non_empty.height == 0:
+                raise AppError(ErrorCode.VALIDATION_FAILED, f"度量列「{col.name}」缺少有效数值，可改设为维度")
+            if len(invalid_rows) > 0:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"度量列「{col.name}」{_row_hint(invalid_rows)}不是有效有限数值，请检查单元格或将其设为维度",
+                )
+            normalized_cols.append(_parse_numeric_expr(col.name).alias(col.name))
+        else:
+            normalized_cols.append(pl.col(col.name).cast(pl.String).alias(col.name))
+        detected_types[col.name] = "数值" if is_number else "文本"
+
+    schema = pl.Schema({k: pl.Float64 if v == "measure" else pl.String for k, v in fields.items()})
+    clean = data.with_columns(normalized_cols).select(list(fields)).cast(schema)
+    return clean, detected_types
+
+
 def preview(
     ctx: TenantContext,
     payload: ExcelInspection,
@@ -223,57 +283,14 @@ def preview(
     )
     if is_structure_only:
         return result
-    if layout.header_warning:
-        raise AppError(ErrorCode.VALIDATION_FAILED, layout.header_warning)
-    if frame.is_empty():
-        raise AppError(ErrorCode.VALIDATION_FAILED, ERROR_MESSAGES["empty_data"])
     if payload.sheet is None:
         raise AppError(ErrorCode.VALIDATION_FAILED, "请选择工作表")
 
-    indices = [col.index for col in payload.selected_columns]
-    names = [col.name for col in payload.selected_columns]
-    max_index = len(layout.headers)
-    if (
-        len(set(indices)) != len(indices)
-        or len(set(names)) != len(names)
-        or any(idx < 1 or idx > max_index for idx in indices)
-    ):
-        raise AppError(ErrorCode.VALIDATION_FAILED, "所选列序号或输出字段名存在重复或越界，请检查列配置")
-
+    clean, detected_types = normalize_selected_columns(layout, frame, payload.selected_columns)
+    result.types.update(detected_types)
     fields: dict[str, Classification] = {col.name: col.kind for col in payload.selected_columns}
     data = (
-        frame.lazy()
-        .select(
-            pl.col(SHEET_ROW),
-            *(pl.col(str(col.index)).alias(col.name) for col in payload.selected_columns),
-        )
-        .collect()
-    )
-
-    normalized_cols: list[pl.Expr] = []
-    for col in payload.selected_columns:
-        non_empty = data.select(
-            pl.col(SHEET_ROW),
-            pl.col(col.name).cast(pl.String).str.strip_chars().alias("_raw"),
-            _parse_numeric_expr(col.name).alias("_num"),
-        ).filter(pl.col("_raw").is_not_null() & (pl.col("_raw") != ""))
-        invalid_rows = non_empty.filter(pl.col("_num").is_null() | ~pl.col("_num").is_finite())[SHEET_ROW]
-        is_number = non_empty.height > 0 and len(invalid_rows) == 0
-        if col.kind == "measure":
-            if non_empty.height == 0:
-                raise AppError(ErrorCode.VALIDATION_FAILED, f"度量列「{col.name}」缺少有效数值，可改设为维度")
-            if len(invalid_rows) > 0:
-                raise AppError(
-                    ErrorCode.VALIDATION_FAILED,
-                    f"度量列「{col.name}」{_row_hint(invalid_rows)}不是有效有限数值，请检查单元格或将其设为维度",
-                )
-            normalized_cols.append(_parse_numeric_expr(col.name).alias(col.name))
-        else:
-            normalized_cols.append(pl.col(col.name).cast(pl.String).alias(col.name))
-        result.types[col.name] = "数值" if is_number else "文本"
-
-    data = (
-        data.with_columns([*normalized_cols, pl.lit(LOCAL_EXCEL_DEPARTMENT).alias(ROW_DEPARTMENT)])
+        clean.with_columns(pl.lit(LOCAL_EXCEL_DEPARTMENT).alias(ROW_DEPARTMENT))
         .select([*fields, ROW_DEPARTMENT])
         .cast(structure(fields).schema)
     )

@@ -228,6 +228,9 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_PROJECT_WRITE: "维护分析项目",
         TenantAuditAction.ANALYSIS_PROJECT_MEMBER_WRITE: "维护分析项目成员",
         TenantAuditAction.ANALYSIS_DATASET_POLICY_WRITE: "配置数据集五级授权策略",
+        TenantAuditAction.ANALYSIS_FILE_DATASET_CREATE: "创建持久化文件数据集",
+        TenantAuditAction.ANALYSIS_FILE_BATCH_APPEND: "追加文件数据集批次",
+        TenantAuditAction.ANALYSIS_FILE_BATCH_DELETE: "删除文件数据集批次",
     }
 )
 
@@ -621,6 +624,11 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "member_count": "项目成员数量",
         "policy_count": "数据集策略条数",
         "migration_status": "范围迁移状态",
+        "batch_no": "批次序号",
+        "input_version": "输入版本号",
+        "file_format": "文件格式",
+        "source_sha256": "源文件校验摘要",
+        "stored_file_id": "托管文件编号",
     }
 )
 

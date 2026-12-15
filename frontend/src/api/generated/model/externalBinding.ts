@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { ExternalBindingColumns } from './externalBindingColumns';
+import type { ExternalBindingFieldMetadata } from './externalBindingFieldMetadata';
 
 export interface ExternalBinding {
   source_id: string;
@@ -14,4 +15,5 @@ export interface ExternalBinding {
   employee_no_column?: string | null;
   person_related?: boolean;
   columns: ExternalBindingColumns;
+  field_metadata?: ExternalBindingFieldMetadata;
 }

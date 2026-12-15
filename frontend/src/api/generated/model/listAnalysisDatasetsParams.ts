@@ -7,4 +7,5 @@
 
 export type ListAnalysisDatasetsParams = {
   project_id?: string | null;
+  manage_view?: boolean;
 };
