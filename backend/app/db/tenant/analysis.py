@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
@@ -405,3 +406,42 @@ class CanvasDataset(TenantBase):
     dataset_id: Mapped[UUID] = mapped_column(
         ForeignKey("analysis_datasets.id", ondelete="RESTRICT"), primary_key=True, index=True
     )
+
+
+class AnalysisNodeComment(TenantBase):
+    """画布节点协作评论：按画布实时读权与项目角色隔离，撤权后即刻不可读写，采用软删除留痕。"""
+
+    __tablename__ = "analysis_node_comments"
+    __table_args__ = (
+        CheckConstraint("btrim(node_id) <> '' AND char_length(node_id) <= 64", name="node_id_not_blank"),
+        CheckConstraint("btrim(body) <> '' AND char_length(body) <= 2000", name="body_not_blank"),
+        CheckConstraint("(resolved_at IS NULL) = (resolved_by_employee_id IS NULL)", name="resolved_pair"),
+        Index("ix_analysis_node_comments_canvas_node", "canvas_id", "node_id", "created_at"),
+        Index("ix_analysis_node_comments_canvas_deleted", "canvas_id", "deleted_at"),
+        Index("ix_analysis_node_comments_author", "author_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    author_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

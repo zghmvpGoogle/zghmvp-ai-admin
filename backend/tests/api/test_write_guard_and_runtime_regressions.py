@@ -1345,6 +1345,27 @@ def test_c2_support_session_denied_on_analysis_dataset_rename_and_draft_discard(
                         {"revision": draft_revision},
                         True,
                     ),
+                    "createAnalysisNodeComment": (
+                        "POST",
+                        f"/api/v1/tenant/analysis/canvases/{canvas_id}/comments",
+                        {"node_id": "root", "body": "排障越权发表评论"},
+                        None,
+                        True,
+                    ),
+                    "updateAnalysisNodeComment": (
+                        "PATCH",
+                        f"/api/v1/tenant/analysis/canvases/{canvas_id}/comments/{dummy_approval_id}",
+                        {"resolved": True},
+                        None,
+                        True,
+                    ),
+                    "deleteAnalysisNodeComment": (
+                        "DELETE",
+                        f"/api/v1/tenant/analysis/canvases/{canvas_id}/comments/{dummy_approval_id}",
+                        None,
+                        None,
+                        True,
+                    ),
                 }
                 expected_write_guard_ops = {
                     op_id

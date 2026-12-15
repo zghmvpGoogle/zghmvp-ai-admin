@@ -596,10 +596,12 @@ export const ReviewAnalysisProposalDefaultResponse = zod.object({
 /**
  * @summary 查看可用数据集与字段结构
  */
+export const listAnalysisDatasetsQueryStandaloneOnlyDefault = false;
 export const listAnalysisDatasetsQueryManageViewDefault = false;
 
 export const ListAnalysisDatasetsQueryParams = zod.object({
   "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "standalone_only": zod.boolean().default(listAnalysisDatasetsQueryStandaloneOnlyDefault),
   "manage_view": zod.boolean().default(listAnalysisDatasetsQueryManageViewDefault)
 })
 
@@ -3110,6 +3112,158 @@ export const ListAnalysisCanvasRunsDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 查看画布节点协作评论
+ */
+export const ListAnalysisNodeCommentsParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const listAnalysisNodeCommentsQueryNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisNodeCommentsQueryIncludeResolvedDefault = true;
+
+export const ListAnalysisNodeCommentsQueryParams = zod.object({
+  "node_id": zod.union([zod.string().regex(listAnalysisNodeCommentsQueryNodeIdOneRegExp),zod.null()]).optional(),
+  "include_resolved": zod.boolean().default(listAnalysisNodeCommentsQueryIncludeResolvedDefault)
+})
+
+export const listAnalysisNodeComments200ResponseItemsItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+
+
+export const ListAnalysisNodeComments200Response = zod.object({
+  "canvas_id": zod.uuid(),
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "node_id": zod.string().regex(listAnalysisNodeComments200ResponseItemsItemNodeIdRegExp),
+  "author_employee_id": zod.uuid(),
+  "author_name": zod.string(),
+  "body": zod.string(),
+  "resolved": zod.boolean(),
+  "resolved_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "resolved_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "resolved_by_name": zod.union([zod.string(),zod.null()]).optional(),
+  "can_resolve": zod.boolean(),
+  "can_delete": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('画布节点评论条目（仅面向当前已授权可读画布的成员返回）。')),
+  "counts_by_node": zod.record(zod.string(), zod.int()).optional(),
+  "unresolved_counts_by_node": zod.record(zod.string(), zod.int()).optional(),
+  "can_comment": zod.boolean()
+}).describe('画布节点评论列表与逐节点计数摘要。')
+
+export const ListAnalysisNodeCommentsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 发表画布节点评论
+ */
+export const CreateAnalysisNodeCommentParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const createAnalysisNodeCommentBodyNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const createAnalysisNodeCommentBodyBodyMin = 1;
+export const createAnalysisNodeCommentBodyBodyMax = 2000;
+
+
+
+export const CreateAnalysisNodeCommentBody = zod.object({
+  "node_id": zod.string().regex(createAnalysisNodeCommentBodyNodeIdRegExp),
+  "body": zod.string().min(createAnalysisNodeCommentBodyBodyMin).max(createAnalysisNodeCommentBodyBodyMax)
+}).describe('发表画布节点协作评论请求体。')
+
+export const createAnalysisNodeComment200ResponseNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+
+
+export const CreateAnalysisNodeComment200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "node_id": zod.string().regex(createAnalysisNodeComment200ResponseNodeIdRegExp),
+  "author_employee_id": zod.uuid(),
+  "author_name": zod.string(),
+  "body": zod.string(),
+  "resolved": zod.boolean(),
+  "resolved_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "resolved_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "resolved_by_name": zod.union([zod.string(),zod.null()]).optional(),
+  "can_resolve": zod.boolean(),
+  "can_delete": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('画布节点评论条目（仅面向当前已授权可读画布的成员返回）。')
+
+export const CreateAnalysisNodeCommentDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 标记画布节点评论为已解决或重新打开
+ */
+export const UpdateAnalysisNodeCommentParams = zod.object({
+  "canvas_id": zod.uuid(),
+  "comment_id": zod.uuid()
+})
+
+export const UpdateAnalysisNodeCommentBody = zod.object({
+  "resolved": zod.boolean()
+}).describe('更新节点评论解决状态请求体。')
+
+export const updateAnalysisNodeComment200ResponseNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+
+
+export const UpdateAnalysisNodeComment200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "node_id": zod.string().regex(updateAnalysisNodeComment200ResponseNodeIdRegExp),
+  "author_employee_id": zod.uuid(),
+  "author_name": zod.string(),
+  "body": zod.string(),
+  "resolved": zod.boolean(),
+  "resolved_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "resolved_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "resolved_by_name": zod.union([zod.string(),zod.null()]).optional(),
+  "can_resolve": zod.boolean(),
+  "can_delete": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('画布节点评论条目（仅面向当前已授权可读画布的成员返回）。')
+
+export const UpdateAnalysisNodeCommentDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 删除画布节点评论
+ */
+export const DeleteAnalysisNodeCommentParams = zod.object({
+  "canvas_id": zod.uuid(),
+  "comment_id": zod.uuid()
+})
+
+export const deleteAnalysisNodeComment200ResponseNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+
+
+export const DeleteAnalysisNodeComment200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "node_id": zod.string().regex(deleteAnalysisNodeComment200ResponseNodeIdRegExp)
+}).describe('节点评论删除结果。')
+
+export const DeleteAnalysisNodeCommentDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 设置画布协作者
  */
 export const GrantAnalysisCanvasParams = zod.object({
@@ -3941,6 +4095,10 @@ export const deriveAnalysisSchemaBodyVersionMin = 1;
 
 export const deriveAnalysisSchemaBodyNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const deriveAnalysisSchemaBodyPortOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const deriveAnalysisSchemaBodyExpectedDatasetVersionsOneMinOne = 1;
+
+export const deriveAnalysisSchemaBodyExpectedInputVersionsOneMinOne = 1;
+
 
 
 export const DeriveAnalysisSchemaBody = zod.object({
@@ -3953,7 +4111,9 @@ export const DeriveAnalysisSchemaBody = zod.object({
   "port": zod.union([zod.string().regex(deriveAnalysisSchemaBodyPortOneRegExp),zod.null()]).optional(),
   "parameters": zod.looseObject({
 
-}).optional()
+}).optional(),
+  "expected_dataset_versions": zod.union([zod.record(zod.string(), zod.int().min(deriveAnalysisSchemaBodyExpectedDatasetVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑'),
+  "expected_input_versions": zod.union([zod.record(zod.string(), zod.int().min(deriveAnalysisSchemaBodyExpectedInputVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT')
 })
 
 export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
@@ -4039,6 +4199,10 @@ export const executeAnalysisCanvasBodyVersionMin = 1;
 
 export const executeAnalysisCanvasBodyNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const executeAnalysisCanvasBodyPortOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const executeAnalysisCanvasBodyExpectedDatasetVersionsOneMinOne = 1;
+
+export const executeAnalysisCanvasBodyExpectedInputVersionsOneMinOne = 1;
+
 
 
 export const ExecuteAnalysisCanvasBody = zod.object({
@@ -4051,7 +4215,9 @@ export const ExecuteAnalysisCanvasBody = zod.object({
   "port": zod.union([zod.string().regex(executeAnalysisCanvasBodyPortOneRegExp),zod.null()]).optional(),
   "parameters": zod.looseObject({
 
-}).optional()
+}).optional(),
+  "expected_dataset_versions": zod.union([zod.record(zod.string(), zod.int().min(executeAnalysisCanvasBodyExpectedDatasetVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑'),
+  "expected_input_versions": zod.union([zod.record(zod.string(), zod.int().min(executeAnalysisCanvasBodyExpectedInputVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT')
 })
 
 export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;

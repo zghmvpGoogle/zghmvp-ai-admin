@@ -8,6 +8,7 @@ import {
   Eye,
   FileSpreadsheet,
   Maximize2,
+  MessageSquare,
   PanelRightClose,
   RefreshCw,
   Search,
@@ -49,7 +50,7 @@ import { OrgMatchNotice } from './OrgMatchNotice'
 import { SchemaForm } from './SchemaForm'
 import { allowed, createNode, formatDataType, iconFor, isOrgMatchNode, specFor, type Catalogue } from './schema'
 
-export type InspectorTab = 'props' | 'ai' | 'problems'
+export type InspectorTab = 'props' | 'ai' | 'comments' | 'problems'
 
 export interface ExcelDesignSession {
   cachedFiles: Record<string, CachedExcelBinding>
@@ -72,6 +73,8 @@ export interface NodeInspectorProps {
   onTabChange?: (tab: InspectorTab) => void
   hidden?: boolean
   aiPanel?: ReactNode
+  commentsPanel?: ReactNode
+  unresolvedCommentCount?: number
   comparisonActive?: boolean
   runs?: CanvasRunRecord[]
   runsLoading?: boolean
@@ -676,6 +679,8 @@ export function NodeInspector({
   onTabChange,
   hidden = false,
   aiPanel,
+  commentsPanel,
+  unresolvedCommentCount = 0,
   comparisonActive = false,
   runs,
   runsLoading = false,
@@ -711,7 +716,7 @@ export function NodeInspector({
           aria-label="属性面板页签"
           selectedKey={tab}
           onSelectionChange={(key) => {
-            if (key === 'props' || key === 'ai' || key === 'problems') setTab(key)
+            if (key === 'props' || key === 'ai' || key === 'comments' || key === 'problems') setTab(key)
           }}
         >
           <Tabs.ListContainer>
@@ -724,6 +729,18 @@ export function NodeInspector({
                 <Tabs.Tab id="ai" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
                   <Sparkles size={12} className="text-link" aria-hidden />
                   AI
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              )}
+              {commentsPanel !== undefined && (
+                <Tabs.Tab id="comments" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
+                  <MessageSquare size={12} className="text-muted" aria-hidden />
+                  评论
+                  {unresolvedCommentCount > 0 && (
+                    <Chip size="sm" variant="soft" color="warning" className="h-4 px-1 text-[10px] tabular-nums">
+                      {formatNumber(unresolvedCommentCount)}
+                    </Chip>
+                  )}
                   <Tabs.Indicator />
                 </Tabs.Tab>
               )}
@@ -762,7 +779,14 @@ export function NodeInspector({
         </section>
       )}
 
-      {tab !== 'ai' && (
+      {/* 评论页签保持挂载，便于实时更新未解决评论数徽标 */}
+      {commentsPanel !== undefined && (
+        <div className={tab === 'comments' ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-3' : 'hidden'}>
+          {commentsPanel}
+        </div>
+      )}
+
+      {tab !== 'ai' && tab !== 'comments' && (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
           {tab === 'problems' ? (
             issues.length === 0 ? (

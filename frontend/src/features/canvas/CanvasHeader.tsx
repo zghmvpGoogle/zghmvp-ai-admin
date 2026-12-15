@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Loader2,
   Lock,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -45,12 +46,15 @@ interface CanvasHeaderProps {
   conflict: boolean
   pendingDraft: boolean
   problemCount: number
+  commentCount?: number
+  unresolvedCommentCount?: number
   running: boolean
   cancelling: boolean
   runProgress?: { completed: number; total: number }
   commands: CanvasCommandMap
   onToggleLibrary: () => void
   onToggleInspector: () => void
+  onOpenComments?: () => void
   onBackToHub?: () => void
   onNew: () => void
   onOpenLibrary: () => void
@@ -94,12 +98,15 @@ export function CanvasHeader({
   conflict,
   pendingDraft,
   problemCount,
+  commentCount = 0,
+  unresolvedCommentCount = 0,
   running,
   cancelling,
   runProgress,
   commands,
   onToggleLibrary,
   onToggleInspector,
+  onOpenComments,
   onBackToHub,
   onNew,
   onOpenLibrary,
@@ -375,6 +382,37 @@ export function CanvasHeader({
               </Popover.Content>
             </Popover>
           )}
+
+        {saved && onOpenComments && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton
+            tooltip={
+              unresolvedCommentCount > 0
+                ? `节点评论（${formatNumber(unresolvedCommentCount)} 条待处理）`
+                : `节点评论（共 ${formatNumber(commentCount)} 条）`
+            }
+          >
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              aria-label="打开节点评论"
+              onPress={onOpenComments}
+            >
+              <MessageSquare size={14} aria-hidden />
+              <span className="hidden lg:inline">评论</span>
+              {(unresolvedCommentCount > 0 || commentCount > 0) && (
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  color={unresolvedCommentCount > 0 ? 'warning' : 'default'}
+                  className="h-4 px-1 text-[10px] tabular-nums"
+                >
+                  {formatNumber(unresolvedCommentCount > 0 ? unresolvedCommentCount : commentCount)}
+                </Chip>
+              )}
+            </Button>
+          </HeaderTooltipButton>
+        )}
 
         <HeaderTooltipButton tooltip={`命令面板 (${formatShortcut('⌘K')})`}>
           <Button

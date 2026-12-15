@@ -60,9 +60,12 @@ async def list_datasets(
     db: TenantWriteSession,
     platform: PlatformSessionDep,
     project_id: UUID | None = None,
+    standalone_only: bool = False,
     manage_view: bool = False,
 ) -> DatasetList:
-    return await service.list_datasets(ctx, db, platform, project_id=project_id, manage_view=manage_view)
+    return await service.list_datasets(
+        ctx, db, platform, project_id=project_id, standalone_only=standalone_only, manage_view=manage_view
+    )
 
 
 @router.get(
@@ -465,6 +468,111 @@ async def list_canvas_runs(
     limit: int = Query(default=20, ge=1, le=50),
 ) -> dto.CanvasRunHistory:
     return await service.list_canvas_runs(ctx, db, platform, canvas_id, limit=limit)
+
+
+_COMMENT_EXAMPLE = dto.AnalysisNodeCommentItem.model_validate(
+    {
+        "id": UUID(int=1, version=4),
+        "canvas_id": UUID(int=2, version=4),
+        "node_id": "root",
+        "author_employee_id": UUID(int=3, version=4),
+        "author_name": "张三",
+        "body": "请核对华东一城去重口径",
+        "resolved": False,
+        "resolved_at": None,
+        "resolved_by_employee_id": None,
+        "resolved_by_name": None,
+        "can_resolve": True,
+        "can_delete": True,
+        "created_at": "2026-12-15T00:00:00Z",
+        "updated_at": "2026-12-15T00:00:00Z",
+    }
+)
+
+
+@router.get(
+    "/canvases/{canvas_id}/comments",
+    operation_id="listAnalysisNodeComments",
+    summary="查看画布节点协作评论",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(
+        dto.AnalysisNodeCommentList(
+            canvas_id=UUID(int=2, version=4),
+            items=[],
+            counts_by_node={},
+            unresolved_counts_by_node={},
+            can_comment=True,
+        )
+    ),
+)
+async def list_node_comments(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    node_id: dto.Identifier | None = None,
+    include_resolved: bool = True,
+) -> dto.AnalysisNodeCommentList:
+    return await service.list_node_comments(
+        ctx, db, platform, canvas_id, node_id=node_id, include_resolved=include_resolved
+    )
+
+
+@router.post(
+    "/canvases/{canvas_id}/comments",
+    operation_id="createAnalysisNodeComment",
+    summary="发表画布节点评论",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_COMMENT_EXAMPLE),
+)
+async def create_node_comment(
+    canvas_id: UUID,
+    payload: dto.AnalysisNodeCommentCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.AnalysisNodeCommentItem:
+    return await service.create_node_comment(ctx, db, platform, canvas_id, payload, clock)
+
+
+@router.patch(
+    "/canvases/{canvas_id}/comments/{comment_id}",
+    operation_id="updateAnalysisNodeComment",
+    summary="标记画布节点评论为已解决或重新打开",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_COMMENT_EXAMPLE),
+)
+async def update_node_comment(
+    canvas_id: UUID,
+    comment_id: UUID,
+    payload: dto.AnalysisNodeCommentUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.AnalysisNodeCommentItem:
+    return await service.resolve_node_comment(ctx, db, platform, canvas_id, comment_id, payload, clock)
+
+
+@router.delete(
+    "/canvases/{canvas_id}/comments/{comment_id}",
+    operation_id="deleteAnalysisNodeComment",
+    summary="删除画布节点评论",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(
+        dto.AnalysisNodeCommentDelete(id=UUID(int=1, version=4), canvas_id=UUID(int=2, version=4), node_id="root")
+    ),
+)
+async def delete_node_comment(
+    canvas_id: UUID,
+    comment_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.AnalysisNodeCommentDelete:
+    return await service.delete_node_comment(ctx, db, platform, canvas_id, comment_id, clock)
 
 
 @router.post(

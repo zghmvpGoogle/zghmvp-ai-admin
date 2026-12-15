@@ -25,6 +25,7 @@ interface CanvasBannersProps {
   dirty: boolean
   busy: boolean
   error?: string
+  errorAction?: { label: string; onAction: () => void }
   hasModal: boolean
   failed?: NodeStatus
   pending: Step[]
@@ -55,6 +56,7 @@ export function CanvasBanners({
   dirty,
   busy,
   error,
+  errorAction,
   hasModal,
   failed,
   pending,
@@ -191,6 +193,17 @@ export function CanvasBanners({
           className="flex flex-wrap items-center gap-2 rounded-sm bg-danger-soft px-2.5 py-1 text-danger-soft-foreground"
         >
           <span>{error}</span>
+          {errorAction && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              isDisabled={busy}
+              onPress={errorAction.onAction}
+            >
+              {errorAction.label}
+            </Button>
+          )}
           {failed && (
             <Button
               size="sm"

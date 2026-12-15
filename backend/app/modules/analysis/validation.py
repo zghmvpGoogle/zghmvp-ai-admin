@@ -1113,6 +1113,19 @@ async def dataset_versions(db: AsyncSession, ids: set[UUID]) -> dict[UUID, int]:
     return dict(rows.all())
 
 
+async def dataset_input_versions(db: AsyncSession, ids: set[UUID]) -> dict[UUID, int]:
+    """查询依赖数据集中的持久化文件数据集当前 input_version（非文件数据集不包含在映射中）。"""
+    if not ids:
+        return {}
+    rows = (await db.scalars(sa.select(AnalysisDataset).where(AnalysisDataset.id.in_(ids)))).all()
+    versions: dict[UUID, int] = {}
+    for row in rows:
+        definition = DatasetDefinition.model_validate(row.definition)
+        if definition.file is not None:
+            versions[row.id] = definition.file.input_version
+    return versions
+
+
 async def check_draft_sources(
     ctx: TenantContext,
     db: AsyncSession,

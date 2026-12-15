@@ -44,8 +44,10 @@ interface Flight {
   stream?: Promise<unknown>
 }
 
+export type ExecuteCanvasBody = Run
+
 interface RunTransport {
-  execute: (canvasId: string, body: Run) => Promise<AnalysisResult>
+  execute: (canvasId: string, body: ExecuteCanvasBody) => Promise<AnalysisResult>
   preview: (body: DraftPreview) => Promise<AnalysisResult>
 }
 
@@ -110,7 +112,7 @@ async function* lines(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
 async function receive(
   flight: Flight,
   url: string,
-  body: Run | DraftPreview,
+  body: ExecuteCanvasBody | DraftPreview,
   candidate: boolean,
   target: string | undefined,
   onNode: OnNode,

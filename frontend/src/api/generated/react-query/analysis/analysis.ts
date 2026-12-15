@@ -24,6 +24,11 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AnalysisNodeCommentCreate,
+  AnalysisNodeCommentDelete,
+  AnalysisNodeCommentItem,
+  AnalysisNodeCommentList,
+  AnalysisNodeCommentUpdate,
   AnalysisProjectChange,
   AnalysisProjectCreate,
   AnalysisProjectItem,
@@ -67,6 +72,7 @@ import type {
   ListAnalysisCanvasesParams,
   ListAnalysisDatasetBatchesParams,
   ListAnalysisDatasetsParams,
+  ListAnalysisNodeCommentsParams,
   NodeTypes,
   ProposalRequest,
   ProposalReview,
@@ -2441,7 +2447,417 @@ export function useListAnalysisCanvasRuns<TData = Awaited<ReturnType<typeof list
 
 
 
-export type grantAnalysisCanvasResponse200 = {
+export type listAnalysisNodeCommentsResponse200 = {
+  data: AnalysisNodeCommentList
+  status: 200
+}
+
+export type listAnalysisNodeCommentsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisNodeCommentsResponseSuccess = (listAnalysisNodeCommentsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisNodeCommentsResponseError = (listAnalysisNodeCommentsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisNodeCommentsResponse = (listAnalysisNodeCommentsResponseSuccess | listAnalysisNodeCommentsResponseError)
+
+export const getListAnalysisNodeCommentsUrl = (canvasId: string,
+    params?: ListAnalysisNodeCommentsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/canvases/${canvasId}/comments?${stringifiedParams}` : `/api/v1/tenant/analysis/canvases/${canvasId}/comments`
+}
+
+/**
+ * @summary 查看画布节点协作评论
+ */
+export const listAnalysisNodeComments = async (canvasId: string,
+    params?: ListAnalysisNodeCommentsParams, options?: RequestInit): Promise<listAnalysisNodeCommentsResponse> => {
+
+  return apiFetch<listAnalysisNodeCommentsResponse>(getListAnalysisNodeCommentsUrl(canvasId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisNodeCommentsQueryKey = (canvasId: string,
+    params?: ListAnalysisNodeCommentsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/canvases/${canvasId}/comments`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisNodeCommentsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError = ErrorResponse>(canvasId: string,
+    params?: ListAnalysisNodeCommentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisNodeCommentsQueryKey(canvasId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisNodeComments>>> = ({ signal }) => listAnalysisNodeComments(canvasId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: canvasId !== null && canvasId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisNodeCommentsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisNodeComments>>>
+export type ListAnalysisNodeCommentsQueryError = ErrorResponse
+
+
+/** @summary 查看画布节点协作评论 */
+export function useListAnalysisNodeComments<TData = Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError = ErrorResponse>(
+ canvasId: string,
+    params: undefined |  ListAnalysisNodeCommentsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisNodeComments>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisNodeComments>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布节点协作评论 */
+export function useListAnalysisNodeComments<TData = Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisNodeCommentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisNodeComments>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisNodeComments>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布节点协作评论 */
+export function useListAnalysisNodeComments<TData = Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisNodeCommentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看画布节点协作评论 */
+export function useListAnalysisNodeComments<TData = Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisNodeCommentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisNodeComments>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisNodeCommentsQueryOptions(canvasId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type createAnalysisNodeCommentResponse200 = {
+  data: AnalysisNodeCommentItem
+  status: 200
+}
+
+export type createAnalysisNodeCommentResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type createAnalysisNodeCommentResponseSuccess = (createAnalysisNodeCommentResponse200) & {
+  headers: Headers;
+};
+export type createAnalysisNodeCommentResponseError = (createAnalysisNodeCommentResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAnalysisNodeCommentResponse = (createAnalysisNodeCommentResponseSuccess | createAnalysisNodeCommentResponseError)
+
+export const getCreateAnalysisNodeCommentUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/comments`
+}
+
+/**
+ * @summary 发表画布节点评论
+ */
+export const createAnalysisNodeComment = async (canvasId: string,
+    analysisNodeCommentCreate: AnalysisNodeCommentCreate, options?: RequestInit): Promise<createAnalysisNodeCommentResponse> => {
+
+  return apiFetch<createAnalysisNodeCommentResponse>(getCreateAnalysisNodeCommentUrl(canvasId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisNodeCommentCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateAnalysisNodeCommentMutationKey = () => ['createAnalysisNodeComment'] as const;
+
+export const getCreateAnalysisNodeCommentMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisNodeComment>>, TError,CreateAnalysisNodeCommentMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAnalysisNodeComment>>, TError,CreateAnalysisNodeCommentMutationVariables, TContext> => {
+
+const mutationKey = getCreateAnalysisNodeCommentMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnalysisNodeComment>>, CreateAnalysisNodeCommentMutationVariables> = (props) => {
+          const {canvasId,data} = props ?? {};
+
+          return  createAnalysisNodeComment(canvasId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnalysisNodeCommentMutationResult = NonNullable<Awaited<ReturnType<typeof createAnalysisNodeComment>>>
+    export type CreateAnalysisNodeCommentMutationBody = AnalysisNodeCommentCreate
+    export type CreateAnalysisNodeCommentMutationError = ErrorResponse
+    export type CreateAnalysisNodeCommentMutationVariables = {canvasId: string;data: AnalysisNodeCommentCreate}
+
+    /** @summary 发表画布节点评论 */
+export const useCreateAnalysisNodeComment = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisNodeComment>>, TError,CreateAnalysisNodeCommentMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnalysisNodeComment>>,
+        TError,
+        CreateAnalysisNodeCommentMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAnalysisNodeCommentMutationOptions(options), queryClient);
+    }
+    export type updateAnalysisNodeCommentResponse200 = {
+  data: AnalysisNodeCommentItem
+  status: 200
+}
+
+export type updateAnalysisNodeCommentResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type updateAnalysisNodeCommentResponseSuccess = (updateAnalysisNodeCommentResponse200) & {
+  headers: Headers;
+};
+export type updateAnalysisNodeCommentResponseError = (updateAnalysisNodeCommentResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateAnalysisNodeCommentResponse = (updateAnalysisNodeCommentResponseSuccess | updateAnalysisNodeCommentResponseError)
+
+export const getUpdateAnalysisNodeCommentUrl = (canvasId: string,
+    commentId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/comments/${commentId}`
+}
+
+/**
+ * @summary 标记画布节点评论为已解决或重新打开
+ */
+export const updateAnalysisNodeComment = async (canvasId: string,
+    commentId: string,
+    analysisNodeCommentUpdate: AnalysisNodeCommentUpdate, options?: RequestInit): Promise<updateAnalysisNodeCommentResponse> => {
+
+  return apiFetch<updateAnalysisNodeCommentResponse>(getUpdateAnalysisNodeCommentUrl(canvasId,commentId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisNodeCommentUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateAnalysisNodeCommentMutationKey = () => ['updateAnalysisNodeComment'] as const;
+
+export const getUpdateAnalysisNodeCommentMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisNodeComment>>, TError,UpdateAnalysisNodeCommentMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisNodeComment>>, TError,UpdateAnalysisNodeCommentMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAnalysisNodeCommentMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAnalysisNodeComment>>, UpdateAnalysisNodeCommentMutationVariables> = (props) => {
+          const {canvasId,commentId,data} = props ?? {};
+
+          return  updateAnalysisNodeComment(canvasId,commentId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAnalysisNodeCommentMutationResult = NonNullable<Awaited<ReturnType<typeof updateAnalysisNodeComment>>>
+    export type UpdateAnalysisNodeCommentMutationBody = AnalysisNodeCommentUpdate
+    export type UpdateAnalysisNodeCommentMutationError = ErrorResponse
+    export type UpdateAnalysisNodeCommentMutationVariables = {canvasId: string;commentId: string;data: AnalysisNodeCommentUpdate}
+
+    /** @summary 标记画布节点评论为已解决或重新打开 */
+export const useUpdateAnalysisNodeComment = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisNodeComment>>, TError,UpdateAnalysisNodeCommentMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAnalysisNodeComment>>,
+        TError,
+        UpdateAnalysisNodeCommentMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAnalysisNodeCommentMutationOptions(options), queryClient);
+    }
+    export type deleteAnalysisNodeCommentResponse200 = {
+  data: AnalysisNodeCommentDelete
+  status: 200
+}
+
+export type deleteAnalysisNodeCommentResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type deleteAnalysisNodeCommentResponseSuccess = (deleteAnalysisNodeCommentResponse200) & {
+  headers: Headers;
+};
+export type deleteAnalysisNodeCommentResponseError = (deleteAnalysisNodeCommentResponseDefault) & {
+  headers: Headers;
+};
+
+export type deleteAnalysisNodeCommentResponse = (deleteAnalysisNodeCommentResponseSuccess | deleteAnalysisNodeCommentResponseError)
+
+export const getDeleteAnalysisNodeCommentUrl = (canvasId: string,
+    commentId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/comments/${commentId}`
+}
+
+/**
+ * @summary 删除画布节点评论
+ */
+export const deleteAnalysisNodeComment = async (canvasId: string,
+    commentId: string, options?: RequestInit): Promise<deleteAnalysisNodeCommentResponse> => {
+
+  return apiFetch<deleteAnalysisNodeCommentResponse>(getDeleteAnalysisNodeCommentUrl(canvasId,commentId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAnalysisNodeCommentMutationKey = () => ['deleteAnalysisNodeComment'] as const;
+
+export const getDeleteAnalysisNodeCommentMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisNodeComment>>, TError,DeleteAnalysisNodeCommentMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisNodeComment>>, TError,DeleteAnalysisNodeCommentMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAnalysisNodeCommentMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAnalysisNodeComment>>, DeleteAnalysisNodeCommentMutationVariables> = (props) => {
+          const {canvasId,commentId} = props ?? {};
+
+          return  deleteAnalysisNodeComment(canvasId,commentId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAnalysisNodeCommentMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAnalysisNodeComment>>>
+
+    export type DeleteAnalysisNodeCommentMutationError = ErrorResponse
+    export type DeleteAnalysisNodeCommentMutationVariables = {canvasId: string;commentId: string}
+
+    /** @summary 删除画布节点评论 */
+export const useDeleteAnalysisNodeComment = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisNodeComment>>, TError,DeleteAnalysisNodeCommentMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAnalysisNodeComment>>,
+        TError,
+        DeleteAnalysisNodeCommentMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAnalysisNodeCommentMutationOptions(options), queryClient);
+    }
+    export type grantAnalysisCanvasResponse200 = {
   data: CanvasChange
   status: 200
 }

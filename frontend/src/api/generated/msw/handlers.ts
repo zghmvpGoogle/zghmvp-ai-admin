@@ -833,6 +833,24 @@ export const responseExamples = {
       "total_rows": 3
     }
   },
+  "createAnalysisNodeComment": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "canvas_id": "00000000-0000-4000-8000-000000000002",
+      "node_id": "root",
+      "author_employee_id": "00000000-0000-4000-8000-000000000003",
+      "author_name": "张三",
+      "body": "请核对华东一城去重口径",
+      "resolved": false,
+      "resolved_at": null,
+      "resolved_by_employee_id": null,
+      "resolved_by_name": null,
+      "can_resolve": true,
+      "can_delete": true,
+      "created_at": "2026-12-15T00:00:00Z",
+      "updated_at": "2026-12-15T00:00:00Z"
+    }
+  },
   "createAnalysisProject": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001",
@@ -2305,6 +2323,13 @@ export const responseExamples = {
       "batch_no": 2,
       "row_count": 2,
       "total_rows": 5
+    }
+  },
+  "deleteAnalysisNodeComment": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "canvas_id": "00000000-0000-4000-8000-000000000002",
+      "node_id": "root"
     }
   },
   "deleteAnnouncementDraft": {
@@ -5451,6 +5476,15 @@ export const responseExamples = {
     "200": {
       "items": [],
       "can_manage": true
+    }
+  },
+  "listAnalysisNodeComments": {
+    "200": {
+      "canvas_id": "00000000-0000-4000-8000-000000000002",
+      "items": [],
+      "counts_by_node": {},
+      "unresolved_counts_by_node": {},
+      "can_comment": true
     }
   },
   "listAnalysisNodeTypes": {
@@ -11271,6 +11305,24 @@ export const responseExamples = {
       }
     }
   },
+  "updateAnalysisNodeComment": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "canvas_id": "00000000-0000-4000-8000-000000000002",
+      "node_id": "root",
+      "author_employee_id": "00000000-0000-4000-8000-000000000003",
+      "author_name": "张三",
+      "body": "请核对华东一城去重口径",
+      "resolved": false,
+      "resolved_at": null,
+      "resolved_by_employee_id": null,
+      "resolved_by_name": null,
+      "can_resolve": true,
+      "can_delete": true,
+      "created_at": "2026-12-15T00:00:00Z",
+      "updated_at": "2026-12-15T00:00:00Z"
+    }
+  },
   "updateAnalysisProject": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001",
@@ -14177,6 +14229,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/python-nodes/:node_id/confirm", () => HttpResponse.json(responseExamples["confirmAnalysisPython"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["deleteAnalysisNodeComment"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["updateAnalysisNodeComment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id/batches/:batch_id", () => HttpResponse.json(responseExamples["deleteAnalysisDatasetBatch"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["201"], { status: 201 })),
@@ -14186,6 +14240,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAiChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["listAnalysisNodeComments"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["createAnalysisNodeComment"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/runs", () => HttpResponse.json(responseExamples["listAnalysisCanvasRuns"]["200"], { status: 200 })),

@@ -5,7 +5,10 @@ import {
   Copy,
   Database,
   Ellipsis,
+  FolderKanban,
+  FolderPlus,
   GitBranch,
+  Layers,
   LayoutGrid,
   List,
   Lock,
@@ -19,24 +22,27 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import type { CanvasItem, DatasetItem } from '@/api/generated/model'
+import type { AnalysisProjectItem, CanvasItem, DatasetItem, ListAnalysisCanvasesParams } from '@/api/generated/model'
 import {
   deleteAnalysisCanvas,
   discardAnalysisDraft,
   getGetAnalysisDraftQueryKey,
   getListAnalysisCanvasesQueryKey,
   getListAnalysisDatasetsQueryKey,
+  getListAnalysisProjectsQueryKey,
   grantAnalysisCanvas,
   saveAnalysisCanvas,
   useGetAnalysisDraft,
   useListAnalysisCanvases,
   useListAnalysisDatasets,
+  useListAnalysisProjects,
 } from '@/api/generated/react-query/analysis/analysis'
 import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
+import { CreateProjectModal, PROJECT_ROLE_LABELS, ProjectSharingModal } from '@/features/analysis/ProjectSharingModal'
 import { ApiError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
@@ -46,6 +52,7 @@ import { Dialog } from './Dialogs'
 import { ShareDialog } from './Library'
 import { savedPythonPending } from './model'
 
+type WorkspaceMode = 'all' | 'projects' | 'standalone'
 type ScopeFilter = 'all' | 'mine' | 'shared' | 'recipes'
 type SortOrder = 'updated_desc' | 'name_asc'
 type ViewMode = 'grid' | 'table'
@@ -54,10 +61,12 @@ type HubModal =
   | { type: 'delete'; item: CanvasItem }
   | { type: 'share'; item: CanvasItem }
   | { type: 'discard_draft'; revision: string }
+  | { type: 'create_project' }
+  | { type: 'project_sharing'; project: AnalysisProjectItem }
 
 export interface CanvasHubPageProps {
   onOpenCanvas?: (id: string, autoRun?: boolean) => void
-  onNewCanvas?: () => void
+  onNewCanvas?: (projectId?: string) => void
   onGoToDatasets?: () => void
   onGoToDataSources?: () => void
 }
@@ -107,7 +116,9 @@ function summarizeCanvas(item: CanvasItem, datasetById: ReadonlyMap<string, Data
 
 export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoToDataSources }: CanvasHubPageProps) {
   const session = useStore(sessionManager.store, (s) => s.session)
+  const sessionVersion = useStore(sessionManager.store, (s) => s.sessionVersion)
   const tenant = session?.tenant?.tenant_id ?? null
+  const accountId = session?.account.account_id ?? null
   const queryClient = useQueryClient()
 
   const can = (code: string) => hasPermission(session?.permissions, code)
@@ -118,6 +129,8 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
   const canReadDatasets = can('analysis:dataset:read')
   const canReadDataSources = can('data_source:read')
 
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('all')
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('')
   const [scope, setScope] = useState<ScopeFilter>('all')
   const [sortOrder, setSortOrder] = useState<SortOrder>('updated_desc')
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
@@ -126,10 +139,67 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
   const [modal, setModal] = useState<HubModal | null>(null)
   const [feedback, setFeedback] = useState('')
 
-  const canvasesQueryKey = withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant)
+  const clearAnalysisCaches = useCallback(() => {
+    const predicate = (q: { queryKey: readonly unknown[] }) =>
+      q.queryKey.some((part) => typeof part === 'string' && part.startsWith('/api/v1/tenant/analysis'))
+    void queryClient.cancelQueries({ predicate })
+    queryClient.removeQueries({ predicate })
+  }, [queryClient])
+
+  const identityKey = `${tenant ?? ''}:${accountId ?? ''}:${String(sessionVersion)}`
+  const [prevIdentityKey, setPrevIdentityKey] = useState(identityKey)
+  if (prevIdentityKey !== identityKey) {
+    setPrevIdentityKey(identityKey)
+    setSelectedProjectId('')
+    setModal(null)
+    setFeedback('')
+  }
+
+  const prevIdentityRef = useRef(identityKey)
+  // 账号/租户切换或会话重置后立即清理所有分析查询缓存，防止残留上一用户数据。
+  useEffect(() => {
+    if (prevIdentityRef.current !== identityKey) {
+      prevIdentityRef.current = identityKey
+      clearAnalysisCaches()
+    }
+  }, [identityKey, clearAnalysisCaches])
+
+  useEffect(() => {
+    return sessionManager.subscribeSessionReset(() => {
+      clearAnalysisCaches()
+      setSelectedProjectId('')
+      setModal(null)
+      setFeedback('')
+    })
+  }, [clearAnalysisCaches])
+
+  // 撤权后立即清除本地分析缓存，避免界面继续展示旧画布、旧项目或旧草稿。
+  useEffect(() => {
+    if (!canRead) {
+      clearAnalysisCaches()
+    }
+  }, [canRead, clearAnalysisCaches])
+
+  const canvasParams = useMemo<ListAnalysisCanvasesParams | undefined>(() => {
+    if (workspaceMode === 'standalone') return { standalone_only: true }
+    if (workspaceMode === 'projects' && selectedProjectId) return { project_id: selectedProjectId }
+    return undefined
+  }, [workspaceMode, selectedProjectId])
+
+  const canvasesQueryKey = withTenantQueryKey(getListAnalysisCanvasesQueryKey(canvasParams), tenant)
+  const allCanvasesQueryKey = withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant)
+  const projectsQueryKey = withTenantQueryKey(getListAnalysisProjectsQueryKey(), tenant)
   const draftQueryKey = withTenantQueryKey(getGetAnalysisDraftQueryKey(), tenant)
 
-  const canvasesQuery = useListAnalysisCanvases(undefined, {
+  const projectsQuery = useListAnalysisProjects({
+    query: {
+      queryKey: projectsQueryKey,
+      enabled: Boolean(tenant && canRead),
+      refetchOnMount: 'always',
+    },
+  })
+
+  const canvasesQuery = useListAnalysisCanvases(canvasParams, {
     query: {
       queryKey: canvasesQueryKey,
       enabled: Boolean(tenant && canRead),
@@ -153,19 +223,47 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
     },
   })
 
+  useEffect(() => {
+    const err = canvasesQuery.error ?? projectsQuery.error
+    if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+      clearAnalysisCaches()
+    }
+  }, [canvasesQuery.error, projectsQuery.error, clearAnalysisCaches])
+
+  const projects = useMemo(
+    () => (canRead && projectsQuery.data?.status === 200 ? projectsQuery.data.data.items : []),
+    [canRead, projectsQuery.data],
+  )
+  const canCreateProject = canRead && (projectsQuery.data?.status === 200 ? projectsQuery.data.data.can_create : manage)
+  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
+  const selectedProject = selectedProjectId ? projectById.get(selectedProjectId) : undefined
+
   const items = useMemo(
-    () => (canvasesQuery.data?.status === 200 ? canvasesQuery.data.data.items : []),
-    [canvasesQuery.data],
+    () => (canRead && canvasesQuery.data?.status === 200 ? canvasesQuery.data.data.items : []),
+    [canRead, canvasesQuery.data],
   )
 
   const datasets = useMemo(
-    () => (datasetsQuery.data?.status === 200 ? datasetsQuery.data.data.items : []),
-    [datasetsQuery.data],
+    () => (canReadDatasets && datasetsQuery.data?.status === 200 ? datasetsQuery.data.data.items : []),
+    [canReadDatasets, datasetsQuery.data],
   )
 
   const datasetById = useMemo(() => new Map(datasets.map((d) => [d.id, d])), [datasets])
 
-  const summaries = useMemo(() => items.map((item) => summarizeCanvas(item, datasetById)), [items, datasetById])
+  const workspaceItems = useMemo(() => {
+    if (workspaceMode === 'standalone') return items.filter((item) => !item.project_id)
+    if (workspaceMode === 'projects') {
+      return selectedProjectId
+        ? items.filter((item) => item.project_id === selectedProjectId)
+        : items.filter((item) => Boolean(item.project_id))
+    }
+    return items
+  }, [items, workspaceMode, selectedProjectId])
+
+  const summaries = useMemo(
+    () => workspaceItems.map((item) => summarizeCanvas(item, datasetById)),
+    [workspaceItems, datasetById],
+  )
 
   const stats = useMemo(() => {
     let mine = 0
@@ -189,8 +287,10 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       if (scope === 'shared' && meta.item.is_owner) return false
       if (scope === 'recipes' && !meta.item.is_recipe) return false
       if (!keyword) return true
+      const projectName = meta.item.project_id ? (projectById.get(meta.item.project_id)?.name ?? '') : ''
       return (
         meta.item.name.toLowerCase().includes(keyword) ||
+        projectName.toLowerCase().includes(keyword) ||
         meta.datasetNames.some((name) => name.toLowerCase().includes(keyword))
       )
     })
@@ -200,10 +300,10 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       }
       return new Date(b.item.updated_at).getTime() - new Date(a.item.updated_at).getTime()
     })
-  }, [summaries, scope, keyword, sortOrder])
+  }, [summaries, scope, keyword, sortOrder, projectById])
 
   const unsavedDraft = useMemo(() => {
-    if (draftQuery.data?.status !== 200) return null
+    if (!manage || draftQuery.data?.status !== 200) return null
     const payload = draftQuery.data.data
     if (payload.unavailable && payload.revision) {
       return {
@@ -219,7 +319,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       revision: payload.revision,
       unavailable: false,
     }
-  }, [draftQuery.data])
+  }, [manage, draftQuery.data])
 
   const action = useMutation({
     mutationFn: async (task: () => Promise<void>) => {
@@ -236,7 +336,20 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
     onOpenCanvas?.(id, autoRun)
   }
 
-  const openNewCanvas = () => {
+  const openNewCanvas = (projectId?: string) => {
+    if (projectId) {
+      onNewCanvas?.(projectId)
+      return
+    }
+    if (
+      workspaceMode === 'projects' &&
+      selectedProject &&
+      selectedProject.status === 'active' &&
+      selectedProject.can_edit
+    ) {
+      onNewCanvas?.(selectedProject.id)
+      return
+    }
     onNewCanvas?.()
   }
 
@@ -247,11 +360,13 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       const nextName = `${meta.item.name.slice(0, 74)}（副本）`
       const response = await saveAnalysisCanvas({
         name: nextName,
+        project_id: meta.item.project_id ?? undefined,
         is_recipe: meta.item.is_recipe,
         parameters: meta.item.parameters,
         definition: meta.item.definition,
       })
       if (response.status !== 200) throw new Error('复制画布失败')
+      await queryClient.invalidateQueries({ queryKey: allCanvasesQueryKey })
       await queryClient.invalidateQueries({ queryKey: canvasesQueryKey })
       setFeedback(`已创建副本「${nextName}」`)
     })
@@ -263,6 +378,15 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       : action.error instanceof Error
         ? action.error.message
         : undefined
+
+  if (!canRead) {
+    return (
+      <Card role="alert" className="rounded-lg border border-separator bg-surface p-8 text-center shadow-none">
+        <p className="text-sm font-semibold text-foreground">暂无分析工作台访问权限</p>
+        <p className="mt-1 text-xs text-muted">当前账号缺少分析画布读取权限，本地缓存已清理。请联系管理员授权。</p>
+      </Card>
+    )
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -293,6 +417,199 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
         </Card>
       </div>
 
+      {/* 分析项目与独立分析双入口切换栏 */}
+      <Card className="rounded-lg border border-separator bg-surface p-3 shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="工作区入口" className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={workspaceMode === 'all' ? 'secondary' : 'ghost'}
+              aria-pressed={workspaceMode === 'all'}
+              onPress={() => {
+                setWorkspaceMode('all')
+                setSelectedProjectId('')
+              }}
+            >
+              <Layers size={14} aria-hidden />
+              全部工作区
+            </Button>
+            <Button
+              size="sm"
+              variant={workspaceMode === 'projects' ? 'secondary' : 'ghost'}
+              aria-pressed={workspaceMode === 'projects'}
+              onPress={() => {
+                setWorkspaceMode('projects')
+              }}
+            >
+              <FolderKanban size={14} aria-hidden />
+              分析项目
+              {projects.length > 0 && (
+                <Chip size="sm" variant="soft" color="accent" className="ms-0.5 h-4 px-1 text-[10px] tabular-nums">
+                  {formatNumber(projects.length)}
+                </Chip>
+              )}
+            </Button>
+            <Button
+              size="sm"
+              variant={workspaceMode === 'standalone' ? 'secondary' : 'ghost'}
+              aria-pressed={workspaceMode === 'standalone'}
+              onPress={() => {
+                setWorkspaceMode('standalone')
+                setSelectedProjectId('')
+              }}
+            >
+              <GitBranch size={14} aria-hidden />
+              独立分析
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {canCreateProject && (
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  setModal({ type: 'create_project' })
+                }}
+              >
+                <FolderPlus size={14} aria-hidden />
+                新建项目
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {workspaceMode !== 'standalone' && (projects.length > 0 || workspaceMode === 'projects') && (
+          <div className="mt-2.5 border-t border-separator/70 pt-2.5">
+            {projects.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span>暂无协作分析项目。创建项目后可按负责人/编辑者/分析师/查看者角色共享画布与配方。</span>
+                {canCreateProject && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setModal({ type: 'create_project' })
+                    }}
+                  >
+                    <FolderPlus size={13} aria-hidden />
+                    创建第一个项目
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="grid gap-2">
+                <div aria-label="分析项目列表" className="flex flex-wrap items-center gap-1.5">
+                  {workspaceMode === 'projects' && (
+                    <Button
+                      size="sm"
+                      variant={!selectedProjectId ? 'secondary' : 'ghost'}
+                      className="h-7 px-2.5 text-xs"
+                      aria-pressed={!selectedProjectId}
+                      onPress={() => {
+                        setSelectedProjectId('')
+                      }}
+                    >
+                      全部项目
+                    </Button>
+                  )}
+                  {projects.map((project) => {
+                    const active = workspaceMode === 'projects' && selectedProjectId === project.id
+                    return (
+                      <div
+                        key={project.id}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors motion-reduce:transition-none ${
+                          active
+                            ? 'border-accent bg-accent-soft/60 text-accent-soft-foreground'
+                            : 'border-separator bg-surface-secondary/40 text-foreground hover:border-accent/50'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setWorkspaceMode('projects')
+                            setSelectedProjectId(project.id)
+                          }}
+                          className="inline-flex max-w-48 items-center gap-1.5 text-start font-medium focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          <FolderKanban size={13} className="shrink-0 text-link" aria-hidden />
+                          <span className="truncate" title={project.name}>
+                            {project.name}
+                          </span>
+                        </button>
+                        <Chip size="sm" variant="soft" color={project.status === 'archived' ? 'warning' : 'default'}>
+                          {project.status === 'archived' ? '已归档' : PROJECT_ROLE_LABELS[project.my_role]}
+                        </Chip>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isIconOnly
+                          className="size-5 min-w-5"
+                          aria-label={`项目成员与共享：${project.name}`}
+                          onPress={() => {
+                            setModal({ type: 'project_sharing', project })
+                          }}
+                        >
+                          <Users size={12} aria-hidden />
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {selectedProject && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator/80 bg-surface-secondary/35 px-3 py-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-foreground">{selectedProject.name}</span>
+                        <Chip size="sm" variant="soft" color="accent">
+                          我的角色：{PROJECT_ROLE_LABELS[selectedProject.my_role]}
+                        </Chip>
+                        {selectedProject.status === 'archived' && (
+                          <Chip size="sm" variant="soft" color="warning">
+                            已归档（只读）
+                          </Chip>
+                        )}
+                      </div>
+                      {selectedProject.description && (
+                        <p className="mt-0.5 truncate text-muted" title={selectedProject.description}>
+                          {selectedProject.description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => {
+                          setModal({ type: 'project_sharing', project: selectedProject })
+                        }}
+                      >
+                        <Users size={13} aria-hidden />
+                        成员与共享
+                      </Button>
+                      {manage && selectedProject.status === 'active' && selectedProject.can_edit && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onPress={() => {
+                            openNewCanvas(selectedProject.id)
+                          }}
+                        >
+                          <Plus size={13} aria-hidden />
+                          在项目中新建画布
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
       {/* 未保存新建草稿恢复提示条 */}
       {unsavedDraft && (
         <div
@@ -309,7 +626,13 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
           </div>
           <div className="flex items-center gap-1.5">
             {!unsavedDraft.unavailable && (
-              <Button size="sm" variant="primary" onPress={openNewCanvas}>
+              <Button
+                size="sm"
+                variant="primary"
+                onPress={() => {
+                  openNewCanvas()
+                }}
+              >
                 继续编辑
               </Button>
             )}
@@ -474,7 +797,12 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
             </div>
 
             {manage && (
-              <Button variant="primary" onPress={openNewCanvas}>
+              <Button
+                variant="primary"
+                onPress={() => {
+                  openNewCanvas()
+                }}
+              >
                 <Plus size={15} aria-hidden />
                 新建画布
               </Button>
@@ -520,21 +848,25 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
               <GitBranch size={22} aria-hidden />
             </span>
             <h2 className="text-base font-semibold text-foreground">
-              {items.length === 0 ? '还没有保存的分析画布' : '没有匹配的画布或配方'}
+              {workspaceItems.length === 0 && workspaceMode === 'all' ? '还没有保存的分析画布' : '没有匹配的画布或配方'}
             </h2>
             <p className="text-xs text-muted">
-              {items.length === 0
+              {workspaceItems.length === 0 && workspaceMode === 'all'
                 ? '新建一个空白画布开始探索数据，或先在数据集/数据源页面准备分析数据。'
-                : '可以清空搜索关键字或切换全部分类查看。'}
+                : workspaceMode === 'projects' && selectedProject
+                  ? `项目「${selectedProject.name}」下暂无匹配的画布或配方。`
+                  : '可以清空搜索关键字或切换全部工作区与全部分类查看。'}
             </p>
             <div className="mt-1 flex flex-wrap justify-center gap-2">
-              {items.length > 0 ? (
+              {items.length > 0 || workspaceMode !== 'all' || Boolean(query.trim()) || scope !== 'all' ? (
                 <Button
                   size="sm"
                   variant="outline"
                   onPress={() => {
                     setQuery('')
                     setScope('all')
+                    setWorkspaceMode('all')
+                    setSelectedProjectId('')
                   }}
                 >
                   重置筛选
@@ -542,7 +874,12 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
               ) : (
                 <>
                   {manage && (
-                    <Button variant="primary" onPress={openNewCanvas}>
+                    <Button
+                      variant="primary"
+                      onPress={() => {
+                        openNewCanvas()
+                      }}
+                    >
                       <Plus size={15} aria-hidden />
                       创建第一张画布
                     </Button>
@@ -655,6 +992,18 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {item.project_id ? (
+                      <Chip size="sm" variant="soft" color="accent">
+                        <FolderKanban size={11} className="me-1 inline" aria-hidden />
+                        {projectById.get(item.project_id)?.name ?? '所属项目'}
+                      </Chip>
+                    ) : (
+                      projects.length > 0 && (
+                        <Chip size="sm" variant="soft" color="default">
+                          独立分析
+                        </Chip>
+                      )
+                    )}
                     {hasPerson && (
                       <Chip size="sm" variant="soft" color="warning">
                         <Shield size={11} className="me-1 inline" aria-hidden />
@@ -757,11 +1106,18 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
             },
             {
               id: 'type',
-              header: '类型',
+              header: '类型 / 归属',
               cell: ({ item }) => (
-                <Chip size="sm" variant="soft" color={item.is_recipe ? 'accent' : 'default'}>
-                  {item.is_recipe ? '配方' : '画布'}
-                </Chip>
+                <div className="flex flex-wrap items-center gap-1">
+                  <Chip size="sm" variant="soft" color={item.is_recipe ? 'accent' : 'default'}>
+                    {item.is_recipe ? '配方' : '画布'}
+                  </Chip>
+                  {item.project_id ? (
+                    <Chip size="sm" variant="soft" color="accent">
+                      {projectById.get(item.project_id)?.name ?? '所属项目'}
+                    </Chip>
+                  ) : null}
+                </div>
               ),
             },
             {
@@ -876,6 +1232,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
             action.mutate(async () => {
               const res = await grantAnalysisCanvas(modal.item.id, { version: modal.item.version, grants })
               if (res.status !== 200) throw new Error('授权保存失败')
+              await queryClient.invalidateQueries({ queryKey: allCanvasesQueryKey })
               await queryClient.invalidateQueries({ queryKey: canvasesQueryKey })
               closeModal()
             })
@@ -894,6 +1251,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
           submit={() => {
             action.mutate(async () => {
               await deleteAnalysisCanvas(modal.item.id, { version: modal.item.version })
+              await queryClient.invalidateQueries({ queryKey: allCanvasesQueryKey })
               await queryClient.invalidateQueries({ queryKey: canvasesQueryKey })
               setFeedback(`已删除「${modal.item.name}」`)
               closeModal()
@@ -902,6 +1260,35 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
         >
           删除「{modal.item.name}」和协作者授权？此操作无法撤销。
         </Dialog>
+      )}
+
+      {modal?.type === 'create_project' && (
+        <CreateProjectModal
+          tenant={tenant}
+          onClose={closeModal}
+          onCreated={(projectId, createdName) => {
+            setWorkspaceMode('projects')
+            setSelectedProjectId(projectId)
+            setFeedback(`已创建分析项目「${createdName}」`)
+          }}
+        />
+      )}
+
+      {modal?.type === 'project_sharing' && (
+        <ProjectSharingModal
+          project={modal.project}
+          tenant={tenant}
+          onClose={closeModal}
+          onUpdated={(msg) => {
+            if (msg) setFeedback(msg)
+          }}
+          onRevoked={() => {
+            clearAnalysisCaches()
+            setSelectedProjectId('')
+            setModal(null)
+            setFeedback('您的项目或画布访问权限已变更，已清理本地缓存。')
+          }}
+        />
       )}
 
       {modal?.type === 'discard_draft' && (

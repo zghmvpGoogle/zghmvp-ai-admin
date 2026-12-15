@@ -72,6 +72,9 @@ TENANT_NON_GET_READ_OPERATIONS: Mapping[str, TenantNonGetReadMode] = MappingProx
         "cancelTenantApproval": TenantNonGetReadMode.WRITE_GUARD,
         "renameAnalysisDataset": TenantNonGetReadMode.WRITE_GUARD,
         "discardAnalysisDraft": TenantNonGetReadMode.WRITE_GUARD,
+        "createAnalysisNodeComment": TenantNonGetReadMode.WRITE_GUARD,
+        "updateAnalysisNodeComment": TenantNonGetReadMode.WRITE_GUARD,
+        "deleteAnalysisNodeComment": TenantNonGetReadMode.WRITE_GUARD,
         "deriveAnalysisSchema": TenantNonGetReadMode.READ_ONLY,
     }
 )

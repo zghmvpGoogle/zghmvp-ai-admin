@@ -1,20 +1,22 @@
 import { Button } from '@heroui/react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Crosshair, Database, FileSpreadsheet, GitBranch, RotateCcw, TableProperties, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import type { CanvasItem, DatasetItem, Position, RunParameters } from '@/api/generated/model'
+import type { AnalysisProjectItem, CanvasItem, DatasetItem, Position, RunParameters } from '@/api/generated/model'
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
   getListAnalysisCanvasRunsQueryKey,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
+  getListAnalysisProjectsQueryKey,
   grantAnalysisCanvas,
   saveAnalysisCanvas,
   useListAnalysisCanvasRuns,
   useListAnalysisDatasets,
   useListAnalysisNodeTypes,
+  useListAnalysisProjects,
 } from '@/api/generated/react-query/analysis/analysis'
 import { GetAnalysisRun200Response } from '@/api/generated/zod/analysis/analysis.zod'
 import { hasPermission } from '@/components/common/Can'
@@ -69,6 +71,7 @@ import {
   validateDraft,
   type Step,
 } from './model'
+import { NodeCommentsPanel, type NodeCommentCountsSummary } from './NodeCommentsPanel'
 import { NodeEditor } from './NodeEditor'
 import { NodeInspector, type InspectorTab } from './NodeInspector'
 import { NodeLibrary } from './NodeLibrary'
@@ -92,13 +95,21 @@ type ModalState =
 interface CanvasPageProps {
   initialCanvasId?: string
   initialDatasetId?: string
+  initialProjectId?: string
   autoRun?: boolean
   onBackToHub?: () => void
   onCanvasChange: (id?: string) => void
 }
 
 const EMPTY_DATASETS: DatasetItem[] = []
+const EMPTY_PROJECTS: AnalysisProjectItem[] = []
 const EMPTY_VERSIONS: Record<string, number> = {}
+const EMPTY_COMMENT_COUNTS: NodeCommentCountsSummary = {
+  total: 0,
+  unresolved: 0,
+  countsByNode: {},
+  unresolvedByNode: {},
+}
 
 function SourceEntryIcon({ entry }: { entry: Step }) {
   if (entry.type === 'excel')
@@ -111,12 +122,16 @@ function SourceEntryIcon({ entry }: { entry: Step }) {
 export function CanvasPage({
   initialCanvasId,
   initialDatasetId,
+  initialProjectId,
   autoRun = false,
   onBackToHub,
   onCanvasChange,
 }: CanvasPageProps) {
   const session = useStore(sessionManager.store, (s) => s.session)
+  const sessionVersion = useStore(sessionManager.store, (s) => s.sessionVersion)
   const tenant = session?.tenant?.tenant_id ?? null
+  const accountId = session?.account.account_id ?? null
+  const queryClient = useQueryClient()
   const can = (code: string) => hasPermission(session?.permissions, code)
   const canRead = can('analysis:canvas:read')
   const canReadDatasets = can('analysis:dataset:read')
@@ -148,15 +163,33 @@ export function CanvasPage({
     }
   }, [staleCrossTenant, onCanvasChange])
 
-  const query = useListAnalysisDatasets(undefined, {
+  const [store] = useState(createWorkspace)
+  const activeProjectId = useStore(store, (s) => s.saved?.project_id ?? initialProjectId ?? undefined)
+  const datasetParams = useMemo(
+    () => (activeProjectId ? { project_id: activeProjectId } : undefined),
+    [activeProjectId],
+  )
+
+  const query = useListAnalysisDatasets(datasetParams, {
     query: {
-      queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
+      queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(datasetParams), tenant),
       enabled: !!tenant && canReadDatasets,
     },
   })
   const datasets = useMemo(
     () => (canReadDatasets && query.data?.status === 200 ? query.data.data.items : EMPTY_DATASETS),
     [canReadDatasets, query.data],
+  )
+
+  const projectsQuery = useListAnalysisProjects({
+    query: {
+      queryKey: withTenantQueryKey(getListAnalysisProjectsQueryKey(), tenant),
+      enabled: Boolean(tenant && canRead && manage),
+    },
+  })
+  const projects = useMemo(
+    () => (canRead && manage && projectsQuery.data?.status === 200 ? projectsQuery.data.data.items : EMPTY_PROJECTS),
+    [canRead, manage, projectsQuery.data],
   )
 
   const types = useListAnalysisNodeTypes({
@@ -170,12 +203,15 @@ export function CanvasPage({
   const specs = useMemo(() => catalog ?? {}, [catalog])
   const source = specs.dataset
 
-  const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
   const [dismissedEntryNotice, setDismissedEntryNotice] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('props')
+  const [commentCountsState, setCommentCountsState] = useState<{
+    canvasId?: string
+    summary: NodeCommentCountsSummary
+  }>({ summary: EMPTY_COMMENT_COUNTS })
   const [dockAutoExpand, setDockAutoExpand] = useState(0)
   const [dockToggleSignal, setDockToggleSignal] = useState(0)
   const [revealRequest, requestReveal] = useState<{ id: string }>()
@@ -354,6 +390,102 @@ export function CanvasPage({
     },
   })
 
+  const clearAnalysisCaches = useCallback(() => {
+    const predicate = (q: { queryKey: readonly unknown[] }) =>
+      q.queryKey.some((part) => typeof part === 'string' && part.startsWith('/api/v1/tenant/analysis'))
+    void queryClient.cancelQueries({ predicate })
+    queryClient.removeQueries({ predicate })
+  }, [queryClient])
+
+  const handleRevokedAccess = useCallback(() => {
+    if (execution.running) {
+      void execution.cancel()
+    }
+    store.getState().clearRun()
+    store.setState({ schema: {}, sqlPending: undefined })
+    excel.clearAll()
+    setCommentCountsState({ summary: EMPTY_COMMENT_COUNTS })
+    clearAnalysisCaches()
+    announce('访问权限已变更，已清理本地运行结果与查询缓存')
+  }, [announce, clearAnalysisCaches, excel, execution, store])
+
+  // 账号/租户切换或会话重置后立即清理运行结果、内存表格与 TanStack Query 缓存。
+  const identityKey = `${tenant ?? ''}:${accountId ?? ''}:${String(sessionVersion)}`
+  const prevIdentityRef = useRef(identityKey)
+  useEffect(() => {
+    if (prevIdentityRef.current !== identityKey) {
+      prevIdentityRef.current = identityKey
+      store.getState().clearRun()
+      store.setState({ schema: {}, sqlPending: undefined })
+      excel.clearAll()
+      clearAnalysisCaches()
+    }
+  }, [identityKey, clearAnalysisCaches, excel, store])
+
+  useEffect(() => {
+    return sessionManager.subscribeSessionReset(() => {
+      store.getState().clearRun()
+      store.setState({ schema: {}, sqlPending: undefined })
+      excel.clearAll()
+      setCommentCountsState({ summary: EMPTY_COMMENT_COUNTS })
+      clearAnalysisCaches()
+    })
+  }, [clearAnalysisCaches, excel, store])
+
+  // 权限被撤销时立即清理对应的本地结果与查询缓存，禁止依赖旧缓存继续展示或重跑。
+  const prevPermsRef = useRef({ canRead, canReadDatasets, execute })
+  useEffect(() => {
+    const prev = prevPermsRef.current
+    prevPermsRef.current = { canRead, canReadDatasets, execute }
+    if ((prev.canRead && !canRead) || (prev.execute && !execute) || (prev.canReadDatasets && !canReadDatasets)) {
+      if (execution.running) {
+        void execution.cancel()
+      }
+      store.getState().clearRun()
+      store.setState({ schema: {}, sqlPending: undefined })
+      if (!canRead || !execute) excel.clearAll()
+      if (!canRead) {
+        store.getState().open(undefined, false)
+        clearAnalysisCaches()
+      } else {
+        if (!canReadDatasets) {
+          queryClient.removeQueries({
+            predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
+          })
+        }
+        if (!execute) {
+          queryClient.removeQueries({
+            predicate: (q) => q.queryKey.some((part) => typeof part === 'string' && part.includes('/runs')),
+          })
+        }
+      }
+    }
+  }, [canRead, canReadDatasets, execute, clearAnalysisCaches, excel, execution, queryClient, store, tenant])
+
+  // 监听文件数据集输入批次（input_version）更新，及时清理旧结果以便按新批次重跑。
+  const dependencyInputVersionsKey = useMemo(() => {
+    if (!canReadDatasets || query.data?.status !== 200) return ''
+    const pairs: Array<[string, number]> = []
+    for (const rootNode of roots) {
+      if (rootNode.type !== 'dataset' || !rootNode.config.dataset_id) continue
+      const ds = datasets.find((d) => d.id === rootNode.config.dataset_id)
+      if (ds?.input_version != null) pairs.push([ds.id, ds.input_version])
+    }
+    pairs.sort(([a], [b]) => a.localeCompare(b))
+    return pairs.length > 0 ? `${saved?.id ?? ''}:${JSON.stringify(pairs)}` : ''
+  }, [canReadDatasets, query.data, roots, datasets, saved?.id])
+  const prevInputVersionsRef = useRef(dependencyInputVersionsKey)
+  useEffect(() => {
+    const prev = prevInputVersionsRef.current
+    prevInputVersionsRef.current = dependencyInputVersionsKey
+    if (!prev || !dependencyInputVersionsKey || prev === dependencyInputVersionsKey) return
+    const prevCanvas = prev.split(':')[0]
+    const nextCanvas = dependencyInputVersionsKey.split(':')[0]
+    if (prevCanvas !== nextCanvas) return
+    store.getState().clearRun()
+    announce('上游文件数据集已追加新数据批次，已清理旧结果，可重新运行计算最新结果。')
+  }, [dependencyInputVersionsKey, announce, store])
+
   const handleVersionsChanged = useCallback(() => {
     if (execution.running) {
       action.reset()
@@ -495,6 +627,23 @@ export function CanvasPage({
     ],
   )
 
+  const savedNodeIds = useMemo(() => new Set(saved?.definition.nodes.map((n) => n.id) ?? []), [saved])
+
+  const commentCounts =
+    saved?.id && canRead && commentCountsState.canvasId === saved.id ? commentCountsState.summary : EMPTY_COMMENT_COUNTS
+
+  const handleCommentCountsChange = useCallback(
+    (summary: NodeCommentCountsSummary) => {
+      setCommentCountsState({ canvasId: saved?.id, summary })
+    },
+    [saved?.id],
+  )
+
+  const openCommentsTab = useCallback(() => {
+    setInspectorTab('comments')
+    setInspectorOpen(true)
+  }, [])
+
   const toggleAiTab = useCallback(() => {
     if (inspectorOpen && inspectorTab === 'ai') {
       setInspectorOpen(false)
@@ -515,6 +664,11 @@ export function CanvasPage({
   useAnalysisBinding(tenant, saved?.id, bindingEvidence, bindingEditor, bindingContext, locateNode, aiControls)
 
   const error = formatAnalysisActionError(action.error, planSafe ? plan : undefined, catalog)
+  const conflictKind = action.error instanceof ApiError ? action.error.detail?.conflict_kind : undefined
+  const isRunVersionConflict =
+    action.error instanceof ApiError &&
+    action.error.code === 'OBJECT_VERSION_CONFLICT' &&
+    (conflictKind === 'input_version_mismatch' || conflictKind === 'dataset_version_mismatch')
 
   const close = () => {
     show(null)
@@ -578,6 +732,22 @@ export function CanvasPage({
               values,
             })
           if (!item) throw new Error('请先保存画布')
+          const expectedDatasetVersions: Record<string, number> = {}
+          const expectedInputVersions: Record<string, number> = {}
+          let hasMissingDataset = false
+          for (const step of snapshot.current.plan.nodes) {
+            if (step.type !== 'dataset' || !step.config.dataset_id) continue
+            const matchedDs = datasets.find((d) => d.id === step.config.dataset_id)
+            if (!matchedDs) {
+              hasMissingDataset = true
+              break
+            }
+            expectedDatasetVersions[matchedDs.id] = matchedDs.version
+            if (matchedDs.input_version != null) {
+              expectedInputVersions[matchedDs.id] = matchedDs.input_version
+            }
+          }
+          const sendExpected = !hasMissingDataset
           return stream.execute(item.id, {
             excel_inputs: prepared.excel_inputs,
             run_id,
@@ -585,6 +755,12 @@ export function CanvasPage({
             node_id: target,
             port: output,
             parameters: values,
+            ...(sendExpected && Object.keys(expectedDatasetVersions).length > 0
+              ? { expected_dataset_versions: expectedDatasetVersions }
+              : {}),
+            ...(sendExpected && Object.keys(expectedInputVersions).length > 0
+              ? { expected_input_versions: expectedInputVersions }
+              : {}),
           })
         },
         snapshot.mergePort,
@@ -602,9 +778,23 @@ export function CanvasPage({
       if (!candidate && item) void refetchRuns()
     } catch (err) {
       const status = GetAnalysisRun200Response.safeParse(err instanceof ApiError && err.detail?.status)
-      if (id) snapshot.stopRun(id, 'failed', status.success && status.data.run_id === id ? status.data.nodes : [])
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        handleRevokedAccess()
+      } else if (err instanceof ApiError && (err.status === 409 || err.code === 'OBJECT_VERSION_CONFLICT')) {
+        // 上游版本或文件批次冲突时立即清空旧运行结果，并刷新数据集目录等待按新版本重跑。
+        store.getState().clearRun()
+        void queryClient.invalidateQueries({
+          predicate: (q) =>
+            q.queryKey[0] === '/api/v1/tenant/analysis/datasets' ||
+            q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+        })
+      } else if (id) {
+        snapshot.stopRun(id, 'failed', status.success && status.data.run_id === id ? status.data.nodes : [])
+      }
       announce('分析运行失败')
-      if (!candidate && item) void refetchRuns()
+      if (!candidate && item && !(err instanceof ApiError && (err.status === 403 || err.status === 404))) {
+        void refetchRuns()
+      }
       if (err instanceof ApiError) throw err
       throw new Error('运行失败，请检查配置后重试。', { cause: err })
     }
@@ -1008,6 +1198,7 @@ export function CanvasPage({
       !effectiveCanvasId ||
       saved?.id !== effectiveCanvasId ||
       !draftReady ||
+      draftUnavailable ||
       !execute ||
       dirty ||
       blocked ||
@@ -1024,6 +1215,7 @@ export function CanvasPage({
     effectiveCanvasId,
     saved?.id,
     draftReady,
+    draftUnavailable,
     execute,
     dirty,
     blocked,
@@ -1113,6 +1305,17 @@ export function CanvasPage({
     }
   }, [])
 
+  if (session && tenant && !canRead) {
+    return (
+      <section role="alert" className="flex min-h-[320px] flex-col items-center justify-center gap-2 p-6 text-center">
+        <p className="text-base font-semibold text-foreground">暂无画布访问权限</p>
+        <p className="max-w-md text-xs text-muted">
+          当前账号缺少分析画布读取权限，已清理本地运行结果与查询缓存。请联系管理员核对授权。
+        </p>
+      </section>
+    )
+  }
+
   if (catalogLoading) {
     return (
       <p role="status" className="p-4 text-sm text-muted">
@@ -1195,28 +1398,46 @@ export function CanvasPage({
 
   const entryNotice = (() => {
     if (!draftReady || corruptedMessage || conflict || draftError || busy) return undefined
-    if (!effectiveCanvasId && initialDatasetId && plan.nodes.length > 0) {
+    if (!effectiveCanvasId && initialDatasetId && !(canReadDatasets && query.isPending)) {
       const noticeKey = `seed:${initialDatasetId}`
-      const alreadyIncluded = plan.nodes.some((n) => n.type === 'dataset' && n.config.dataset_id === initialDatasetId)
-      if (!alreadyIncluded && dismissedEntryNotice !== noticeKey && !(canReadDatasets && query.isPending)) {
-        const matched = datasets.find((d) => d.id === initialDatasetId)
-        const canAddMatched = Boolean(
-          matched && editable && source?.can_add && plan.nodes.length < 64 && (!matched.person_related || !hasPerson),
-        )
-        return {
-          message: matched
-            ? `已保留未保存的新建画布草稿，未自动替换为所选数据集「${matched.name}」。`
-            : '已保留未保存的新建画布草稿，未自动载入所选数据集。',
-          actionLabel: canAddMatched ? '添加到当前画布' : undefined,
-          onAction:
-            canAddMatched && matched && source
-              ? () => {
-                  add(source, undefined, matched)
-                }
-              : undefined,
-          onDismiss: () => {
-            setDismissedEntryNotice(noticeKey)
-          },
+      const matched = datasets.find((d) => d.id === initialDatasetId)
+      if (plan.nodes.length === 0) {
+        if (dismissedEntryNotice !== noticeKey && (!canReadDatasets || !matched || draftUnavailable)) {
+          return {
+            message: draftUnavailable
+              ? '检测到已失效的新建画布草稿，请先丢弃草稿后再载入所选数据集。'
+              : !canReadDatasets
+                ? '当前账号缺少数据集读取权限，未能自动载入所选数据集。'
+                : '所选数据集不存在或当前账号暂无读取权限，未能自动载入画布。',
+            onDismiss: () => {
+              setDismissedEntryNotice(noticeKey)
+            },
+          }
+        }
+      } else {
+        const alreadyIncluded = plan.nodes.some((n) => n.type === 'dataset' && n.config.dataset_id === initialDatasetId)
+        if (!alreadyIncluded && dismissedEntryNotice !== noticeKey) {
+          const personBlocked = Boolean(matched && matched.person_related && hasPerson)
+          const canAddMatched = Boolean(
+            matched && editable && source?.can_add && plan.nodes.length < 64 && !personBlocked,
+          )
+          return {
+            message: matched
+              ? personBlocked
+                ? `已保留未保存的新建画布草稿；当前画布已包含涉人数据集，未自动追加所选数据集「${matched.name}」。`
+                : `已保留未保存的新建画布草稿，未自动替换为所选数据集「${matched.name}」。`
+              : '已保留未保存的新建画布草稿，未自动载入所选数据集。',
+            actionLabel: canAddMatched ? '添加到当前画布' : undefined,
+            onAction:
+              canAddMatched && matched && source
+                ? () => {
+                    add(source, undefined, matched)
+                  }
+                : undefined,
+            onDismiss: () => {
+              setDismissedEntryNotice(noticeKey)
+            },
+          }
         }
       }
     }
@@ -1240,15 +1461,29 @@ export function CanvasPage({
           },
         }
       }
+      if (draftUnavailable) {
+        return {
+          message: '检测到已失效的个人草稿，已暂停主页触发的自动运行；请先核对或丢弃草稿后再运行。',
+          onDismiss: () => {
+            setDismissedEntryNotice(noticeKey)
+          },
+        }
+      }
       if (dirty) {
+        const canPreviewDraftNode = !blocked && Boolean(node) && Boolean(port)
+        const canSaveAndRun = editable && !saveDisabledReason
         return {
           message: '检测到未保存的个人草稿，已暂停主页触发的自动运行，避免覆盖草稿修改。',
-          actionLabel: !blocked ? '运行当前草稿' : undefined,
-          onAction: !blocked
+          actionLabel: canPreviewDraftNode ? '预览当前草稿节点' : canSaveAndRun ? '保存并运行正式版' : undefined,
+          onAction: canPreviewDraftNode
             ? () => {
-                preview()
+                if (node && port) preview(node.id, port)
               }
-            : undefined,
+            : canSaveAndRun
+              ? () => {
+                  show({ type: 'save', runAfterSave: true })
+                }
+              : undefined,
           onDismiss: () => {
             setDismissedEntryNotice(noticeKey)
           },
@@ -1296,6 +1531,8 @@ export function CanvasPage({
         conflict={conflict}
         pendingDraft={Boolean(pendingDraft)}
         problemCount={problems.length}
+        commentCount={commentCounts.total}
+        unresolvedCommentCount={commentCounts.unresolved}
         running={execution.running}
         cancelling={execution.cancelling}
         runProgress={
@@ -1309,6 +1546,7 @@ export function CanvasPage({
         commands={commands}
         onToggleLibrary={commands.toggleLibrary.run}
         onToggleInspector={commands.toggleInspector.run}
+        onOpenComments={saved ? openCommentsTab : undefined}
         onBackToHub={handleBackToHub}
         onNew={() => {
           requestOpen()
@@ -1362,6 +1600,22 @@ export function CanvasPage({
         dirty={dirty}
         busy={busy}
         error={error}
+        errorAction={
+          isRunVersionConflict && saved
+            ? {
+                label: '刷新并重新加载',
+                onAction: () => {
+                  action.mutate(async () => {
+                    await queryClient.invalidateQueries({
+                      predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
+                    })
+                    await load(saved.id, false, false, { abandon: true })
+                    announce('已刷新画布与数据集最新版本，请重新运行')
+                  })
+                },
+              }
+            : undefined
+        }
         hasModal={Boolean(modal)}
         failed={failed}
         pending={pending}
@@ -1781,6 +2035,21 @@ export function CanvasPage({
                     <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
                   )
                 }
+                unresolvedCommentCount={commentCounts.unresolved}
+                commentsPanel={
+                  <NodeCommentsPanel
+                    canvasId={saved?.id}
+                    tenant={tenant}
+                    plan={plan}
+                    specs={specs}
+                    selectedNodeId={selected || undefined}
+                    savedNodeIds={savedNodeIds}
+                    enabled={canRead}
+                    onLocateNode={locateNode}
+                    onRevoked={handleRevokedAccess}
+                    onCountsChange={handleCommentCountsChange}
+                  />
+                }
                 onCommit={(next, options) => {
                   edit(next, undefined, options)
                 }}
@@ -1947,6 +2216,8 @@ export function CanvasPage({
         <SaveDialog
           {...common}
           item={modal.saveAsNew ? undefined : saved}
+          projects={projects}
+          initialProjectId={modal.saveAsNew ? (saved?.project_id ?? initialProjectId) : initialProjectId}
           title={modal.saveAsNew ? '另存为新画布' : modal.runAfterSave ? '保存并运行正式版' : '保存画布'}
           actionLabel={modal.saveAsNew ? '另存为新画布' : modal.runAfterSave ? '保存并运行' : '保存'}
           initialName={modal.saveAsNew ? (saved?.name ? `${saved.name.slice(0, 74)}（副本）` : '画布副本') : undefined}
@@ -1954,11 +2225,16 @@ export function CanvasPage({
           specs={specs}
           parameters={parameters}
           sql={plan.nodes.filter((n) => n.type === 'sql').filter((n) => sqlPending?.includes(n.id))}
-          submit={(name, is_recipe, confirmed) => {
+          submit={(name, is_recipe, confirmed, selectedProjectId) => {
             action.mutate(async () => {
               const issue = validateDraft(current, specs)
               if (issue) throw new Error(issue)
               const draft_revision = modal.saveAsNew ? undefined : await drafts.flush()
+              const nextProjectId = modal.saveAsNew
+                ? (selectedProjectId ?? undefined)
+                : saved
+                  ? (saved.project_id ?? undefined)
+                  : (selectedProjectId ?? undefined)
               const response = await saveAnalysisCanvas({
                 sql_confirmations: Object.fromEntries(
                   await Promise.all(confirmed.map(async (n) => [n.id, await codeDigest(n.config.sql)] as const)),
@@ -1967,12 +2243,16 @@ export function CanvasPage({
                 draft_revision,
                 id: modal.saveAsNew ? undefined : saved?.id,
                 version: modal.saveAsNew ? undefined : saved?.version,
+                project_id: nextProjectId,
                 name,
                 is_recipe,
                 parameters,
                 definition: plan,
               })
               if (response.status !== 200) throw new Error('保存失败')
+              await queryClient.invalidateQueries({
+                predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+              })
               await load(response.data.id, true, Boolean(modal.runAfterSave), { readDraft: false })
               announce(modal.saveAsNew ? '已另存为新画布' : '画布已正式保存')
             })
