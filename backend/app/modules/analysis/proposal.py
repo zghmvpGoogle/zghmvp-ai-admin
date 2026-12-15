@@ -50,6 +50,8 @@ class Vocabulary:
     columns: dict[str, str]
     parameters: dict[str, str]
     protected: bool
+    department_ref: str | None = None
+    primary_protected: bool | None = None
 
 
 def fingerprint(value: object) -> str:
@@ -122,7 +124,73 @@ def _configure(op: Configure, base: ProposalBase, vocabulary: Vocabulary, identi
     return DraftNode.model_validate(parsed.model_dump(mode="json"))
 
 
-def normalize(base: ProposalBase, batch: ProposalBatch, vocabulary: Vocabulary, *, branch: bool) -> list[Change]:
+def _check_department_proposal(
+    base: ProposalBase,
+    batch: ProposalBatch,
+    vocabulary: Vocabulary,
+    refs: dict[str, str],
+    cut_edges: set[str],
+    removed_nodes: set[str],
+    *,
+    intent: str,
+) -> None:
+    if not vocabulary.department_ref:
+        raise ValueError("当前数据集没有可确认的部门维度")
+    allowed_refs = {vocabulary.department_ref, f"D1.{vocabulary.department_ref}"}
+    primary_protected = vocabulary.protected if vocabulary.primary_protected is None else vocabulary.primary_protected
+    expected_op = "distinct_person" if primary_protected else "count"
+    primary_sources = {
+        n.id
+        for n in base.draft.definition.nodes
+        if n.type == "dataset" and str(n.config.get("dataset_id")) == str(base.dataset_id)
+    }
+    aggregates: set[str] = set()
+    charts: set[str] = set()
+    for op in batch.operations:
+        if not isinstance(op, Configure):
+            continue
+        if isinstance(op.config, Source):
+            primary_sources.add(refs[op.node])
+        elif isinstance(op.config, Summary):
+            if (
+                len(op.config.groups) != 1
+                or op.config.groups[0] not in allowed_refs
+                or op.config.operation != expected_op
+                or op.config.column is not None
+            ):
+                raise ValueError("按部门汇总只能使用主来源已确认的部门维度与对应统计方式")
+            aggregates.add(refs[op.node])
+        elif isinstance(op.config, Chart):
+            if intent == "bar" and (op.config.chart_type != "bar" or op.config.axis not in allowed_refs):
+                raise ValueError("按部门柱状图横轴必须使用主来源已确认的部门维度")
+            charts.add(refs[op.node])
+    if not aggregates or (intent == "bar" and not charts):
+        raise ValueError("缺少按部门汇总或柱状图节点")
+    incoming_sources: dict[str, set[str]] = {node_id: set() for node_id in aggregates | charts}
+    for edge in base.draft.definition.edges:
+        if edge.id in cut_edges or edge.source in removed_nodes or edge.target in removed_nodes:
+            continue
+        if edge.target in incoming_sources:
+            incoming_sources[edge.target].add(edge.source)
+    for op in batch.operations:
+        if isinstance(op, Connect):
+            target = refs[op.target]
+            if target in incoming_sources:
+                incoming_sources[target].add(refs[op.source])
+    if any(
+        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(primary_sources)
+        for node_id in aggregates
+    ):
+        raise ValueError("按部门汇总必须连接当前主来源数据集")
+    if intent == "bar" and any(
+        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(aggregates) for node_id in charts
+    ):
+        raise ValueError("按部门柱状图必须连接本次部门汇总节点")
+
+
+def normalize(
+    base: ProposalBase, batch: ProposalBatch, vocabulary: Vocabulary, *, branch: bool, intent: str | None = None
+) -> list[Change]:
     graph = base.draft.definition
     nodes = {f"N{i}": n for i, n in enumerate(graph.nodes, 1)}
     edges = {f"E{i}": e for i, e in enumerate(graph.edges, 1)}
@@ -173,6 +241,9 @@ def normalize(base: ProposalBase, batch: ProposalBatch, vocabulary: Vocabulary, 
             ordinal=link.ordinal,
         )
         changes.append(Change(kind="edge", before=None, after=edge))
+    if intent in {"summary", "bar"}:
+        removed_edge_ids = {edges[code].id for code in cut}
+        _check_department_proposal(base, batch, vocabulary, refs, removed_edge_ids, removed, intent=intent)
     if len(changes) > 50:
         raise ValueError("关联改动过多")
     # 固定原值快照，不让调用方后续修改图对象同时改变前置条件。

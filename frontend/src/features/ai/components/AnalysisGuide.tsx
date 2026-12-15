@@ -1,5 +1,9 @@
 import { Button } from '@heroui/react'
-import type { AssistantContext } from '@/features/canvas/assistant'
+import {
+  hasConfirmedDepartmentDimension,
+  isDepartmentProposalQuestion,
+  type AssistantContext,
+} from '@/features/canvas/assistant'
 import type { ProposalEditor } from '@/features/canvas/proposal'
 
 interface GuideProps {
@@ -13,9 +17,15 @@ interface GuideProps {
 
 export function AnalysisGuide({ context, editor, locateNode, canAsk, disabled, choose }: GuideProps) {
   const { explanation, title, diagnosis, next, proposal, failedNode } = context
+  const suggestedProposal =
+    editor?.dataset &&
+    proposal &&
+    (!isDepartmentProposalQuestion(proposal) || hasConfirmedDepartmentDimension(editor.dataset))
+      ? proposal
+      : undefined
   const questions = [
     ...(canAsk ? ['解读本次汇总结果', '诊断本次汇总异常', 'M1 占比'] : []),
-    ...(editor?.dataset && proposal ? [proposal] : []),
+    ...(suggestedProposal ? [suggestedProposal] : []),
   ]
   return (
     <section

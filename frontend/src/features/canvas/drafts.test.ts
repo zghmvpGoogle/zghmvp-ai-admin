@@ -302,10 +302,11 @@ describe('工作副本', () => {
       small_groups: 0,
       min_group_size: 5,
     }
+    const initialProps: { versions: Record<string, number> | undefined } = { versions: { [first]: 1 } }
     const { rerender } = renderHook(
-      ({ versions }: { versions: Record<string, number> }) =>
+      ({ versions }) =>
         useDraftSession(store, true, true, versions, false, true, vi.fn(), undefined, { onVersionsChanged }),
-      { initialProps: { versions: { [first]: 1 } } },
+      { initialProps },
     )
     await act(async () => {
       await Promise.resolve()
@@ -323,6 +324,17 @@ describe('工作副本', () => {
     rerender({ versions: { [first]: 2 } })
     expect(onVersionsChanged).toHaveBeenCalledTimes(1)
     expect(store.getState().results).toEqual({})
+
+    // 撤销读权后 versions 变为 undefined，必须触发 onVersionsChanged 并清空旧结果
+    store.setState({ results: { 'root:output': sampleResult } })
+    rerender({ versions: undefined })
+    expect(onVersionsChanged).toHaveBeenCalledTimes(2)
+    expect(store.getState().results).toEqual({})
+
+    // 切入无数据库依赖（空版本对象）再回到已授权版本，不误报版本更新
+    rerender({ versions: {} })
+    rerender({ versions: { [first]: 2 } })
+    expect(onVersionsChanged).toHaveBeenCalledTimes(2)
   })
 
   it('useDraftSession 在 React StrictMode 双重挂载下正常完成初始化且不卡死在 draftReady=false', async () => {

@@ -68,6 +68,7 @@ type NodeKind = Literal[
     "formula",
 ]
 type NodeCode = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
+type FieldCode = Annotated[str, Field(pattern=r"^F[1-9][0-9]?$", max_length=3)]
 
 
 class Fragment(BaseModel):
@@ -259,6 +260,7 @@ class AnalysisTurn:
     retry_limit: int
     anchor: NodeCode | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
+    department_field: str | None = None
     batch: ProposalBatch | DraftCode | None = None
     node_input: AssistantInput | None = None
     input_names: tuple[str, ...] = ()
@@ -295,14 +297,22 @@ class AnalysisTurn:
                 else "新增 output，display 为 table。"
             )
         if self.intent in {"summary", "bar"}:
+            if not self.department_field:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "当前数据集没有可确认的部门维度，请改在画布中按实际业务维度手动添加分组汇总，或选择包含部门维度的数据集。",
+                )
+            field_code = TypeAdapter(FieldCode).validate_python(self.department_field)
             instruction += (
                 "从 D1 的首个 roots 节点新建独立分支，空图才新增 dataset。不要从已有汇总或图表再汇总。"
-                "新增 aggregate，groups 只放 D1 的首个 dimension 代号，protected 为真用 distinct_person，"
-                "否则用 count，省略 column。用 add_edge 连接来源与汇总。"
+                f"新增 aggregate，groups 只放 D1 的已确认部门维度代号 D1.{field_code}（或 {field_code}），"
+                "严禁猜测其他维度；protected 为真用 distinct_person，否则用 count，省略 column。"
+                "用 add_edge 连接来源与汇总。"
             )
             if self.intent == "bar":
                 instruction += (
-                    '再新增 chart，chart_type 为 bar，axis 与分组代号一致，measures 为 ["M1"]，从新增汇总连入。'
+                    f"再新增 chart，chart_type 为 bar，axis 必须为 D1.{field_code}（或 {field_code}），"
+                    'measures 为 ["M1"]，从新增汇总连入。'
                 )
         return instruction
 

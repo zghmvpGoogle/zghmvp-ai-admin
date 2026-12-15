@@ -91,6 +91,11 @@ async def prepare_analysis_chat(
             catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, tenant, canvas_id, base)
         except KeyError, ValueError:
             raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+        if intent in {"summary", "bar"} and not vocabulary.department_ref:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "当前数据集没有可确认的部门维度，请改在画布中按实际业务维度手动添加分组汇总，或选择包含部门维度的数据集。",
+            )
     else:
         catalog, receipt = await analysis_service.analysis_snapshot(
             fresh, tenant, canvas_id, token=token, box=secret_box, clock=deps.clock
@@ -131,6 +136,7 @@ async def prepare_analysis_chat(
         retry_limit=retry_limit,
         anchor=anchor,
         anchor_port=base.anchor_port if base else None,
+        department_field=vocabulary.department_ref if vocabulary else None,
     )
     if base is not None:
         await analysis_service.node_input(fresh, tenant, base, turn, secret_box, settings)

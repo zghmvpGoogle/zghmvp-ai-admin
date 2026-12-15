@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -27,6 +28,7 @@ from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _seed_ai_chat_route,
 )
 from tests.api.test_analysis_chat import ANALYSIS, CHAT
+from tests.api.test_data_sources import _temporary_external_pg_db
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import GOLDEN_ACCOUNT_PASSWORD, build_golden_sample, cleanup_golden_sample
 
@@ -670,4 +672,277 @@ def test_proposal_commit_failure_rolls_back_answer_and_allows_retry(platform_adm
                     }
         finally:
             local.dispose()
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_department_summary_and_bar_reject_non_department_external_and_keep_valid_sources(
+    platform_admin_url: str, tmp_path: Path
+) -> None:
+    """非涉人外表首维不是部门时拒绝按部门提案，保留员工、部门、涉人工号映射表，且纯文件不挂靠无关数据集。"""
+    ext_db_name = f"ext_ai_group_{uuid4().hex[:10]}"
+    with (
+        temporary_platform_database(platform_admin_url) as (_, url),
+        _temporary_external_pg_db(
+            platform_admin_url,
+            db_name=ext_db_name,
+            init_sql=[
+                (
+                    "CREATE TABLE market_quotes "
+                    "(dept_id TEXT NOT NULL, brand TEXT NOT NULL, price NUMERIC(10, 2) NOT NULL)"
+                ),
+                "CREATE TABLE staff_metrics (emp_no TEXT NOT NULL, score NUMERIC(10, 2) NOT NULL)",
+            ],
+        ) as (biz_host, biz_port, biz_db, biz_user, biz_pass),
+    ):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant = sample.tenants["A"]
+        settings = _build_settings(url, tmp_path)
+        asyncio.run(_seed_ai_chat_route(url, enc_key=settings.config_encryption_key.get_secret_value()))
+        requests: list[str] = []
+        current_intent = "summary"
+        current_operations: list[dict[str, Any]] = []
+
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            requests.append(repr(messages))
+            if info.function_tools:
+                return ModelResponse(parts=[ToolCallPart("analysis_propose", {"operations": current_operations})])
+            return ModelResponse(parts=[TextPart(current_intent)])
+
+        app = create_app(settings=settings)
+        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        try:
+            with TestClient(app) as client:
+                headers = _auth(
+                    _login_tenant(
+                        client,
+                        username=tenant.initial_admin_username,
+                        password=GOLDEN_ACCOUNT_PASSWORD,
+                        tenant_id=tenant.tenant_id,
+                    )
+                )
+                ds = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=headers,
+                    json={
+                        "code": "market_ro",
+                        "name": "市场只读库",
+                        "db_kind": "postgresql",
+                        "host": biz_host,
+                        "port": biz_port,
+                        "database_name": biz_db,
+                        "schema_name": "public",
+                        "username": biz_user,
+                        "password": biz_pass,
+                        "ssl_mode": "disable",
+                        "allowed_tables": ["market_quotes", "staff_metrics"],
+                    },
+                )
+                assert ds.status_code == 201, ds.text
+                source_id = str(ds.json()["id"])
+
+                def create_dataset(name: str, definition: dict[str, Any]) -> str:
+                    created = client.post(
+                        ANALYSIS + "/datasets",
+                        headers=headers,
+                        json={"name": name, "definition": definition},
+                    )
+                    assert created.status_code == 200, created.text
+                    return str(created.json()["id"])
+
+                brand_external = create_dataset(
+                    "市场报价外表",
+                    {
+                        "kind": "external",
+                        "external": {
+                            "source_id": source_id,
+                            "table": "market_quotes",
+                            "department_id_column": "dept_id",
+                            "person_related": False,
+                            "columns": {"brand": "dimension", "price": "measure"},
+                        },
+                    },
+                )
+                staff_external = create_dataset(
+                    "员工工号外表",
+                    {
+                        "kind": "external",
+                        "external": {
+                            "source_id": source_id,
+                            "table": "staff_metrics",
+                            "employee_no_column": "emp_no",
+                            "person_related": True,
+                            "columns": {"score": "measure"},
+                        },
+                    },
+                )
+                employees_ds = create_dataset("在职员工", {"kind": "employees"})
+                departments_ds = create_dataset("组织部门", {"kind": "departments"})
+
+                cid = client.post(CHAT, headers=headers, json={}).json()["conversation_id"]
+                chat = f"{CHAT}/{cid}/chat"
+                review_path = f"{ANALYSIS}/proposals/{cid}"
+
+                def build_ops(
+                    group_ref: str, *, operation: str, include_bar: bool, existing_root: bool = False
+                ) -> list[dict[str, Any]]:
+                    ops: list[dict[str, Any]] = []
+                    if not existing_root:
+                        ops.append({"op": "add_node", "node": "N1", "config": {"type": "dataset", "dataset": "D1"}})
+                    ops.extend(
+                        [
+                            {
+                                "op": "add_node",
+                                "node": "N2",
+                                "config": {"type": "aggregate", "groups": [group_ref], "operation": operation},
+                            },
+                            {"op": "add_edge", "source": "N1", "target": "N2"},
+                        ]
+                    )
+                    if include_bar:
+                        ops.extend(
+                            [
+                                {
+                                    "op": "add_node",
+                                    "node": "N3",
+                                    "config": {
+                                        "type": "chart",
+                                        "chart_type": "bar",
+                                        "axis": group_ref,
+                                        "measures": ["M1"],
+                                    },
+                                },
+                                {"op": "add_edge", "source": "N2", "target": "N3"},
+                            ]
+                        )
+                    return ops
+
+                def make_base(dataset_id: str, *, existing_root: bool = False) -> dict[str, Any]:
+                    if existing_root:
+                        return {
+                            "dataset_id": dataset_id,
+                            "workspace_id": str(uuid4()),
+                            "revision": str(uuid4()),
+                            "turn_id": str(uuid4()),
+                            "anchor": "root",
+                            "anchor_port": "output",
+                            "draft": {
+                                "dataset_versions": {dataset_id: 1},
+                                "definition": {
+                                    "schema_version": 2,
+                                    "nodes": [
+                                        {
+                                            "id": "root",
+                                            "type": "dataset",
+                                            "config_version": 1,
+                                            "config": {"dataset_id": dataset_id},
+                                        }
+                                    ],
+                                    "edges": [],
+                                },
+                            },
+                        }
+                    return {
+                        "dataset_id": dataset_id,
+                        "workspace_id": str(uuid4()),
+                        "revision": str(uuid4()),
+                        "turn_id": str(uuid4()),
+                        "initial_version": 1,
+                        "draft": {
+                            "dataset_versions": {},
+                            "definition": {"schema_version": 2, "nodes": [], "edges": []},
+                        },
+                    }
+
+                # 1. 员工、部门与涉人工号映射表均具备真实部门维度：summary/bar 合法流程保持可用且分组列名准确。
+                valid_cases = (
+                    (
+                        employees_ds,
+                        "F1",
+                        "distinct_person",
+                        "department_name",
+                        "按部门统计人数",
+                        "按部门统计人数并画柱状图",
+                    ),
+                    (
+                        departments_ds,
+                        "F1",
+                        "count",
+                        "name",
+                        "按部门统计数量",
+                        "按部门统计数量并画柱状图",
+                    ),
+                    (
+                        staff_external,
+                        "F2",
+                        "distinct_person",
+                        "department_name",
+                        "按部门统计人数",
+                        "按部门统计人数并画柱状图",
+                    ),
+                )
+                for dataset_id, group_ref, operation, expected_group, summary_q, bar_q in valid_cases:
+                    for intent, question in (("summary", summary_q), ("bar", bar_q)):
+                        current_intent = intent
+                        current_operations = build_ops(group_ref, operation=operation, include_bar=intent == "bar")
+                        base = make_base(dataset_id)
+                        resp = client.post(chat, headers=headers, json={"question": question, "proposal": base})
+                        assert resp.status_code == 200, resp.text
+                        assert "data-analysis-proposal" in resp.text, resp.text
+                        review = client.post(review_path, headers=headers, json={"action": "inspect", "base": base})
+                        assert review.status_code == 200, review.text
+                        item = review.json()
+                        assert item["state"] == "ready"
+                        agg = next(n for n in item["candidate"]["nodes"] if n["type"] == "aggregate")
+                        assert agg["config"]["groups"] == [expected_group]
+                        if intent == "bar":
+                            chart = next(n for n in item["candidate"]["nodes"] if n["type"] == "chart")
+                            assert chart["config"]["axis"] == expected_group
+
+                # 2. 纯 Excel 画布草稿不得挂靠后台无关数据集发起提案。
+                excel_base = {
+                    "dataset_id": departments_ds,
+                    "workspace_id": str(uuid4()),
+                    "revision": str(uuid4()),
+                    "turn_id": str(uuid4()),
+                    "draft": {
+                        "dataset_versions": {},
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "file",
+                                    "type": "excel",
+                                    "config_version": 1,
+                                    "config": {"columns": {"brand": "dimension", "price": "measure"}},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                }
+                requests.clear()
+                excel_resp = client.post(
+                    chat, headers=headers, json={"question": "按部门统计数量并画柱状图", "proposal": excel_base}
+                )
+                assert excel_resp.status_code == 422, excel_resp.text
+                assert requests == []
+
+                # 3. 非涉人外表首维为 brand（无真实部门维度）：summary/bar 直接提问必须拒绝，不得把 brand 冒充部门。
+                for intent, question, existing_root in (
+                    ("summary", "按部门统计数量", False),
+                    ("bar", "按部门统计数量并画柱状图", True),
+                ):
+                    requests.clear()
+                    current_intent = intent
+                    current_operations = build_ops(
+                        "F1", operation="count", include_bar=intent == "bar", existing_root=existing_root
+                    )
+                    base = make_base(brand_external, existing_root=existing_root)
+                    resp = client.post(chat, headers=headers, json={"question": question, "proposal": base})
+                    assert resp.status_code == 422, resp.text
+                    assert resp.json()["code"] == "VALIDATION_FAILED"
+                    assert requests == []
+                    inspect_resp = client.post(review_path, headers=headers, json={"action": "inspect", "base": base})
+                    assert inspect_resp.status_code == 404
+        finally:
             asyncio.run(cleanup_golden_sample(sample))

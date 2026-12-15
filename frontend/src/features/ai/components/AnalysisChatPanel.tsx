@@ -3,9 +3,13 @@ import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { ProposalBase } from '@/api/generated/model'
 import { contentOf } from '@/features/canvas/drafts'
-import type { Draft } from '@/features/canvas/model'
+import { createWorkspace, type Draft } from '@/features/canvas/model'
 import { captureBase, type ProposalEditor } from '@/features/canvas/proposal'
-import type { AssistantContext } from '@/features/canvas/assistant'
+import {
+  hasConfirmedDepartmentDimension,
+  isDepartmentProposalQuestion,
+  type AssistantContext,
+} from '@/features/canvas/assistant'
 import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
 import { AnalysisGuide } from './AnalysisGuide'
 import { ProposalCard, type NodeTarget, type Ticket } from './ProposalCard'
@@ -40,6 +44,8 @@ interface SlashCommandItem {
   readonly label: string
   readonly prompt: string
 }
+
+const EMPTY_WORKSPACE = createWorkspace()
 
 const PROPOSAL_PATTERNS = [
   /^(?:起草|生成|写)?sql(?:按(?:部门|维度))?(?:统计(?:人数|数量|记录数)|计数)?$/i,
@@ -139,10 +145,16 @@ function Conversation({
 }) {
   const answers = useAnalysisAnswers(evidence)
   const client = useQueryClient()
+  const hasNodes = useStore(editor?.store ?? EMPTY_WORKSPACE, (s) => s.current.plan.nodes.length > 0)
   const [datasetId, setDatasetId] = useState('')
   const dataset =
     editor?.dataset ??
-    (editor?.datasets.length === 1 ? editor.datasets[0] : editor?.datasets.find((d) => d.id === datasetId))
+    (hasNodes
+      ? undefined
+      : editor?.datasets.length === 1
+        ? editor.datasets[0]
+        : editor?.datasets.find((d) => d.id === datasetId))
+  const hasDepartmentDimension = hasConfirmedDepartmentDimension(dataset)
   const [ticket, setTicket] = useState<Ticket>()
   const sending = useRef<Ticket | undefined>(undefined)
   const received = useRef(false)
@@ -223,7 +235,7 @@ function Conversation({
   const canAddPython = Boolean(editor?.specs.python?.can_add)
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
     const list: SlashCommandItem[] = []
-    if (dataset) {
+    if (dataset && hasDepartmentDimension) {
       list.push(
         dataset.person_related
           ? { command: '/按部门统计人数', label: '按部门统计人数并画柱状图', prompt: '按部门统计人数并画柱状图' }
@@ -254,7 +266,7 @@ function Conversation({
       list.push({ command: '/解读结果', label: '解读本次汇总结果', prompt: '解读本次汇总结果' })
     }
     return list
-  }, [canvasId, dataset, hasEditorDataset, canAddPython, evidence])
+  }, [canvasId, dataset, hasDepartmentDimension, hasEditorDataset, canAddPython, evidence])
 
   const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : null
   const matchingSlashCommands = useMemo(() => {
@@ -313,6 +325,18 @@ function Conversation({
     if (wantsProposal && editor?.blocked) {
       clearError()
       setFailure('草稿同步未完成或页面正在处理操作，暂不能发起改图提案，但可继续只读问答。')
+      return
+    }
+    if (!target && wantsProposal && hasNodes && !dataset) {
+      clearError()
+      setFailure('当前画布未绑定可用数据库数据集，暂不能发起改图提案，请在画布中按实际字段手动编排。')
+      return
+    }
+    if (!target && dataset && !hasDepartmentDimension && isDepartmentProposalQuestion(text)) {
+      clearError()
+      setFailure(
+        '当前数据集没有可确认的部门维度，请改在画布中按实际业务维度手动添加分组汇总，或选择包含部门维度的数据集。',
+      )
       return
     }
     setPending(true)
@@ -468,7 +492,7 @@ function Conversation({
             : '打开或保存画布后可询问结构。'}
         模型仅接收受控指令、代号和获准的汇总事实。
       </p>
-      {editor && !editor.dataset && editor.datasets.length > 1 && (
+      {editor && !hasNodes && !editor.dataset && editor.datasets.length > 1 && (
         <ProSelect
           aria-label="提案数据集"
           placeholder="为提案选择数据集"
@@ -498,7 +522,7 @@ function Conversation({
         {!messages.length && (
           <div className="flex flex-col items-start gap-2">
             {[
-              ...(dataset && !context
+              ...(dataset && hasDepartmentDimension && !context
                 ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图']
                 : []),
               ...(editor?.dataset
