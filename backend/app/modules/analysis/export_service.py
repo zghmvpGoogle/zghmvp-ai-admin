@@ -103,6 +103,8 @@ from app.modules.analysis.validation import (
     analysis_limits,
     authorized_sources,
     canvas_access,
+    code_contributing_sources,
+    combine_contributing_sources,
     dataset_versions,
     has_permission,
     invalid_plan,
@@ -604,6 +606,89 @@ async def _evaluate_source_for_export(
     )
 
 
+def _required_extra_operations_by_source(graph: PlanGraph) -> dict[UUID, tuple[str, ...]]:
+    """按目标导出子图拓扑计算每个依赖来源数据集实际必须具备的额外操作许可（combine、code）。"""
+    code_ids = code_contributing_sources(graph)
+    combine_ids = combine_contributing_sources(graph)
+    dep_ids = {node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)}
+    result: dict[UUID, tuple[str, ...]] = {}
+    for ds_id in dep_ids:
+        ops: list[str] = []
+        if ds_id in combine_ids:
+            ops.append("combine")
+        if ds_id in code_ids:
+            ops.append("code")
+        result[ds_id] = tuple(ops)
+    return result
+
+
+def _resolve_snapshot_extra_operations_by_source(ev: Mapping[str, Any]) -> dict[UUID, tuple[str, ...]] | None:
+    """从导出证据中的 plan_snapshot 与 sources 快照还原各来源所需额外操作（combine/code）；
+    快照缺失或损坏时 fail-closed 返回 None。
+    """
+    raw_plan = ev.get("plan_snapshot")
+    node_id = ev.get("node_id")
+    if not isinstance(raw_plan, Mapping) or not isinstance(node_id, str) or not node_id:
+        return None
+    try:
+        plan = Plan.model_validate(raw_plan)
+        _, sub_graph = _extract_target_subplan(plan, node_id)
+    except ValueError, AppError:
+        return None
+    by_source: dict[UUID, set[str]] = {
+        ds_id: set(ops) for ds_id, ops in _required_extra_operations_by_source(sub_graph).items()
+    }
+    for snap in ev.get("sources") or ():
+        if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
+            continue
+        try:
+            ds_id = UUID(str(snap["dataset_id"]))
+        except ValueError:
+            return None
+        recorded = snap.get("required_operations")
+        if isinstance(recorded, list):
+            extra = {str(op) for op in recorded if str(op) in {"combine", "code"}}
+            by_source.setdefault(ds_id, set()).update(extra)
+    return {ds_id: tuple(sorted(ops)) for ds_id, ops in by_source.items()}
+
+
+async def _verify_extra_operations_cover_scope(
+    ctx: TenantContext,
+    db: AsyncSession,
+    dataset: AnalysisDataset,
+    *,
+    definition: dto.DatasetDefinition,
+    project_id: UUID | None,
+    extra_operations: Sequence[str],
+    baseline_scope_detail: Mapping[str, Any],
+    uses_legacy_object_grants: bool,
+) -> tuple[bool, str | None]:
+    """核验调用者当前对每个额外所需操作（combine/code）的授权是否完整覆盖目标基线行列与字段范围。"""
+    if not extra_operations:
+        return True, None
+    if uses_legacy_object_grants:
+        if "combine" in extra_operations:
+            return False, "combine_operation_revoked"
+        return True, None
+    all_cols = all_columns_for_definition(definition)
+    for op in extra_operations:
+        op_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=project_id,
+            required_operation=op,
+            all_columns=all_cols,
+        )
+        if not op_access.allowed:
+            return False, f"{op}_operation_revoked"
+        op_eff_depts = await _effective_department_ids_for_dataset(ctx, db, definition, op_access)
+        op_scope_detail = _serialize_row_scope_detail(op_access, op_eff_depts)
+        if not _is_row_scope_at_least(op_scope_detail, baseline_scope_detail):
+            return False, f"{op}_scope_narrowed"
+    return True, None
+
+
 async def _org_match_scope_status(
     ctx: TenantContext,
     db: AsyncSession,
@@ -653,10 +738,13 @@ async def _caller_covers_export_baseline(
     source_cache: dict[tuple[UUID, UUID | None], _EvaluatedSource | None],
     org_cache: dict[tuple[bool, bool], dict[str, Any]],
 ) -> bool:
-    """判定非发起人当前实时数据权限（来源读/执行权、行级范围、字段级别与 Q56 组织范围）是否完整覆盖导出基线。"""
+    """判定非发起人当前实时数据权限（读/执行、code/combine、行范围、字段级别与 Q56 组织范围）是否覆盖导出基线。"""
     ev = record.evidence_json or {}
     snap_sources = ev.get("sources")
     if not isinstance(snap_sources, list) or not snap_sources:
+        return False
+    extra_ops_by_source = _resolve_snapshot_extra_operations_by_source(ev)
+    if extra_ops_by_source is None:
         return False
 
     for snap in snap_sources:
@@ -694,6 +782,24 @@ async def _caller_covers_export_baseline(
         snap_scope_detail = snap.get("row_scope_detail") or {}
         if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
             return False
+
+        extra_ops = extra_ops_by_source.get(ds_id, ())
+        if extra_ops:
+            ds_obj = await db.get(AnalysisDataset, ds_id)
+            if ds_obj is None:
+                return False
+            op_ok, _ = await _verify_extra_operations_cover_scope(
+                ctx,
+                db,
+                ds_obj,
+                definition=evaluated.definition,
+                project_id=project_id,
+                extra_operations=extra_ops,
+                baseline_scope_detail=snap_scope_detail,
+                uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+            )
+            if not op_ok:
+                return False
 
     covers_org, _ = await _org_match_scope_status(ctx, db, ev, scope_cache=org_cache)
     return covers_org
@@ -831,6 +937,7 @@ def _render_xlsx_with_evidence(
             "input_version": src.get("input_version"),
             "row_scope_mode": src.get("row_scope_mode"),
             "row_scope_signature": src.get("row_scope_signature"),
+            "required_operations": src.get("required_operations"),
             "field_levels": src.get("field_levels"),
         }
         evidence_rows.append(
@@ -1136,6 +1243,7 @@ async def create_analysis_export(
         )
 
     dep_dataset_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
+    extra_ops_by_source = _required_extra_operations_by_source(graph)
     evaluated_sources: list[_EvaluatedSource] = []
     evaluated_by_id: dict[UUID, _EvaluatedSource] = {}
     for ds_id in dep_dataset_ids:
@@ -1154,6 +1262,22 @@ async def create_analysis_export(
                 ErrorCode.PERMISSION_DENIED,
                 "缺少依赖来源数据集的导出权限，无法生成可复核导出",
                 detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
+            )
+        op_ok, op_reason = await _verify_extra_operations_cover_scope(
+            ctx,
+            db,
+            ds,
+            definition=evaluated.definition,
+            project_id=canvas.project_id,
+            extra_operations=extra_ops_by_source.get(ds_id, ()),
+            baseline_scope_detail=evaluated.row_scope_detail,
+            uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+        )
+        if not op_ok:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集缺少目标子图所需的组合或代码授权，无法生成可复核导出",
+                detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_denied"},
             )
         evaluated_sources.append(evaluated)
         evaluated_by_id[ds_id] = evaluated
@@ -1225,6 +1349,7 @@ async def create_analysis_export(
             "row_scope_mode": src.policy_access.row_scope_mode.value,
             "row_scope_signature": src.row_scope_signature,
             "row_scope_detail": src.row_scope_detail,
+            "required_operations": sorted({"run", "export", *extra_ops_by_source.get(src.dataset_id, ())}),
             "field_levels": {col: lvl.value for col, lvl in src.field_levels.items()},
         }
         for src in evaluated_sources
@@ -1319,6 +1444,22 @@ async def create_analysis_export(
                 ErrorCode.PERMISSION_DENIED,
                 "依赖来源数据集导出范围或字段策略已收窄，请重试",
                 detail={"dataset_id": str(ds_id), "reason": "export_scope_narrowed"},
+            )
+        op_ok, op_reason = await _verify_extra_operations_cover_scope(
+            ctx,
+            db,
+            ds,
+            definition=rechecked.definition,
+            project_id=live_canvas.project_id,
+            extra_operations=extra_ops_by_source.get(ds_id, ()),
+            baseline_scope_detail=orig_src.row_scope_detail,
+            uses_legacy_object_grants=rechecked.policy_access.uses_legacy_object_grants,
+        )
+        if not op_ok:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集所需组合或代码授权已变更或收窄，请重试",
+                detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_revoked"},
             )
     if org_match_scope.get("has_org_match"):
         covers_org, _ = await _org_match_scope_status(ctx, db, {"org_match_scope": org_match_scope})
@@ -1603,8 +1744,20 @@ async def download_analysis_export(
             error_code=ErrorCode.EXPORT_STALE,
             message="导出记录缺少来源依据，无法完成下载前授权复核",
         )
+    extra_ops_by_source = _resolve_snapshot_extra_operations_by_source(ev)
+    if extra_ops_by_source is None:
+        await _commit_download_denial(
+            fresh_ctx,
+            db,
+            platform,
+            record=record,
+            reason="missing_plan_evidence",
+            error_code=ErrorCode.EXPORT_STALE,
+            message="导出记录缺少完整计划快照依据，无法完成下载前操作授权复核",
+        )
 
     assert isinstance(snap_sources, list)
+    assert extra_ops_by_source is not None
     for snap in snap_sources:
         ds_id = UUID(str(snap["dataset_id"]))
         ds = await db.get(AnalysisDataset, ds_id)
@@ -1681,6 +1834,28 @@ async def download_analysis_export(
                 reason="row_scope_narrowed",
                 error_code=ErrorCode.PERMISSION_DENIED,
                 message="您的数据访问范围已收窄，旧导出文件不可继续下载，请按当前权限重新生成",
+            )
+
+        # 核对目标子图实际依赖的 code / combine 操作许可仍完整覆盖原导出行列与字段范围
+        op_ok, op_reason = await _verify_extra_operations_cover_scope(
+            fresh_ctx,
+            db,
+            ds,
+            definition=evaluated.definition,
+            project_id=canvas.project_id,
+            extra_operations=extra_ops_by_source.get(ds_id, ()),
+            baseline_scope_detail=snap_scope_detail,
+            uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+        )
+        if not op_ok:
+            await _commit_download_denial(
+                fresh_ctx,
+                db,
+                platform,
+                record=record,
+                reason=op_reason or "operation_revoked",
+                error_code=ErrorCode.PERMISSION_DENIED,
+                message="导出依赖来源所需的代码或组合授权已撤销或收窄，旧导出文件不可继续下载，请重新生成",
             )
 
     # 核对 Q56 组织匹配可见范围未被收窄

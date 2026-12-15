@@ -605,6 +605,33 @@ def _grants_cover_all(
     return all(_grants_cover_grant(candidates, target) for target in targets)
 
 
+def _grants_cover_grant_with_fields(
+    candidates: Sequence[EffectiveAllowGrant],
+    target: EffectiveAllowGrant,
+) -> bool:
+    """保守判定候选授权集合在每一条贡献行与每一个可见字段等级上均覆盖目标授权项。"""
+    if not _grants_cover_grant(candidates, target):
+        return False
+    for col, target_lvl in target.field_levels.items():
+        if target_lvl is FieldPolicyLevel.HIDE:
+            continue
+        col_covering = [
+            cg
+            for cg in candidates
+            if is_field_level_at_least(cg.field_levels.get(col, FieldPolicyLevel.HIDE), target_lvl)
+        ]
+        if not _grants_cover_grant(col_covering, target):
+            return False
+    return True
+
+
+def _grants_cover_all_with_fields(
+    candidates: Sequence[EffectiveAllowGrant],
+    targets: Sequence[EffectiveAllowGrant],
+) -> bool:
+    return all(_grants_cover_grant_with_fields(candidates, target) for target in targets)
+
+
 def _intersect_row_groups(a: RowScopeFilterGroup, b: RowScopeFilterGroup) -> RowScopeFilterGroup | None:
     """计算两组 AND 业务限行条件的精确交集；任意列交集为空返回 None。"""
     map_a: dict[str, frozenset[str]] = {flt.column: frozenset(flt.values) for flt in a.filters}
@@ -688,12 +715,16 @@ def _assemble_effective_access(
     else:
         return _deny_assembled("unknown_row_scope")
 
-    # 操作授权仅在所有实际贡献行均获准该操作时生效（防止仅 A 区可 combine/code/export 却作用于 A+B）
+    # 操作授权仅在所有实际贡献行及其可见字段等级均获准该操作时生效
+    # （防止跨策略把隐藏/脱敏列的 code/combine 借用到同行的明文列）
     effective_ops = frozenset(
-        op for op in ANALYSIS_OPERATIONS if _grants_cover_all([g for g in grants if op in g.allowed_operations], grants)
+        op
+        for op in ANALYSIS_OPERATIONS
+        if _grants_cover_all_with_fields([g for g in grants if op in g.allowed_operations], grants)
     )
 
-    # 模型访问档位取覆盖全部贡献行的最高档位（例如 B 区 none + A 区 detail -> 合并结果必须为 none）
+    # 模型访问档位取覆盖全部贡献行及可见字段等级的最高档位
+    # （例如宽授权隐藏 price + 个人华东明文 none -> 合并结果必须为 none）
     best_model = DatasetModelAccessLevel.NONE
     for candidate_lvl in (
         DatasetModelAccessLevel.DETAIL,
@@ -702,7 +733,7 @@ def _assemble_effective_access(
         DatasetModelAccessLevel.SCHEMA,
     ):
         covering = [g for g in grants if MODEL_ACCESS_RANK[g.model_access_level] >= MODEL_ACCESS_RANK[candidate_lvl]]
-        if _grants_cover_all(covering, grants):
+        if _grants_cover_all_with_fields(covering, grants):
             best_model = candidate_lvl
             break
 
@@ -878,20 +909,7 @@ def access_covers_baseline(
     base_grants = baseline.effective_grants
     if not cur_grants or not base_grants:
         return False
-    for bg in base_grants:
-        if not _grants_cover_grant(cur_grants, bg):
-            return False
-        for col, b_lvl in bg.field_levels.items():
-            if b_lvl is FieldPolicyLevel.HIDE:
-                continue
-            cur_at_least = [
-                cg
-                for cg in cur_grants
-                if is_field_level_at_least(cg.field_levels.get(col, FieldPolicyLevel.HIDE), b_lvl)
-            ]
-            if not _grants_cover_grant(cur_at_least, bg):
-                return False
-    return True
+    return _grants_cover_all_with_fields(cur_grants, base_grants)
 
 
 async def evaluate_dataset_access(
