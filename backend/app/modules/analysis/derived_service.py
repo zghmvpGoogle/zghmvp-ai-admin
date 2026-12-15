@@ -382,42 +382,15 @@ async def _recheck_live_sources_before_commit(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效，无法保存派生数据集")
-        rechecked, denied_reason = await export_service._evaluate_source_for_export(
+        await export_service._reverify_consumed_source_before_commit(
             ctx,
             db,
-            ds,
+            dataset=ds,
+            orig_eval=prepared.evaluated_by_id[ds_id],
             project_id=live_canvas.project_id,
             require_export_operation=False,
-        )
-        if rechecked is None:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集运行权限已变更，请重试",
-                detail={"dataset_id": str(ds_id), "reason": denied_reason or "run_denied"},
-            )
-        orig_src = prepared.evaluated_by_id[ds_id]
-        if not export_service._is_row_scope_at_least(rechecked.row_scope_detail, orig_src.row_scope_detail):
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集行级范围或字段策略已收窄，请重试",
-                detail={"dataset_id": str(ds_id), "reason": "run_scope_narrowed"},
-            )
-        op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
-            ctx,
-            db,
-            ds,
-            definition=rechecked.definition,
-            project_id=live_canvas.project_id,
             extra_operations=prepared.extra_ops_by_source.get(ds_id, ()),
-            baseline_scope_detail=orig_src.row_scope_detail,
-            uses_legacy_object_grants=rechecked.policy_access.uses_legacy_object_grants,
         )
-        if not op_ok:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集所需组合或代码授权已变更或收窄，请重试",
-                detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_revoked"},
-            )
     if prepared.org_match_scope.get("has_org_match"):
         covers_org, _ = await export_service._org_match_scope_status(
             ctx, db, {"org_match_scope": prepared.org_match_scope}

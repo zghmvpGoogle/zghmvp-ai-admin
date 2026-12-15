@@ -1284,41 +1284,15 @@ async def publish_static_report(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效，请重试")
-        rechecked, denied_reason = await export_service._evaluate_source_for_export(
+        await export_service._reverify_consumed_source_before_commit(
             ctx,
             db,
-            ds,
+            dataset=ds,
+            orig_eval=orig_eval,
             project_id=src_project_id,
             require_export_operation=True,
-        )
-        if rechecked is None:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集导出权限已变更，请重试",
-                detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
-            )
-        if not export_service._is_row_scope_at_least(rechecked.row_scope_detail, orig_eval.row_scope_detail):
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集访问范围或字段策略已收窄，请重试",
-                detail={"dataset_id": str(ds_id), "reason": "export_scope_narrowed"},
-            )
-        op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
-            ctx,
-            db,
-            ds,
-            definition=rechecked.definition,
-            project_id=src_project_id,
             extra_operations=extra_ops,
-            baseline_scope_detail=orig_eval.row_scope_detail,
-            uses_legacy_object_grants=rechecked.policy_access.uses_legacy_object_grants,
         )
-        if not op_ok:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集所需代码或组合授权已撤销或收窄，请重试",
-                detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_revoked"},
-            )
 
     for org_scope in org_match_scopes:
         covers_org, _ = await export_service._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})

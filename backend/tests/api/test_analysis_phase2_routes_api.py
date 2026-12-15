@@ -17,21 +17,28 @@ import base64
 import io
 import json
 import secrets
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
+from typing import Protocol
 from uuid import UUID
 
 import polars as pl
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import create_engine, func, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
-from app.db.tenant.analysis import AnalysisDerivedSnapshot, AnalysisReportSnapshot
+from app.db.tenant.analysis import AnalysisDerivedSnapshot, AnalysisExport, AnalysisReportSnapshot
 from app.db.tenant.audit import TenantAuditEvent
 from app.main import create_app
+from app.modules.analysis import export_service as analysis_export_service
+from app.modules.analysis import reports_service as analysis_reports_service
 from app.tenancy import dispose_all_tenant_engines
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
@@ -1583,6 +1590,14 @@ def test_phase2_astra_blockers_pinned_lineage_export_propagation_and_snapshot_re
                     ).status_code
                     == 403
                 )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/publish",
+                        headers=admin_h,
+                        json={"version": 1, "publish_note": "上游 export 行收窄不应发布"},
+                    ).status_code
+                    == 403
+                )
 
                 # 2c：通过部门授予 A 全量 run（plain），仅通过员工授予 A 的 export 字段 revenue 降级为 mask
                 _put_policies(
@@ -1632,6 +1647,14 @@ def test_phase2_astra_blockers_pinned_lineage_export_propagation_and_snapshot_re
                         f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1/export",
                         headers=admin_h,
                         params={"export_format": "json"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/publish",
+                        headers=admin_h,
+                        json={"version": 1, "publish_note": "上游 export 列降级不应发布"},
                     ).status_code
                     == 403
                 )
@@ -2086,6 +2109,350 @@ def test_phase2_astra_blockers_pinned_lineage_export_propagation_and_snapshot_re
                     json={"version": 1},
                 )
                 assert missing_ev_nested.status_code == 403, missing_ev_nested.text
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_and_export(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """第二阶段 Astra R2 并发 TOCTOU 回归：
+    静态报告发布与可复核导出在计算完成、进入租户写守卫前被另一请求切源（A->B）刷新派生集并撤 A 全权或仅撤 export：
+    1. 两条写前路径按本次实际消费的历史快照版本重验，均返回 403 且绝不返回旧业务行（1000/500）；
+    2. 拒绝后库中无新增静态快照或导出记录、磁盘无新增导出文件；
+    3. 即使 A/B 权限均保留，若写前派生快照版本已并发更新，也以 409 中止并要求重试，不落盘陈旧快照。
+    """
+    storage_root = tmp_path / "phase2_toctou_r2"
+    storage_root.mkdir()
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, platform_url):
+        sample = asyncio.run(build_golden_sample(platform_url))
+        try:
+            settings = Settings(
+                app_env=AppEnv.TEST,
+                platform_database_url=SecretStr(platform_url),
+                migration_database_url=SecretStr(platform_url),
+                token_signing_key=SecretStr(secrets.token_hex(32)),
+                config_encryption_key=SecretStr(generate_encryption_key()),
+                file_storage_root=storage_root,
+                file_delivery_mode=FileDeliveryMode.DIRECT,
+            )
+            app_instance = create_app(settings=settings)
+            tenant_a = sample.tenants["A"]
+            tenant_id_str = str(tenant_a.tenant_id)
+            tenant_db_url = (
+                make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+            )
+
+            def _db_counts() -> tuple[int, int]:
+                eng = create_engine(tenant_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        snap_cnt = int(conn.execute(select(func.count(AnalysisReportSnapshot.id))).scalar_one())
+                        exp_cnt = int(conn.execute(select(func.count(AnalysisExport.id))).scalar_one())
+                        return snap_cnt, exp_cnt
+                finally:
+                    eng.dispose()
+
+            def _count_disk_files() -> int:
+                return sum(1 for p in storage_root.rglob("*") if p.is_file())
+
+            with TestClient(app_instance) as client, TestClient(app_instance) as peer_client:
+                admin_h = _login(client, username=tenant_a.initial_admin_username, tenant_id=tenant_id_str)
+                peer_h = _login(peer_client, username=tenant_a.initial_admin_username, tenant_id=tenant_id_str)
+                me_r = client.get("/api/v1/session/me", headers=admin_h)
+                assert me_r.status_code == 200, me_r.text
+                admin_emp_id = str(me_r.json()["employee"]["employee_id"])
+
+                ds_a = _upload_csv_dataset(
+                    client,
+                    admin_h,
+                    name="TOCTOU源表A",
+                    csv_text="channel,month,revenue\neast,2026-01,1000\nwest,2026-01,500\n",
+                )
+                ds_b = _upload_csv_dataset(
+                    client,
+                    admin_h,
+                    name="TOCTOU源表B",
+                    csv_text="channel,month,revenue\neast,2026-01,2000\nwest,2026-01,800\n",
+                )
+                ds_a_id, ds_b_id = str(ds_a["id"]), str(ds_b["id"])
+                ds_vers: dict[str, int] = {ds_a_id: 1, ds_b_id: 1}
+
+                def _put_pol(
+                    c: TestClient,
+                    h: dict[str, str],
+                    ds_id: str,
+                    policies: list[dict[str, object]],
+                ) -> None:
+                    r = c.put(
+                        f"/api/v1/tenant/analysis/datasets/{ds_id}/policies",
+                        headers=h,
+                        json={"version": ds_vers[ds_id], "policies": policies},
+                    )
+                    assert r.status_code == 200, r.text
+                    ds_vers[ds_id] += 1
+
+                def _full_allow() -> dict[str, object]:
+                    return {
+                        "grantee_type": "employee",
+                        "grantee_id": admin_emp_id,
+                        "effect": "allow",
+                        "row_scope_mode": "all_rows",
+                        "allowed_operations": ["read", "run", "edit", "combine", "code", "export"],
+                        "model_access_level": "none",
+                    }
+
+                def _run_only_allow() -> dict[str, object]:
+                    return {
+                        "grantee_type": "employee",
+                        "grantee_id": admin_emp_id,
+                        "effect": "allow",
+                        "row_scope_mode": "all_rows",
+                        "allowed_operations": ["read", "run", "combine", "code"],
+                        "model_access_level": "none",
+                    }
+
+                _put_pol(client, admin_h, ds_a_id, [_full_allow()])
+                _put_pol(client, admin_h, ds_b_id, [_full_allow()])
+
+                c_src_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "并发源画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "n1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_a_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_src_r.status_code == 200, c_src_r.text
+                c_src_id = str(c_src_r.json()["id"])
+                c_src_ver = 1
+
+                d_r = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "并发派生集D",
+                        "canvas_id": c_src_id,
+                        "canvas_version": c_src_ver,
+                        "node_id": "n1",
+                        "port": "output",
+                    },
+                )
+                assert d_r.status_code == 200, d_r.text
+                ds_d_id = str(d_r.json()["id"])
+                ds_vers[ds_d_id] = int(d_r.json()["version"])
+
+                c_down_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "并发下游画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "d1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_d_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_down_r.status_code == 200, c_down_r.text
+                c_down_id = str(c_down_r.json()["id"])
+
+                rep_r = client.post(
+                    "/api/v1/tenant/analysis/reports",
+                    headers=admin_h,
+                    json={
+                        "title": "并发发布测试报告",
+                        "mode": "static",
+                        "blocks": [
+                            {
+                                "block_id": "b1",
+                                "block_type": "canvas_table",
+                                "title": "渠道营收",
+                                "canvas_id": c_down_id,
+                                "node_id": "d1",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_r.status_code == 200, rep_r.text
+                rep_id = str(rep_r.json()["id"])
+
+                def _switch_src_and_refresh(target_ds_id: str) -> None:
+                    nonlocal c_src_ver
+                    upd = peer_client.post(
+                        "/api/v1/tenant/analysis/canvases",
+                        headers=peer_h,
+                        json={
+                            "id": c_src_id,
+                            "version": c_src_ver,
+                            "name": "并发源画布",
+                            "definition": {
+                                "schema_version": 2,
+                                "nodes": [
+                                    {
+                                        "id": "n1",
+                                        "type": "dataset",
+                                        "config_version": 1,
+                                        "config": {"dataset_id": target_ds_id},
+                                    }
+                                ],
+                                "edges": [],
+                            },
+                        },
+                    )
+                    assert upd.status_code == 200, upd.text
+                    c_src_ver = int(upd.json()["version"])
+                    ref = peer_client.post(
+                        f"/api/v1/tenant/analysis/derived-datasets/{ds_d_id}/refresh",
+                        headers=peer_h,
+                        json={"expected_version": ds_vers[ds_d_id]},
+                    )
+                    assert ref.status_code == 200, ref.text
+                    ds_vers[ds_d_id] = int(ref.json()["version"])
+
+                class _HttpResp(Protocol):
+                    @property
+                    def status_code(self) -> int: ...
+                    @property
+                    def text(self) -> str: ...
+
+                def _run_interleaved(
+                    *,
+                    target_module: ModuleType,
+                    action_fn: Callable[[], _HttpResp],
+                    new_a_policies: list[dict[str, object]],
+                    expected_status: int,
+                ) -> None:
+                    orig_guard = target_module.enter_tenant_write_guard
+                    reached = threading.Event()
+                    release = threading.Event()
+                    triggered = {"done": False}
+
+                    async def _paused_guard(*args: object, **kwargs: object) -> object:
+                        if not triggered["done"]:
+                            triggered["done"] = True
+                            reached.set()
+                            assert release.wait(timeout=15), "并发协调信号超时"
+                        return await orig_guard(*args, **kwargs)
+
+                    result_box: dict[str, _HttpResp] = {}
+
+                    def _worker() -> None:
+                        result_box["resp"] = action_fn()
+
+                    snap_before, exp_before = _db_counts()
+                    with monkeypatch.context() as mp:
+                        mp.setattr(target_module, "enter_tenant_write_guard", _paused_guard)
+                        t = threading.Thread(target=_worker)
+                        t.start()
+                        assert reached.wait(timeout=15), "请求未进入写前守卫暂停点"
+                        try:
+                            # 另一请求把源画布切到 B、刷新派生集 D，并修改 A 的权限
+                            _switch_src_and_refresh(ds_b_id)
+                            _put_pol(peer_client, peer_h, ds_a_id, new_a_policies)
+                            files_after_refresh = _count_disk_files()
+                        finally:
+                            release.set()
+                        t.join(timeout=20)
+                        assert not t.is_alive(), "并发请求线程未按期结束"
+
+                    resp = result_box["resp"]
+                    assert resp.status_code == expected_status, resp.text
+                    assert "1000" not in resp.text
+                    assert "500" not in resp.text
+                    snap_after, exp_after = _db_counts()
+                    assert snap_after == snap_before
+                    assert exp_after == exp_before
+                    assert _count_disk_files() == files_after_refresh
+
+                # 1. 静态报告发布写前并发切源到 B + 撤销 A 全部权限 -> 403 且零旧数据/零新快照
+                _run_interleaved(
+                    target_module=analysis_reports_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/reports/{rep_id}/publish",
+                        headers=admin_h,
+                        json={"version": 1, "publish_note": "并发撤全权不应发布"},
+                    ),
+                    new_a_policies=[],
+                    expected_status=403,
+                )
+
+                # 还原 A 全权并切回 A 刷新 D
+                _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
+                _switch_src_and_refresh(ds_a_id)
+
+                # 2. 静态报告发布写前并发切源到 B + 仅撤销 A 的 export（保留 run）-> 403 且零旧数据/零新快照
+                _run_interleaved(
+                    target_module=analysis_reports_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/reports/{rep_id}/publish",
+                        headers=admin_h,
+                        json={"version": 1, "publish_note": "并发撤export不应发布"},
+                    ),
+                    new_a_policies=[_run_only_allow()],
+                    expected_status=403,
+                )
+
+                # 还原 A 全权并切回 A 刷新 D
+                _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
+                _switch_src_and_refresh(ds_a_id)
+
+                # 3. 可复核导出写前并发切源到 B + 撤销 A 全部权限 -> 403 且零新导出记录/零磁盘导出文件
+                _run_interleaved(
+                    target_module=analysis_export_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_down_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                    ),
+                    new_a_policies=[],
+                    expected_status=403,
+                )
+
+                # 还原 A 全权并切回 A 刷新 D
+                _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
+                _switch_src_and_refresh(ds_a_id)
+
+                # 4. 可复核导出写前并发切源到 B + 仅撤销 A 的 export（保留 run）-> 403 且零新导出记录/零磁盘文件
+                _run_interleaved(
+                    target_module=analysis_export_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_down_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                    ),
+                    new_a_policies=[_run_only_allow()],
+                    expected_status=403,
+                )
+
+                # 还原 A 全权并切回 A 刷新 D
+                _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
+                _switch_src_and_refresh(ds_a_id)
+
+                # 5. 权限不变但派生集在写前被并发刷新至新版本 -> 409 OBJECT_VERSION_CONFLICT 且不落陈旧快照
+                _run_interleaved(
+                    target_module=analysis_reports_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/reports/{rep_id}/publish",
+                        headers=admin_h,
+                        json={"version": 1, "publish_note": "并发版本漂移应409重试"},
+                    ),
+                    new_a_policies=[_full_allow()],
+                    expected_status=409,
+                )
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
