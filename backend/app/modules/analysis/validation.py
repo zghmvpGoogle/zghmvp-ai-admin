@@ -64,10 +64,12 @@ from app.engine.analytics.nodes import (
     LOCAL_EXCEL_DOMAIN,
     DatasetNode,
     ExcelNode,
+    JoinNode,
     Node,
     PythonNode,
     SourceNode,
     SqlNode,
+    UnionNode,
     registry,
 )
 from app.engine.analytics.org_match import OrgMatchError
@@ -597,6 +599,7 @@ async def _load(
     project_id: UUID | None = None,
     policy_override: EffectiveDatasetAccess | None = None,
     require_code_operation: bool = False,
+    require_combine_operation: bool = False,
 ) -> tuple[View, Limits]:
     row = await db.get(AnalysisDataset, dataset_id)
     if row is None or not has_permission(ctx, ANALYSIS_DATASET_READ):
@@ -632,10 +635,12 @@ async def _load(
     if not readable(ctx, definition, policy_access=policy_access):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
 
-    # 数据集级 code 操作授权核验：非旧对象授权数据集流向 SQL/Python 节点前必须逐源核准 code，
-    # 且仅当 code 策略完整覆盖当前有效行列范围时放行（防止靠分流、改名或跨区交叠绕过）。
+    # 数据集级 code / combine 操作授权核验：非旧对象授权数据集流向 SQL/Python 或跨来源组合前，
+    # 必须证明目标操作授权完整覆盖当前有效行列范围与可见字段等级（防止同行隐藏/脱敏与明文跨策略拼接）。
+    is_person_source = bool(definition.external and definition.external.employee_no_column) or kind == "employees"
     if policy_access.uses_legacy_object_grants:
         can_code = True
+        can_combine_op = True
     else:
         can_code = "code" in policy_access.allowed_operations
         if require_code_operation and not can_code:
@@ -650,6 +655,20 @@ async def _load(
             can_code = code_access.allowed and access_covers_baseline(code_access, policy_access)
         if require_code_operation and not can_code and not structure_only:
             raise AppError(ErrorCode.PERMISSION_DENIED, "缺少依赖来源数据集的代码分析权限（code）")
+
+        can_combine_op = "combine" in policy_access.allowed_operations
+        if require_combine_operation and not can_combine_op:
+            combine_access = await evaluate_dataset_access(
+                db,
+                ctx=ctx,
+                dataset=row,
+                target_project_id=project_id,
+                required_operation="combine",
+                all_columns=all_cols,
+            )
+            can_combine_op = combine_access.allowed and access_covers_baseline(combine_access, policy_access)
+        if require_combine_operation and not can_combine_op and not structure_only and not is_person_source:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "所选数据源缺少跨来源组合授权（combine），无法关联或追加合并")
     if binding := definition.external:
         frame, allowed = await external_view(
             ctx,
@@ -685,7 +704,7 @@ async def _load(
             DatasetRowScopeMode.ALL_ROWS,
             DatasetRowScopeMode.BUSINESS_KEY,
         }:
-            can_combine = "combine" in policy_access.allowed_operations
+            can_combine = can_combine_op
             return _input(
                 ctx,
                 frame.select(fields),
@@ -698,12 +717,8 @@ async def _load(
                 code_allowed=can_code,
                 restricted=_policy_restricted(policy_access),
             )
-        can_combine = (
-            True if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations)
-        )
-        can_cross = (
-            False if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations)
-        )
+        can_combine = True if policy_access.uses_legacy_object_grants else can_combine_op
+        can_cross = False if policy_access.uses_legacy_object_grants else can_combine_op
         return _input(
             ctx,
             frame.select(fields),
@@ -740,7 +755,7 @@ async def _load(
             preserve_internal_columns=(ROW_DEPARTMENT,),
         )
         selected = [*file_fields, ROW_DEPARTMENT]
-        can_combine = "combine" in policy_access.allowed_operations
+        can_combine = can_combine_op
         return _input(
             ctx,
             filtered.select(selected),
@@ -779,16 +794,8 @@ async def _load(
                 preserve_internal_columns=preserve,
             )
         selected = [*builtin_fields, *((key, DEPARTMENT_KEY, DEPARTMENT_MATCH) if key else (ROW_DEPARTMENT,))]
-        can_combine = (
-            False
-            if key
-            else (True if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations))
-        )
-        can_cross = (
-            False
-            if (key or policy_access.uses_legacy_object_grants)
-            else ("combine" in policy_access.allowed_operations)
-        )
+        can_combine = False if key else (True if policy_access.uses_legacy_object_grants else can_combine_op)
+        can_cross = False if (key or policy_access.uses_legacy_object_grants) else can_combine_op
         return _input(
             ctx,
             struct_frame.select(selected),
@@ -851,16 +858,8 @@ async def _load(
         )
         allowed = frozenset(frame[dept_col].unique().to_list())
     selected = [*builtin_fields, *(("person_key", DEPARTMENT_KEY, DEPARTMENT_MATCH) if person else (ROW_DEPARTMENT,))]
-    can_combine = (
-        False
-        if person
-        else (True if policy_access.uses_legacy_object_grants else ("combine" in policy_access.allowed_operations))
-    )
-    can_cross = (
-        False
-        if (person or policy_access.uses_legacy_object_grants)
-        else ("combine" in policy_access.allowed_operations)
-    )
+    can_combine = False if person else (True if policy_access.uses_legacy_object_grants else can_combine_op)
+    can_cross = False if (person or policy_access.uses_legacy_object_grants) else can_combine_op
     return _input(
         ctx,
         frame.select(selected),
@@ -938,7 +937,7 @@ async def authorized_dependencies(
     return personal
 
 
-def _code_contributing_sources(graph: PlanGraph) -> set[UUID]:
+def code_contributing_sources(graph: PlanGraph) -> set[UUID]:
     """回溯计算流向任一 SQL/Python 代码节点的全部上游数据集编号（穿透分流、改名、组合等任意算子）。"""
     nodes_by_id = {node.id: node for node in graph.order}
     todo = [node.id for node in graph.order if isinstance(node, SqlNode | PythonNode)]
@@ -956,6 +955,31 @@ def _code_contributing_sources(graph: PlanGraph) -> set[UUID]:
                 dataset_ids.add(src_node.source_id)
             todo.append(src_id)
     return dataset_ids
+
+
+def combine_contributing_sources(graph: PlanGraph) -> set[UUID]:
+    """计算参与任一跨来源关联/追加组合节点（JoinNode/UnionNode，来源数 > 1）的全部上游数据集编号。"""
+    node_sources: dict[str, set[UUID]] = {}
+    node_datasets: dict[str, set[UUID]] = {}
+    combine_dataset_ids: set[UUID] = set()
+    for node in graph.order:
+        if isinstance(node, DatasetNode):
+            node_sources[node.id] = {node.source_id}
+            node_datasets[node.id] = {node.config.dataset_id}
+        elif isinstance(node, ExcelNode):
+            node_sources[node.id] = {node.source_id}
+            node_datasets[node.id] = set()
+        else:
+            srcs: set[UUID] = set()
+            ds_ids: set[UUID] = set()
+            for edge in graph.inputs.get(node.id, ()):
+                srcs.update(node_sources.get(edge.source, ()))
+                ds_ids.update(node_datasets.get(edge.source, ()))
+            node_sources[node.id] = srcs
+            node_datasets[node.id] = ds_ids
+            if isinstance(node, JoinNode | UnionNode) and len(srcs) > 1:
+                combine_dataset_ids.update(ds_ids)
+    return combine_dataset_ids
 
 
 async def authorized_sources(
@@ -977,7 +1001,8 @@ async def authorized_sources(
         raise AppError(ErrorCode.VALIDATION_FAILED, "请仅为本次运行所需的 Excel 节点选择文件")
     if request and sum(map(len, request.excel_inputs.values())) > 16 * 1024**2:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "本次 Excel 输入总量过大，请减少文件或行数")
-    code_sources = _code_contributing_sources(graph)
+    code_sources = code_contributing_sources(graph)
+    combine_sources = combine_contributing_sources(graph)
     views: dict[UUID, View] = {}
     for node in graph.order:
         if isinstance(node, DatasetNode) and node.source_id not in views:
@@ -992,6 +1017,7 @@ async def authorized_sources(
                 project_id=project_id,
                 policy_override=(policy_overrides or {}).get(node.source_id),
                 require_code_operation=node.source_id in code_sources,
+                require_combine_operation=node.source_id in combine_sources,
             )
         elif isinstance(node, ExcelNode):
             fields: dict[str, Classification] = dict(node.config.columns)
@@ -1100,6 +1126,7 @@ async def load_canvas(
 
 
 _PERMISSION_ISSUE_MESSAGES: dict[str, str] = {
+    "code_forbidden": "缺少依赖来源数据集的代码分析权限（code）",
     "combine_forbidden": "所选数据源缺少跨来源组合授权（combine），无法关联或追加合并",
     "org_match_employee_denied": "经办工号匹配需要员工读取权限（user:employee:read）",
     "org_match_department_denied": "部门或当前主部门匹配需要部门读取权限（org:department:read）",

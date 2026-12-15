@@ -83,6 +83,7 @@ from app.modules.analysis.model_access import (
     SourceAccessInput,
     TenantModelTierGrants,
     ensure_model_target_authorized,
+    min_model_access_level,
     parse_model_access_level,
     resolve_effective_model_access,
     select_qualified_model_candidate,
@@ -695,11 +696,23 @@ async def analysis_snapshot_with_access(
             if not fields:
                 continue
             is_person_related = binding.person_related if binding else definition.kind == "employees"
+            effective_policy_model = policy_access.model_access_level
+            if summary_ready and not policy_access.uses_legacy_object_grants:
+                run_access = await evaluate_dataset_access(
+                    db,
+                    ctx=ctx,
+                    dataset=row,
+                    target_project_id=target_project_id,
+                    required_operation="run",
+                    all_columns=all_cols,
+                )
+                run_model_level = run_access.model_access_level if run_access.allowed else DatasetModelAccessLevel.NONE
+                effective_policy_model = min_model_access_level(effective_policy_model, run_model_level)
             source_access_inputs.append(
                 SourceAccessInput(
                     source_id=f"dataset:{row.id}",
                     source_kind=definition.kind,
-                    policy_model_access_level=policy_access.model_access_level,
+                    policy_model_access_level=effective_policy_model,
                     has_explicit_policy=not policy_access.uses_legacy_object_grants,
                     uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
                     person_related=is_person_related,

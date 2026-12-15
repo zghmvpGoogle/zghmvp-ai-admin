@@ -31,6 +31,7 @@ from sqlalchemy.pool import NullPool
 
 from app.ai.analysis import Facts
 from app.auth.analysis_access import (
+    access_covers_baseline,
     apply_dataset_row_and_field_policy,
     evaluate_policies_in_memory,
     intersect_dataset_access,
@@ -1516,3 +1517,730 @@ def test_blocker4_business_join_propagates_code_allowed_false_unit() -> None:
     limits = Limits(threshold=5, memory_mb=128, threads=1, timeout_seconds=5.0, max_rows=1000)
     out = engine_combine(node, [EngineState(left_view), EngineState(right_view)], limits)
     assert out.view.code_allowed is False
+
+
+def test_r2_blocker_a_same_row_hide_and_mask_overlap_blocks_ops_and_model_unit() -> None:
+    """R2 阻塞项 A 单元回归：同一行隐藏/脱敏与明文交叠时，绝不得跨策略借用 code、combine 或模型档位。"""
+    ds_id = uuid4()
+    emp_id = uuid4()
+    dept_id = uuid4()
+    proj_id = uuid4()
+
+    # 1. 部门整表隐藏 price（含 combine/code/export + detail）+ 个人华东明文（仅 read/run/export + none）
+    p_dept_hide = _make_policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.DEPARTMENT,
+        grantee_id=dept_id,
+        row_scope_mode=DatasetRowScopeMode.ALL_ROWS,
+        field_policies={"price": "hide"},
+        allowed_operations=["read", "run", "combine", "code", "export"],
+        model_access_level=DatasetModelAccessLevel.DETAIL,
+    )
+    p_emp_plain = _make_policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        row_scope_mode=DatasetRowScopeMode.BUSINESS_KEY,
+        row_scope_config={"column": "city", "values": ["华东一城"]},
+        field_policies={},
+        allowed_operations=["read", "run", "export"],
+        model_access_level=DatasetModelAccessLevel.NONE,
+    )
+    run_hide = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_dept_hide, p_emp_plain],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=None,
+        required_operation="run",
+        all_columns=("city", "price"),
+    )
+    assert run_hide.allowed is True
+    assert "combine" not in run_hide.allowed_operations
+    assert "code" not in run_hide.allowed_operations
+    assert "export" in run_hide.allowed_operations
+    assert run_hide.model_access_level is DatasetModelAccessLevel.NONE
+
+    code_only = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_dept_hide, p_emp_plain],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=None,
+        required_operation="code",
+        all_columns=("city", "price"),
+    )
+    combine_only = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_dept_hide, p_emp_plain],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=None,
+        required_operation="combine",
+        all_columns=("city", "price"),
+    )
+    assert access_covers_baseline(code_only, run_hide) is False
+    assert access_covers_baseline(combine_only, run_hide) is False
+
+    # 2. 全局隐藏 price + 项目个人明文交叠：同样不得借用 combine/code/模型档位
+    p_global_hide = _make_policy(
+        dataset_id=ds_id,
+        project_id=None,
+        grantee_type=ObjectGrantGranteeType.DEPARTMENT,
+        grantee_id=dept_id,
+        row_scope_mode=DatasetRowScopeMode.ALL_ROWS,
+        field_policies={"price": "hide"},
+        allowed_operations=["read", "run", "combine", "code", "export"],
+        model_access_level=DatasetModelAccessLevel.DETAIL,
+    )
+    p_proj_plain = _make_policy(
+        dataset_id=ds_id,
+        project_id=proj_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        row_scope_mode=DatasetRowScopeMode.BUSINESS_KEY,
+        row_scope_config={"column": "city", "values": ["华东一城"]},
+        field_policies={},
+        allowed_operations=["read", "run", "export"],
+        model_access_level=DatasetModelAccessLevel.NONE,
+    )
+    proj_run_hide = evaluate_policies_in_memory(
+        dataset_project_id=proj_id,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_global_hide, p_proj_plain],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=proj_id,
+        required_operation="run",
+        all_columns=("city", "price"),
+    )
+    assert proj_run_hide.allowed is True
+    assert "combine" not in proj_run_hide.allowed_operations
+    assert "code" not in proj_run_hide.allowed_operations
+    assert proj_run_hide.model_access_level is DatasetModelAccessLevel.NONE
+
+    # 3. 同一行脱敏（mask）+ 明文（plain）交叠（含部门/个人与全局/项目）
+    p_dept_mask = _make_policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.DEPARTMENT,
+        grantee_id=dept_id,
+        row_scope_mode=DatasetRowScopeMode.ALL_ROWS,
+        field_policies={"price": "mask"},
+        allowed_operations=["read", "run", "combine", "code", "export"],
+        model_access_level=DatasetModelAccessLevel.DETAIL,
+    )
+    run_mask = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_dept_mask, p_emp_plain],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=None,
+        required_operation="run",
+        all_columns=("city", "price"),
+    )
+    assert run_mask.allowed is True
+    assert "combine" not in run_mask.allowed_operations
+    assert "code" not in run_mask.allowed_operations
+    assert run_mask.model_access_level is DatasetModelAccessLevel.NONE
+
+    # 3b. 经模型访问统一判定器验证：同行 hide/mask 与明文交叠后，structure_proposal 与 summary_qa 均拒绝且不外发
+    detail_model = ModelAccessCandidate(
+        model_id=uuid4(),
+        model_name="primary-detail",
+        provider_code="dashscope_cn",
+        tenant_authorized=True,
+        tenant_max_level=DatasetModelAccessLevel.DETAIL,
+        is_backup=False,
+    )
+    for overlap_access in (run_hide, proj_run_hide, run_mask):
+        for purpose in ("structure_proposal", "summary_qa"):
+            selected, decision = select_qualified_model_candidate(
+                [detail_model],
+                sources=[
+                    SourceAccessInput(
+                        source_id=f"dataset:{ds_id}",
+                        source_kind="file",
+                        policy_model_access_level=overlap_access.model_access_level,
+                        has_explicit_policy=True,
+                        uses_legacy_object_grants=False,
+                        person_related=False,
+                    )
+                ],
+                purpose=purpose,
+                tenant_allowed_levels=list(DatasetModelAccessLevel),
+            )
+            assert selected is None
+            assert decision.allowed is False
+            assert decision.denied_reason == "policy_tier_insufficient"
+
+    p_proj_plain_schema = _make_policy(
+        dataset_id=ds_id,
+        project_id=proj_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        row_scope_mode=DatasetRowScopeMode.BUSINESS_KEY,
+        row_scope_config={"column": "city", "values": ["华东一城"]},
+        field_policies={},
+        allowed_operations=["read", "run"],
+        model_access_level=DatasetModelAccessLevel.SCHEMA,
+    )
+    proj_run_mask = evaluate_policies_in_memory(
+        dataset_project_id=proj_id,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_dept_mask, p_proj_plain_schema],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=proj_id,
+        required_operation="run",
+        all_columns=("city", "price"),
+    )
+    assert proj_run_mask.allowed is True
+    assert "combine" not in proj_run_mask.allowed_operations
+    assert "code" not in proj_run_mask.allowed_operations
+    assert proj_run_mask.model_access_level is DatasetModelAccessLevel.SCHEMA
+
+    # 4. 对照组：宽授权本身已给明文与全部操作/summary 时，叠加更窄的脱敏策略不会误拦截
+    p_broad_plain = _make_policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.DEPARTMENT,
+        grantee_id=dept_id,
+        row_scope_mode=DatasetRowScopeMode.ALL_ROWS,
+        field_policies={},
+        allowed_operations=["read", "run", "combine", "code", "export"],
+        model_access_level=DatasetModelAccessLevel.SUMMARY,
+    )
+    p_narrow_mask = _make_policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        row_scope_mode=DatasetRowScopeMode.BUSINESS_KEY,
+        row_scope_config={"column": "city", "values": ["华东一城"]},
+        field_policies={"price": "mask"},
+        allowed_operations=["read", "run"],
+        model_access_level=DatasetModelAccessLevel.NONE,
+    )
+    run_superset = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[p_broad_plain, p_narrow_mask],
+        employee_id=emp_id,
+        direct_depts={dept_id},
+        ancestor_depts={dept_id},
+        target_project_id=None,
+        required_operation="run",
+        all_columns=("city", "price"),
+    )
+    assert run_superset.allowed is True
+    assert {"combine", "code", "export"} <= run_superset.allowed_operations
+    assert run_superset.model_access_level is DatasetModelAccessLevel.SUMMARY
+
+
+def test_r2_blockers_a_and_b_same_row_stitching_and_export_op_revocation_api(
+    platform_admin_url: str,
+) -> None:
+    """R2 阻塞项 A & B 真实 PG18 HTTP 端到端回归：
+    - A：同一行隐藏/脱敏与明文交叠时，执行、预览、导出组合与 SQL 代码均 403；
+    - B：单撤 code、单撤 combine 或收窄 code 字段可见性后旧导出不可下载（403），未用这些操作的普通导出仍可下载（200）。
+    """
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key())
+
+        mgr_acc = sample.accounts["李华"]
+        mgr_emp_id = mgr_acc.employee_ids_by_tenant["A"]
+        analyst_acc = sample.accounts["赵磊"]
+        analyst_emp_id = analyst_acc.employee_ids_by_tenant["A"]
+        peer_acc = sample.accounts["张明"]
+        peer_emp_id = peer_acc.employee_ids_by_tenant["A"]
+        dept_s1 = tenant_a.departments["sales_1"]
+        dept_s2 = tenant_a.departments["sales_2"]
+
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=mgr_emp_id,
+            department_id=dept_s1,
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+            ],
+        )
+        for emp_id in (analyst_emp_id, peer_emp_id):
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=emp_id,
+                department_id=dept_s1,
+                permission_codes=[ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE],
+            )
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                mgr_headers = _auth(_login_tenant(client, username=mgr_acc.username, tenant_id=tenant_a.tenant_id))
+                a1_headers = _auth(_login_tenant(client, username=analyst_acc.username, tenant_id=tenant_a.tenant_id))
+                peer_headers = _auth(_login_tenant(client, username=peer_acc.username, tenant_id=tenant_a.tenant_id))
+
+                f1_resp = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=mgr_headers,
+                    json={
+                        "name": "R2价格表",
+                        "original_filename": "r2_prices.csv",
+                        "batch_label": "批1",
+                        "xlsx": _b64("city,price\n华东一城,10\n华北二城,90\n"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "city", "kind": "dimension"},
+                            {"index": 2, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert f1_resp.status_code == 200, f1_resp.text
+                f1_id = f1_resp.json()["id"]
+
+                f2_resp = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=mgr_headers,
+                    json={
+                        "name": "R2权重表",
+                        "original_filename": "r2_weights.csv",
+                        "batch_label": "批1",
+                        "xlsx": _b64("city,weight\n华东一城,1\n华北二城,2\n"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "city", "kind": "dimension"},
+                            {"index": 2, "name": "weight", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert f2_resp.status_code == 200, f2_resp.text
+                f2_id = f2_resp.json()["id"]
+
+                def _put_policies(ds_id: str, policies: list[dict[str, object]]) -> int:
+                    cur = client.get(f"{ANALYSIS}/datasets/{ds_id}/policies", headers=mgr_headers)
+                    assert cur.status_code == 200, cur.text
+                    put = client.put(
+                        f"{ANALYSIS}/datasets/{ds_id}/policies",
+                        headers=mgr_headers,
+                        json={"version": cur.json()["version"], "policies": policies},
+                    )
+                    assert put.status_code == 200, put.text
+                    return int(
+                        client.get(f"{ANALYSIS}/datasets/{ds_id}/policies", headers=mgr_headers).json()["version"]
+                    )
+
+                full_mgr_policy: dict[str, object] = {
+                    "project_id": None,
+                    "grantee_type": "employee",
+                    "grantee_id": str(mgr_emp_id),
+                    "effect": "allow",
+                    "row_scope_mode": "all_rows",
+                    "row_scope_config": {},
+                    "field_policies": {},
+                    "allowed_operations": ["read", "run", "combine", "code", "export"],
+                    "model_access_level": "summary",
+                }
+                _put_policies(f1_id, [full_mgr_policy])
+                _put_policies(
+                    f2_id,
+                    [
+                        full_mgr_policy,
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(analyst_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine", "code", "export"],
+                            "model_access_level": "summary",
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(peer_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine"],
+                            "model_access_level": "summary",
+                        },
+                    ],
+                )
+
+                pipeline = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "s1", "type": "dataset", "config_version": 1, "config": {"dataset_id": f1_id}},
+                        {"id": "s2", "type": "dataset", "config_version": 1, "config": {"dataset_id": f2_id}},
+                        {
+                            "id": "sp",
+                            "type": "split",
+                            "config_version": 1,
+                            "config": {"column": "price", "op": "ge", "value": 0},
+                        },
+                        {
+                            "id": "sel",
+                            "type": "select_rename",
+                            "config_version": 1,
+                            "config": {"columns": {"city": "region", "price": "amt"}},
+                        },
+                        {
+                            "id": "jn",
+                            "type": "join",
+                            "config_version": 1,
+                            "config": {"left_key": "region", "right_key": "city", "how": "left"},
+                        },
+                        {
+                            "id": "sq",
+                            "type": "sql",
+                            "config_version": 1,
+                            "config": {"sql": 'SELECT sum("amt") FROM dataset', "code_source": "user"},
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "s1",
+                            "source_port": "output",
+                            "target": "sp",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e2",
+                            "source": "sp",
+                            "source_port": "matched",
+                            "target": "sel",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e3",
+                            "source": "sel",
+                            "source_port": "output",
+                            "target": "jn",
+                            "target_port": "left",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e4",
+                            "source": "s2",
+                            "source_port": "output",
+                            "target": "jn",
+                            "target_port": "right",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e5",
+                            "source": "jn",
+                            "source_port": "output",
+                            "target": "sq",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                cv = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=mgr_headers,
+                    json={"name": "R2复核画布", "definition": pipeline},
+                )
+                assert cv.status_code == 200, cv.text
+                canvas_id = cv.json()["id"]
+                grant_cv = client.put(
+                    f"{ANALYSIS}/canvases/{canvas_id}/grants",
+                    headers=mgr_headers,
+                    json={
+                        "version": 1,
+                        "grants": [
+                            {"grantee_type": "employee", "grantee_id": str(analyst_emp_id), "access_level": "read"},
+                            {"grantee_type": "employee", "grantee_id": str(peer_emp_id), "access_level": "read"},
+                        ],
+                    },
+                )
+                assert grant_cv.status_code == 200, grant_cv.text
+                canvas_ver = grant_cv.json()["version"]
+
+                # --- Part A：同一行 hide/mask 与 plain 交叠，严禁借用 combine/code ---
+                for broad_field_level in ("hide", "mask"):
+                    f1_ver = _put_policies(
+                        f1_id,
+                        [
+                            full_mgr_policy,
+                            {
+                                "project_id": None,
+                                "grantee_type": "department",
+                                "grantee_id": str(dept_s2),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "row_scope_config": {},
+                                "field_policies": {"price": broad_field_level},
+                                "allowed_operations": ["read", "run", "combine", "code", "export"],
+                                "model_access_level": "summary",
+                            },
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(analyst_emp_id),
+                                "effect": "allow",
+                                "row_scope_mode": "business_key",
+                                "row_scope_config": {"column": "city", "values": ["华东一城"]},
+                                "field_policies": {},
+                                "allowed_operations": ["read", "run", "export"],
+                                "model_access_level": "none",
+                            },
+                        ],
+                    )
+                    f2_ver = client.get(f"{ANALYSIS}/datasets/{f2_id}/policies", headers=mgr_headers).json()["version"]
+
+                    for node_id in ("sq", "jn"):
+                        r_exec = client.post(
+                            f"{ANALYSIS}/canvases/{canvas_id}/execute",
+                            headers=a1_headers,
+                            json={"run_id": str(uuid4()), "version": canvas_ver, "node_id": node_id, "port": "output"},
+                        )
+                        assert r_exec.status_code == 403, f"{broad_field_level}/{node_id}: {r_exec.text}"
+
+                        r_exp = client.post(
+                            f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                            headers=a1_headers,
+                            json={
+                                "version": canvas_ver,
+                                "node_id": node_id,
+                                "port": "output",
+                                "export_format": "csv",
+                            },
+                        )
+                        assert r_exp.status_code == 403, f"{broad_field_level}/{node_id}: {r_exp.text}"
+
+                    r_prev = client.post(
+                        f"{ANALYSIS}/draft/preview",
+                        headers=a1_headers,
+                        json={
+                            "canvas_id": canvas_id,
+                            "version": canvas_ver,
+                            "dataset_versions": {f1_id: f1_ver, f2_id: f2_ver},
+                            "definition": pipeline,
+                            "node_id": "sq",
+                            "port": "output",
+                        },
+                    )
+                    assert r_prev.status_code == 403, f"{broad_field_level}: {r_prev.text}"
+
+                # 对照组：hide+plain 交叠仅导出未用 combine/code 的单源节点 sel 仍可成功（华东有明文，华北置空）
+                _put_policies(
+                    f1_id,
+                    [
+                        full_mgr_policy,
+                        {
+                            "project_id": None,
+                            "grantee_type": "department",
+                            "grantee_id": str(dept_s2),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {"price": "hide"},
+                            "allowed_operations": ["read", "run", "combine", "code", "export"],
+                            "model_access_level": "summary",
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(analyst_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "business_key",
+                            "row_scope_config": {"column": "city", "values": ["华东一城"]},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "export"],
+                            "model_access_level": "none",
+                        },
+                    ],
+                )
+                sel_ok = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                    headers=a1_headers,
+                    json={"version": canvas_ver, "node_id": "sel", "port": "output", "export_format": "csv"},
+                )
+                assert sel_ok.status_code == 200, sel_ok.text
+
+                # --- Part B：单撤 code / combine 或收窄 code/combine 范围后旧导出不可下载；普通导出对照组仍可下载 ---
+                _put_policies(
+                    f1_id,
+                    [
+                        full_mgr_policy,
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(peer_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine"],
+                            "model_access_level": "summary",
+                        },
+                    ],
+                )
+                exp_sql = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={"version": canvas_ver, "node_id": "sq", "port": "output", "export_format": "csv"},
+                )
+                assert exp_sql.status_code == 200, exp_sql.text
+                exp_sql_id = exp_sql.json()["id"]
+
+                exp_join = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={"version": canvas_ver, "node_id": "jn", "port": "output", "export_format": "csv"},
+                )
+                assert exp_join.status_code == 200, exp_join.text
+                exp_join_id = exp_join.json()["id"]
+
+                exp_plain = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={"version": canvas_ver, "node_id": "sel", "port": "output", "export_format": "csv"},
+                )
+                assert exp_plain.status_code == 200, exp_plain.text
+                exp_plain_id = exp_plain.json()["id"]
+
+                # 初始下载全通
+                for eid in (exp_sql_id, exp_join_id, exp_plain_id):
+                    dl = client.get(f"{ANALYSIS}/exports/{eid}/download", headers=mgr_headers)
+                    assert dl.status_code == 200, dl.text
+
+                # 非发起人张明具备 read/run/combine 但无 code：列表不可见 exp_sql，可见 exp_join 与 exp_plain
+                peer_list = client.get(
+                    f"{ANALYSIS}/exports",
+                    headers=peer_headers,
+                    params={"canvas_id": canvas_id},
+                )
+                assert peer_list.status_code == 200, peer_list.text
+                peer_ids = {item["id"] for item in peer_list.json()["items"]}
+                assert exp_sql_id not in peer_ids
+                assert exp_join_id in peer_ids
+                assert exp_plain_id in peer_ids
+
+                # B-1：仅撤销 F1 的 code，保留 ALL_ROWS + 明文 + read/run/combine/export
+                _put_policies(
+                    f1_id,
+                    [
+                        {
+                            **full_mgr_policy,
+                            "allowed_operations": ["read", "run", "combine", "export"],
+                        }
+                    ],
+                )
+                re_sql_no_code = client.post(
+                    f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                    headers=mgr_headers,
+                    json={"version": canvas_ver, "node_id": "sq", "port": "output", "export_format": "csv"},
+                )
+                assert re_sql_no_code.status_code == 403, re_sql_no_code.text
+                dl_sql_no_code = client.get(f"{ANALYSIS}/exports/{exp_sql_id}/download", headers=mgr_headers)
+                assert dl_sql_no_code.status_code == 403, dl_sql_no_code.text
+                assert dl_sql_no_code.json()["detail"]["reason"] == "code_operation_revoked"
+                # 未使用 code 的 join 与普通 sel 导出仍可下载
+                assert client.get(f"{ANALYSIS}/exports/{exp_join_id}/download", headers=mgr_headers).status_code == 200
+                assert client.get(f"{ANALYSIS}/exports/{exp_plain_id}/download", headers=mgr_headers).status_code == 200
+
+                # B-2：恢复 code 并仅撤销 F1 的 combine
+                _put_policies(
+                    f1_id,
+                    [
+                        {
+                            **full_mgr_policy,
+                            "allowed_operations": ["read", "run", "code", "export"],
+                        }
+                    ],
+                )
+                for node_id in ("sq", "jn"):
+                    re_no_combine = client.post(
+                        f"{ANALYSIS}/canvases/{canvas_id}/exports",
+                        headers=mgr_headers,
+                        json={"version": canvas_ver, "node_id": node_id, "port": "output", "export_format": "csv"},
+                    )
+                    assert re_no_combine.status_code == 403, re_no_combine.text
+                for eid in (exp_sql_id, exp_join_id):
+                    dl_no_combine = client.get(f"{ANALYSIS}/exports/{eid}/download", headers=mgr_headers)
+                    assert dl_no_combine.status_code == 403, dl_no_combine.text
+                    assert dl_no_combine.json()["detail"]["reason"] == "combine_operation_revoked"
+                # 普通导出对照组（sel）不依赖 combine，仍可下载
+                assert client.get(f"{ANALYSIS}/exports/{exp_plain_id}/download", headers=mgr_headers).status_code == 200
+
+                # B-3：保留全部行明文 run/combine/export，但部门策略把 code 收窄为隐藏 price（同一行字段收窄）
+                _put_policies(
+                    f1_id,
+                    [
+                        {
+                            **full_mgr_policy,
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine", "export"],
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "department",
+                            "grantee_id": str(dept_s1),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {"price": "hide"},
+                            "allowed_operations": ["code"],
+                            "model_access_level": "none",
+                        },
+                    ],
+                )
+                dl_sql_code_narrow = client.get(f"{ANALYSIS}/exports/{exp_sql_id}/download", headers=mgr_headers)
+                assert dl_sql_code_narrow.status_code == 403, dl_sql_code_narrow.text
+                assert dl_sql_code_narrow.json()["detail"]["reason"] == "code_scope_narrowed"
+                assert client.get(f"{ANALYSIS}/exports/{exp_plain_id}/download", headers=mgr_headers).status_code == 200
+
+                # B-4：保留全部行明文 run/code/export，但部门策略把 combine 收窄到仅华东一城（行范围收窄）
+                _put_policies(
+                    f1_id,
+                    [
+                        {
+                            **full_mgr_policy,
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "code", "export"],
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "department",
+                            "grantee_id": str(dept_s1),
+                            "effect": "allow",
+                            "row_scope_mode": "business_key",
+                            "row_scope_config": {"column": "city", "values": ["华东一城"]},
+                            "field_policies": {},
+                            "allowed_operations": ["combine"],
+                            "model_access_level": "none",
+                        },
+                    ],
+                )
+                for eid in (exp_sql_id, exp_join_id):
+                    dl_combine_narrow = client.get(f"{ANALYSIS}/exports/{eid}/download", headers=mgr_headers)
+                    assert dl_combine_narrow.status_code == 403, dl_combine_narrow.text
+                    assert dl_combine_narrow.json()["detail"]["reason"] == "combine_scope_narrowed"
+                assert client.get(f"{ANALYSIS}/exports/{exp_plain_id}/download", headers=mgr_headers).status_code == 200
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
