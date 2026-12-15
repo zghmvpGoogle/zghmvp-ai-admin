@@ -14,9 +14,9 @@
    - **第三阶段（已确认路线；未开工）**：自主探索、调度与增量计算、自动报告、机器学习、扩展连接器。
    - **第四阶段（已确认路线；未开工）**：实时协同、默认关闭的外链与嵌入、资源调度、商业套餐与私有化部署完善。
 4. **工程分工与审核（生效中）**：
-   - 本项目正式开发、迁移、测试代码与整改**仅由 agy Neon XHigh 承担**（经仓库环境脚本显式选定并核对实际会话模型；不可用、限流或额度异常时停止并报告，不得擅自替换模型）。
-   - **Codex** 负责拆单、提交、独立验证、PR 与监督验收，按依赖串行派发，不直接编写正式实现。
-   - 权限与认证、租户隔离、数据库迁移、审批流程、密钥与外部数据源的高风险改动仍按[审核说明](../agents/review-prompt.md)由 **Claude Opus 5.5（high）** 独立审核一轮，Codex 汇总把关；只修阻塞，最多两轮，仍阻塞交负责人决定；独立审核不可用时不得标记通过。
+   - 本项目正式开发、迁移、测试代码与整改，以及经负责人正式授权接管的任务调度、命令执行、本地测试、Git 提交、PR 创建与合并工作，**统一由 agy Neon XHigh 承担**（全程锁定该模型并核对实际会话模型；不可用、限流或额度异常时停止并报告，不得擅自替换模型），按依赖串行推进。
+   - 权限与认证、租户隔离、数据库迁移、审批流程、密钥与外部数据源的高风险改动仍按[审核说明](../agents/review-prompt.md)由 **Claude Opus 5.5（high）** 独立审核一轮；只修阻塞，最多两轮，仍阻塞交负责人决定；独立审核不可用时不得标记通过。
+   - 第一阶段全部完成后，统一交 **GPT-6.3-Astra（medium）**（astra 6.3 med）整体验收审核。
 
 ## 二、授权矩阵与跨来源边界（Q8–Q13；已签定；尚未实现）
 
@@ -88,4 +88,4 @@
 | [ADR 0022](0022-runtime-excel-input.md) | 自由本地表格、隔离无网解析与临时零落盘路径 | 新增显式保存为可复用数据集、批次版本与授权跨来源组合 | 第一阶段 | 已签定；尚未实现 |
 | ADR 0008、0010、0011、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md) | 核准网关、一次性写入确认、最小外发与审计 | 字段绑定提案、模型访问四档（默认汇总、主备重验）与三类协作模式（自主进三期） | 第一、三阶段 | 已签定；尚未实现 |
 | ADR 0004、[ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md)、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md)、[ADR 0023](0023-analysis-canvas-hub-and-studio-ux.md) | 后端生成导出、下载复核、画布主入口与专注编辑器 | 先开放可复核 Excel/CSV 表格导出与项目/独立双入口；报告/回滚/外链归二至四阶段 | 第一至四阶段 | 已签定；尚未实现 |
-| [ADR 0006](0006-v1-maintenance-window-upgrades.md)、[ADR 0012](0012-backend-domain-modules-and-dev-phase-rules.md) 与工程规则 | 维护窗口、租户续跑、一步到位、Fail-Fast、契约闭环、安全网测试、高风险独立审核 | 正式开发唯一指定 agy Neon XHigh，Codex 负责监督验收与拆单提交 | 全阶段 | 规则已生效 |
+| [ADR 0006](0006-v1-maintenance-window-upgrades.md)、[ADR 0012](0012-backend-domain-modules-and-dev-phase-rules.md) 与工程规则 | 维护窗口、租户续跑、一步到位、Fail-Fast、契约闭环、安全网测试、高风险独立审核 | agy Neon XHigh 统一承担开发、测试、提交与合并，高风险经 Claude Opus 5.5（high）独立审核，阶段终审交 GPT-6.3-Astra（medium） | 全阶段 | 规则已生效 |

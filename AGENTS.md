@@ -31,9 +31,9 @@
   - 小改（单点修复、文案、样式、文档）：直接改，跑相关测试；易回归的逻辑改动可按 `/tdd` 红-绿-重构推进。
   - 中等（一个功能点、几个文件）：先对齐边界（必要时 `/grill-with-docs`）并列简短计划，按 `/tdd` 实现，提 PR 前自查 `/code-review` 并跑一次后端全量测试。
   - 大功能：按 `mattpocock/skills` 官方工程流程推进（全部技能已入库到 `.agents/skills/`）——先 `/grill-with-docs`（同步打磨 `GLOSSARY.md` 与 `docs/adr/`）→ `/to-spec` → `/to-tickets`（工单直接发 GitHub Issues，不用等确认；跨多会话的大主题可先用 `/wayfinder` 建地图，不确定方案可先 `/prototype` 或 `/research`）→ 在同一会话按依赖顺序逐张用 `/implement` + `/tdd` 实现（不为每张工单另开并行写代码子代理）→ `/code-review` → 按 `/pr` 写 PR 正文。架构深化用 `/improve-codebase-architecture` + `/domain-modeling`，分拣用 `/triage`，排查 bug 用 `/diagnosing-bugs`，不确定选哪个技能用 `/ask-matt`，`/retro` 只在主人要求时做。
-- **分工与子代理**：本项目正式开发、迁移、测试代码与整改**仅由 agy Neon XHigh 承担**（显式选定并核对模型；不可用、限流或额度异常即停报，不得擅自替换），按依赖串行推进；**Codex** 负责拆单、提交、独立验证、PR 与监督验收。子代理默认不开，只读检索可用；正式开发串行，不并行开写代码子代理，禁止 `run_workflow`。
+- **分工与子代理**：本项目正式开发、迁移、测试代码与整改，以及任务调度、命令执行、本地测试、Git 提交、PR 创建与合并，经主人授权**由 agy Neon XHigh 统一承担**（显式选定并核对模型；不可用、限流或额度异常即停报，不得擅自替换），按依赖串行推进。子代理默认不开，只读检索可用；正式开发串行，不并行开写代码子代理，禁止 `run_workflow`。
 - **测试**：开发中只跑相关测试文件和类型检查。合并前跑一次后端全量（pytest-xdist 并行 + 模板库建库）和前端类型检查 / 单测。E2E 只跑受影响流程的用例，全量只在发版前或主人要求时跑；E2E 一次只跑一个（`workers: 1`，已定，不再提并行）。本地用已装好的 Chrome，不执行 `playwright install chromium`。只跑本机测试，不触发 GitHub Actions，主人要求时才跑云端。
-- **审核**：高风险改动（权限与认证、租户隔离、数据库迁移、审批流程、密钥与外部数据源）仍由 Claude Opus 5.5（high）按 `docs/agents/review-prompt.md` 独立审核一轮，Codex 汇总把关；只看本次改动、只修阻塞项、最多 2 轮修复，仍有阻塞交主人决定，独立审核不可用时不得标记通过。其他改动不单独审，由 agy Neon XHigh 自查并由 Codex 独立复测。
+- **审核**：高风险改动（权限与认证、租户隔离、数据库迁移、审批流程、密钥与外部数据源）仍由 Claude Opus 5.5（high）按 `docs/agents/review-prompt.md` 独立审核一轮；只看本次改动、只修阻塞项、最多 2 轮修复，仍有阻塞交主人决定，独立审核不可用时不得标记通过。其他改动不单独审，由 agy Neon XHigh 完成完整本机验证与自查；第一阶段全部完成后交 **GPT-6.3-Astra（medium）**（astra 6.3 med）整体验收审核。
 - **合并**：本机测试通过（需审核的已无阻塞）后，按审过 / 测过的提交合并：`gh pr merge <n> --match-head-commit <SHA> --squash --delete-branch`，再在主工作区 `git pull --ff-only` 同步。
 - **质量底线**：任何为提速而影响质量的做法都不用；发现已影响质量的，恢复原做法。
 - **额度**：撞到额度上限或限流，不许不查原因就换别的模型接着跑；先查是否有异常消耗，再告诉主人。
