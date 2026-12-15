@@ -14,8 +14,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantContext
-from app.auth.authorization import scope_filter_all
-from app.auth.permissions import ORG_DEPARTMENT_READ, USER_EMPLOYEE_READ
+from app.auth.authorization import allowed_domains, scope_filter_all
+from app.auth.permissions import (
+    ANALYSIS_CANVAS_READ,
+    ANALYSIS_DATASET_READ,
+    ORG_DEPARTMENT_READ,
+    USER_EMPLOYEE_READ,
+)
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
@@ -41,8 +46,48 @@ class _DepartmentRecord:
     parent_dept_name: str | None
 
 
-def _has_org_permission(ctx: TenantContext, permission: str) -> bool:
-    return not ctx.is_support_session and not ctx.is_service_account and ctx.grants.has_permission_anywhere(permission)
+def _scoped_domain_intersection(ctx: TenantContext, permissions: tuple[str, ...]) -> frozenset[UUID]:
+    """按 ADR 0003 / ADR 0018 逐部门域求多权限码交集；服务账号、排障会话或任一权限不在套餐内均返回空集。"""
+    if ctx.is_support_session or ctx.is_service_account or not permissions:
+        return frozenset()
+    domain_sets: list[set[UUID]] = []
+    for code in permissions:
+        domains = allowed_domains(ctx, code)
+        if not domains:
+            return frozenset()
+        domain_sets.append({d for d in domains if isinstance(d, UUID)})
+    return frozenset(set.intersection(*domain_sets)) if domain_sets else frozenset()
+
+
+async def _has_scoped_org_permissions(
+    ctx: TenantContext,
+    db: AsyncSession,
+    permissions: tuple[str, ...],
+    *,
+    allow_self_employee: bool = False,
+) -> bool:
+    """判定运行者在至少一个有效部门域（或员工本人 @self 范围）同时满足全部功能权限与组织读权。"""
+    if _scoped_domain_intersection(ctx, permissions):
+        return True
+    if not allow_self_employee or ctx.is_support_session or ctx.is_service_account:
+        return False
+    # 与 _load_authorized_employees 使用完全相同的 scope_filter_all 判定 @self 本人可见性。
+    self_hit = await db.scalar(
+        sa.select(sa.literal(1))
+        .select_from(Employee)
+        .where(
+            Employee.id == ctx.employee_id,
+            Employee.employee_type == EmployeeType.MEMBER.value,
+            scope_filter_all(
+                ctx,
+                permissions,
+                domain_column=Employee.primary_department_id,
+                owner_column=Employee.id,
+            ),
+        )
+        .limit(1)
+    )
+    return self_hit is not None
 
 
 def _denied_error(issue: Issue, message: str) -> AppError:
@@ -53,8 +98,10 @@ async def _load_authorized_employees(
     ctx: TenantContext,
     db: AsyncSession,
     *,
+    permissions: tuple[str, ...],
     max_rows: int,
 ) -> list[_EmployeeRecord]:
+    # Q56 签定：经办匹配按授权范围精确返回员工工号与姓名（不同于内置 employees 保护汇总集禁止明细外露）。
     stmt = (
         sa.select(
             Employee.employee_no,
@@ -67,7 +114,7 @@ async def _load_authorized_employees(
             Employee.employee_no.is_not(None),
             scope_filter_all(
                 ctx,
-                (USER_EMPLOYEE_READ,),
+                permissions,
                 domain_column=Employee.primary_department_id,
                 owner_column=Employee.id,
             ),
@@ -94,12 +141,14 @@ async def _load_authorized_department_names(
     ctx: TenantContext,
     db: AsyncSession,
     dept_ids: set[UUID],
+    *,
+    permissions: tuple[str, ...],
 ) -> dict[UUID, str]:
     if not dept_ids:
         return {}
     stmt = sa.select(Department.id, Department.name).where(
         Department.id.in_(dept_ids),
-        scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
+        scope_filter_all(ctx, permissions, domain_column=Department.id, owner_column=sa.null()),
     )
     return {row.id: str(row.name) for row in (await db.execute(stmt)).all()}
 
@@ -108,9 +157,10 @@ async def _load_authorized_departments(
     ctx: TenantContext,
     db: AsyncSession,
     *,
+    permissions: tuple[str, ...],
     max_rows: int,
 ) -> list[_DepartmentRecord]:
-    # 仅在当前运行者已授权部门范围内关联父部门名称，绝不泄露未授权上级部门。
+    # 仅在当前运行者同时具备分析权限与部门读权的交集域内关联父部门名称，绝不泄露未授权上级部门。
     visible = (
         sa.select(
             Department.id,
@@ -118,7 +168,7 @@ async def _load_authorized_departments(
             Department.parent_id,
             Department.dingtalk_dept_id,
         )
-        .where(scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()))
+        .where(scope_filter_all(ctx, permissions, domain_column=Department.id, owner_column=sa.null()))
         .cte("org_match_visible_depts")
     )
     parent = visible.alias("org_match_parent_dept")
@@ -222,15 +272,18 @@ async def load_org_match_lookups(
     *,
     max_rows: int,
     structure_only: bool,
+    execution_permissions: tuple[str, ...] = (ANALYSIS_CANVAS_READ,),
     raise_on_denied: bool = True,
 ) -> tuple[dict[str, pl.DataFrame], list[Issue]]:
-    """按运行者实时权限为画布中的 org_match 节点加载授权查找表。无 org_match 节点时零查询直接返回。"""
+    """按运行者分析功能权限与组织读权逐域交集加载查找表。无 org_match 节点时零查询直接返回。"""
     org_nodes = [node for node in graph.order if isinstance(node, OrgMatchNode)]
     if not org_nodes:
         return {}, []
 
-    has_emp = _has_org_permission(ctx, USER_EMPLOYEE_READ)
-    has_dept = _has_org_permission(ctx, ORG_DEPARTMENT_READ)
+    emp_perms = tuple(dict.fromkeys((ANALYSIS_DATASET_READ, USER_EMPLOYEE_READ, *execution_permissions)))
+    dept_perms = tuple(dict.fromkeys((ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *execution_permissions)))
+    has_emp = await _has_scoped_org_permissions(ctx, db, emp_perms, allow_self_employee=True)
+    has_dept = await _has_scoped_org_permissions(ctx, db, dept_perms, allow_self_employee=False)
     lookups: dict[str, pl.DataFrame] = {}
     issues: list[Issue] = []
 
@@ -245,7 +298,7 @@ async def load_org_match_lookups(
             if not has_emp:
                 issue = Issue(code="org_match_employee_denied", node_id=node.id, field="mode")
                 if raise_on_denied:
-                    raise _denied_error(issue, "经办工号匹配需要员工读取权限（user:employee:read）")
+                    raise _denied_error(issue, "经办工号匹配需要在同部门域同时具备分析权限与员工读取权限")
                 issues.append(issue)
                 lookups[node.id] = empty_org_lookup(cfg)
                 continue
@@ -256,7 +309,7 @@ async def load_org_match_lookups(
                     field="include_primary_department",
                 )
                 if raise_on_denied:
-                    raise _denied_error(issue, "附带经办人当前主部门需要部门读取权限（org:department:read）")
+                    raise _denied_error(issue, "附带经办人当前主部门需要在同部门域同时具备分析权限与部门读取权限")
                 issues.append(issue)
                 lookups[node.id] = empty_org_lookup(cfg)
                 continue
@@ -264,7 +317,7 @@ async def load_org_match_lookups(
                 lookups[node.id] = empty_org_lookup(cfg)
                 continue
             if cached_employees is None:
-                cached_employees = await _load_authorized_employees(ctx, db, max_rows=max_rows)
+                cached_employees = await _load_authorized_employees(ctx, db, permissions=emp_perms, max_rows=max_rows)
             if cfg.include_status and cached_statuses is None:
                 if platform is None:
                     raise RuntimeError("加载经办人在职状态需要平台库会话")
@@ -275,7 +328,9 @@ async def load_org_match_lookups(
                 cached_statuses = {acc_id: view.membership_status.value for acc_id, view in account_views.items()}
             if cfg.include_primary_department and cached_emp_dept_names is None:
                 dept_ids = {e.primary_department_id for e in cached_employees if e.primary_department_id is not None}
-                cached_emp_dept_names = await _load_authorized_department_names(ctx, db, dept_ids)
+                cached_emp_dept_names = await _load_authorized_department_names(
+                    ctx, db, dept_ids, permissions=dept_perms
+                )
             lookups[node.id] = _build_employee_lookup_frame(
                 cfg,
                 cached_employees,
@@ -286,7 +341,7 @@ async def load_org_match_lookups(
             if not has_dept:
                 issue = Issue(code="org_match_department_denied", node_id=node.id, field="mode")
                 if raise_on_denied:
-                    raise _denied_error(issue, "部门匹配需要部门读取权限（org:department:read）")
+                    raise _denied_error(issue, "部门匹配需要在同部门域同时具备分析权限与部门读取权限")
                 issues.append(issue)
                 lookups[node.id] = empty_org_lookup(cfg)
                 continue
@@ -294,7 +349,9 @@ async def load_org_match_lookups(
                 lookups[node.id] = empty_org_lookup(cfg)
                 continue
             if cached_departments is None:
-                cached_departments = await _load_authorized_departments(ctx, db, max_rows=max_rows)
+                cached_departments = await _load_authorized_departments(
+                    ctx, db, permissions=dept_perms, max_rows=max_rows
+                )
             lookups[node.id] = _build_department_lookup_frame(cfg, cached_departments)
 
     return lookups, issues

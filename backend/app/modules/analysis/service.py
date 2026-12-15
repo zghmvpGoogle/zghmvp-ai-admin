@@ -924,6 +924,7 @@ async def save_canvas(
         graph,
         max_rows=limits.source_max_rows,
         structure_only=True,
+        execution_permissions=(ANALYSIS_CANVAS_READ,),
         raise_on_denied=True,
     )
     await evaluate(graph, payload.parameters, None, views, limits, True, [], org_lookups=org_lookups)
@@ -1352,6 +1353,7 @@ async def _run(
         k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
     }
     limits = analysis_limits(ctx)
+    org_exec_perms = (ANALYSIS_CANVAS_READ,) if schema_only else (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE)
     org_lookups, _ = await load_org_match_lookups(
         ctx,
         db,
@@ -1359,6 +1361,7 @@ async def _run(
         graph,
         max_rows=limits.source_max_rows,
         structure_only=schema_only,
+        execution_permissions=org_exec_perms,
         raise_on_denied=True,
     )
     if sample_size is not None:

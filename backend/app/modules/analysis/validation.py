@@ -1305,6 +1305,7 @@ async def validate_candidate(
         graph,
         max_rows=limits.source_max_rows,
         structure_only=True,
+        execution_permissions=(ANALYSIS_CANVAS_READ,),
         raise_on_denied=False,
     )
     issues.extend(org_issues)

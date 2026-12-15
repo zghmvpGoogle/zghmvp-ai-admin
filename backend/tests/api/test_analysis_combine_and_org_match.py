@@ -1310,3 +1310,247 @@ def test_org_match_cross_tenant_same_employee_no_physical_isolation(platform_adm
                 assert "租户甲张敏" not in str(results_by_tenant["B"])
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_org_match_enforces_per_domain_intersection_with_analysis_permissions(platform_admin_url: str) -> None:
+    """PR #324 阻塞回归（ADR 0018）：org_match 按部门域求分析与组织读权交集，交集外 null、交集空 403。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        url_a = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key())
+
+        sales1_id = tenant_a.departments["sales_1"]
+        sales2_id = tenant_a.departments["sales_2"]
+        # 张明在 sales_1 (001)，赵磊在 sales_2 (002)
+        emp_a_id = sample.accounts["张明"].employee_ids_by_tenant["A"]
+        emp_b_id = sample.accounts["赵磊"].employee_ids_by_tenant["A"]
+        # 运行者 1（王芳）：分析权在 sales_1，组织读权在 sales_1 与 sales_2 -> 交集仅 sales_1
+        runner_partial_acc = sample.accounts["王芳"]
+        runner_partial_id = runner_partial_acc.employee_ids_by_tenant["A"]
+        # 运行者 2（陈静）：分析权在 sales_1，组织读权仅在 sales_2 -> 交集为空 -> 403
+        runner_disjoint_acc = sample.accounts["陈静"]
+        runner_disjoint_id = runner_disjoint_acc.employee_ids_by_tenant["A"]
+
+        eng = create_engine(url_a, poolclass=NullPool)
+        try:
+            with eng.begin() as conn:
+                admin_emp_id = conn.execute(
+                    text("SELECT id FROM employees WHERE account_id = :aid"),
+                    {"aid": tenant_a.initial_admin_account_id},
+                ).scalar_one()
+                conn.execute(
+                    text("UPDATE employees SET employee_no = '001', primary_department_id = :d WHERE id = :e"),
+                    {"d": sales1_id, "e": emp_a_id},
+                )
+                conn.execute(
+                    text("UPDATE employees SET employee_no = '002', primary_department_id = :d WHERE id = :e"),
+                    {"d": sales2_id, "e": emp_b_id},
+                )
+                # 清除两运行者原有种子角色，精确构造跨域分权矩阵
+                for uid in (runner_partial_id, runner_disjoint_id):
+                    conn.execute(text("DELETE FROM employee_role_assignments WHERE employee_id = :e"), {"e": uid})
+                    conn.execute(text("DELETE FROM employee_direct_grants WHERE employee_id = :e"), {"e": uid})
+                    conn.execute(text("DELETE FROM user_group_members WHERE employee_id = :e"), {"e": uid})
+                    conn.execute(
+                        text("UPDATE employees SET primary_department_id = :d WHERE id = :e"),
+                        {"d": tenant_a.departments["finance"], "e": uid},
+                    )
+        finally:
+            eng.dispose()
+
+        analysis_perms = [
+            ANALYSIS_DATASET_READ,
+            ANALYSIS_CANVAS_READ,
+            ANALYSIS_CANVAS_MANAGE,
+            ANALYSIS_CANVAS_EXECUTE,
+        ]
+        # 王芳：sales_1 持有分析权 + 组织读权；sales_2 仅持有组织读权（无分析权）
+        _grant_tenant_role(
+            url_a, employee_id=runner_partial_id, department_id=sales1_id, permission_codes=analysis_perms
+        )
+        _grant_tenant_role(
+            url_a,
+            employee_id=runner_partial_id,
+            department_id=sales1_id,
+            permission_codes=[USER_EMPLOYEE_READ, ORG_DEPARTMENT_READ],
+        )
+        _grant_tenant_role(
+            url_a,
+            employee_id=runner_partial_id,
+            department_id=sales2_id,
+            permission_codes=[USER_EMPLOYEE_READ, ORG_DEPARTMENT_READ],
+        )
+        # 陈静：sales_1 持有分析权，sales_2 仅持有组织读权 -> 同域交集为空
+        _grant_tenant_role(
+            url_a, employee_id=runner_disjoint_id, department_id=sales1_id, permission_codes=analysis_perms
+        )
+        _grant_tenant_role(
+            url_a,
+            employee_id=runner_disjoint_id,
+            department_id=sales2_id,
+            permission_codes=[USER_EMPLOYEE_READ, ORG_DEPARTMENT_READ],
+        )
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_h = _auth(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                partial_h = _auth(
+                    _login_tenant(client, username=runner_partial_acc.username, tenant_id=tenant_a.tenant_id)
+                )
+                disjoint_h = _auth(
+                    _login_tenant(client, username=runner_disjoint_acc.username, tenant_id=tenant_a.tenant_id)
+                )
+
+                csv_text = f"collect_id,emp_no,dept_id,price\nR1,001,{sales1_id},10\nR2,002,{sales2_id},20\n"
+                ds_id = _create_persistent_file_dataset(
+                    client,
+                    admin_h,
+                    name="逐域交集核验表",
+                    csv_text=csv_text,
+                    selected_columns=[
+                        {"index": 1, "name": "collect_id", "kind": "dimension"},
+                        {"index": 2, "name": "emp_no", "kind": "dimension"},
+                        {"index": 3, "name": "dept_id", "kind": "dimension"},
+                        {"index": 4, "name": "price", "kind": "measure"},
+                    ],
+                    policies=[
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(uid),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine"],
+                            "model_access_level": "summary",
+                        }
+                        for uid in (admin_emp_id, runner_partial_id, runner_disjoint_id)
+                    ],
+                )
+
+                emp_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "逐域交集员工匹配画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_id}},
+                                {
+                                    "id": "m",
+                                    "type": "org_match",
+                                    "config_version": 1,
+                                    "config": {
+                                        "mode": "employee_no",
+                                        "left_key": "emp_no",
+                                        "include_primary_department": True,
+                                    },
+                                },
+                            ],
+                            "edges": [_edge("src", "m")],
+                        },
+                    },
+                )
+                assert emp_canvas.status_code == 200, emp_canvas.text
+                emp_canvas_id = emp_canvas.json()["id"]
+
+                dept_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "逐域交集部门匹配画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_id}},
+                                {
+                                    "id": "m",
+                                    "type": "org_match",
+                                    "config_version": 1,
+                                    "config": {
+                                        "mode": "department",
+                                        "left_key": "dept_id",
+                                        "department_match_by": "id",
+                                    },
+                                },
+                            ],
+                            "edges": [_edge("src", "m")],
+                        },
+                    },
+                )
+                assert dept_canvas.status_code == 200, dept_canvas.text
+                dept_canvas_id = dept_canvas.json()["id"]
+
+                versions: dict[str, int] = {}
+                for cid in (emp_canvas_id, dept_canvas_id):
+                    share = client.put(
+                        f"{ANALYSIS}/canvases/{cid}/grants",
+                        headers=admin_h,
+                        json={
+                            "version": 1,
+                            "grants": [
+                                {
+                                    "grantee_type": "employee",
+                                    "grantee_id": str(runner_partial_id),
+                                    "access_level": "read",
+                                },
+                                {
+                                    "grantee_type": "employee",
+                                    "grantee_id": str(runner_disjoint_id),
+                                    "access_level": "read",
+                                },
+                            ],
+                        },
+                    )
+                    assert share.status_code == 200, share.text
+                    versions[cid] = share.json()["version"]
+
+                # 1. 王芳（交集仅 sales_1）：sales_1 命中，越域 sales_2 员工/部门均输出 null
+                p_emp = client.post(
+                    f"{ANALYSIS}/canvases/{emp_canvas_id}/execute",
+                    headers=partial_h,
+                    json={"version": versions[emp_canvas_id], "run_id": str(uuid4())},
+                )
+                assert p_emp.status_code == 200, p_emp.text
+                rows_by_id = {r["collect_id"]: r for r in {n["node_id"]: n["rows"] for n in p_emp.json()["nodes"]}["m"]}
+                assert rows_by_id["R1"]["matched_employee_no"] == "001"
+                assert rows_by_id["R1"]["matched_current_primary_department"] == "销售一部"
+                assert rows_by_id["R2"]["matched_employee_no"] is None
+                assert rows_by_id["R2"]["matched_employee_name"] is None
+                assert rows_by_id["R2"]["matched_current_primary_department"] is None
+
+                p_dept = client.post(
+                    f"{ANALYSIS}/canvases/{dept_canvas_id}/execute",
+                    headers=partial_h,
+                    json={"version": versions[dept_canvas_id], "run_id": str(uuid4())},
+                )
+                assert p_dept.status_code == 200, p_dept.text
+                d_rows = {r["collect_id"]: r for r in {n["node_id"]: n["rows"] for n in p_dept.json()["nodes"]}["m"]}
+                assert d_rows["R1"]["matched_department_name"] == "销售一部"
+                assert d_rows["R2"]["matched_department_id"] is None
+                assert d_rows["R2"]["matched_department_name"] is None
+
+                # 2. 陈静（分析权在 sales_1、组织读权仅在 sales_2 -> 同域交集为空）：员工与部门匹配均直接 403
+                d_emp = client.post(
+                    f"{ANALYSIS}/canvases/{emp_canvas_id}/execute",
+                    headers=disjoint_h,
+                    json={"version": versions[emp_canvas_id], "run_id": str(uuid4())},
+                )
+                assert d_emp.status_code == 403, d_emp.text
+                assert d_emp.json()["code"] == "PERMISSION_DENIED"
+
+                d_dept = client.post(
+                    f"{ANALYSIS}/canvases/{dept_canvas_id}/execute",
+                    headers=disjoint_h,
+                    json={"version": versions[dept_canvas_id], "run_id": str(uuid4())},
+                )
+                assert d_dept.status_code == 403, d_dept.text
+                assert d_dept.json()["code"] == "PERMISSION_DENIED"
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
