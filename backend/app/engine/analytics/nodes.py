@@ -19,7 +19,9 @@ from app.engine.analytics.registry import (
     Port,
     Strict,
 )
+from app.engine.analytics.rules import StandardizationRuleItem
 from app.engine.analytics.sandbox import DEPARTMENT_NAME
+from app.engine.analytics.stats import WindowStatsConfig
 
 type Scalar = str | float | int | bool
 registry = NodeRegistry()
@@ -76,8 +78,22 @@ class LookupConfig(Strict):
 
 class JoinConfig(LookupConfig):
     left_key: FieldName = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
-    how: Literal["inner", "left"] = Field(
-        "inner", title="关联方式", json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接"}}
+    how: Literal["inner", "left", "right", "full"] = Field(
+        "inner",
+        title="关联方式",
+        json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接", "right": "右连接", "full": "全连接"}},
+    )
+    allow_many_to_many: bool = Field(
+        False,
+        title="允许多对多关联",
+        description="默认强制右表键唯一（多对一）；显式开启且获准组合时，关联前预估输出行数并防爆拦截。",
+    )
+    max_output_rows: int | None = Field(
+        default=None,
+        ge=1,
+        le=10_000_000,
+        title="最大输出行数上限",
+        description="可选自定义行数防爆上限，实际取引擎上限与该值的较小者。",
     )
 
 
@@ -277,17 +293,81 @@ class PythonConfig(Strict):
     groups: Groups = Field(json_schema_extra={"x-requires-person": True})
 
 
+class StandardizeConfig(Strict):
+    """版本化业务标准化规则节点配置（Q28）。"""
+
+    column: FieldName = Field(title="目标文本列", json_schema_extra=column("dimensions"))
+    rule_set_id: UUID | None = Field(default=None, title="标准化规则集标识")
+    rule_version: int | None = Field(default=None, ge=1, strict=True, title="规则集版本号")
+    rule_set_name: Annotated[str, Field(min_length=1, max_length=80)] | None = Field(
+        default=None, title="标准化规则集名称"
+    )
+    rules: list[StandardizationRuleItem] = Field(min_length=1, max_length=64, title="标准化规则列表")
+    output_column: FieldName | None = Field(default=None, title="输出列名（留空覆盖原列）")
+    include_confidence: bool = Field(default=False, title="输出匹配置信度与候选列")
+
+    @model_validator(mode="after")
+    def _validate_rule_version_ref(self) -> Self:
+        if self.rule_version is not None and self.rule_set_id is None:
+            raise ValueError("指定规则集版本号时必须绑定规则集标识")
+        return self
+
+
+class SubflowConfig(Strict):
+    """可复用参数化分析子流程节点配置（Q23）。"""
+
+    subflow_id: UUID = Field(title="子流程标识")
+    subflow_version: int = Field(ge=1, strict=True, title="子流程版本号")
+    subflow_name: Annotated[str, Field(min_length=1, max_length=80)] = Field(title="子流程名称")
+    input_column_map: dict[FieldName, FieldName] = Field(
+        default_factory=dict,
+        max_length=64,
+        title="输入列映射",
+        description="将上游实际列名映射为子流程内部期望列名（键为上游列名，值为子流程内部列名）。",
+    )
+    parameter_values: dict[Key, Scalar] = Field(default_factory=dict, max_length=32, title="子流程参数值")
+    steps: list[dict[str, Any]] = Field(min_length=1, max_length=32, title="已绑定子步骤列表")
+    edges: list[dict[str, Any]] = Field(
+        default_factory=list,
+        max_length=64,
+        title="可选有向子步骤连线（留空时按 steps 顺序线性连接）",
+    )
+
+    @model_validator(mode="after")
+    def _validate_subflow_config(self) -> Self:
+        if len(set(self.input_column_map.values())) != len(self.input_column_map):
+            raise ValueError("子流程输入列映射存在重复的目标列名")
+        return self
+
+
 class ChartConfig(Strict):
-    chart_type: Literal["bar", "line", "pie", "table"] = Field(
+    chart_type: Literal["bar", "line", "pie", "table", "scatter", "heatmap", "funnel", "boxplot", "kpi"] = Field(
         "bar",
         title="图表类型",
-        json_schema_extra={"x-labels": {"bar": "柱状图", "line": "折线图", "pie": "饼图", "table": "表格"}},
+        json_schema_extra={
+            "x-labels": {
+                "bar": "柱状图",
+                "line": "折线图",
+                "pie": "饼图",
+                "table": "表格",
+                "scatter": "散点图",
+                "heatmap": "数值热力矩阵（非地图）",
+                "funnel": "漏斗图",
+                "boxplot": "箱线图",
+                "kpi": "指标卡",
+            }
+        },
     )
     axis: FieldName | None = Field(None, title="横轴或分类维度", json_schema_extra=column("dimensions"))
+    secondary_axis: FieldName | None = Field(
+        None,
+        title="纵轴分类维度（仅热力矩阵可选）",
+        json_schema_extra={**column("dimensions"), "x-visible-if": {"chart_type": "heatmap"}},
+    )
     measures: list[FieldName] = Field(
         min_length=1,
         max_length=32,
-        title="数值度量（饼图只选一项）",
+        title="数值度量（饼图/漏斗图只选一项，散点图至少选两项）",
         json_schema_extra={"x-widget": "columns", "x-port": "main", "x-role": "measures"},
     )
 
@@ -369,7 +449,7 @@ class JoinNode(BaseNode):
     info = NodeInfo(
         label="关联",
         category="组合数据",
-        description="在同一部门内按等值匹配，右表键须唯一",
+        description="按等值键关联两张非涉人表，默认要求右表键唯一；多对多关联需显式开启并经防爆预估检查",
         icon="join",
         privacy="combine",
         transform="join",
@@ -477,6 +557,47 @@ for processing_model in PROCESSING_MODELS:
 
 
 @registry.register
+class StandardizeNode(BaseNode):
+    info = NodeInfo(
+        label="业务标准化",
+        category="整理数据",
+        description="按版本化映射字典、文本归一化、正则替换或模糊同义词规则统一业务口径",
+        icon="columns",
+        privacy="row_filter",
+    )
+    type: Literal["standardize"]
+    config: StandardizeConfig
+
+
+@registry.register
+class WindowStatsNode(BaseNode):
+    info = NodeInfo(
+        label="窗口与统计分析",
+        category="统计计算",
+        description=(
+            "计算同比环比、排名累计、帕累托 ABC、市场份额、覆盖率、漏斗、相关、一元回归与置信区间（不含地理空间）"
+        ),
+        icon="sigma",
+        privacy="post",
+    )
+    type: Literal["window_stats"]
+    config: WindowStatsConfig
+
+
+@registry.register
+class SubflowNode(BaseNode):
+    info = NodeInfo(
+        label="子流程",
+        category="复用流程",
+        description="按版本嵌入可复用分析子流程，支持展开核查并严格继承上游来源授权与隐私保护",
+        icon="braces",
+        privacy="post",
+    )
+    type: Literal["subflow"]
+    config: SubflowConfig
+
+
+@registry.register
 class FormulaNode(BaseNode):
     info = NodeInfo(
         label="公式",
@@ -529,7 +650,7 @@ class ChartNode(BaseNode):
     info = NodeInfo(
         label="图表展示",
         category="展示",
-        description="用汇总结果绘制柱状图、折线图、饼图或表格",
+        description="用汇总结果绘制柱状图、折线图、饼图、散点图、数值热力矩阵、漏斗图、箱线图、指标卡或表格",
         icon="chart",
         privacy="display",
         min_measures=1,
@@ -554,6 +675,9 @@ if TYPE_CHECKING:
         | SelectNode
         | SortNode
         | ProcessingNode
+        | StandardizeNode
+        | WindowStatsNode
+        | SubflowNode
         | FormulaNode
         | SqlNode
         | PythonNode

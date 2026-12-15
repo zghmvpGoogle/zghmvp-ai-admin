@@ -1,14 +1,17 @@
 """非涉人数据整理。静态推导与运行共用列白名单和 Polars 表达式。"""
 
+import re
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 import polars as pl
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from app.engine.analytics.registry import BaseNode, FieldName, NodeInfo, Strict
+from app.engine.analytics.registry import FIELD_NAME_PATTERN, BaseNode, FieldName, NodeInfo, Strict
+from app.engine.analytics.rules import MAX_REGEX_LENGTH, validate_safe_regex
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 
+_FIELD_NAME_RE = re.compile(FIELD_NAME_PATTERN)
 Column = Annotated[FieldName, Field(title="处理列", json_schema_extra={"x-widget": "column", "x-port": "main"})]
 
 
@@ -57,6 +60,84 @@ class UniqueConfig(Strict):
 class DeduplicateConfig(UniqueConfig):
     order_by: FieldName = Field(title="优先排序列", json_schema_extra={"x-widget": "column", "x-port": "main"})
     descending: bool = Field(False, title="优先保留较大值（空值始终排在最后）")
+
+
+class CleanConfig(Strict):
+    """高级清洗配置：受控正则替换/提取与纯 Polars 异常值标记（Q27）。"""
+
+    action: Literal["regex_replace", "regex_extract", "outlier_flag"] = Field(
+        title="清洗动作",
+        json_schema_extra={
+            "x-labels": {
+                "regex_replace": "正则替换",
+                "regex_extract": "正则提取",
+                "outlier_flag": "异常值标记（IQR / Z-Score）",
+            }
+        },
+    )
+    column: Column
+    output_column: FieldName | None = Field(default=None, title="输出列名（留空使用默认命名）")
+    pattern: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_REGEX_LENGTH,
+        title="安全正则表达式",
+        json_schema_extra={"x-visible-if": {"action": ["regex_replace", "regex_extract"]}},
+    )
+    replacement: str = Field(
+        default="",
+        max_length=MAX_REGEX_LENGTH,
+        title="替换文本",
+        json_schema_extra={"x-visible-if": {"action": "regex_replace"}},
+    )
+    group_index: int = Field(
+        default=0,
+        ge=0,
+        le=16,
+        title="提取捕获组序号",
+        json_schema_extra={"x-visible-if": {"action": "regex_extract"}},
+    )
+    max_input_length: int = Field(
+        default=4096,
+        ge=1,
+        le=16384,
+        title="单值最大字符长度限制",
+        json_schema_extra={"x-visible-if": {"action": ["regex_replace", "regex_extract"]}},
+    )
+    method: Literal["iqr", "zscore"] = Field(
+        default="iqr",
+        title="异常值检测方法",
+        json_schema_extra={
+            "x-visible-if": {"action": "outlier_flag"},
+            "x-labels": {"iqr": "四分位距（IQR）", "zscore": "标准分（Z-Score）"},
+        },
+    )
+    threshold: float | None = Field(
+        default=None,
+        gt=0.0,
+        le=100.0,
+        title="异常阈值（IQR 默认 1.5，Z-Score 默认 3.0）",
+        json_schema_extra={"x-visible-if": {"action": "outlier_flag"}},
+    )
+    filter_outliers: bool = Field(
+        default=False,
+        title="过滤已标记异常行（默认仅标记不删行）",
+        json_schema_extra={"x-visible-if": {"action": "outlier_flag"}},
+    )
+
+    @model_validator(mode="after")
+    def _validate_clean_config(self) -> Self:
+        if self.action in {"regex_replace", "regex_extract"}:
+            if self.pattern is None:
+                raise ValueError("正则清洗动作必须提供正则表达式")
+            validate_safe_regex(self.pattern)
+            if self.action == "regex_extract" and self.group_index > 0:
+                compiled = re.compile(self.pattern)
+                if self.group_index > compiled.groups:
+                    raise ValueError("正则提取捕获组序号超出表达式分组数量")
+        elif self.pattern is not None:
+            raise ValueError("异常值标记动作不支持正则表达式参数")
+        return self
 
 
 class TrimNode(BaseNode):
@@ -119,8 +200,20 @@ class DeduplicateNode(BaseNode):
     config: DeduplicateConfig
 
 
-ProcessingNode = TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode
-PROCESSING_MODELS = (TrimNode, ConvertNode, MissingNode, UniqueNode, DeduplicateNode)
+class CleanNode(BaseNode):
+    info = NodeInfo(
+        label="高级清洗",
+        category="整理数据",
+        description="受控正则替换、正则提取与纯 Polars 异常值标记（IQR / Z-Score）",
+        icon="columns",
+        privacy="row_filter",
+    )
+    type: Literal["clean"]
+    config: CleanConfig
+
+
+ProcessingNode = TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | CleanNode
+PROCESSING_MODELS = (TrimNode, ConvertNode, MissingNode, UniqueNode, DeduplicateNode, CleanNode)
 
 
 class ProcessingError(ValueError):
@@ -135,6 +228,7 @@ DATA_ERRORS = {
     b"missing_key": "keys",
     b"missing_value": "column",
     b"conversion_failed": "column",
+    b"regex_input_too_long": "column",
 }
 
 
@@ -189,6 +283,76 @@ def _keys(node: UniqueNode | DeduplicateNode, view: View, allowed: set[str]) -> 
     )
 
 
+def _clean(node: CleanNode, view: View) -> View:
+    config = node.config
+    column = config.column
+    frame = view.frame
+    dtype = frame.schema[column]
+    public_width = len(view.dimensions) + len(view.measures)
+
+    def _validate_target(target: str, *, allow_inplace: bool) -> bool:
+        if not _FIELD_NAME_RE.fullmatch(target) or target == "suppressed":
+            raise ProcessingError("invalid_config", "output_column")
+        if target == column:
+            if not allow_inplace:
+                raise ProcessingError("invalid_config", "output_column")
+            return False
+        if target in frame.columns or public_width + 1 > 64:
+            raise ProcessingError("invalid_config", "output_column")
+        return True
+
+    if config.action in {"regex_replace", "regex_extract"}:
+        if dtype != pl.String:
+            raise ProcessingError("text_required", "column")
+        assert config.pattern is not None
+        if frame.lazy().select((pl.col(column).str.len_chars() > config.max_input_length).any()).collect().item():
+            raise ProcessingError("regex_input_too_long", "column")
+        default_target = column if config.action == "regex_replace" else f"{column}_extracted"
+        target = config.output_column or default_target
+        is_new = _validate_target(target, allow_inplace=True)
+        expr = (
+            pl.col(column).str.replace_all(config.pattern, config.replacement)
+            if config.action == "regex_replace"
+            else pl.col(column).str.extract(config.pattern, group_index=config.group_index)
+        )
+        try:
+            result = frame.lazy().with_columns(expr.alias(target)).collect()
+        except pl.exceptions.PolarsError:
+            raise ProcessingError("conversion_failed", "column") from None
+        if is_new:
+            return replace(view, frame=result, dimensions=(*view.dimensions, target))
+        return replace(view, frame=result)
+
+    # outlier_flag
+    if not dtype.is_numeric():
+        raise ProcessingError("numeric_required", "column")
+    target = config.output_column or f"{column}_is_outlier"
+    _validate_target(target, allow_inplace=False)
+    k = config.threshold if config.threshold is not None else (3.0 if config.method == "zscore" else 1.5)
+    val = pl.col(column).cast(pl.Float64)
+    valid = val.is_not_null() & val.is_finite()
+    if config.method == "zscore":
+        mean = val.filter(valid).mean()
+        std = val.filter(valid).std()
+        flag_expr = (
+            pl.when(valid & std.is_not_null() & (std > 0)).then(((val - mean).abs() / std) > k).otherwise(pl.lit(False))
+        )
+    else:
+        q1 = val.filter(valid).quantile(0.25, interpolation="linear")
+        q3 = val.filter(valid).quantile(0.75, interpolation="linear")
+        iqr = q3 - q1
+        flag_expr = (
+            pl.when(valid & q1.is_not_null() & q3.is_not_null())
+            .then((val < (q1 - k * iqr)) | (val > (q3 + k * iqr)))
+            .otherwise(pl.lit(False))
+        )
+    lf = frame.lazy().with_columns(flag_expr.alias(target))
+    if config.filter_outliers:
+        lf = lf.filter(~pl.col(target))
+    result = lf.collect()
+    return replace(view, frame=result, dimensions=(*view.dimensions, target))
+
+
 def process(node: ProcessingNode, view: View) -> View:
     if view.person_key is not None or view.lookup is not None:
         raise ValueError("涉人数据不允许逐行整理")
@@ -198,6 +362,8 @@ def process(node: ProcessingNode, view: View) -> View:
     column = node.config.column
     if column not in allowed:
         raise ProcessingError("invalid_config", "column")
+    if isinstance(node, CleanNode):
+        return _clean(node, view)
     frame = view.frame
     dtype = frame.schema[column]
     value = pl.col(column)

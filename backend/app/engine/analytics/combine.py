@@ -1,6 +1,7 @@
 """组合节点仅接收经过授权的视图。零行推导与实际执行使用同一算子。"""
 
 from dataclasses import replace
+from typing import Literal
 
 import polars as pl
 
@@ -102,7 +103,58 @@ def _unique_business(right: View, key: str) -> None:
         raise CombinationError("duplicate_right_key", "right_key")
 
 
-def _join(node: JoinNode, left: View, right: View) -> View:
+def _estimate_join_rows(
+    left_frame: pl.DataFrame,
+    right_frame: pl.DataFrame,
+    left_keys: list[str],
+    right_keys: list[str],
+    how: Literal["inner", "left", "right", "full"],
+) -> int:
+    """关联前基于纯 Polars 分组键频次乘积精确预估输出行数，防止多对多笛卡尔积爆炸。"""
+    norm_keys = [f"__jk_{idx}__" for idx in range(len(left_keys))]
+    l_valid = pl.all_horizontal(pl.col(k).is_not_null() for k in left_keys)
+    r_valid = pl.all_horizontal(pl.col(k).is_not_null() for k in right_keys)
+
+    l_nulls = int(left_frame.lazy().filter(~l_valid).select(pl.len()).collect().item())
+    r_nulls = int(right_frame.lazy().filter(~r_valid).select(pl.len()).collect().item())
+
+    l_counts = (
+        left_frame.lazy()
+        .filter(l_valid)
+        .select(*(pl.col(src).alias(dst) for src, dst in zip(left_keys, norm_keys, strict=True)))
+        .group_by(norm_keys)
+        .agg(pl.len().cast(pl.Float64).alias("__lc__"))
+    )
+    r_counts = (
+        right_frame.lazy()
+        .filter(r_valid)
+        .select(*(pl.col(src).alias(dst) for src, dst in zip(right_keys, norm_keys, strict=True)))
+        .group_by(norm_keys)
+        .agg(pl.len().cast(pl.Float64).alias("__rc__"))
+    )
+
+    lc = pl.col("__lc__").fill_null(0.0)
+    rc = pl.col("__rc__").fill_null(0.0)
+    matched, unmatched_left, unmatched_right = (
+        l_counts.join(r_counts, on=norm_keys, how="full", coalesce=True)
+        .select(
+            (lc * rc).sum().fill_null(0.0).alias("matched"),
+            pl.when(rc == 0.0).then(lc).otherwise(0.0).sum().fill_null(0.0).alias("unmatched_left"),
+            pl.when(lc == 0.0).then(rc).otherwise(0.0).sum().fill_null(0.0).alias("unmatched_right"),
+        )
+        .collect()
+        .row(0)
+    )
+    if how == "inner":
+        return int(matched)
+    if how == "left":
+        return int(matched + unmatched_left) + l_nulls
+    if how == "right":
+        return int(matched + unmatched_right) + r_nulls
+    return int(matched + unmatched_left + unmatched_right) + l_nulls + r_nulls
+
+
+def _join(node: JoinNode, left: View, right: View, limits: Limits) -> View:
     lk, rk = node.config.left_key, node.config.right_key
     if lk not in left.dimensions and lk not in left.measures:
         raise CombinationError("join_key", "left_key")
@@ -110,33 +162,52 @@ def _join(node: JoinNode, left: View, right: View) -> View:
         raise CombinationError("join_type", "right_key")
     names = _names(left, right, rk)
     how = node.config.how
+    many_to_many = node.config.allow_many_to_many
+    effective_m2m_limit = min(limits.max_rows, node.config.max_output_rows or limits.max_rows)
+    if many_to_many:
+        estimated = _estimate_join_rows(left.frame, right.frame, [ROW_DEPARTMENT, lk], [ROW_DEPARTMENT, rk], how)
+        if estimated > effective_m2m_limit:
+            raise CombinationError("join_cardinality")
     # 先在独立投影中命名，防止 Polars 的自动后缀覆盖同名左列。
     projected = right.frame.lazy().select(
         ROW_DEPARTMENT,
         pl.col(rk).alias("_right_key"),
         *(pl.col(k).alias(v) for k, v in names.items()),
     )
-    frame = (
-        left.frame.lazy()
-        .join(
-            projected,
-            left_on=[ROW_DEPARTMENT, lk],
-            right_on=[ROW_DEPARTMENT, "_right_key"],
-            how=how,
-            validate="m:1",
-            coalesce=True,
-            maintain_order="left",
-        )
-        .collect()
+    maintain_order: Literal["left", "right", "left_right"] = (
+        "left" if how in ("inner", "left") else "right" if how == "right" else "left_right"
     )
-    check_cardinality(left, frame, how == "left")
+    validate: Literal["m:1", "m:m"] = "m:1" if (not many_to_many and how in ("inner", "left")) else "m:m"
+    lf = left.frame.lazy().join(
+        projected,
+        left_on=[ROW_DEPARTMENT, lk],
+        right_on=[ROW_DEPARTMENT, "_right_key"],
+        how=how,
+        validate=validate,
+        coalesce=True,
+        maintain_order=maintain_order,
+    )
+    if how == "right":
+        lf = lf.rename({"_right_key": lk})
+    frame = lf.select([*left.frame.columns, *names.values()]).collect()
+    if many_to_many:
+        if frame.height > effective_m2m_limit:
+            raise CombinationError("join_cardinality")
+    elif how in ("inner", "left"):
+        check_cardinality(left, frame, how == "left")
+        if node.config.max_output_rows is not None and frame.height > node.config.max_output_rows:
+            raise CombinationError("join_cardinality")
+    else:
+        row_cap = min(limits.source_max_rows, node.config.max_output_rows or limits.source_max_rows)
+        if frame.height > row_cap:
+            raise CombinationError("join_cardinality")
     dimensions = left.dimensions + tuple(names[k] for k in right.dimensions if k in names)
     measures = left.measures.union(names[k] for k in right.measures if k in names)
     return replace(left, frame=frame, dimensions=dimensions, measures=measures)
 
 
-def _join_business(node: JoinNode, left: View, right: View) -> View:
-    """跨来源非涉人业务表左/内关联：各来源已独立裁剪行列，此处严检右表键唯一性并按业务键精确关联。"""
+def _join_business(node: JoinNode, left: View, right: View, limits: Limits) -> View:
+    """跨来源非涉人业务表关联：各来源已独立裁剪行列，默认严检右表键唯一性，多对多前先预估行数防爆。"""
     lk, rk = node.config.left_key, node.config.right_key
     if lk not in left.dimensions and lk not in left.measures:
         raise CombinationError("join_key", "left_key")
@@ -144,14 +215,26 @@ def _join_business(node: JoinNode, left: View, right: View) -> View:
         raise CombinationError("join_key", "right_key")
     if left.frame.schema[lk] != right.frame.schema[rk]:
         raise CombinationError("join_type", "right_key")
-    _unique_business(right, rk)
-    names = _names(left, right, rk)
     how = node.config.how
+    many_to_many = node.config.allow_many_to_many
+    effective_m2m_limit = min(limits.max_rows, node.config.max_output_rows or limits.max_rows)
+    if many_to_many:
+        estimated = _estimate_join_rows(left.frame, right.frame, [lk], [rk], how)
+        if estimated > effective_m2m_limit:
+            raise CombinationError("join_cardinality")
+    else:
+        _unique_business(right, rk)
+    names = _names(left, right, rk)
     projected = right.frame.lazy().select(
         pl.col(rk).alias("_right_key"),
         *(pl.col(k).alias(v) for k, v in names.items()),
     )
-    frame = (
+    maintain_order: Literal["left", "right", "left_right"] = (
+        "left" if how in ("inner", "left") else "right" if how == "right" else "left_right"
+    )
+    validate: Literal["m:1", "m:m"] = "m:1" if (not many_to_many and how in ("inner", "left")) else "m:m"
+    left_public = [c for c in left.frame.columns if c != ROW_DEPARTMENT]
+    lf = (
         left.frame.lazy()
         .drop(ROW_DEPARTMENT)
         .join(
@@ -159,14 +242,29 @@ def _join_business(node: JoinNode, left: View, right: View) -> View:
             left_on=[lk],
             right_on=["_right_key"],
             how=how,
-            validate="m:1",
+            validate=validate,
             coalesce=True,
-            maintain_order="left",
+            maintain_order=maintain_order,
         )
-        .with_columns(pl.lit(COMBINED_BUSINESS_SCOPE, dtype=pl.String).alias(ROW_DEPARTMENT))
+    )
+    if how == "right":
+        lf = lf.rename({"_right_key": lk})
+    frame = (
+        lf.with_columns(pl.lit(COMBINED_BUSINESS_SCOPE, dtype=pl.String).alias(ROW_DEPARTMENT))
+        .select([*left_public, *names.values(), ROW_DEPARTMENT])
         .collect()
     )
-    check_cardinality(left, frame, how == "left")
+    if many_to_many:
+        if frame.height > effective_m2m_limit:
+            raise CombinationError("join_cardinality")
+    elif how in ("inner", "left"):
+        check_cardinality(left, frame, how == "left")
+        if node.config.max_output_rows is not None and frame.height > node.config.max_output_rows:
+            raise CombinationError("join_cardinality")
+    else:
+        row_cap = min(limits.source_max_rows, node.config.max_output_rows or limits.source_max_rows)
+        if frame.height > row_cap:
+            raise CombinationError("join_cardinality")
     dimensions = left.dimensions + tuple(names[k] for k in right.dimensions if k in names)
     measures = left.measures.union(names[k] for k in right.measures if k in names)
     return replace(left, frame=frame, dimensions=dimensions, measures=measures)
@@ -200,6 +298,9 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
     code_allowed = all(v.code_allowed for v in raw_views)
     restricted = any(v.restricted for v in raw_views)
 
+    if isinstance(node, JoinNode) and node.config.allow_many_to_many and not combine_allowed:
+        raise CombinationError("combine_forbidden")
+
     if all_dept or all_excel:
         scopes = [v.authorized_departments for v in raw_views if v.authorized_departments is not None]
         if (
@@ -210,14 +311,15 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
             raise CombinationError("missing_department")
         common = frozenset.intersection(*scopes)
         if isinstance(node, JoinNode):
-            # 在已授权的整份右表上验证唯一性。
+            # 默认在已授权的整份右表上验证唯一性；显式多对多时由 _join 关联前频次预估防爆。
             right = raw_views[1]
             key = node.config.right_key
             if ROW_DEPARTMENT not in right.frame.columns:
                 raise CombinationError("missing_department")
             if key not in right.dimensions and key not in right.measures:
                 raise CombinationError("join_key", "right_key")
-            _unique(right, key)
+            if not node.config.allow_many_to_many:
+                _unique(right, key)
         views = [_restrict(v, common) for v in raw_views]
         left = views[0]
         if isinstance(node, UnionNode):
@@ -240,7 +342,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
                     restricted=restricted,
                 )
             )
-        joined = _join(node, left, views[1])
+        joined = _join(node, left, views[1], limits)
         return State(
             replace(
                 joined,
@@ -298,7 +400,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
             )
         )
 
-    joined = _join_business(node, left, raw_views[1])
+    joined = _join_business(node, left, raw_views[1], limits)
     return State(
         replace(
             joined,

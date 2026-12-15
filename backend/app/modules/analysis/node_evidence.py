@@ -25,10 +25,14 @@ from app.engine.analytics.nodes import (
     SourceNode,
     SplitNode,
     SqlNode,
+    StandardizeNode,
+    SubflowNode,
     UnionNode,
+    WindowStatsNode,
 )
-from app.engine.analytics.plan import Edge, State, digest
+from app.engine.analytics.plan import Edge, State, digest, summarize_subflow_steps
 from app.engine.analytics.processing import (
+    CleanNode,
     ConvertNode,
     DeduplicateNode,
     MissingNode,
@@ -36,6 +40,7 @@ from app.engine.analytics.processing import (
     UniqueNode,
 )
 from app.engine.analytics.sandbox import Limits
+from app.engine.analytics.stats import METRIC_LABELS
 from app.modules.analysis.schemas import (
     ExecutionMode,
     NodeEvidence,
@@ -75,6 +80,31 @@ _CHART_TYPE_LABELS: dict[str, str] = {
     "line": "折线图",
     "pie": "饼图",
     "table": "表格",
+    "scatter": "散点图",
+    "heatmap": "数值热力矩阵（非地图）",
+    "funnel": "漏斗图",
+    "boxplot": "箱线图",
+    "kpi": "指标卡",
+}
+
+_JOIN_HOW_LABELS: dict[str, str] = {
+    "inner": "内连接",
+    "left": "左连接",
+    "right": "右连接",
+    "full": "全连接",
+}
+
+_CLEAN_ACTION_LABELS: dict[str, str] = {
+    "regex_replace": "正则替换",
+    "regex_extract": "正则提取",
+    "outlier_flag": "异常值标记",
+}
+
+_RULE_KIND_LABELS: dict[str, str] = {
+    "exact_map": "精确映射",
+    "normalize": "文本归一化",
+    "regex_replace": "正则替换",
+    "fuzzy_synonym": "模糊同义词匹配",
 }
 
 _DISPLAY_LABELS: dict[str, str] = {
@@ -329,11 +359,14 @@ def summarize_node_logic(
     if isinstance(node, ChartNode):
         chart_label = _CHART_TYPE_LABELS.get(node.config.chart_type, node.config.chart_type)
         axis_label = node.config.axis if node.config.axis else "无（整体汇总）"
-        return [
+        summary = [
             f"图表类型：{chart_label}",
             f"分类轴：{axis_label}",
-            f"展示度量：{'、'.join(node.config.measures)}",
         ]
+        if node.config.secondary_axis:
+            summary.append(f"第二分类轴：{node.config.secondary_axis}")
+        summary.append(f"展示度量：{'、'.join(node.config.measures)}")
+        return summary
 
     if isinstance(node, OutputNode):
         display_label = _DISPLAY_LABELS.get(node.config.display, node.config.display)
@@ -372,6 +405,68 @@ def summarize_node_logic(
         action_label = _MISSING_ACTION_LABELS.get(node.config.action, node.config.action)
         return [f"缺失值处理：列 {node.config.column}（{action_label}）"]
 
+    if isinstance(node, CleanNode):
+        cfg = node.config
+        action_label = _CLEAN_ACTION_LABELS.get(cfg.action, cfg.action)
+        if cfg.action == "outlier_flag":
+            method_label = "Z-Score" if cfg.method == "zscore" else "IQR"
+            mode_label = "标记并过滤异常行" if cfg.filter_outliers else "仅标记异常列（保留原行）"
+            target_col = cfg.output_column or f"{cfg.column}_is_outlier"
+            return [f"高级清洗（{action_label} · {method_label}）：列 {cfg.column} → {target_col}（{mode_label}）"]
+        default_target = cfg.column if cfg.action == "regex_replace" else f"{cfg.column}_extracted"
+        target_col = cfg.output_column or default_target
+        return [f"高级清洗（{action_label}）：列 {cfg.column} → {target_col}"]
+
+    if isinstance(node, StandardizeNode):
+        cfg = node.config
+        target_col = cfg.output_column or cfg.column
+        kinds = "、".join(dict.fromkeys(_RULE_KIND_LABELS.get(r.kind, r.kind) for r in cfg.rules))
+        summary = [f"业务标准化：列 {cfg.column} → {target_col}（共 {len(cfg.rules)} 条规则：{kinds}）"]
+        if cfg.rule_set_id is not None:
+            name_part = f"{cfg.rule_set_name} · " if cfg.rule_set_name else ""
+            ver_part = f"v{cfg.rule_version}" if cfg.rule_version is not None else "未锁定版本"
+            summary.append(f"规则集引用：{name_part}rule_set_id={cfg.rule_set_id}（{ver_part}）")
+        elif cfg.rule_set_name:
+            summary.append(f"规则集名称：{cfg.rule_set_name}")
+        if cfg.include_confidence:
+            summary.append(f"附带复核列：{target_col}_confidence、{target_col}_candidates")
+        return summary
+
+    if isinstance(node, WindowStatsNode):
+        cfg = node.config
+        metric_label = METRIC_LABELS.get(cfg.metric, cfg.metric)
+        summary = [f"窗口与统计分析（{metric_label}）：主列 {cfg.value_column}"]
+        if cfg.secondary_column:
+            summary.append(f"第二数值列：{cfg.secondary_column}")
+        if cfg.partition_by:
+            summary.append(f"分区维度：{'、'.join(cfg.partition_by)}")
+        if cfg.order_by:
+            summary.append(f"排序列：{cfg.order_by}")
+        if cfg.metric == "coverage":
+            denom_desc = (
+                f"分母列 {cfg.denominator_column}"
+                if cfg.denominator_column
+                else f"目标全集分母 {cfg.target_denominator:g}"
+                if cfg.target_denominator is not None
+                else "未配置"
+            )
+            summary.append(f"覆盖率分母：{denom_desc}")
+        return summary
+
+    if isinstance(node, SubflowNode):
+        cfg = node.config
+        expanded = summarize_subflow_steps(node)
+        summary = [
+            f"子流程引用：{cfg.subflow_name}（subflow_id={cfg.subflow_id} · v{cfg.subflow_version}）",
+            f"展开步骤摘要（共 {len(expanded)} 步）：{' → '.join(expanded)}",
+        ]
+        if cfg.input_column_map:
+            mapped = [f"{src}→{dst}" for src, dst in cfg.input_column_map.items()]
+            summary.append(f"输入列映射：{_format_column_list(mapped)}")
+        if cfg.parameter_values:
+            summary.append(f"绑定参数名：{', '.join(sorted(cfg.parameter_values))}")
+        return summary
+
     if isinstance(node, SelectNode):
         mapped = [f"{src}→{dst}" if src != dst else src for src, dst in node.config.columns.items()]
         return [f"选列与改名（{len(mapped)} 列）：{_format_column_list(mapped)}"]
@@ -381,8 +476,15 @@ def summarize_node_logic(
         return [f"排序：按 {node.config.column} {direction}"]
 
     if isinstance(node, JoinNode):
-        how_label = "左连接" if node.config.how == "left" else "内连接"
-        return [f"关联（{how_label}）：左键 {node.config.left_key} = 右键 {node.config.right_key}"]
+        how_label = _JOIN_HOW_LABELS.get(node.config.how, node.config.how)
+        m2m_note = (
+            f"（多对多防爆上限 {node.config.max_output_rows}）"
+            if node.config.allow_many_to_many and node.config.max_output_rows is not None
+            else "（多对多预估防爆模式）"
+            if node.config.allow_many_to_many
+            else ""
+        )
+        return [f"关联（{how_label}）：左键 {node.config.left_key} = 右键 {node.config.right_key}{m2m_note}"]
 
     if isinstance(node, UnionNode):
         return [f"追加合并：按顺序合并 {len(incoming_edges)} 个输入端口"]
@@ -518,6 +620,9 @@ def build_node_evidence(
             source_versions=source_versions,
             formula_or_metric_summary=summary,
         )
+
+    if state.notes:
+        summary.extend(state.notes)
 
     output_row_count = state.row_count if state.row_count is not None else display_row_count
     display_truncated = output_row_count > display_row_count

@@ -2,13 +2,14 @@
 
 import hashlib
 import operator
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import polars as pl
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 from pydantic_core import to_json
 
 from app.engine.analytics.formula import derive
@@ -19,8 +20,11 @@ from app.engine.analytics.nodes import (
     DatasetNode,
     FilterNode,
     FormulaNode,
+    JoinNode,
     Key,
+    LookupNode,
     Node,
+    OrgMatchNode,
     OutputNode,
     PythonConfig,
     PythonNode,
@@ -31,18 +35,26 @@ from app.engine.analytics.nodes import (
     SourceNode,
     SplitNode,
     SqlNode,
+    StandardizeNode,
+    SubflowNode,
+    UnionNode,
+    WindowStatsNode,
+    registry,
 )
 from app.engine.analytics.processing import ProcessingNode, process
 from app.engine.analytics.python_sandbox import compute, expressions
-from app.engine.analytics.registry import Strict
+from app.engine.analytics.registry import NodeLabel, Strict
+from app.engine.analytics.rules import apply_standardization_with_stats
 from app.engine.analytics.sandbox import (
     DEPARTMENT_KEY,
+    DEPARTMENT_MATCH,
     DEPARTMENT_NAME,
     ROW_DEPARTMENT,
     Limits,
     View,
     aggregate_with_protection,
 )
+from app.engine.analytics.stats import PERSON_AGGREGATE_FORBIDDEN_METRICS, apply_window_stats
 
 _OPS = {
     "eq": operator.eq,
@@ -73,8 +85,19 @@ class Position(Strict):
     y: int = Field(ge=-100000, le=100000)
 
 
+class NodeGroup(Strict):
+    """画布节点分组（Q23：仅用于画布整理与折叠展示，不改变执行拓扑与授权）。"""
+
+    id: Key
+    label: NodeLabel
+    node_ids: list[Key] = Field(default_factory=list, max_length=64)
+    color: Annotated[str, Field(pattern=r"^[a-zA-Z0-9#_-]{1,24}$")] | None = None
+    collapsed: bool = False
+
+
 class GraphFields(Strict):
     positions: dict[Key, Position] = Field(default_factory=dict, max_length=64)
+    groups: list[NodeGroup] = Field(default_factory=list, max_length=32)
     schema_version: Literal[2]
     edges: list[Edge] = Field(max_length=128)
 
@@ -88,8 +111,11 @@ class GraphFields(Strict):
                 if not isinstance(item, dict):
                     continue
                 config = item.get("config")
+                is_subflow = item.get("type") == "subflow"
+                max_depth = 20 if is_subflow else 8
+                max_bytes = 65536 if is_subflow else 16384
                 level = [config]
-                for _ in range(8):
+                for _ in range(max_depth):
                     level = [
                         child
                         for parent in level
@@ -98,7 +124,7 @@ class GraphFields(Strict):
                     ]
                     if not level:
                         break
-                if level or len(to_json(config)) > 16384:
+                if level or len(to_json(config)) > max_bytes:
                     raise ValueError("节点配置过大或嵌套过深")
         return value
 
@@ -161,6 +187,8 @@ class State:
     label_sources: tuple[str, ...] = ()
     # 仅父进程接收的非涉人明细样本有原表行数。计算进程始终持有完整输入。
     row_count: int | None = None
+    # 仅携带聚合级安全元说明（变更统计、适用条件、样本局限），严禁包含任何原始行值。
+    notes: tuple[str, ...] = ()
 
     @property
     def hidden(self) -> bool:
@@ -247,6 +275,438 @@ def _derived(
 
 type PythonStep = Callable[[str, pl.DataFrame, list[str], set[str], bool, Limits], pl.DataFrame]
 
+MAX_SUBFLOW_DEPTH = 3
+SUBFLOW_INPUT_SENTINEL = "__input__"
+_SUBFLOW_FORBIDDEN_TYPES = (SourceNode, OrgMatchNode, LookupNode)
+
+SUBFLOW_ERRORS: dict[bytes, str | None] = {
+    b"subflow_depth_exceeded": "steps",
+    b"subflow_cycle": "steps",
+    b"subflow_invalid_step": "steps",
+    b"subflow_column_map": "input_column_map",
+    b"code_forbidden": "steps",
+}
+
+
+class SubflowError(ValueError):
+    """子流程展开校验或执行错误（携带稳定错误码与字段定位）。"""
+
+    def __init__(
+        self,
+        code: str,
+        field: str | None = "steps",
+        message: str | None = None,
+        *,
+        node_id: str | None = None,
+    ) -> None:
+        super().__init__(message or code)
+        self.code = code
+        self.field = field
+        self.node_id = node_id
+
+
+@dataclass(frozen=True, slots=True)
+class SubflowLink:
+    source: str
+    source_port: str
+    target_port: str
+    ordinal: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExpandedSubflow:
+    order: tuple[Node, ...]
+    inputs: dict[str, tuple[SubflowLink, ...]]
+    sink_id: str
+    step_summaries: tuple[str, ...]
+
+
+_SUBFLOW_NODE_ADAPTER: TypeAdapter[Node] = TypeAdapter(Node)
+
+
+def expand_subflow_steps(
+    node: SubflowNode,
+    *,
+    depth: int = 1,
+    seen_ids: frozenset[UUID] = frozenset(),
+) -> ExpandedSubflow:
+    """解析并静态展开子流程内部线性或有向步骤，严查嵌套深度、环引用与非法节点。"""
+    if depth > MAX_SUBFLOW_DEPTH:
+        raise SubflowError("subflow_depth_exceeded", "steps", f"子流程嵌套层级不能超过 {MAX_SUBFLOW_DEPTH} 层")
+    if node.config.subflow_id in seen_ids:
+        raise SubflowError("subflow_cycle", "steps", "子流程存在循环引用")
+    next_seen = seen_ids | {node.config.subflow_id}
+
+    parsed_nodes: dict[str, Node] = {}
+    step_order_decl: list[str] = []
+    inline_links: dict[str, list[SubflowLink]] = defaultdict(list)
+    has_inline_routing = False
+
+    for idx, raw_step in enumerate(node.config.steps):
+        if not isinstance(raw_step, dict):
+            raise SubflowError("subflow_invalid_step", "steps", "子流程步骤必须为结构化对象")
+        step_id = raw_step.get("id")
+        step_type = raw_step.get("type")
+        step_cfg = raw_step.get("config")
+        step_ver = raw_step.get("config_version", 1)
+        step_label = raw_step.get("label")
+        if (
+            not isinstance(step_id, str)
+            or not step_id
+            or step_id == SUBFLOW_INPUT_SENTINEL
+            or not isinstance(step_type, str)
+            or not isinstance(step_cfg, dict)
+        ):
+            raise SubflowError("subflow_invalid_step", "steps", f"子流程第 {idx + 1} 步缺少有效标识、类型或配置")
+        if step_id in parsed_nodes:
+            raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤标识重复：{step_id}")
+
+        allowed_meta = {"id", "type", "config_version", "config", "label", "source", "source_port", "inputs"}
+        if set(raw_step) - allowed_meta:
+            raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤包含未声明字段：{step_id}")
+
+        try:
+            payload: dict[str, Any] = {
+                "type": step_type,
+                "id": step_id,
+                "config_version": step_ver,
+                "config": step_cfg,
+            }
+            if step_label is not None:
+                payload["label"] = step_label
+            # 先走 registry.parse 确保未知版本/升级逻辑与单节点一致，再经 Node 联合适配器收窄类型。
+            registry.parse(step_type, step_id, step_ver, step_cfg)
+            parsed: Node = _SUBFLOW_NODE_ADAPTER.validate_python(payload)
+        except ValueError as exc:
+            raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤配置无效：{step_id}") from exc
+
+        if isinstance(parsed, _SUBFLOW_FORBIDDEN_TYPES):
+            raise SubflowError(
+                "subflow_invalid_step",
+                "steps",
+                "子流程内部不允许嵌入数据来源、查维或经办匹配节点",
+            )
+
+        parsed_nodes[step_id] = parsed
+        step_order_decl.append(step_id)
+
+        raw_source = raw_step.get("source")
+        raw_inputs = raw_step.get("inputs")
+        if raw_source is not None and raw_inputs is not None:
+            raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤不能同时声明 source 与 inputs：{step_id}")
+        if raw_source is not None:
+            has_inline_routing = True
+            if not isinstance(raw_source, str):
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤上游标识无效：{step_id}")
+            src_port = raw_step.get("source_port", "output")
+            if not isinstance(src_port, str):
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤上游端口无效：{step_id}")
+            target_port = parsed.info.inputs[0].name
+            inline_links[step_id].append(SubflowLink(raw_source, src_port, target_port, 0))
+        elif raw_inputs is not None:
+            has_inline_routing = True
+            if not isinstance(raw_inputs, list) or not raw_inputs:
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤 inputs 必须为非空列表：{step_id}")
+            for ord_idx, link_raw in enumerate(raw_inputs):
+                if isinstance(link_raw, str):
+                    inline_links[step_id].append(SubflowLink(link_raw, "output", parsed.info.inputs[0].name, ord_idx))
+                elif isinstance(link_raw, dict) and isinstance(link_raw.get("source"), str):
+                    src_p = link_raw.get("source_port", "output")
+                    tgt_p = link_raw.get("target_port", parsed.info.inputs[0].name)
+                    ordinal = link_raw.get("ordinal", ord_idx)
+                    if (
+                        not isinstance(src_p, str)
+                        or not isinstance(tgt_p, str)
+                        or type(ordinal) is not int
+                        or ordinal < 0
+                    ):
+                        raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤连线格式无效：{step_id}")
+                    inline_links[step_id].append(SubflowLink(link_raw["source"], src_p, tgt_p, ordinal))
+                else:
+                    raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤连线格式无效：{step_id}")
+
+    incoming: dict[str, list[SubflowLink]] = defaultdict(list)
+    if node.config.edges:
+        if has_inline_routing:
+            raise SubflowError("subflow_invalid_step", "steps", "子流程不能混用顶层 edges 与步骤级 source/inputs")
+        for raw_edge in node.config.edges:
+            if not isinstance(raw_edge, dict):
+                raise SubflowError("subflow_invalid_step", "edges", "子流程连线必须为对象")
+            src = raw_edge.get("source")
+            tgt = raw_edge.get("target")
+            src_port = raw_edge.get("source_port", "output")
+            tgt_port = raw_edge.get("target_port", "main")
+            ordinal = raw_edge.get("ordinal", 0)
+            if (
+                not isinstance(src, str)
+                or not isinstance(tgt, str)
+                or not isinstance(src_port, str)
+                or not isinstance(tgt_port, str)
+                or type(ordinal) is not int
+                or ordinal < 0
+            ):
+                raise SubflowError("subflow_invalid_step", "edges", "子流程连线字段无效")
+            if tgt not in parsed_nodes or (src != SUBFLOW_INPUT_SENTINEL and src not in parsed_nodes):
+                raise SubflowError("subflow_invalid_step", "edges", "子流程连线引用了不存在的步骤")
+            if src == tgt:
+                raise SubflowError("subflow_cycle", "edges", "子流程步骤存在自环")
+            incoming[tgt].append(SubflowLink(src, src_port, tgt_port, ordinal))
+        uses_explicit_input = any(
+            link.source == SUBFLOW_INPUT_SENTINEL for links in incoming.values() for link in links
+        )
+        if not uses_explicit_input:
+            roots = [sid for sid in step_order_decl if not incoming[sid]]
+            for root_id in roots:
+                root_node = parsed_nodes[root_id]
+                if len(root_node.info.inputs) == 1:
+                    incoming[root_id].append(
+                        SubflowLink(SUBFLOW_INPUT_SENTINEL, "output", root_node.info.inputs[0].name, 0)
+                    )
+    elif has_inline_routing:
+        for sid in step_order_decl:
+            links = inline_links[sid]
+            if not links:
+                if sid == step_order_decl[0] and len(parsed_nodes[sid].info.inputs) == 1:
+                    links = [SubflowLink(SUBFLOW_INPUT_SENTINEL, "output", parsed_nodes[sid].info.inputs[0].name, 0)]
+                else:
+                    raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤缺少上游输入：{sid}")
+            for link in links:
+                if link.source != SUBFLOW_INPUT_SENTINEL and link.source not in parsed_nodes:
+                    raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤引用了不存在的上游：{link.source}")
+                if link.source == sid:
+                    raise SubflowError("subflow_cycle", "steps", "子流程步骤存在自环")
+            incoming[sid] = links
+    else:
+        prev_id = SUBFLOW_INPUT_SENTINEL
+        for sid in step_order_decl:
+            step_node = parsed_nodes[sid]
+            if len(step_node.info.inputs) != 1 or isinstance(step_node, UnionNode):
+                raise SubflowError("subflow_invalid_step", "steps", f"线性子流程步骤必须为单输入节点：{sid}")
+            incoming[sid] = [SubflowLink(prev_id, "output", step_node.info.inputs[0].name, 0)]
+            prev_id = sid
+
+    # 校验每个步骤的输入端口、序号与合法性
+    ordered_inputs: dict[str, tuple[SubflowLink, ...]] = {}
+    for sid in step_order_decl:
+        step_node = parsed_nodes[sid]
+        input_ports = {p.name: p for p in step_node.info.inputs}
+        port_order = {p.name: i for i, p in enumerate(step_node.info.inputs)}
+        occupied: dict[str, list[int]] = defaultdict(list)
+        seen_links: set[tuple[str, str, str]] = set()
+        for link in incoming[sid]:
+            port_def = input_ports.get(link.target_port)
+            if port_def is None:
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤输入端口无效：{sid}.{link.target_port}")
+            if link.source != SUBFLOW_INPUT_SENTINEL:
+                src_node = parsed_nodes[link.source]
+                if link.source_port not in {p.name for p in src_node.info.outputs}:
+                    raise SubflowError(
+                        "subflow_invalid_step", "steps", f"子流程步骤输出端口无效：{link.source}.{link.source_port}"
+                    )
+            elif link.source_port != "output":
+                raise SubflowError("subflow_invalid_step", "steps", "子流程入口仅支持 output 端口")
+            sig = (link.source, link.source_port, link.target_port)
+            if sig in seen_links:
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程存在重复连线：{sid}")
+            seen_links.add(sig)
+            if not port_def.multiple and occupied[link.target_port]:
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤单输入端口被重复连接：{sid}")
+            occupied[link.target_port].append(link.ordinal)
+        for port_def in step_node.info.inputs:
+            indices = occupied[port_def.name]
+            if port_def.required and not indices:
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤缺少必需输入：{sid}.{port_def.name}")
+            if isinstance(step_node, UnionNode) and len(indices) < 2:
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程追加合并至少需要两个输入：{sid}")
+            if sorted(indices) != list(range(len(indices))):
+                raise SubflowError("subflow_invalid_step", "steps", f"子流程步骤输入序号不连续：{sid}.{port_def.name}")
+        sorted_links = tuple(sorted(incoming[sid], key=lambda item: (port_order[item.target_port], item.ordinal)))
+        ordered_inputs[sid] = sorted_links
+
+    # 拓扑排序并检测环与不可达步骤
+    remaining = set(step_order_decl)
+    topo: list[Node] = []
+    while remaining:
+        ready_id = next(
+            (
+                sid
+                for sid in step_order_decl
+                if sid in remaining and all(link.source not in remaining for link in ordered_inputs[sid])
+            ),
+            None,
+        )
+        if ready_id is None:
+            raise SubflowError("subflow_cycle", "steps", "子流程内部步骤存在循环依赖")
+        remaining.remove(ready_id)
+        topo.append(parsed_nodes[ready_id])
+
+    # 递归校验嵌套子流程的深度与循环引用，并构造可核查展开摘要
+    summaries: list[str] = []
+    for step_node in topo:
+        if isinstance(step_node, SubflowNode):
+            nested = expand_subflow_steps(step_node, depth=depth + 1, seen_ids=next_seen)
+            summaries.append(
+                f"{step_node.id}[子流程:{step_node.config.subflow_name}@v{step_node.config.subflow_version}("
+                + " → ".join(nested.step_summaries)
+                + ")]"
+            )
+        else:
+            summaries.append(f"{step_node.id}({step_node.type})")
+
+    used_sources = {
+        link.source for links in ordered_inputs.values() for link in links if link.source != SUBFLOW_INPUT_SENTINEL
+    }
+    sinks = [step_node.id for step_node in topo if step_node.id not in used_sources]
+    sink_id = sinks[-1] if sinks else topo[-1].id
+    return ExpandedSubflow(
+        order=tuple(topo),
+        inputs=ordered_inputs,
+        sink_id=sink_id,
+        step_summaries=tuple(summaries),
+    )
+
+
+def summarize_subflow_steps(node: SubflowNode) -> list[str]:
+    """返回子流程展开后的步骤核查摘要（仅含步骤标识、类型与嵌套子流程版本，不含任何原始数据）。"""
+    try:
+        expanded = expand_subflow_steps(node)
+        return list(expanded.step_summaries)
+    except SubflowError:
+        return [
+            f"{step.get('id', '?')}({step.get('type', '?')})" for step in node.config.steps if isinstance(step, dict)
+        ]
+
+
+def _apply_subflow_column_map(state: State, mapping: dict[str, str]) -> State:
+    if not mapping:
+        return state
+    v = state.view
+    allowed = set(v.dimensions) | v.measures
+    if not set(mapping.keys()) <= allowed:
+        raise SubflowError("subflow_column_map", "input_column_map", "子流程输入列映射引用了不存在的上游列")
+    reserved = {ROW_DEPARTMENT, DEPARTMENT_KEY, DEPARTMENT_MATCH, "suppressed"}
+    if v.person_key is not None:
+        reserved.add(v.person_key)
+        if DEPARTMENT_NAME in mapping or v.person_key in mapping:
+            raise SubflowError("subflow_column_map", "input_column_map", "涉人数据不允许改名保护分区列")
+    renamed_public = [mapping.get(col, col) for col in v.frame.columns if col not in reserved]
+    if len(set(renamed_public)) != len(renamed_public) or set(renamed_public).intersection(reserved):
+        raise SubflowError("subflow_column_map", "input_column_map", "子流程输入列映射导致列名冲突")
+    new_frame = v.frame.rename(mapping)
+    new_dims = tuple(mapping.get(d, d) for d in v.dimensions)
+    new_measures = frozenset(mapping.get(m, m) for m in v.measures)
+    new_view = replace(v, frame=new_frame, dimensions=new_dims, measures=new_measures)
+    return replace(state, view=new_view)
+
+
+def _enforce_subflow_inheritance(upstream: State, result: State) -> State:
+    uv, rv = upstream.view, result.view
+    if (rv.person_key is not None or result.person_aggregate) != (
+        uv.person_key is not None or upstream.person_aggregate
+    ):
+        raise SubflowError("subflow_invalid_step", "steps", "子流程禁止改变涉人保护状态")
+    if (upstream.person_aggregate and not result.person_aggregate) or (upstream.hidden and not result.hidden):
+        raise SubflowError("subflow_invalid_step", "steps", "子流程禁止解除保护汇总或隐藏状态")
+    if (
+        (uv.restricted and not rv.restricted)
+        or (not uv.combine_allowed and rv.combine_allowed)
+        or (not uv.cross_source_combine and rv.cross_source_combine)
+        or (not uv.code_allowed and rv.code_allowed)
+    ):
+        raise SubflowError("subflow_invalid_step", "steps", "子流程禁止放宽上游受限、组合或代码授权")
+    return result
+
+
+def execute_subflow(
+    node: SubflowNode,
+    state: State,
+    params: dict[str, Scalar],
+    limits: Limits,
+    *,
+    schema_only: bool = False,
+    declarations: dict[str, str] | None = None,
+    python_step: PythonStep | None = None,
+    depth: int = 1,
+    seen_ids: frozenset[UUID] = frozenset(),
+    python_collector: list[tuple[PythonNode, State]] | None = None,
+) -> State:
+    """按展开拓扑执行子流程并严格继承上游来源授权、组合许可、代码许可与涉人保护边界。"""
+    expanded = expand_subflow_steps(node, depth=depth, seen_ids=seen_ids)
+    mapped_input = _apply_subflow_column_map(state, node.config.input_column_map)
+    sub_params = {**params, **node.config.parameter_values}
+    inferred_decls = {
+        key: ("number" if isinstance(val, int | float) and not isinstance(val, bool) else "dimension")
+        for key, val in node.config.parameter_values.items()
+    }
+    sub_decls = {**(declarations or {}), **inferred_decls}
+    next_seen = seen_ids | {node.config.subflow_id}
+
+    needed_ports: dict[str, set[str]] = defaultdict(set)
+    for links in expanded.inputs.values():
+        for link in links:
+            if link.source != SUBFLOW_INPUT_SENTINEL:
+                needed_ports[link.source].add(link.source_port)
+    needed_ports[expanded.sink_id].add("output")
+
+    step_states: dict[tuple[str, str], State] = {(SUBFLOW_INPUT_SENTINEL, "output"): mapped_input}
+    for sub_node in expanded.order:
+        links = expanded.inputs[sub_node.id]
+        if isinstance(sub_node, JoinNode | UnionNode):
+            from app.engine.analytics.combine import combine as combine_states
+
+            in_states = [step_states[link.source, link.source_port] for link in links]
+            if any(st.view.person_key is not None or st.person_aggregate for st in in_states):
+                raise SubflowError("subflow_invalid_step", "steps", "涉人数据在子流程内禁止关联或追加合并")
+            if (
+                isinstance(sub_node, JoinNode)
+                and sub_node.config.allow_many_to_many
+                and not all(st.view.combine_allowed for st in in_states)
+            ):
+                raise SubflowError("subflow_invalid_step", "steps", "子流程多对多关联缺少组合授权（combine）")
+            out_state = combine_states(sub_node, in_states, limits)
+            step_states[sub_node.id, "output"] = _enforce_subflow_inheritance(in_states[0], out_state)
+            continue
+
+        (link,) = links
+        in_state = step_states[link.source, link.source_port]
+        if isinstance(sub_node, SqlNode | PythonNode) and not in_state.view.code_allowed:
+            raise SubflowError("code_forbidden", "steps", "当前数据来源未授予代码分析权限（code）")
+        if isinstance(sub_node, SubflowNode):
+            out_state = execute_subflow(
+                sub_node,
+                in_state,
+                sub_params,
+                limits,
+                schema_only=schema_only,
+                declarations=sub_decls,
+                python_step=python_step,
+                depth=depth + 1,
+                seen_ids=next_seen,
+                python_collector=python_collector,
+            )
+            step_states[sub_node.id, "output"] = _enforce_subflow_inheritance(in_state, out_state)
+            continue
+        if isinstance(sub_node, PythonNode) and python_collector is not None:
+            python_collector.append((sub_node, in_state))
+        ports_to_run = [p.name for p in sub_node.info.outputs if p.name in needed_ports[sub_node.id]] or [
+            sub_node.info.outputs[0].name
+        ]
+        for out_port in ports_to_run:
+            out_state = step(
+                sub_node,
+                in_state,
+                sub_params,
+                limits,
+                schema_only=schema_only,
+                port=out_port,
+                declarations=sub_decls,
+                python_step=python_step,
+            )
+            step_states[sub_node.id, out_port] = _enforce_subflow_inheritance(in_state, out_state)
+
+    final_state = step_states[expanded.sink_id, "output"]
+    return _enforce_subflow_inheritance(state, final_state)
+
 
 def _python(node: PythonConfig, v: View, limits: Limits, schema_only: bool, run: PythonStep) -> State:
     groups = node.groups
@@ -317,7 +777,10 @@ def step(
     if port not in {p.name for p in node.info.outputs}:
         raise ValueError("输出端口无效")
     # 隐藏后只允许展示。后续变换仅对空结构推导列，绝不计算占位行的值。
-    if state.hidden and isinstance(node, RatioNode | SelectNode | SortNode | FormulaNode):
+    if state.hidden and (
+        isinstance(node, RatioNode | SelectNode | SortNode | FormulaNode)
+        or (isinstance(node, WindowStatsNode) and node.config.metric not in PERSON_AGGREGATE_FORBIDDEN_METRICS)
+    ):
         empty = replace(state, view=replace(v, frame=frame.clear()), small_groups=0)
         shape = step(node, empty, params, limits, schema_only=True)
         return replace(
@@ -327,21 +790,129 @@ def step(
         chart = node.config
         if v.person_key is not None or not state.grouped:
             raise ValueError("图表只能展示汇总结果")
-        if chart.axis not in (v.dimensions or (None,)):
-            raise ValueError("图表分类必须使用上游分组维度")
         if len(set(chart.measures)) != len(chart.measures) or not set(chart.measures) <= v.measures:
             raise ValueError("请选择互不重复的汇总度量")
-        if chart.chart_type == "pie" and len(chart.measures) != 1:
-            raise ValueError("饼图只能展示一个度量")
-        return state
+        if chart.chart_type in {"bar", "line", "pie", "table"}:
+            if chart.secondary_axis is not None:
+                raise ValueError("仅热力矩阵支持第二分类维度")
+            if chart.axis not in (v.dimensions or (None,)):
+                raise ValueError("图表分类必须使用上游分组维度")
+            if chart.chart_type == "pie" and len(chart.measures) != 1:
+                raise ValueError("饼图只能展示一个度量")
+            return state
+        if chart.chart_type == "scatter":
+            if chart.secondary_axis is not None:
+                raise ValueError("散点图不支持第二分类维度")
+            if chart.axis is not None and chart.axis not in v.dimensions:
+                raise ValueError("图表分类必须使用上游分组维度")
+            if len(chart.measures) < 2:
+                raise ValueError("散点图至少需要两个数值度量")
+            return state
+        if chart.chart_type == "heatmap":
+            if chart.secondary_axis is not None:
+                if (
+                    chart.axis is None
+                    or chart.axis not in v.dimensions
+                    or chart.secondary_axis not in v.dimensions
+                    or chart.secondary_axis == chart.axis
+                ):
+                    raise ValueError("数值热力矩阵的横纵分类维度必须为不同的上游维度")
+                if len(chart.measures) != 1:
+                    raise ValueError("双维度数值热力矩阵只能选择一个数值度量")
+            else:
+                if chart.axis not in (v.dimensions or (None,)):
+                    raise ValueError("图表分类必须使用上游分组维度")
+                if chart.axis is None and len(chart.measures) < 2:
+                    raise ValueError("无维度数值热力矩阵至少需要两个数值度量")
+            return state
+        if chart.chart_type == "funnel":
+            if chart.secondary_axis is not None:
+                raise ValueError("漏斗图不支持第二分类维度")
+            if chart.axis is None or chart.axis not in v.dimensions:
+                raise ValueError("漏斗图必须选择上游阶段维度")
+            if len(chart.measures) != 1:
+                raise ValueError("漏斗图只能展示一个数值度量")
+            return state
+        if chart.chart_type in {"boxplot", "kpi"}:
+            if chart.secondary_axis is not None:
+                raise ValueError("该图表类型不支持第二分类维度")
+            if chart.axis is not None and chart.axis not in v.dimensions:
+                raise ValueError("图表分类必须使用上游分组维度")
+            return state
+        raise ValueError("不支持的图表类型")
     if state.hidden and not isinstance(node, OutputNode):
         raise ValueError("已隐藏的结果只能展示")
     if isinstance(node, SourceNode | OutputNode):
         return state
+    if isinstance(node, SubflowNode):
+        return execute_subflow(
+            node,
+            state,
+            params,
+            limits,
+            schema_only=schema_only,
+            declarations=declarations,
+            python_step=python_step,
+        )
     if isinstance(node, ProcessingNode):
         if state.person_aggregate:
             raise ValueError("保护汇总结果不允许逐行整理")
         return replace(state, view=process(node, v))
+    if isinstance(node, StandardizeNode):
+        if v.person_key is not None or state.person_aggregate:
+            raise ValueError("涉人数据在保护汇总前不允许标准化逐行变换")
+        cfg = node.config
+        allowed_cols = set(v.dimensions) | v.measures
+        if cfg.column not in allowed_cols:
+            raise ValueError("标准化目标列不存在")
+        standardized, stats = apply_standardization_with_stats(
+            frame,
+            cfg.column,
+            cfg.rules,
+            output_column=cfg.output_column,
+            include_confidence=cfg.include_confidence,
+        )
+        target_col = cfg.output_column or cfg.column
+        dims = list(v.dimensions)
+        measures = set(v.measures)
+        if target_col in measures:
+            measures.remove(target_col)
+        if target_col not in dims:
+            dims.append(target_col)
+        if cfg.include_confidence:
+            measures.add(f"{target_col}_confidence")
+            dims.append(f"{target_col}_candidates")
+        if len(dims) + len(measures) > 64 or "suppressed" in standardized.columns:
+            raise ValueError("输出列无效")
+        notes = (
+            ()
+            if schema_only
+            else (
+                f"规则变更统计：共处理 {stats.total_rows} 行（非空 {stats.non_null_rows} 行），"
+                f"变更 {stats.changed_rows} 行（{stats.change_ratio * 100:.1f}%），未命中 {stats.unmatched_rows} 行",
+            )
+        )
+        return replace(
+            state,
+            view=replace(v, frame=standardized, dimensions=tuple(dims), measures=frozenset(measures)),
+            notes=notes,
+        )
+    if isinstance(node, WindowStatsNode):
+        out = apply_window_stats(
+            node.config,
+            v,
+            person_aggregate=state.person_aggregate,
+            grouped=state.grouped,
+            schema_only=schema_only,
+        )
+        return State(
+            out.view,
+            grouped=out.grouped,
+            small_groups=state.small_groups,
+            person_aggregate=state.person_aggregate,
+            label_sources=state.label_sources,
+            notes=out.notes,
+        )
     if isinstance(node, FormulaNode):
         if v.person_key is not None or (state.person_aggregate and not state.grouped):
             raise ValueError("涉人公式须先按部门保护汇总")

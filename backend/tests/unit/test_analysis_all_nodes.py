@@ -1,4 +1,4 @@
-"""全节点端到端验证测试：覆盖目录中注册的全部 21 种分析节点。
+"""全节点端到端验证测试：覆盖目录中注册的全部 26 种分析节点。
 
 每次新增节点类型时，若本文件未覆盖该节点，完整性守护用例会自动失败。
 """
@@ -58,6 +58,10 @@ COVERED_NODE_TYPES = frozenset(
         "missing_values",
         "validate_unique",
         "deduplicate",
+        "clean",
+        "standardize",
+        "window_stats",
+        "subflow",
         "formula",
         "sql",
         "python",
@@ -881,3 +885,113 @@ def test_org_match_node_end_to_end_in_isolated_worker() -> None:
     assert rows[0]["matched_employee_no"] == "001"
     assert rows[0]["matched_current_primary_department"] == "华东市场部"
     assert rows[1]["matched_employee_no"] is None
+
+
+def test_phase2_nodes_clean_standardize_window_stats_and_subflow_end_to_end() -> None:
+    """验证 clean / standardize / window_stats / subflow 四个二期新增节点在隔离进程端到端通过。"""
+    ds_id = uuid4()
+    rule_set_id = uuid4()
+    subflow_id = uuid4()
+    market = View(
+        name="dataset",
+        frame=pl.DataFrame(
+            {
+                "brand_raw": ["  茅台-A ", "飞天茅台", "五粮液 ", "泸州老窖"],
+                "sales": [100.0, 200.0, 150.0, 50.0],
+                ROW_DEPARTMENT: ["scope:m"] * 4,
+            }
+        ),
+        measures=frozenset({"sales"}),
+        dimensions=("brand_raw",),
+        person_key=None,
+        department_domain=DOMAIN,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"scope:m"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+    )
+    plan = Plan.model_validate(
+        {
+            "schema_version": 2,
+            "nodes": [
+                {"type": "dataset", "id": "src", "config_version": 1, "config": {"dataset_id": ds_id}},
+                {
+                    "type": "clean",
+                    "id": "n_clean",
+                    "config_version": 1,
+                    "config": {
+                        "action": "regex_replace",
+                        "column": "brand_raw",
+                        "pattern": r"-[A-Z]+",
+                        "replacement": "",
+                    },
+                },
+                {
+                    "type": "standardize",
+                    "id": "n_std",
+                    "config_version": 1,
+                    "config": {
+                        "column": "brand_raw",
+                        "rule_set_id": str(rule_set_id),
+                        "rule_version": 1,
+                        "rule_set_name": "白酒品牌口径",
+                        "rules": [
+                            {"kind": "normalize", "operations": ["strip"]},
+                            {"kind": "exact_map", "mapping": {"茅台": "贵州茅台", "飞天茅台": "贵州茅台"}},
+                        ],
+                        "output_column": "brand",
+                    },
+                },
+                {
+                    "type": "window_stats",
+                    "id": "n_win",
+                    "config_version": 1,
+                    "config": {"metric": "market_share", "value_column": "sales"},
+                },
+                {
+                    "type": "subflow",
+                    "id": "n_sub",
+                    "config_version": 1,
+                    "config": {
+                        "subflow_id": str(subflow_id),
+                        "subflow_version": 1,
+                        "subflow_name": "品牌汇总子流程",
+                        "steps": [
+                            {
+                                "id": "s_agg",
+                                "type": "aggregate",
+                                "config_version": 1,
+                                "config": {
+                                    "groups": ["brand"],
+                                    "measures": [{"op": "sum", "column": "sales", "alias": "total_sales"}],
+                                },
+                            },
+                            {
+                                "id": "s_sort",
+                                "type": "sort",
+                                "config_version": 1,
+                                "config": {"column": "total_sales", "descending": True},
+                            },
+                        ],
+                    },
+                },
+            ],
+            "edges": [
+                _edge("src", "n_clean"),
+                _edge("n_clean", "n_std"),
+                _edge("n_std", "n_win"),
+                _edge("n_win", "n_sub"),
+            ],
+        }
+    )
+    _, outputs = _run_graph(plan, {ds_id: market})
+    win_rows = _rows(outputs, "n_win")
+    assert [r["brand"] for r in win_rows] == ["贵州茅台", "贵州茅台", "五粮液", "泸州老窖"]
+    assert sum(float(r["sales_market_share"]) for r in win_rows) == pytest.approx(1.0)
+    sub_rows = _rows(outputs, "n_sub")
+    assert sub_rows == [
+        {"brand": "贵州茅台", "total_sales": 300.0},
+        {"brand": "五粮液", "total_sales": 150.0},
+        {"brand": "泸州老窖", "total_sales": 50.0},
+    ]
