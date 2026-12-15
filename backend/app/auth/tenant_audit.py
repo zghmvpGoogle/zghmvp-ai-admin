@@ -1422,6 +1422,7 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "issue_count": int,
                     "reservation_id": str,
                     "status": str,
+                    "effective_model_access_level": str,
                 }
             ),
         ),

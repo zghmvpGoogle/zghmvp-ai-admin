@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -20,12 +21,13 @@ from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.ai_enums import AiKeySource, AiScene
 from app.db.platform.ai import AiQuotaMonth
-from app.db.tenant.ai import AiConversation, AnalysisProposal
-from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft
-from app.engine.analytics.nodes import DatasetNode, PythonNode, SqlNode
+from app.db.tenant.ai import AiConversation, AiRun, AnalysisProposal
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, DatasetModelAccessLevel
+from app.engine.analytics.nodes import DatasetNode, ExcelConfig, ExcelNode, PythonNode, SqlNode
 from app.engine.analytics.plan import Plan
-from app.modules.analysis import proposal, runs, validation
+from app.modules.analysis import excel, proposal, runs, validation
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.model_access import SourceAccessInput
 
 
 async def known_drafts(ctx: TenantContext, db: AsyncSession, plan: Plan, *, sql_only: bool = False) -> set[str]:
@@ -77,12 +79,21 @@ def _confirmed_department_column(definition: dto.DatasetDefinition) -> str | Non
     return None
 
 
+def _excel_schema_version_int(columns: dict[str, dto.Classification]) -> int:
+    return int(excel.schema_digest(columns)[:8], 16)
+
+
 async def proposal_input(
     ctx: TenantContext, db: AsyncSession, canvas_id: UUID | None, base: dto.ProposalBase, *, lock: bool = False
 ) -> tuple[Catalog, str | None, proposal.Vocabulary]:
     if ctx.is_support_session or ctx.is_service_account or ctx.session_id is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅限本人分析会话")
-    for permission in (AI_ASSISTANT_USE, ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_MANAGE):
+    required_perms = (
+        (AI_ASSISTANT_USE, ANALYSIS_CANVAS_MANAGE)
+        if base.is_pure_file
+        else (AI_ASSISTANT_USE, ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_MANAGE)
+    )
+    for permission in required_perms:
         validation.require_permission(ctx, permission)
     draft = base.draft
     if draft.canvas_id != canvas_id:
@@ -95,18 +106,24 @@ async def proposal_input(
     target_project_id = base_canvas.project_id if base_canvas is not None else None
     # 与正式保存、自动保存保持相同锁序：画布、按编号排序的数据集、个人草稿。
     versions = base.dataset_versions
-    await validation.check_draft_sources(ctx, db, versions, lock=lock, project_id=target_project_id)
+    if versions:
+        await validation.check_draft_sources(ctx, db, versions, lock=lock, project_id=target_project_id)
     query = sa.select(AnalysisDraft.revision).where(*validation.draft_owner(ctx, canvas_id))
     revision = await db.scalar(query.with_for_update(read=True) if lock else query)
     if revision != base.draft_revision:
         raise _conflict()
     columns: dict[str, str] = {}
-    datasets = []
+    bindings: dict[str, proposal.ColumnBinding] = {}
+    source_versions: dict[str, int] = {}
+    source_access_inputs: list[SourceAccessInput] = []
+    datasets: list[Dataset] = []
     graph = draft.definition
     refs = {n.id: f"N{i}" for i, n in enumerate(graph.nodes, 1)}
     if base.anchor and base.anchor not in refs:
         raise _conflict()
     roots: dict[UUID, list[str]] = {key: [] for key in versions}
+    root_node_ids: dict[UUID, list[str]] = {key: [] for key in versions}
+    excel_nodes: list[ExcelNode] = []
     if graph.nodes:
         plan = Plan.model_validate(graph.model_dump())
         if plan.dataset_ids != versions.keys():
@@ -118,48 +135,194 @@ async def proposal_input(
         for node in plan.nodes:
             if isinstance(node, DatasetNode):
                 roots[node.config.dataset_id].append(refs[node.id])
+                root_node_ids[node.config.dataset_id].append(node.id)
+            elif isinstance(node, ExcelNode) and node.config.columns:
+                excel_nodes.append(node)
+
     department_ref: str | None = None
-    for index, key in enumerate([base.dataset_id, *sorted(versions.keys() - {base.dataset_id})], 1):
-        row = await db.get(AnalysisDataset, key)
-        if not row or row.version != versions[key]:
+    primary_source_nodes: tuple[str, ...] = ()
+
+    if base.is_pure_file:
+        # 纯文件画布路径：只绑定当前画布已批准的本地文件节点结构，严禁触碰后台无关数据集。
+        if not excel_nodes:
             raise _conflict()
-        definition = dto.DatasetDefinition.model_validate(row.definition)
-        binding = definition.external
-        all_cols = validation.all_columns_for_definition(definition)
-        policy_access = await evaluate_dataset_access(
-            db,
-            ctx=ctx,
-            dataset=row,
-            target_project_id=target_project_id,
-            required_operation="read",
-            all_columns=all_cols,
+        preferred_id = base.source_node_id or (
+            base.anchor if any(n.id == base.anchor for n in excel_nodes) else excel_nodes[0].id
         )
-        if not policy_access.allowed:
+        ordered_excel = [n for n in excel_nodes if n.id == preferred_id] + [
+            n for n in excel_nodes if n.id != preferred_id
+        ]
+        if not ordered_excel or ordered_excel[0].id != preferred_id:
             raise _conflict()
-        fields = validation.visible_fields_for_definition(definition, policy_access=policy_access)
-        if not fields:
-            raise _conflict()
-        code = f"D{index}"
-        names = {f"F{i}": name for i, name in enumerate(fields, 1)}
-        columns.update({f"{code}.{ref}": name for ref, name in names.items()})
-        if index == 1:
-            columns.update(names)
-            dept_column = _confirmed_department_column(definition)
-            if dept_column is not None:
-                department_ref = next((ref for ref, name in names.items() if name == dept_column), None)
-        datasets.append(
-            Dataset(
-                code=code,
-                columns={k: fields[v] for k, v in names.items()},
-                protected=binding.person_related if binding else definition.kind == "employees",
-                roots=tuple(roots[key]),
+        primary_source_nodes = (ordered_excel[0].id,)
+        for index, node in enumerate(ordered_excel, 1):
+            parsed_cfg = ExcelConfig.model_validate(node.config.model_dump())
+            fields = dict(parsed_cfg.columns)
+            if not fields:
+                raise _conflict()
+            code = f"D{index}"
+            names = {f"F{i}": name for i, name in enumerate(fields, 1)}
+            columns.update({f"{code}.{ref}": name for ref, name in names.items()})
+            if index == 1:
+                columns.update(names)
+            for ref, col_name in names.items():
+                col_binding = proposal.ColumnBinding(
+                    code=f"{code}.{ref}",
+                    short_code=ref if index == 1 else None,
+                    source_node_id=node.id,
+                    dataset_id=None,
+                    source_kind="excel",
+                    port="output",
+                    field_id=col_name,
+                    column=col_name,
+                    label=col_name,
+                    role=fields[col_name],
+                )
+                bindings[f"{code}.{ref}"] = col_binding
+                if index == 1:
+                    bindings[ref] = col_binding
+            source_versions[f"excel:{node.id}"] = _excel_schema_version_int(fields)
+            source_access_inputs.append(
+                SourceAccessInput(
+                    source_id=f"excel:{node.id}",
+                    source_kind="excel",
+                    policy_model_access_level=DatasetModelAccessLevel.SCHEMA,
+                    has_explicit_policy=True,
+                    uses_legacy_object_grants=False,
+                    person_related=False,
+                )
             )
-        )
+            datasets.append(
+                Dataset(
+                    code=code,
+                    columns={k: fields[v] for k, v in names.items()},
+                    protected=False,
+                    roots=(refs[node.id],),
+                )
+            )
+        excluded_types = {"sql", "python", "dataset"}
+    else:
+        assert base.dataset_id is not None
+        primary_source_nodes = tuple(root_node_ids.get(base.dataset_id, ()))
+        for index, key in enumerate([base.dataset_id, *sorted(versions.keys() - {base.dataset_id})], 1):
+            row = await db.get(AnalysisDataset, key)
+            if not row or row.version != versions[key]:
+                raise _conflict()
+            definition = dto.DatasetDefinition.model_validate(row.definition)
+            binding = definition.external
+            all_cols = validation.all_columns_for_definition(definition)
+            policy_access = await evaluate_dataset_access(
+                db,
+                ctx=ctx,
+                dataset=row,
+                target_project_id=target_project_id,
+                required_operation="read",
+                all_columns=all_cols,
+            )
+            if not policy_access.allowed:
+                raise _conflict()
+            fields = validation.visible_fields_for_definition(definition, policy_access=policy_access)
+            if not fields:
+                raise _conflict()
+            field_meta = validation.field_metadata_for_definition(definition, fields)
+            code = f"D{index}"
+            names = {f"F{i}": name for i, name in enumerate(fields, 1)}
+            columns.update({f"{code}.{ref}": name for ref, name in names.items()})
+            node_id_for_ds = root_node_ids[key][0] if root_node_ids[key] else None
+            if index == 1:
+                columns.update(names)
+                dept_column = _confirmed_department_column(definition)
+                if dept_column is not None:
+                    department_ref = next((ref for ref, name in names.items() if name == dept_column), None)
+            for ref, col_name in names.items():
+                meta = field_meta[col_name]
+                col_binding = proposal.ColumnBinding(
+                    code=f"{code}.{ref}",
+                    short_code=ref if index == 1 else None,
+                    source_node_id=node_id_for_ds,
+                    dataset_id=key,
+                    source_kind=definition.kind,
+                    port="output",
+                    field_id=meta.field_id,
+                    column=col_name,
+                    label=meta.label,
+                    role=fields[col_name],
+                )
+                bindings[f"{code}.{ref}"] = col_binding
+                if index == 1:
+                    bindings[ref] = col_binding
+            source_versions[f"dataset:{key}"] = row.version
+            if definition.file is not None:
+                source_versions[f"file_input:{key}"] = definition.file.input_version
+            is_person_related = binding.person_related if binding else definition.kind == "employees"
+            source_access_inputs.append(
+                SourceAccessInput(
+                    source_id=f"dataset:{key}",
+                    source_kind=definition.kind,
+                    policy_model_access_level=policy_access.model_access_level,
+                    has_explicit_policy=not policy_access.uses_legacy_object_grants,
+                    uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
+                    person_related=is_person_related,
+                    has_masked_or_hidden_columns=bool(policy_access.masked_columns or policy_access.hidden_columns),
+                )
+            )
+            datasets.append(
+                Dataset(
+                    code=code,
+                    columns={k: fields[v] for k, v in names.items()},
+                    protected=is_person_related,
+                    roots=tuple(roots[key]),
+                )
+            )
+        # 若跨源画布同时包含已配置列的本地 Excel 节点，一并纳入来源指纹与字段绑定（不覆盖 D1 主数据集）。
+        next_index = len(datasets) + 1
+        for node in excel_nodes:
+            fields = dict(node.config.columns)
+            if not fields:
+                continue
+            code = f"D{next_index}"
+            next_index += 1
+            names = {f"F{i}": name for i, name in enumerate(fields, 1)}
+            columns.update({f"{code}.{ref}": name for ref, name in names.items()})
+            for ref, col_name in names.items():
+                bindings[f"{code}.{ref}"] = proposal.ColumnBinding(
+                    code=f"{code}.{ref}",
+                    short_code=None,
+                    source_node_id=node.id,
+                    dataset_id=None,
+                    source_kind="excel",
+                    port="output",
+                    field_id=col_name,
+                    column=col_name,
+                    label=col_name,
+                    role=fields[col_name],
+                )
+            source_versions[f"excel:{node.id}"] = _excel_schema_version_int(fields)
+            source_access_inputs.append(
+                SourceAccessInput(
+                    source_id=f"excel:{node.id}",
+                    source_kind="excel",
+                    policy_model_access_level=DatasetModelAccessLevel.SCHEMA,
+                    has_explicit_policy=True,
+                    uses_legacy_object_grants=False,
+                    person_related=False,
+                )
+            )
+            datasets.append(
+                Dataset(
+                    code=code,
+                    columns={k: fields[v] for k, v in names.items()},
+                    protected=False,
+                    roots=(refs[node.id],),
+                )
+            )
+        excluded_types = {"sql", "python"}
+
     catalog = Catalog.model_validate(
         {
             "datasets": tuple(datasets),
             "types": tuple(
-                s.type for s in validation.node_types(ctx).items if s.can_add and s.type not in {"sql", "python"}
+                s.type for s in validation.node_types(ctx).items if s.can_add and s.type not in excluded_types
             ),
             "nodes": {refs[n.id]: n.type for n in graph.nodes},
             "edges": tuple((refs[e.source], refs[e.target]) for e in graph.edges),
@@ -176,6 +339,10 @@ async def proposal_input(
             any(d.protected for d in datasets),
             department_ref=department_ref,
             primary_protected=datasets[0].protected,
+            bindings=bindings,
+            primary_source_nodes=primary_source_nodes,
+            source_versions=source_versions,
+            source_access_inputs=tuple(source_access_inputs),
         ),
     )
 
@@ -294,6 +461,8 @@ class Inferred:
     changes: list[proposal.Change]
     vocabulary: proposal.Vocabulary
     digest: str
+    field_bindings: tuple[dto.FieldBindingItem, ...] = ()
+    source_versions: dict[str, int] | None = None
 
 
 async def infer(
@@ -311,7 +480,16 @@ async def infer(
         ctx, db, uuid4(), validation.analysis_limits(ctx), base.draft.canvas_id, candidate=True
     ) as tracker:
         plan, stats = await _validate(ctx, db, base, changes, box, settings, vocabulary.protected, tracker)
-        return Inferred(plan, stats, changes, vocabulary, proposal.candidate_digest(plan, base.draft.parameters))
+        bindings = tuple(proposal.extract_field_bindings(changes, vocabulary))
+        return Inferred(
+            plan,
+            stats,
+            changes,
+            vocabulary,
+            proposal.candidate_digest(plan, base.draft.parameters),
+            field_bindings=bindings,
+            source_versions=dict(vocabulary.source_versions),
+        )
 
 
 async def prepare_proposal(
@@ -325,10 +503,40 @@ async def prepare_proposal(
             validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
         changes = proposal.draft_changes(base, turn.batch, turn.node_input, turn.input_names)
     elif isinstance(turn.batch, ProposalBatch):
-        changes = proposal.normalize(base, turn.batch, vocabulary, branch=turn.intent == "branch", intent=turn.intent)
+        changes = proposal.normalize(
+            base,
+            turn.batch,
+            vocabulary,
+            branch=turn.intent == "branch",
+            intent=turn.intent,
+            target_group_ref=turn.target_group_ref,
+            target_measure_ref=turn.target_measure_ref,
+            target_operation=turn.target_operation,
+        )
     else:
         raise _conflict()
     return await infer(ctx, db, base, changes, vocabulary, box, settings)
+
+
+def _proposal_metadata_snapshot(
+    base: dto.ProposalBase,
+    turn: AnalysisTurn,
+    checked: Inferred,
+) -> dict[str, Any]:
+    return {
+        "plan_revision": str(base.revision),
+        "source_versions": dict(checked.source_versions or checked.vocabulary.source_versions),
+        "effective_model_access_level": turn.effective_model_access_level,
+        "used_model_id": str(turn.used_model_id) if turn.used_model_id is not None else None,
+        "field_bindings": [b.model_dump(mode="json") for b in checked.field_bindings],
+    }
+
+
+def _read_proposal_metadata(run_row: AiRun | None) -> dict[str, Any]:
+    if run_row is None or not isinstance(run_row.usage_snapshot, dict):
+        return {}
+    meta = run_row.usage_snapshot.get("analysis_metadata")
+    return meta if isinstance(meta, dict) else {}
 
 
 async def publish_proposal(
@@ -377,6 +585,11 @@ async def publish_proposal(
         expires_at=now + timedelta(minutes=15),
     )
     db.add(row)
+    run_row = await db.get(AiRun, run_id)
+    if run_row is not None:
+        existing_snapshot = dict(run_row.usage_snapshot) if isinstance(run_row.usage_snapshot, dict) else {}
+        existing_snapshot["analysis_metadata"] = _proposal_metadata_snapshot(base, turn, checked)
+        run_row.usage_snapshot = existing_snapshot
     await db.flush()
     await _audit(db, row)
     return row.id
@@ -447,8 +660,15 @@ async def review_proposal(
     plan = stats = None
     previous = row.state
     failure = None
+    run_row = await db.get(AiRun, row.run_id)
+    metadata = _read_proposal_metadata(run_row)
+    saved_source_versions = (
+        metadata.get("source_versions") if isinstance(metadata.get("source_versions"), dict) else None
+    )
+    stale_reason: str | None = None
     if previous in {"ready", "accepted"} and row.expires_at <= read_clock(clock):
         row.state, failure = "expired", "expired"
+        stale_reason = "提案已超过有效期，请重新生成"
     elif action in {"reject", "cancel"}:
         target = "rejected" if action == "reject" else "cancelled"
         if previous not in {"ready", target} and not (action == "cancel" and previous == "accepted"):
@@ -460,16 +680,25 @@ async def review_proposal(
         row.state = "applied_local"
     elif previous in {"ready", "accepted"}:
         try:
-            if row.base_digest != proposal.base_digest(base) or row.policy_version != ctx.grants.policy_version:
+            if row.base_digest != proposal.base_digest(base):
+                stale_reason = "上游画布结构或字段已变更，旧提案已过期，请重新生成"
+                raise _conflict()
+            if row.policy_version != ctx.grants.policy_version:
+                stale_reason = "当前运行者权限策略已变更，旧提案已失效，请重新生成"
                 raise _conflict()
             _, _, vocabulary = await proposal_input(ctx, db, row.canvas_id, base, lock=True)
+            if saved_source_versions is not None and vocabulary.source_versions != saved_source_versions:
+                stale_reason = "上游数据集版本或文件输入批次已变更，旧提案已过期，请重新生成"
+                raise _conflict()
             changes = [proposal.Change.model_validate(c) for c in row.operations]
             if not checked or checked.vocabulary != vocabulary or checked.changes != changes:
+                stale_reason = "上游字段或依赖状态已变更，旧提案已过期，请重新生成"
                 raise _conflict()
             plan, stats = checked.plan, checked.stats
             if any(isinstance(n, PythonNode) for n in plan.nodes):
                 validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
             if row.candidate_digest != checked.digest:
+                stale_reason = "候选画布摘要不匹配，旧提案已过期，请重新生成"
                 raise _conflict()
         except (AppError, ValueError, KeyError) as exc:
             # 隔离进程或资源暂不可用不代表基线已变更，原样返回错误，允许重新复核。
@@ -481,6 +710,7 @@ async def review_proposal(
             }:
                 raise
             row.state, failure = "conflict", exc.code.value if isinstance(exc, AppError) else "invalid_operation"
+            stale_reason = stale_reason or "上游画布字段、输入版本或授权已变更，提案已过期，请重新生成"
             plan = stats = None
         else:
             # 路由或额度暂时不可用时直接返回原错误，保留提案与决定供重试。
@@ -494,7 +724,7 @@ async def review_proposal(
                     secret_box=box,
                 )
                 if route.requests_per_user_per_minute <= 0:
-                    raise AppError(ErrorCode.PERMISSION_DENIED, "分析问答额度不可用")
+                    raise AppError(ErrorCode.PLAN_LIMIT_EXCEEDED, "分析问答额度不可用，已保留当前画布草稿与审计记录")
                 if route.key_source == AiKeySource.PLATFORM:
                     consumed = await platform.scalar(
                         sa.select(AiQuotaMonth.used_tokens + AiQuotaMonth.reserved_tokens).where(
@@ -503,13 +733,46 @@ async def review_proposal(
                         )
                     )
                     if (consumed or 0) >= route.monthly_token_quota:
-                        raise AppError(ErrorCode.PERMISSION_DENIED, "分析问答额度已用尽")
+                        raise AppError(
+                            ErrorCode.PLAN_LIMIT_EXCEEDED,
+                            "本月平台 AI 配额已用尽，已停止新增调用并保留当前画布与审计记录",
+                            detail={
+                                "quota": "ai_monthly_tokens",
+                                "limit": route.monthly_token_quota,
+                                "used": int(consumed or 0),
+                            },
+                        )
                 row.state = "accepted"
     elif action != "inspect" and previous != "applied_local":
         raise _conflict()
     if row.state != previous:
         row.decision_id = payload.decision_id
         await _audit(db, row, failure)
+    is_stale = row.state in {"conflict", "expired"}
+    if is_stale and stale_reason is None:
+        stale_reason = (
+            "提案已超过有效期，请重新生成"
+            if row.state == "expired"
+            else "上游画布字段、输入版本或授权已变更，提案已过期，请重新生成"
+        )
+    raw_bindings = metadata.get("field_bindings")
+    field_bindings = (
+        [dto.FieldBindingItem.model_validate(item) for item in raw_bindings]
+        if isinstance(raw_bindings, list)
+        else list(checked.field_bindings)
+        if checked
+        else []
+    )
+    raw_level = metadata.get("effective_model_access_level")
+    effective_level = (
+        DatasetModelAccessLevel(raw_level)
+        if isinstance(raw_level, str) and raw_level in {m.value for m in DatasetModelAccessLevel}
+        else None
+    )
+    raw_model_id = metadata.get("used_model_id")
+    used_model_id = UUID(raw_model_id) if isinstance(raw_model_id, str) and raw_model_id else None
+    raw_plan_rev = metadata.get("plan_revision")
+    plan_revision = UUID(raw_plan_rev) if isinstance(raw_plan_rev, str) and raw_plan_rev else base.revision
     response = dto.ProposalReview.model_validate(
         {
             "proposal_id": row.id,
@@ -518,6 +781,20 @@ async def review_proposal(
             "operation_count": len(row.operations),
             "output_count": len(stats.nodes) if stats else 0,
             "column_count": sum(len(n.columns) for n in stats.nodes) if stats else 0,
+            "stale": is_stale,
+            "stale_reason": stale_reason,
+            "plan_revision": plan_revision,
+            "source_versions": (
+                saved_source_versions
+                if saved_source_versions is not None
+                else dict(checked.source_versions or {})
+                if checked
+                else {}
+            ),
+            "effective_model_access_level": effective_level,
+            "used_model_id": used_model_id,
+            "field_bindings": field_bindings,
+            "fact_citations": [],
         }
     )
     await db.commit()

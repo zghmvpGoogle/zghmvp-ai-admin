@@ -377,4 +377,160 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
       })
     }
   })
+
+  it('纯文件画布支持按已批准文件列发起字段绑定提案，且绝不误选后台无关数据集', async () => {
+    const user = userEvent.setup()
+    const excelPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [
+        {
+          id: 'file',
+          type: 'excel',
+          config_version: 1,
+          config: { columns: { brand: 'dimension', price: 'measure' } },
+        },
+      ],
+      edges: [],
+    }
+    mountPanel(false, {
+      dataset: undefined,
+      datasets: [dataset],
+      plan: excelPlan,
+      selected: 'file',
+      canvasId: undefined,
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '按 brand 统计 price 平均值并画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+    const sent = chatHooks.sendMessage.mock.calls[0]?.[1] as {
+      body: {
+        proposal?: {
+          dataset_id?: string | null
+          source_node_id?: string | null
+          draft?: { dataset_versions?: Record<string, number> }
+        }
+      }
+    }
+    expect(sent.body.proposal?.dataset_id).toBeNull()
+    expect(sent.body.proposal?.source_node_id).toBe('file')
+    expect(sent.body.proposal?.draft?.dataset_versions).toEqual({})
+  })
+
+  it('收到口径澄清帧（如门店覆盖率缺目标门店全集分母）时展示澄清卡片并支持点击选用维度，不生成幽灵提案', async () => {
+    const user = userEvent.setup()
+    mountPanel(false, { dataset: marketDataset, datasets: [marketDataset] })
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-clarification',
+        data: {
+          status: 'clarification_needed',
+          reason_code: 'missing_denominator',
+          clarification_questions: [
+            '计算“门店覆盖率”缺少“目标门店全集”分母来源，请明确分母口径或补充目标门店表。',
+            '请确认覆盖率的统计周期（如近 30 天或当月）。',
+          ],
+          available_dimensions: [
+            {
+              dataset_id: marketDataset.id,
+              source_kind: 'external',
+              port: 'output',
+              field_id: 'F1',
+              column: 'brand',
+              label: 'brand',
+              role: 'dimension',
+              usage: 'available_dimension',
+            },
+          ],
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-clarify', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '计算门店覆盖率')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+
+    const card = await screen.findByRole('region', { name: '口径澄清' })
+    expect(card).toHaveTextContent('需要澄清分析口径')
+    expect(card).toHaveTextContent('目标门店全集')
+    expect(screen.queryByRole('region', { name: '画布改动提案' })).toBeNull()
+    expect(proposalApi.reviewAnalysisProposal).not.toHaveBeenCalled()
+
+    await user.click(within(card).getByRole('button', { name: 'brand' }))
+    expect(input).toHaveValue('按 brand 统计数量并画柱状图')
+  })
+
+  it('展示回答依据与四档模型访问档位，并在配额耗尽时给出清晰提示且保留已有画布步骤', async () => {
+    const existingPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: marketDataset.id } }],
+      edges: [],
+    }
+    chatHooks.error = new ApiError(403, {
+      code: ErrorCode.PLAN_LIMIT_EXCEEDED,
+      message: '本月 AI Token 配额已用尽，已停止新增调用并保留已有画布与审计记录',
+    })
+    const { editor } = mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: existingPlan,
+      selected: 'root',
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('本月 AI Token 配额已用尽')
+    expect(editor.store.getState().current.plan.nodes).toHaveLength(1)
+
+    // 验证回答流元数据展示模型访问档位与数值引用
+    cleanup()
+    chatHooks.error = undefined
+    const user = userEvent.setup()
+    mountPanel(false, { dataset: marketDataset, datasets: [marketDataset] })
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: {
+          node_code: 'N2',
+          text: '品牌 A 均价 128 元',
+          effective_model_access_level: 'summary',
+          fact_citations: [
+            {
+              node_code: 'N2',
+              source: '门店市场采集表',
+              group_label: '品牌 A',
+              metric_label: 'price',
+              operation: 'avg',
+              value: '128',
+              numerator: '1280',
+              denominator: '10',
+              unit: '元',
+              scope_kind: 'full',
+            },
+          ],
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-ans', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+    const input = screen.getByRole('textbox')
+    await user.type(input, '有哪些可用字段')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+
+    const meta = await screen.findByRole('region', { name: '回答依据与模型档位' })
+    expect(meta).toHaveTextContent('本次模型数据访问档位：汇总')
+    expect(meta).toHaveTextContent('品牌 A · price：128元（分子：1280 / 分母：10）')
+  })
 })

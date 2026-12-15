@@ -4,12 +4,13 @@ import ast
 import json
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.ai.analysis import AssistantInput
+from app.ai.analysis import AssistantInput, ClarificationPrompt
 from app.ai.proposal import (
     Chart,
     Condition,
@@ -36,7 +37,8 @@ from app.engine.analytics.plan import Edge, Parameter, Plan, Position, digest
 from app.engine.analytics.python_sandbox import expressions
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_NAME
-from app.modules.analysis.schemas import DraftNode, DraftPlan, ProposalBase
+from app.modules.analysis.model_access import SourceAccessInput, SourceKind
+from app.modules.analysis.schemas import Classification, DraftNode, DraftPlan, FieldBindingItem, ProposalBase
 
 
 class Change(Strict):
@@ -46,12 +48,32 @@ class Change(Strict):
 
 
 @dataclass(frozen=True)
+class ColumnBinding:
+    """单个可见字段在当前提案上下文中的完整来源与稳定标识绑定。"""
+
+    code: str
+    short_code: str | None
+    source_node_id: str | None
+    dataset_id: UUID | None
+    source_kind: SourceKind
+    port: str
+    field_id: str
+    column: str
+    label: str
+    role: Classification
+
+
+@dataclass(frozen=True)
 class Vocabulary:
     columns: dict[str, str]
     parameters: dict[str, str]
     protected: bool
     department_ref: str | None = None
     primary_protected: bool | None = None
+    bindings: dict[str, ColumnBinding] = field(default_factory=dict)
+    primary_source_nodes: tuple[str, ...] = ()
+    source_versions: dict[str, int] = field(default_factory=dict)
+    source_access_inputs: tuple[SourceAccessInput, ...] = ()
 
 
 def fingerprint(value: object) -> str:
@@ -80,6 +102,8 @@ def _configure(op: Configure, base: ProposalBase, vocabulary: Vocabulary, identi
     config: dict[str, Any]
     match op.config:
         case Source():
+            if base.dataset_id is None:
+                raise ValueError("纯文件画布不能引入后台数据集")
             if base.draft.definition.nodes:
                 raise ValueError("不能替换数据集")
             config = {"dataset_id": base.dataset_id}
@@ -188,8 +212,281 @@ def _check_department_proposal(
         raise ValueError("按部门柱状图必须连接本次部门汇总节点")
 
 
+def _primary_source_nodes(base: ProposalBase, vocabulary: Vocabulary) -> set[str]:
+    if vocabulary.primary_source_nodes:
+        return set(vocabulary.primary_source_nodes)
+    if base.dataset_id is None:
+        if base.source_node_id:
+            return {base.source_node_id}
+        excel_ids = [n.id for n in base.draft.definition.nodes if n.type == "excel" and bool(n.config.get("columns"))]
+        return {excel_ids[0]} if excel_ids else set()
+    return {
+        n.id
+        for n in base.draft.definition.nodes
+        if n.type == "dataset" and str(n.config.get("dataset_id")) == str(base.dataset_id)
+    }
+
+
+def _check_field_bound_proposal(
+    base: ProposalBase,
+    batch: ProposalBatch,
+    vocabulary: Vocabulary,
+    refs: dict[str, str],
+    cut_edges: set[str],
+    removed_nodes: set[str],
+    *,
+    intent: str,
+    target_group_ref: str | None,
+    target_measure_ref: str | None,
+    target_operation: str | None,
+) -> None:
+    if not target_group_ref or not target_operation:
+        raise ValueError("缺少已确认的业务分组维度与统计方式")
+    allowed_group_refs = {target_group_ref, f"D1.{target_group_ref}"}
+    allowed_measure_refs = (
+        {target_measure_ref, f"D1.{target_measure_ref}"} if target_measure_ref is not None else {None}
+    )
+    primary_sources = _primary_source_nodes(base, vocabulary)
+    aggregates: set[str] = set()
+    charts: set[str] = set()
+    for op in batch.operations:
+        if not isinstance(op, Configure):
+            continue
+        if isinstance(op.config, Source):
+            if base.dataset_id is None:
+                raise ValueError("纯文件画布不能引入后台数据集")
+            primary_sources.add(refs[op.node])
+        elif isinstance(op.config, Summary):
+            if (
+                len(op.config.groups) != 1
+                or op.config.groups[0] not in allowed_group_refs
+                or op.config.operation != target_operation
+                or op.config.column not in allowed_measure_refs
+            ):
+                raise ValueError("业务维度汇总必须严格绑定已确认的字段与统计方式，禁止猜测其他字段")
+            aggregates.add(refs[op.node])
+        elif isinstance(op.config, Chart):
+            if intent == "field_bar" and (op.config.chart_type != "bar" or op.config.axis not in allowed_group_refs):
+                raise ValueError("柱状图横轴必须绑定已确认的业务维度")
+            charts.add(refs[op.node])
+    if not aggregates or (intent == "field_bar" and not charts):
+        raise ValueError("缺少按业务维度汇总或柱状图节点")
+    incoming_sources: dict[str, set[str]] = {node_id: set() for node_id in aggregates | charts}
+    for edge in base.draft.definition.edges:
+        if edge.id in cut_edges or edge.source in removed_nodes or edge.target in removed_nodes:
+            continue
+        if edge.target in incoming_sources:
+            incoming_sources[edge.target].add(edge.source)
+    for op in batch.operations:
+        if isinstance(op, Connect):
+            target = refs[op.target]
+            if target in incoming_sources:
+                incoming_sources[target].add(refs[op.source])
+    if any(
+        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(primary_sources)
+        for node_id in aggregates
+    ):
+        raise ValueError("业务维度汇总必须连接当前画布主来源节点")
+    if intent == "field_bar" and any(
+        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(aggregates) for node_id in charts
+    ):
+        raise ValueError("柱状图必须连接本次新增的业务维度汇总节点")
+
+
+def resolve_requested_field_bindings(
+    vocabulary: Vocabulary,
+    *,
+    group_field: str,
+    measure_field: str | None,
+    operation: Literal["count", "sum", "avg"],
+) -> tuple[str | None, str | None, ClarificationPrompt | None]:
+    """在当前主来源可见字段白名单内精确解析业务维度与度量（禁止猜首维或暴露隐藏列）。"""
+    primary_bindings: list[ColumnBinding] = []
+    seen_primary: set[tuple[str | None, UUID | None, str]] = set()
+    for binding in vocabulary.bindings.values():
+        if binding.short_code is None:
+            continue
+        dedupe_key = (binding.source_node_id, binding.dataset_id, binding.column)
+        if dedupe_key in seen_primary:
+            continue
+        seen_primary.add(dedupe_key)
+        primary_bindings.append(binding)
+    target_dim_key = group_field.strip().lower()
+
+    def _match_candidates(query_key: str, role: Classification) -> list[ColumnBinding]:
+        matched: list[ColumnBinding] = []
+        seen_cols: set[str] = set()
+        for item in primary_bindings:
+            if item.role != role:
+                continue
+            aliases = {item.column.lower(), item.field_id.lower(), item.label.lower()}
+            if query_key in aliases and item.column not in seen_cols:
+                matched.append(item)
+                seen_cols.add(item.column)
+        return matched
+
+    dim_matches = _match_candidates(target_dim_key, "dimension")
+    if not dim_matches:
+        available_dims = [
+            b.label if b.label == b.column else f"{b.label}({b.column})"
+            for b in primary_bindings
+            if b.role == "dimension"
+        ]
+        dim_hint = "、".join(available_dims[:10]) if available_dims else "暂无可用维度"
+        return (
+            None,
+            None,
+            ClarificationPrompt(
+                reason_code="unresolved_field",
+                missing_items=(f"维度字段「{group_field}」",),
+                questions=(
+                    f"当前已授权输入中未找到可用的维度字段「{group_field}」（可能是字段不存在、无查看权限或属于度量列，系统禁止自动替换为首个维度）。",
+                    f"请从当前可见维度中选择具体字段：{dim_hint}。",
+                ),
+            ),
+        )
+    if len(dim_matches) > 1:
+        options = "、".join(f"{b.label}({b.field_id})" for b in dim_matches)
+        return (
+            None,
+            None,
+            ClarificationPrompt(
+                reason_code="ambiguous_field",
+                missing_items=(f"存在重名歧义的维度「{group_field}」",),
+                questions=(f"维度「{group_field}」匹配到多个可见字段（{options}），请使用明确的字段标识指定。",),
+            ),
+        )
+    group_ref = dim_matches[0].short_code
+    assert group_ref is not None
+
+    if operation == "count" or measure_field is None:
+        return group_ref, None, None
+
+    measure_matches = _match_candidates(measure_field.strip().lower(), "measure")
+    if not measure_matches:
+        available_measures = [
+            b.label if b.label == b.column else f"{b.label}({b.column})"
+            for b in primary_bindings
+            if b.role == "measure"
+        ]
+        measure_hint = "、".join(available_measures[:10]) if available_measures else "暂无可用数值度量（可改用计数）"
+        return (
+            None,
+            None,
+            ClarificationPrompt(
+                reason_code="unresolved_field",
+                missing_items=(f"度量字段「{measure_field}」",),
+                questions=(
+                    f"当前已授权输入中未找到可用于数值汇总的度量字段「{measure_field}」（隐藏或脱敏列不可用于求平均/合计）。",
+                    f"请从当前可见度量中选择具体字段：{measure_hint}。",
+                ),
+            ),
+        )
+    if len(measure_matches) > 1:
+        options = "、".join(f"{b.label}({b.field_id})" for b in measure_matches)
+        return (
+            None,
+            None,
+            ClarificationPrompt(
+                reason_code="ambiguous_field",
+                missing_items=(f"存在重名歧义的度量「{measure_field}」",),
+                questions=(f"度量「{measure_field}」匹配到多个可见字段（{options}），请使用明确的字段标识指定。",),
+            ),
+        )
+    return group_ref, measure_matches[0].short_code, None
+
+
+def extract_field_bindings(changes: list[Change], vocabulary: Vocabulary) -> list[FieldBindingItem]:
+    """从已校验的提案改动中提取显式字段绑定清单，用于提案核查与前端展示。"""
+    by_column: dict[str, ColumnBinding] = {}
+    for binding in vocabulary.bindings.values():
+        # 主来源优先保留
+        if binding.column not in by_column or binding.short_code is not None:
+            by_column[binding.column] = binding
+
+    results: list[FieldBindingItem] = []
+    seen: set[tuple[str | None, UUID | None, str, str]] = set()
+
+    def _append(
+        col_name: str | None,
+        usage: Literal["group_by", "measure", "axis", "join_key", "filter", "sort", "select", "code_input"],
+    ) -> None:
+        if not col_name:
+            return
+        binding = by_column.get(col_name)
+        if binding is None:
+            return
+        key = (binding.source_node_id, binding.dataset_id, binding.field_id, usage)
+        if key in seen:
+            return
+        seen.add(key)
+        results.append(
+            FieldBindingItem(
+                source_node_id=binding.source_node_id,
+                dataset_id=binding.dataset_id,
+                source_kind=binding.source_kind,
+                port=binding.port,
+                field_id=binding.field_id,
+                column=binding.column,
+                label=binding.label,
+                role=binding.role,
+                usage=usage,
+            )
+        )
+
+    for change in changes:
+        node = change.after
+        if not isinstance(node, DraftNode):
+            continue
+        cfg = node.config
+        if node.type == "aggregate":
+            for grp in cfg.get("groups") or []:
+                if isinstance(grp, str):
+                    _append(grp, "group_by")
+            for measure in cfg.get("measures") or []:
+                if isinstance(measure, dict) and isinstance(measure.get("column"), str):
+                    _append(measure["column"], "measure")
+        elif node.type == "chart":
+            if isinstance(cfg.get("axis"), str):
+                _append(cfg["axis"], "axis")
+            for measure in cfg.get("measures") or []:
+                if isinstance(measure, str):
+                    _append(measure, "measure")
+        elif node.type in {"join", "lookup"}:
+            if isinstance(cfg.get("left_key"), str):
+                _append(cfg["left_key"], "join_key")
+            if isinstance(cfg.get("right_key"), str):
+                _append(cfg["right_key"], "join_key")
+        elif node.type in {"filter", "split"}:
+            if isinstance(cfg.get("column"), str):
+                _append(cfg["column"], "filter")
+        elif node.type == "sort":
+            if isinstance(cfg.get("column"), str):
+                _append(cfg["column"], "sort")
+        elif node.type == "select_rename":
+            cols = cfg.get("columns")
+            if isinstance(cols, dict):
+                for col in cols:
+                    if isinstance(col, str):
+                        _append(col, "select")
+        elif node.type == "post_calc":
+            if isinstance(cfg.get("numerator"), str):
+                _append(cfg["numerator"], "measure")
+            if isinstance(cfg.get("denominator"), str):
+                _append(cfg["denominator"], "measure")
+    return results
+
+
 def normalize(
-    base: ProposalBase, batch: ProposalBatch, vocabulary: Vocabulary, *, branch: bool, intent: str | None = None
+    base: ProposalBase,
+    batch: ProposalBatch,
+    vocabulary: Vocabulary,
+    *,
+    branch: bool,
+    intent: str | None = None,
+    target_group_ref: str | None = None,
+    target_measure_ref: str | None = None,
+    target_operation: str | None = None,
 ) -> list[Change]:
     graph = base.draft.definition
     nodes = {f"N{i}": n for i, n in enumerate(graph.nodes, 1)}
@@ -244,6 +541,20 @@ def normalize(
     if intent in {"summary", "bar"}:
         removed_edge_ids = {edges[code].id for code in cut}
         _check_department_proposal(base, batch, vocabulary, refs, removed_edge_ids, removed, intent=intent)
+    elif intent in {"field_summary", "field_bar"}:
+        removed_edge_ids = {edges[code].id for code in cut}
+        _check_field_bound_proposal(
+            base,
+            batch,
+            vocabulary,
+            refs,
+            removed_edge_ids,
+            removed,
+            intent=intent,
+            target_group_ref=target_group_ref,
+            target_measure_ref=target_measure_ref,
+            target_operation=target_operation,
+        )
     if len(changes) > 50:
         raise ValueError("关联改动过多")
     # 固定原值快照，不让调用方后续修改图对象同时改变前置条件。

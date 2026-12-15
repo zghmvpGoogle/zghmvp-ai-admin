@@ -9,9 +9,15 @@ import { analysisBinding, useAnalysisBinding } from '@/features/ai/analysis-cont
 import { AnalysisGuide } from '@/features/ai/components/AnalysisGuide'
 import { ProposalCard, type PendingNodeProposal } from '@/features/ai/components/ProposalCard'
 import { isProposalQuestion } from '@/features/ai/components/AnalysisChatPanel'
-import { describeSelection } from './assistant'
+import {
+  describeSelection,
+  hasPureFileSources,
+  isClarificationCandidateQuestion,
+  isFieldProposalQuestion,
+  modelAccessLevelLabel,
+} from './assistant'
 import { createWorkspace, type Draft } from './model'
-import { applyReviewed, captureBase, difference } from './proposal'
+import { applyReviewed, captureBase, captureSourceVersions, difference, getProposalStaleReason } from './proposal'
 import { catalogue } from './schema'
 
 const review = vi.hoisted(() => vi.fn())
@@ -321,4 +327,208 @@ it('区分只读问答与改图提案问题，避免 draftError 误阻断只读�
   expect(isProposalQuestion('按部门统计人数并画柱状图')).toBe(true)
   expect(isProposalQuestion('起草 SQL 按维度统计数量')).toBe(true)
   expect(isProposalQuestion('删除选中节点')).toBe(true)
+  expect(isFieldProposalQuestion('按 brand 统计 price 平均值并画柱状图')).toBe(true)
+  expect(isClarificationCandidateQuestion('计算门店覆盖率')).toBe(true)
+  expect(modelAccessLevelLabel('schema')).toBe('结构')
+  expect(modelAccessLevelLabel('summary')).toBe('汇总')
+  expect(modelAccessLevelLabel('sample')).toBe('样本')
+  expect(modelAccessLevelLabel('detail')).toBe('明细')
+  expect(modelAccessLevelLabel('none')).toBe('禁止外发')
+})
+
+it('纯文件提案展示模型访问档位与字段绑定明细，应用到工作副本后支持一键撤销且不覆盖正式版', async () => {
+  const excelPlan: Plan = {
+    schema_version: 2,
+    nodes: [
+      {
+        id: 'file',
+        type: 'excel',
+        config_version: 1,
+        config: { columns: { brand: 'dimension', price: 'measure' } },
+      },
+    ],
+    edges: [],
+  }
+  const initialDraft: Draft = { selected: 'file', parameters: [], plan: excelPlan }
+  expect(hasPureFileSources(excelPlan)).toBe(true)
+
+  const formalCanvas = {
+    id: '42d8d8c6-f8ae-4130-91f9-0e41799841da',
+    name: '正式画布',
+    version: 3,
+    definition: excelPlan,
+    parameters: [],
+    python_provenance: {},
+    updated_at: '2026-12-15T00:00:00Z',
+    confirmations: {},
+    grants: [],
+    can_edit: true,
+    is_owner: true,
+  }
+  const store = createWorkspace()
+  store.setState({
+    current: initialDraft,
+    saved: formalCanvas,
+    draftReady: true,
+  })
+  const editor = { store, specs, dataset: undefined, datasets: [], blocked: false, flush: () => Promise.resolve(null) }
+  analysisBinding.setState({ tenant: 'tenant', editor }, true)
+
+  const base = await captureBase(editor, undefined)
+  expect(base.dataset_id).toBeNull()
+  expect(base.source_node_id).toBe('file')
+
+  const candidate: Plan = {
+    schema_version: 2,
+    nodes: [
+      ...excelPlan.nodes,
+      {
+        id: 'agg_brand',
+        type: 'aggregate',
+        config_version: 1,
+        config: { groups: ['brand'], measures: [{ op: 'avg', column: 'price', alias: 'avg_price' }] },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'file', source_port: 'output', target: 'agg_brand', target_port: 'main', ordinal: 0 }],
+  }
+  const fieldBindings = [
+    {
+      source_node_id: 'file',
+      dataset_id: null,
+      source_kind: 'excel' as const,
+      port: 'output',
+      field_id: 'F1',
+      column: 'brand',
+      label: 'brand',
+      role: 'dimension' as const,
+      usage: 'group_by',
+    },
+    {
+      source_node_id: 'file',
+      dataset_id: null,
+      source_kind: 'excel' as const,
+      port: 'output',
+      field_id: 'F2',
+      column: 'price',
+      label: 'price',
+      role: 'measure' as const,
+      usage: 'measure',
+    },
+  ]
+  review.mockImplementation((_id: string, request: ProposalRequest) =>
+    Promise.resolve({
+      status: 200,
+      data: {
+        state: request.action === 'inspect' ? 'ready' : request.action === 'accept' ? 'accepted' : 'applied_local',
+        candidate,
+        proposal_id: 'prop-excel',
+        operation_count: 2,
+        effective_model_access_level: 'schema',
+        field_bindings: fieldBindings,
+      },
+    }),
+  )
+
+  render(<ProposalCard editor={editor} ticket={{ base, conversation: 'conv-excel', decision: 'dec-excel' }} />)
+  const card = await screen.findByRole('region', { name: '画布改动提案' })
+  expect(card).toHaveTextContent('模型访问档位：结构')
+  expect(card).toHaveTextContent('字段绑定明细')
+  expect(card).toHaveTextContent('分组维度：brand（F1） · 本地文件')
+  expect(card).toHaveTextContent('汇总度量：price（F2） · 本地文件')
+
+  fireEvent.click(screen.getByRole('button', { name: '应用到草稿' }))
+  const undoBtn = await screen.findByRole('button', { name: '撤销本次提案' })
+  expect(screen.getByRole('status')).toHaveTextContent('已应用到工作副本（未覆盖正式版）')
+  // 正式版版本保持不变，仅工作副本更新。
+  expect(store.getState().saved).toEqual(formalCanvas)
+  expect(store.getState().current.plan).toBe(candidate)
+
+  fireEvent.click(undoBtn)
+  expect(store.getState().current).toBe(initialDraft)
+  expect(store.getState().proposalId).toBeUndefined()
+})
+
+it('上游字段、文件输入批次版本或服务端标记过期后，旧提案标为已过期并禁用静默应用', async () => {
+  const fileDataset: DatasetItem = {
+    ...dataset,
+    id: '42d8d8c6-f8ae-4130-91f9-0e41799841d9',
+    name: '已保存表格',
+    kind: 'file',
+    input_version: 1,
+    columns: { brand: 'dimension', price: 'measure' },
+    group_by: ['brand'],
+  }
+  const filePlan: Plan = {
+    schema_version: 2,
+    nodes: [{ id: 'src', type: 'dataset', config_version: 1, config: { dataset_id: fileDataset.id } }],
+    edges: [],
+  }
+  const store = createWorkspace()
+  store.setState({ current: { selected: 'src', parameters: [], plan: filePlan }, draftReady: true })
+  const editor = {
+    store,
+    specs,
+    dataset: fileDataset,
+    datasets: [fileDataset],
+    blocked: false,
+    flush: () => Promise.resolve(null),
+  }
+  analysisBinding.setState({ tenant: 'tenant', editor }, true)
+
+  const base = await captureBase(editor, fileDataset)
+  const sourceVersions = captureSourceVersions(editor, base)
+  expect(sourceVersions[`file_input:${fileDataset.id}`]).toBe(1)
+
+  const candidate: Plan = {
+    ...filePlan,
+    nodes: [
+      ...filePlan.nodes,
+      {
+        id: 'agg',
+        type: 'aggregate',
+        config_version: 1,
+        config: { groups: ['brand'], measures: [{ op: 'count', alias: 'row_count' }] },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'src', source_port: 'output', target: 'agg', target_port: 'main', ordinal: 0 }],
+  }
+
+  // 持久文件追加新批次（input_version 1 -> 2）后，客户端立刻识别过期并拒绝静默应用。
+  const updatedEditor = {
+    ...editor,
+    dataset: { ...fileDataset, input_version: 2 },
+    datasets: [{ ...fileDataset, input_version: 2 }],
+  }
+  expect(getProposalStaleReason(updatedEditor, base, sourceVersions)).toContain('输入批次版本已变更')
+  expect(
+    applyReviewed(
+      updatedEditor,
+      base,
+      { state: 'accepted', proposal_id: 'p-stale', operation_count: 2, candidate },
+      sourceVersions,
+    ),
+  ).toBe(false)
+
+  // 服务端明确标记 stale: true 时，ProposalCard 显示过期告警并禁用应用按钮。
+  review.mockResolvedValueOnce({
+    status: 200,
+    data: {
+      state: 'conflict',
+      stale: true,
+      stale_reason: '上游字段结构已变更，请重新生成提案。',
+      proposal_id: 'p-stale',
+      operation_count: 2,
+      candidate: null,
+    },
+  })
+  render(
+    <ProposalCard
+      editor={editor}
+      ticket={{ base, conversation: 'conv-stale', decision: 'dec-stale', capturedSourceVersions: sourceVersions }}
+    />,
+  )
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('上游已变更，提案已过期，请重新生成')
+  expect(alert).toHaveTextContent('上游字段结构已变更，请重新生成提案。')
+  expect(screen.getByRole('button', { name: '应用到草稿' })).toBeDisabled()
 })

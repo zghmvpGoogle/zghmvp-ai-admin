@@ -14,6 +14,7 @@ export const ReviewAnalysisProposalParams = zod.object({
   "conversation_id": zod.uuid()
 })
 
+export const reviewAnalysisProposalBodyBaseSourceNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposalBodyBaseInitialVersionOneMin = 1;
 
 export const reviewAnalysisProposalBodyBaseAnchorOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -52,7 +53,8 @@ export const ReviewAnalysisProposalBody = zod.object({
   "workspace_id": zod.uuid(),
   "revision": zod.uuid(),
   "draft_revision": zod.union([zod.uuid(),zod.null()]).optional(),
-  "dataset_id": zod.uuid(),
+  "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "source_node_id": zod.union([zod.string().regex(reviewAnalysisProposalBodyBaseSourceNodeIdOneRegExp),zod.null()]).optional(),
   "initial_version": zod.union([zod.int().min(reviewAnalysisProposalBodyBaseInitialVersionOneMin),zod.null()]).optional().describe('仅空画布预选数据集的版本'),
   "anchor": zod.union([zod.string().regex(reviewAnalysisProposalBodyBaseAnchorOneRegExp),zod.null()]).optional(),
   "anchor_port": zod.union([zod.enum(['output', 'matched', 'unmatched']),zod.null()]).optional(),
@@ -311,6 +313,10 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesMax = 64;
 
 export const reviewAnalysisProposal200ResponseOutputCountDefault = 0;
 export const reviewAnalysisProposal200ResponseColumnCountDefault = 0;
+export const reviewAnalysisProposal200ResponseStaleDefault = false;
+export const reviewAnalysisProposal200ResponseFieldBindingsItemPortDefault = `output`;
+export const reviewAnalysisProposal200ResponseFieldBindingsItemUsageDefault = `group_by`;
+export const reviewAnalysisProposal200ResponseFactCitationsItemScopeKindDefault = `full`;
 
 export const ReviewAnalysisProposal200Response = zod.object({
   "proposal_id": zod.uuid(),
@@ -548,7 +554,37 @@ export const ReviewAnalysisProposal200Response = zod.object({
 }),zod.null()]).optional(),
   "operation_count": zod.int(),
   "output_count": zod.int().default(reviewAnalysisProposal200ResponseOutputCountDefault),
-  "column_count": zod.int().default(reviewAnalysisProposal200ResponseColumnCountDefault)
+  "column_count": zod.int().default(reviewAnalysisProposal200ResponseColumnCountDefault),
+  "stale": zod.boolean().default(reviewAnalysisProposal200ResponseStaleDefault),
+  "stale_reason": zod.union([zod.string(),zod.null()]).optional(),
+  "plan_revision": zod.union([zod.uuid(),zod.null()]).optional(),
+  "source_versions": zod.record(zod.string(), zod.int()).optional(),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional(),
+  "used_model_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "field_bindings": zod.array(zod.object({
+  "source_node_id": zod.union([zod.string(),zod.null()]).optional(),
+  "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "source_kind": zod.enum(['excel', 'file', 'external', 'employees', 'departments']),
+  "port": zod.string().default(reviewAnalysisProposal200ResponseFieldBindingsItemPortDefault),
+  "field_id": zod.string(),
+  "column": zod.string(),
+  "label": zod.string(),
+  "role": zod.enum(['dimension', 'measure']),
+  "usage": zod.enum(['group_by', 'measure', 'axis', 'join_key', 'filter', 'sort', 'select', 'code_input', 'candidate']).default(reviewAnalysisProposal200ResponseFieldBindingsItemUsageDefault)
+}).describe('已绑定的业务字段元信息：显式绑定来源节点/数据集、输出端口与稳定字段标识。')).optional(),
+  "fact_citations": zod.array(zod.object({
+  "node_code": zod.string(),
+  "source": zod.string(),
+  "group_label": zod.string(),
+  "metric_label": zod.string(),
+  "operation": zod.enum(['distinct_person', 'count', 'sum', 'avg', 'ratio', 'share']),
+  "value": zod.string(),
+  "numerator": zod.union([zod.string(),zod.null()]).optional(),
+  "denominator": zod.union([zod.string(),zod.null()]).optional(),
+  "unit": zod.union([zod.string(),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample']).default(reviewAnalysisProposal200ResponseFactCitationsItemScopeKindDefault),
+  "sample_limitation": zod.union([zod.string(),zod.null()]).optional()
+}).describe('单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。')).optional()
 })
 
 export const ReviewAnalysisProposalDefaultResponse = zod.object({

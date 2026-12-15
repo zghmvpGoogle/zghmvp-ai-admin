@@ -1,18 +1,52 @@
 import { Button } from '@heroui/react'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import type { Plan, ProposalBase, ProposalRequestAction, ProposalReview } from '@/api/generated/model'
+import type { DatasetModelAccessLevel, Plan, ProposalRequestAction } from '@/api/generated/model'
 import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
-import { applyReviewed, captureBase, difference, isCurrent, type ProposalEditor } from '@/features/canvas/proposal'
+import { hasPureFileSources, modelAccessLevelLabel } from '@/features/canvas/assistant'
+import {
+  applyReviewed,
+  captureBase,
+  difference,
+  getProposalStaleReason,
+  isCurrent,
+  type CollaborativeProposalBase,
+  type CollaborativeProposalReview,
+  type FieldBindingSummary,
+  type ProposalEditor,
+} from '@/features/canvas/proposal'
 import { canonical, nodeDisplayName } from '@/features/canvas/model'
 import { formatNumber } from '@/lib/format'
 import { analysisBinding } from '@/features/ai/analysis-context'
 
 export interface Ticket {
   conversation: string
-  base: ProposalBase
+  base: CollaborativeProposalBase
   decision: string
   cancelled?: boolean
+  capturedSourceVersions?: Record<string, number>
+  effectiveModelAccessLevel?: DatasetModelAccessLevel | null
+  usedModelId?: string | null
+  fieldBindings?: FieldBindingSummary[]
+}
+
+const SOURCE_KIND_LABELS: Record<FieldBindingSummary['source_kind'], string> = {
+  excel: '本地文件',
+  file: '持久文件',
+  external: '外部库表',
+  employees: '员工视图',
+  departments: '部门视图',
+}
+
+const USAGE_LABELS: Record<string, string> = {
+  group_by: '分组维度',
+  measure: '汇总度量',
+  axis: '图表横轴',
+  join_key: '关联键',
+  filter: '筛选列',
+  sort: '排序列',
+  select: '输出列',
+  code_input: '代码输入',
 }
 
 function display(value: unknown): string {
@@ -43,7 +77,7 @@ function display(value: unknown): string {
   return Object.hasOwn(labels, value) ? (labels[value] ?? value) : value
 }
 
-function Changes({ editor, base, plan }: { editor: ProposalEditor; base: ProposalBase; plan: Plan }) {
+function Changes({ editor, base, plan }: { editor: ProposalEditor; base: CollaborativeProposalBase; plan: Plan }) {
   const before = base.draft.definition as Plan
   const diff = difference(before, plan)
   const label = (id: string) => nodeDisplayName(diff.plan, id, editor.specs)
@@ -115,7 +149,12 @@ function Changes({ editor, base, plan }: { editor: ProposalEditor; base: Proposa
   )
 }
 
-async function decide(ticket: Ticket, action: ProposalRequestAction, proposalId?: string, signal?: AbortSignal) {
+async function decide(
+  ticket: Ticket,
+  action: ProposalRequestAction,
+  proposalId?: string,
+  signal?: AbortSignal,
+): Promise<CollaborativeProposalReview> {
   const result = await reviewAnalysisProposal(
     ticket.conversation,
     {
@@ -151,16 +190,22 @@ export function ProposalCard({
   nodeTarget?: NodeTarget
 }) {
   const { base } = ticket
-  const [review, setReview] = useState<ProposalReview>()
+  const [review, setReview] = useState<CollaborativeProposalReview>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [retry, reload] = useState(0)
   const [applied, setApplied] = useState(false)
   const [staged, setStaged] = useState(false)
   const controller = useRef(new AbortController())
-  const { comparison, branch, proposalId } = useStore(editor.store)
-  const dataset = editor.datasets.find((d) => d.id === base.dataset_id)
-  const current = isCurrent(editor, base)
+  // 订阅画布 revision、saved 与 current，确保上游变更时立即把旧提案标为已过期。
+  const { comparison, branch, proposalId, current: currentDraft } = useStore(editor.store)
+  const dataset = base.dataset_id ? editor.datasets.find((d) => d.id === base.dataset_id) : undefined
+  const isPureFileProposal = !base.dataset_id
+  const hasValidSource = isPureFileProposal ? hasPureFileSources(currentDraft.plan) : Boolean(dataset)
+  const effectiveSourceVersions = review?.source_versions ?? ticket.capturedSourceVersions
+  const localStaleReason = getProposalStaleReason(editor, base, effectiveSourceVersions)
+  const current = localStaleReason === null
+
   useEffect(() => {
     const request = new AbortController()
     controller.current = request
@@ -180,6 +225,7 @@ export function ProposalCard({
       request.abort()
     }
   }, [ticket, retry])
+
   if (ticket.cancelled) return null
   if (!review)
     return failed ? (
@@ -196,19 +242,25 @@ export function ProposalCard({
     ) : (
       <p role="status">正在核对提案…</p>
     )
+
   const { state, proposal_id: id, candidate } = review
+  const accessLevel = review.effective_model_access_level ?? ticket.effectiveModelAccessLevel
+  const fieldBindings = review.field_bindings?.length ? review.field_bindings : (ticket.fieldBindings ?? [])
+
   if (state === 'applied_local')
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <p role="status">{proposalId === id ? '已应用到草稿。保存画布需另行确认。' : '已撤销或继续编辑。'}</p>
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-surface p-2.5 text-xs">
+        <p role="status">
+          {proposalId === id ? '已应用到工作副本（未覆盖正式版），保存画布需另行确认。' : '已撤销或继续编辑。'}
+        </p>
         {!nodeTarget && proposalId === id && (
           <Button
             size="sm"
             variant="outline"
             isDisabled={editor.blocked || !!comparison}
             onPress={() => {
-              const state = editor.store.getState()
-              if (state.proposalId === id && !state.comparison) state.undo()
+              const latestState = editor.store.getState()
+              if (latestState.proposalId === id && !latestState.comparison) latestState.undo()
             }}
           >
             撤销本次提案
@@ -218,14 +270,18 @@ export function ProposalCard({
     )
   if (state === 'rejected' || state === 'cancelled') return <p>已放弃提案。</p>
   if (state === 'expired') return <p>提案已过期，请重新提问。</p>
+
   async function act(action: 'accept' | 'reject' | 'applied_local') {
     if (busy) return
+    if (action === 'accept' && (!isCurrent(editor, base, effectiveSourceVersions) || review?.stale)) {
+      return
+    }
     setBusy(true)
     setFailed(false)
     const signal = controller.current.signal
     try {
       const decision =
-        action === 'accept' && dataset && !nodeTarget
+        action === 'accept' && !nodeTarget && (dataset || isPureFileProposal)
           ? { ...ticket, base: await captureBase(editor, dataset, base.turn_id) }
           : ticket
       signal.throwIfAborted()
@@ -235,7 +291,13 @@ export function ProposalCard({
         const latest = analysisBinding.getState().editor
         if (nodeTarget) {
           const node = result.candidate?.nodes.find((n) => n.id === base.anchor)
-          if (!node || !latest || latest.store !== editor.store || !isCurrent(editor, base) || editor.blocked) {
+          if (
+            !node ||
+            !latest ||
+            latest.store !== editor.store ||
+            !isCurrent(editor, base, effectiveSourceVersions) ||
+            editor.blocked
+          ) {
             setReview(await decide(ticket, 'cancel', id, signal))
             return
           }
@@ -263,7 +325,7 @@ export function ProposalCard({
           setReview(result)
           return
         }
-        if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result)) {
+        if (!latest || latest.store !== editor.store || !applyReviewed(latest, base, result, effectiveSourceVersions)) {
           setReview(await decide(ticket, 'cancel', id, signal))
           return
         }
@@ -281,6 +343,7 @@ export function ProposalCard({
       setBusy(false)
     }
   }
+
   if (staged && nodeTarget) return <p role="status">已填入编辑器，核对后点击下方「应用」写入草稿并提交回执。</p>
   if (applied)
     return (
@@ -293,12 +356,25 @@ export function ProposalCard({
         )}
       </div>
     )
-  if (!candidate || !dataset || !current || state === 'conflict')
+
+  const staleNotice = review.stale_reason ?? localStaleReason
+  if (!candidate || !hasValidSource || !current || state === 'conflict' || review.stale)
     return (
-      <p role="alert" className="text-warning-soft-foreground">
-        草稿或权限已变化，旧提案无法应用。请重新提问。
-      </p>
+      <section
+        aria-label="已过期提案"
+        role="alert"
+        className="flex flex-col gap-1.5 rounded-lg border border-separator bg-warning-soft p-3 text-xs leading-relaxed text-warning-soft-foreground"
+      >
+        <p className="font-semibold">上游已变更，提案已过期，请重新生成</p>
+        {staleNotice && <p>{staleNotice}</p>}
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          <Button size="sm" isDisabled>
+            {nodeTarget ? '填入编辑器' : '应用到草稿'}
+          </Button>
+        </div>
+      </section>
     )
+
   const diff = difference(base.draft.definition as Plan, candidate)
   if (!diff.nodes.size && !diff.edges.size) return <p role="status">提案与草稿一致，无需应用。</p>
   const copy = {
@@ -312,11 +388,32 @@ export function ProposalCard({
       aria-label="画布改动提案"
       className="flex flex-col gap-2 rounded-lg border border-separator bg-surface p-3 text-xs leading-relaxed"
     >
-      <h3 className="font-semibold">画布改动提案 · {formatNumber(review.operation_count)} 项</h3>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <h3 className="font-semibold">画布改动提案 · {formatNumber(review.operation_count)} 项</h3>
+        {accessLevel && (
+          <span className="rounded-sm bg-surface-secondary px-1.5 py-0.5 text-[11px] text-muted">
+            模型访问档位：{modelAccessLevelLabel(accessLevel)}
+          </span>
+        )}
+      </div>
       <p className="rounded-md bg-surface-secondary p-2 tabular-nums">
         候选结构 · {formatNumber(candidate.nodes.length)} 个节点 · {formatNumber(candidate.edges.length)} 条连线
         {review.column_count != null && ` · ${formatNumber(review.column_count)} 个输出列`}
       </p>
+      {fieldBindings.length > 0 && (
+        <div className="grid gap-1 rounded-md border border-separator bg-surface-secondary/60 p-2">
+          <p className="font-medium text-foreground">字段绑定明细</p>
+          <ul className="grid gap-0.5 text-muted">
+            {fieldBindings.map((item) => (
+              <li key={`${item.source_node_id ?? item.dataset_id ?? ''}-${item.field_id}-${item.usage ?? ''}`}>
+                {item.usage ? (USAGE_LABELS[item.usage] ?? item.usage) : '绑定字段'}：{item.label}
+                {item.field_id !== item.label ? `（${item.field_id}）` : ''} · {SOURCE_KIND_LABELS[item.source_kind]}
+                {item.port ? ` / ${display(item.port)}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Changes editor={editor} base={base} plan={candidate} />
       <div className="flex flex-wrap gap-1">
         {!nodeTarget && (

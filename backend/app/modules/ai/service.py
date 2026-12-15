@@ -23,6 +23,12 @@ from pydantic_ai.run import AgentRunResult
 from pydantic_ai.ui.vercel_ai.response_types import (
     BaseChunk,
     DataChunk,
+    DoneChunk,
+    FinishChunk,
+    StartChunk,
+    TextDeltaChunk,
+    TextEndChunk,
+    TextStartChunk,
 )
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy import delete, exists, func, literal, or_, select, update
@@ -53,7 +59,7 @@ from app.ai.protocol import (
     parse_ai_context_route,
     serialize_model_messages,
 )
-from app.ai.quota import check_and_record_user_rate_limit
+from app.ai.quota import check_and_record_user_rate_limit, shanghai_month_start
 from app.ai.tools.registry import (
     RegisteredAiTool,
     build_toolset_for_run,
@@ -84,10 +90,13 @@ from app.db.ai_enums import (
     AiConfirmationOutcome,
     AiConfirmationState,
     AiConversationPurgeReason,
+    AiKeySource,
+    AiModelCallOutcome,
     AiRunStatus,
     AiRunType,
     AiScene,
 )
+from app.db.platform.ai import AiQuotaMonth
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.admin_service import (
@@ -970,8 +979,20 @@ async def _complete_chat_turn(
                 )
             except KeyError, ValueError:
                 raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
+            effective_level = (
+                analysis_service.parse_model_access_level(turn.effective_model_access_level)
+                if turn.effective_model_access_level
+                else None
+            )
             proposal_event = AnalysisProposal(
-                proposal_id=proposal_id, turn_id=base.turn_id, base_version=base.draft.version
+                proposal_id=proposal_id,
+                turn_id=base.turn_id,
+                base_version=base.draft.version,
+                plan_revision=base.revision,
+                source_versions=dict(checked.source_versions or checked.vocabulary.source_versions),
+                effective_model_access_level=effective_level,
+                used_model_id=turn.used_model_id,
+                field_bindings=list(checked.field_bindings),
             )
         await _append_messages_in_tx(
             t_s,
@@ -1108,6 +1129,68 @@ async def stream_ai_chat(
             }
         await t_sess.rollback()
 
+        # 缺失业务维度/分母/时间口径/跨表匹配关系时零模型调用短路，直接返回结构化澄清响应。
+        if analysis is not None and analysis.clarification is not None:
+            answer, turn_new_messages = analysis.clarification_reply(run_id)
+            await enter_tenant_write_guard(
+                ctx,
+                p_sess,
+                t_sess,
+                required_permission=AI_ASSISTANT_USE,
+                clock=lambda: now,
+            )
+            t_sess.add(
+                AiRun(
+                    id=run_id,
+                    conversation_id=conversation_id,
+                    scene=scene,
+                    run_type=AiRunType.CHAT,
+                    parent_run_id=None,
+                    status=AiRunStatus.COMPLETED,
+                    elapsed_ms=0,
+                    finish_reason="clarification_needed",
+                    started_at=now,
+                    finished_at=now,
+                )
+            )
+            await _append_messages_in_tx(
+                t_sess,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                new_messages=turn_new_messages,
+                user_title_candidate=user_title_candidate,
+                now=now,
+            )
+            await t_sess.commit()
+            await p_sess.rollback()
+            clarification_chunks: list[BaseChunk] = [
+                StartChunk(message_id=str(run_id)),
+                DataChunk(
+                    type="data-analysis-clarification",
+                    data=analysis.clarification.model_dump(mode="json"),
+                ),
+                TextStartChunk(id=str(run_id)),
+                *[TextDeltaChunk(id=str(run_id), delta=line) for line in answer.text.splitlines(keepends=True)],
+                TextEndChunk(id=str(run_id)),
+                DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json")),
+                FinishChunk(),
+                DoneChunk(),
+            ]
+
+            async def _clarification_stream() -> AsyncIterator[str]:
+                for chunk in clarification_chunks:
+                    yield f"data: {chunk.encode(7)}\n\n"
+
+            return StreamingResponse(
+                _clarification_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "x-vercel-ai-ui-message-stream": "v1",
+                    "X-Accel-Buffering": "no",
+                    "Cache-Control": "no-cache, no-transform",
+                },
+            )
+
         if analysis is None:
             await settlement.reconcile_paused(t_sess, now=now)
 
@@ -1120,6 +1203,61 @@ async def stream_ai_chat(
             app_env=settings.app_env,
             secret_box=secret_box,
         )
+        # 分析场景流前四档模型访问校验与平台月配额预检：不合格或配额耗尽立即停止新增调用，保留已有画布与审计。
+        if analysis is not None:
+            try:
+                analysis_service.ensure_model_target_authorized(
+                    model_id=route.primary.model_id,
+                    model_name=route.primary.model_name,
+                    provider_code=route.primary.provider_code.value,
+                    is_backup=False,
+                    tenant_id=ctx.tenant_id,
+                    sources=analysis.source_access_inputs,
+                    purpose=analysis.purpose,
+                )
+            except AppError:
+                await t_sess.rollback()
+                async with t_sess.begin():
+                    await write_tenant_audit(
+                        t_sess,
+                        action=TenantAuditAction.AI_ANALYSIS_EGRESS,
+                        actor_type=TenantAuditActorType.ACCOUNT,
+                        actor_account_id=actor_account_id,
+                        actor_employee_id=employee_id,
+                        outcome=TenantAuditOutcome.DENIED,
+                        denied_reason=AiModelCallOutcome.AUTH_FAILED.value,
+                        target_type="ai_run",
+                        target_id=run_id,
+                        detail={
+                            **analysis.turn.audit,
+                            "run_id": str(run_id),
+                            "attempt": "primary",
+                            "provider": route.primary.provider_code.value,
+                            "model_id": str(route.primary.model_id),
+                            "reservation_id": "",
+                            "status": AiModelCallOutcome.AUTH_FAILED.value,
+                            "effective_model_access_level": "none",
+                        },
+                    )
+                raise
+            if route.key_source is AiKeySource.PLATFORM:
+                consumed = await p_sess.scalar(
+                    select(AiQuotaMonth.used_tokens + AiQuotaMonth.reserved_tokens).where(
+                        AiQuotaMonth.tenant_id == ctx.tenant_id,
+                        AiQuotaMonth.month == shanghai_month_start(now),
+                    )
+                )
+                used_total = int(consumed or 0)
+                if route.monthly_token_quota <= 0 or used_total >= route.monthly_token_quota:
+                    raise AppError(
+                        ErrorCode.PLAN_LIMIT_EXCEEDED,
+                        "本月平台 AI 配额已用尽，已停止新增模型调用，您的画布草稿与历史审计记录已完整保留",
+                        detail={
+                            "quota": "ai_monthly_tokens",
+                            "limit": route.monthly_token_quota,
+                            "used": used_total,
+                        },
+                    )
         # 结束前面的只读隐式事务，再开启短写事务
         await p_sess.rollback()
         await t_sess.rollback()

@@ -8,7 +8,8 @@ import type { AiConfirmationDataPart } from './aiConfirmationDataPart';
 import type { AiContextDataPart } from './aiContextDataPart';
 import type { AiErrorDataPart } from './aiErrorDataPart';
 import type { AnalysisAnswerPart } from './analysisAnswerPart';
+import type { AnalysisClarificationPart } from './analysisClarificationPart';
 import type { AnalysisProgressPart } from './analysisProgressPart';
 import type { AnalysisProposalPart } from './analysisProposalPart';
 
-export type AiDataPart = AiConfirmationDataPart | AiContextDataPart | AiErrorDataPart | AnalysisProgressPart | AnalysisProposalPart | AnalysisAnswerPart;
+export type AiDataPart = AiConfirmationDataPart | AiContextDataPart | AiErrorDataPart | AnalysisProgressPart | AnalysisClarificationPart | AnalysisProposalPart | AnalysisAnswerPart;

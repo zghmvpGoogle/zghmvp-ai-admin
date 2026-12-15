@@ -398,6 +398,7 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "role_id": "角色编号",
         "dataset_ids": "依赖数据集编号",
         "duration_ms": "耗时（毫秒）",
+        "effective_model_access_level": "生效模型访问档位",
         "node_id": "节点编号",
         "node_type": "节点类型",
         "sha256": "代码摘要",

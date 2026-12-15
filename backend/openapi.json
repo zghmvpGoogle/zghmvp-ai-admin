@@ -28910,7 +28910,15 @@
                   "candidate": null,
                   "operation_count": 2,
                   "output_count": 0,
-                  "column_count": 0
+                  "column_count": 0,
+                  "stale": false,
+                  "stale_reason": null,
+                  "plan_revision": null,
+                  "source_versions": {},
+                  "effective_model_access_level": null,
+                  "used_model_id": null,
+                  "field_bindings": [],
+                  "fact_citations": []
                 }
               }
             }
@@ -39047,6 +39055,197 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AnalysisConversationRequest"
+      },
+      "AnalysisFactCitation": {
+        "properties": {
+          "node_code": {
+            "type": "string",
+            "title": "Node Code"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "group_label": {
+            "type": "string",
+            "title": "Group Label"
+          },
+          "metric_label": {
+            "type": "string",
+            "title": "Metric Label"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "distinct_person",
+              "count",
+              "sum",
+              "avg",
+              "ratio",
+              "share"
+            ],
+            "title": "Operation"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "numerator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numerator"
+          },
+          "denominator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominator"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "scope_kind": {
+            "type": "string",
+            "enum": [
+              "full",
+              "sample"
+            ],
+            "title": "Scope Kind",
+            "default": "full"
+          },
+          "sample_limitation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Limitation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_code",
+          "source",
+          "group_label",
+          "metric_label",
+          "operation",
+          "value"
+        ],
+        "title": "AnalysisFactCitation",
+        "description": "单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。"
+      },
+      "AnalysisFieldBinding": {
+        "properties": {
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "excel",
+              "file",
+              "external",
+              "employees",
+              "departments"
+            ],
+            "title": "Source Kind"
+          },
+          "port": {
+            "type": "string",
+            "title": "Port",
+            "default": "output"
+          },
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "dimension",
+              "measure"
+            ],
+            "title": "Role"
+          },
+          "usage": {
+            "type": "string",
+            "enum": [
+              "group_by",
+              "measure",
+              "axis",
+              "join_key",
+              "filter",
+              "sort",
+              "select",
+              "code_input",
+              "candidate"
+            ],
+            "title": "Usage",
+            "default": "group_by"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_kind",
+          "field_id",
+          "column",
+          "label",
+          "role"
+        ],
+        "title": "AnalysisFieldBinding",
+        "description": "已绑定的业务字段元信息：显式绑定来源节点/数据集、输出端口与稳定字段标识。"
       },
       "AnalysisFileBatchStatus": {
         "type": "string",
@@ -55153,9 +55352,28 @@
             "title": "Draft Revision"
           },
           "dataset_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Dataset Id"
+          },
+          "source_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Node Id"
           },
           "initial_version": {
             "anyOf": [
@@ -55208,7 +55426,6 @@
           "turn_id",
           "workspace_id",
           "revision",
-          "dataset_id",
           "draft"
         ],
         "title": "ProposalBase"
@@ -55305,6 +55522,77 @@
             "type": "integer",
             "title": "Column Count",
             "default": 0
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          },
+          "plan_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Revision"
+          },
+          "source_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Source Versions"
+          },
+          "effective_model_access_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetModelAccessLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "used_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Model Id"
+          },
+          "field_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFieldBinding"
+            },
+            "type": "array",
+            "title": "Field Bindings"
+          },
+          "fact_citations": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFactCitation"
+            },
+            "type": "array",
+            "title": "Fact Citations"
           }
         },
         "additionalProperties": false,
@@ -63446,6 +63734,53 @@
             "default": false,
             "title": "Suppressed",
             "type": "boolean"
+          },
+          "status": {
+            "default": "answered",
+            "enum": [
+              "answered",
+              "clarification_needed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "clarification_questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clarification Questions",
+            "type": "array"
+          },
+          "effective_model_access_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetModelAccessLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "used_model_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Used Model Id"
+          },
+          "fact_citations": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFactCitation"
+            },
+            "title": "Fact Citations",
+            "type": "array"
           }
         },
         "required": [
@@ -63471,6 +63806,75 @@
           "data"
         ],
         "title": "AnalysisAnswerPart",
+        "type": "object"
+      },
+      "AnalysisClarification": {
+        "additionalProperties": false,
+        "description": "缺失业务维度、分母、时间口径或跨表匹配关系时的结构化澄清载荷。",
+        "properties": {
+          "status": {
+            "const": "clarification_needed",
+            "default": "clarification_needed",
+            "title": "Status",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "missing_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Items",
+            "type": "array"
+          },
+          "clarification_questions": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Clarification Questions",
+            "type": "array"
+          },
+          "available_dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFieldBinding"
+            },
+            "title": "Available Dimensions",
+            "type": "array"
+          },
+          "available_measures": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFieldBinding"
+            },
+            "title": "Available Measures",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reason_code",
+          "clarification_questions"
+        ],
+        "title": "AnalysisClarification",
+        "type": "object"
+      },
+      "AnalysisClarificationPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-clarification",
+            "default": "data-analysis-clarification",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisClarification"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisClarificationPart",
         "type": "object"
       },
       "AnalysisProgress": {
@@ -63531,6 +63935,57 @@
               }
             ],
             "title": "Base Version"
+          },
+          "plan_revision": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plan Revision"
+          },
+          "source_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Source Versions",
+            "type": "object"
+          },
+          "effective_model_access_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetModelAccessLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "used_model_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Used Model Id"
+          },
+          "field_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFieldBinding"
+            },
+            "title": "Field Bindings",
+            "type": "array"
           }
         },
         "required": [
@@ -63566,6 +64021,7 @@
             "data-ai-context": "#/components/schemas/AiContextDataPart",
             "data-ai-error": "#/components/schemas/AiErrorDataPart",
             "data-analysis-answer": "#/components/schemas/AnalysisAnswerPart",
+            "data-analysis-clarification": "#/components/schemas/AnalysisClarificationPart",
             "data-analysis-progress": "#/components/schemas/AnalysisProgressPart",
             "data-analysis-proposal": "#/components/schemas/AnalysisProposalPart"
           },
@@ -63583,6 +64039,9 @@
           },
           {
             "$ref": "#/components/schemas/AnalysisProgressPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisClarificationPart"
           },
           {
             "$ref": "#/components/schemas/AnalysisProposalPart"

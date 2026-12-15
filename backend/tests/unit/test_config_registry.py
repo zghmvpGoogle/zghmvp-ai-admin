@@ -365,3 +365,55 @@ def test_registry_self_checks_enforce_declaration_invariants() -> None:
     for exposed in (registered, registry.get_declaration("session.sample_timeout"), registry.list_declarations()[0]):
         with pytest.raises(FrozenInstanceError):
             setattr(exposed, attr_name, 999)
+
+
+def test_analysis_model_tier_grants_declaration_and_validator() -> None:
+    from uuid import uuid4
+
+    from app.core.config_registry import (
+        ANALYSIS_MODEL_TIER_GRANTS_KEY,
+        DEFAULT_ANALYSIS_MODEL_TIER_GRANTS,
+        validate_analysis_model_tier_grants,
+    )
+    from app.core.config_store import compute_effective_value, is_stricter_or_equal
+
+    decl = get_config_declaration(ANALYSIS_MODEL_TIER_GRANTS_KEY)
+    assert decl.allow_tenant_override is True
+    assert decl.default == DEFAULT_ANALYSIS_MODEL_TIER_GRANTS == '{"*": "detail"}'
+    assert decl.stricter_direction is StricterDirection.SUBSET
+    assert decl.effect is ConfigEffect.IMMEDIATE
+
+    mid = str(uuid4())
+    assert validate_analysis_model_tier_grants("{}") is None
+    assert validate_analysis_model_tier_grants('{"*": "summary"}') is None
+    assert validate_analysis_model_tier_grants(f'{{"{mid}": "summary"}}') is None
+    assert validate_analysis_model_tier_grants(f'{{"{mid}": "NONE"}}') is None
+    assert validate_analysis_model_tier_grants("not-json") is not None
+    assert validate_analysis_model_tier_grants("[]") is not None
+    assert validate_analysis_model_tier_grants('{"not-a-uuid": "summary"}') is not None
+    assert validate_analysis_model_tier_grants(f'{{"{mid}": "admin"}}') is not None
+
+    # 租户必须按 UUID 逐项授权且不可超过平台上限，绝不允许租户写入通配符 *
+    assert is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value='{"*": "detail"}',
+        override_value=f'{{"{mid}": "summary"}}',
+    )
+    assert not is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value='{"*": "detail"}',
+        override_value='{"*": "summary"}',
+    )
+    assert not is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value='{"*": "schema"}',
+        override_value=f'{{"{mid}": "summary"}}',
+    )
+    # 平台事后收紧上限时，已存在的租户逐模型授权自动被压紧至平台上限，不放开其他模型
+    clamped, effective = compute_effective_value(
+        decl,
+        platform_value='{"*": "schema"}',
+        override_value=f'{{"{mid}": "summary"}}',
+    )
+    assert effective is False
+    assert clamped == f'{{"{mid}":"schema"}}'

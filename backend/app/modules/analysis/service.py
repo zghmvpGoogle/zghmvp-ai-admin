@@ -44,6 +44,7 @@ from app.db.tenant.analysis import (
     AnalysisDataset,
     AnalysisDraft,
     CanvasDataset,
+    DatasetModelAccessLevel,
     DatasetScopeMigrationStatus,
 )
 from app.db.tenant.audit import TenantAuditCategory
@@ -52,7 +53,7 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.graph import Issue, PlanGraph
-from app.engine.analytics.nodes import DatasetNode, Node, PythonNode, SqlNode, registry
+from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SqlNode, registry
 from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
@@ -62,6 +63,16 @@ from app.modules.analysis.file_datasets_service import (
     delete_dataset_batch,
     list_dataset_batches,
     release_all_dataset_file_batches,
+)
+from app.modules.analysis.model_access import (
+    EffectiveModelAccessDecision,
+    ModelAccessPurpose,
+    SourceAccessInput,
+    TenantModelTierGrants,
+    ensure_model_target_authorized,
+    parse_model_access_level,
+    resolve_effective_model_access,
+    select_qualified_model_candidate,
 )
 from app.modules.analysis.node_evidence import EvidenceContext
 from app.modules.analysis.org_match_service import load_org_match_lookups
@@ -74,6 +85,7 @@ from app.modules.analysis.projects_service import (
     replace_project_members,
     update_project,
 )
+from app.modules.analysis.proposal import resolve_requested_field_bindings
 from app.modules.analysis.proposal_service import (
     known_drafts,
     link_save,
@@ -130,7 +142,12 @@ from app.modules.audit import service as audit_service
 
 __all__ = [
     "NODE_TYPES_EXAMPLE",
+    "EffectiveModelAccessDecision",
+    "ModelAccessPurpose",
+    "SourceAccessInput",
+    "TenantModelTierGrants",
     "analysis_snapshot",
+    "analysis_snapshot_with_access",
     "append_dataset_batch",
     "canvases",
     "change",
@@ -139,6 +156,7 @@ __all__ = [
     "delete_dataset_batch",
     "describe_analysis",
     "discard_draft",
+    "ensure_model_target_authorized",
     "get_canvas",
     "get_draft",
     "get_project",
@@ -150,6 +168,7 @@ __all__ = [
     "modify_canvas",
     "node_input",
     "node_types",
+    "parse_model_access_level",
     "prepare_proposal",
     "preview_draft",
     "proposal_input",
@@ -159,12 +178,15 @@ __all__ = [
     "receive_proposal",
     "replace_dataset_policies",
     "replace_project_members",
+    "resolve_effective_model_access",
+    "resolve_requested_field_bindings",
     "review_proposal",
     "run_canvas",
     "run_status",
     "save",
     "save_canvas",
     "save_draft",
+    "select_qualified_model_candidate",
     "update_project",
     "validate_draft",
 ]
@@ -530,7 +552,7 @@ async def inspect_excel(
     return result
 
 
-async def analysis_snapshot(
+async def analysis_snapshot_with_access(
     ctx: TenantContext,
     db: AsyncSession,
     canvas_id: UUID | None,
@@ -538,23 +560,24 @@ async def analysis_snapshot(
     token: str | None = None,
     box: SecretBox | None = None,
     clock: UtcClock = utc_now,
-) -> tuple[Catalog, evidence.Receipt | None]:
-    # 仅供分析会话门禁调用。工具不可指定对象、版本、凭据或运行参数。
+) -> tuple[Catalog, evidence.Receipt | None, tuple[SourceAccessInput, ...]]:
+    """构造分析快照并返回各依赖来源的四档模型访问摘要。仅供分析会话门禁调用，不注册为 AI 工具。"""
     ctx.require_human_account_id()
     if ctx.is_service_account or ctx.is_support_session or ctx.employee_id is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅限本租户员工使用分析对话")
-    for permission in (AI_ASSISTANT_USE, ANALYSIS_CANVAS_READ, ANALYSIS_DATASET_READ):
+    for permission in (AI_ASSISTANT_USE, ANALYSIS_CANVAS_READ):
         require_permission(ctx, permission)
+    can_read_datasets = has_permission(ctx, ANALYSIS_DATASET_READ)
     canvas = None
     plan = None
     if canvas_id is not None:
         canvas = await db.get(AnalysisCanvas, canvas_id)
-        if (
-            not canvas
-            or not (await canvas_access(ctx, db, canvas)).can_read
-            or await authorized_dependencies(ctx, db, canvas.dataset_ids, project_id=canvas.project_id) is None
-        ):
+        if not canvas or not (await canvas_access(ctx, db, canvas)).can_read:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+        if canvas.dataset_ids:
+            require_permission(ctx, ANALYSIS_DATASET_READ)
+            if await authorized_dependencies(ctx, db, canvas.dataset_ids, project_id=canvas.project_id) is None:
+                raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         plan = stored_plan(canvas)
     receipt = None
     if token is not None:
@@ -568,48 +591,95 @@ async def analysis_snapshot(
             evidence.binding(ctx, canvas.id, canvas.version, versions, analysis_limits(ctx).threshold),
             clock,
         )
-    query = sa.select(AnalysisDataset).order_by(AnalysisDataset.id)
-    if canvas is not None:
-        query = query.where(AnalysisDataset.id.in_(canvas.dataset_ids))
-    datasets = []
+    datasets: list[Dataset] = []
+    source_access_inputs: list[SourceAccessInput] = []
     target_project_id = canvas.project_id if canvas is not None else None
-    for row in await db.scalars(query):
-        if canvas is None and not await authorized_dependency(ctx, db, row.id, project_id=target_project_id):
-            continue
-        definition = DatasetDefinition.model_validate(row.definition)
-        binding = definition.external
-        all_cols = all_columns_for_definition(definition)
-        policy_access = await evaluate_dataset_access(
-            db,
-            ctx=ctx,
-            dataset=row,
-            target_project_id=target_project_id,
-            required_operation="read",
-            all_columns=all_cols,
-        )
-        if not policy_access.allowed:
-            continue
-        fields = visible_fields_for_definition(definition, policy_access=policy_access)
-        if not fields:
-            continue
-        datasets.append(
-            Dataset(
-                code=f"D{len(datasets) + 1}",
-                columns={f"F{i}": kind for i, kind in enumerate(fields.values(), 1)},
-                protected=binding.person_related if binding else definition.kind == "employees",
+    summary_ready = receipt is not None and not receipt.facts.suppressed
+    if can_read_datasets and (canvas is None or bool(canvas.dataset_ids)):
+        query = sa.select(AnalysisDataset).order_by(AnalysisDataset.id)
+        if canvas is not None:
+            query = query.where(AnalysisDataset.id.in_(canvas.dataset_ids))
+        for row in await db.scalars(query):
+            if canvas is None and not await authorized_dependency(ctx, db, row.id, project_id=target_project_id):
+                continue
+            definition = DatasetDefinition.model_validate(row.definition)
+            binding = definition.external
+            all_cols = all_columns_for_definition(definition)
+            policy_access = await evaluate_dataset_access(
+                db,
+                ctx=ctx,
+                dataset=row,
+                target_project_id=target_project_id,
+                required_operation="read",
+                all_columns=all_cols,
             )
+            if not policy_access.allowed:
+                continue
+            fields = visible_fields_for_definition(definition, policy_access=policy_access)
+            if not fields:
+                continue
+            is_person_related = binding.person_related if binding else definition.kind == "employees"
+            source_access_inputs.append(
+                SourceAccessInput(
+                    source_id=f"dataset:{row.id}",
+                    source_kind=definition.kind,
+                    policy_model_access_level=policy_access.model_access_level,
+                    has_explicit_policy=not policy_access.uses_legacy_object_grants,
+                    uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
+                    person_related=is_person_related,
+                    protected_summary_available=summary_ready,
+                    has_masked_or_hidden_columns=bool(policy_access.masked_columns or policy_access.hidden_columns),
+                )
+            )
+            datasets.append(
+                Dataset(
+                    code=f"D{len(datasets) + 1}",
+                    columns={f"F{i}": kind for i, kind in enumerate(fields.values(), 1)},
+                    protected=is_person_related,
+                )
+            )
+            if len(datasets) == 99:
+                break
+    if plan is not None:
+        source_access_inputs.extend(
+            SourceAccessInput(
+                source_id=f"excel:{node.id}",
+                source_kind="excel",
+                policy_model_access_level=DatasetModelAccessLevel.SCHEMA,
+                has_explicit_policy=True,
+                uses_legacy_object_grants=False,
+                person_related=False,
+            )
+            for node in plan.nodes
+            if isinstance(node, ExcelNode) and node.config.columns
         )
-        if len(datasets) == 99:
-            break
     refs = {node.id: f"N{i}" for i, node in enumerate(plan.nodes, 1)} if plan else {}
-    return Catalog.model_validate(
-        {
-            "datasets": tuple(datasets),
-            "types": tuple(s.type for s in node_types(ctx).items),
-            "nodes": {refs[n.id]: n.type for n in plan.nodes} if plan else {},
-            "edges": tuple((refs[e.source], refs[e.target]) for e in plan.edges) if plan else (),
-        }
-    ), receipt
+    return (
+        Catalog.model_validate(
+            {
+                "datasets": tuple(datasets),
+                "types": tuple(s.type for s in node_types(ctx).items),
+                "nodes": {refs[n.id]: n.type for n in plan.nodes} if plan else {},
+                "edges": tuple((refs[e.source], refs[e.target]) for e in plan.edges) if plan else (),
+            }
+        ),
+        receipt,
+        tuple(source_access_inputs),
+    )
+
+
+async def analysis_snapshot(
+    ctx: TenantContext,
+    db: AsyncSession,
+    canvas_id: UUID | None,
+    *,
+    token: str | None = None,
+    box: SecretBox | None = None,
+    clock: UtcClock = utc_now,
+) -> tuple[Catalog, evidence.Receipt | None]:
+    # 仅供分析会话门禁调用。工具不可指定对象、版本、凭据或运行参数。
+    catalog, receipt, _ = await analysis_snapshot_with_access(ctx, db, canvas_id, token=token, box=box, clock=clock)
+    return catalog, receipt
 
 
 async def describe_analysis(turn: AnalysisTurn | None) -> Catalog:

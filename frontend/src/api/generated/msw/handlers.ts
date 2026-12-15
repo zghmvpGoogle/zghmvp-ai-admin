@@ -10327,7 +10327,15 @@ export const responseExamples = {
       "candidate": null,
       "operation_count": 2,
       "output_count": 0,
-      "column_count": 0
+      "column_count": 0,
+      "stale": false,
+      "stale_reason": null,
+      "plan_revision": null,
+      "source_versions": {},
+      "effective_model_access_level": null,
+      "used_model_id": null,
+      "field_bindings": [],
+      "fact_citations": []
     }
   },
   "revokeAnnouncement": {

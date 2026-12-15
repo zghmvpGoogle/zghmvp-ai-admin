@@ -653,6 +653,26 @@ class GatewayModel(Model):
                             )
                 raise
 
+    async def _authorize_analysis_target(self, target: ResolvedModelTarget, attempt: AiModelCallAttempt) -> None:
+        if self.analysis is None:
+            return
+        await self.analysis.check()
+        if self.analysis.authorize_target is not None:
+            # 每次重验前先将档位重置为 none，防止备选模型重验被拒时审计残留主模型的旧档位。
+            self.analysis.effective_model_access_level = None
+            self.analysis.audit["effective_model_access_level"] = "none"
+            effective_level, used_model_id = await self.analysis.authorize_target(
+                target.model_id,
+                target.model_name,
+                target.provider_code.value,
+                attempt is AiModelCallAttempt.FALLBACK,
+            )
+            self.analysis.effective_model_access_level = effective_level
+            self.analysis.used_model_id = used_model_id
+            self.analysis.audit["effective_model_access_level"] = effective_level
+        else:
+            self.analysis.used_model_id = target.model_id
+
     async def request(
         self,
         messages: list[ModelMessage],
@@ -678,8 +698,7 @@ class GatewayModel(Model):
                 async with AsyncExitStack() as stack:
                     if http_client is not None:
                         stack.push_async_callback(http_client.aclose)
-                    if self.analysis is not None:
-                        await self.analysis.check()
+                    await self._authorize_analysis_target(target, attempt)
                     response = await inner_model.request(
                         filtered_messages,
                         effective_settings,
@@ -718,6 +737,23 @@ class GatewayModel(Model):
                         total_calls_for_quota=idx + 1,
                         fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
                     )
+                raise
+            except AppError:
+                # 权限撤销、会话失效或主备模型四档重验不通过时立即停止发送，绝不降级乱发或切备选绕过。
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                await self._finalize_call(
+                    reservation_id=reservation_id,
+                    target=target,
+                    attempt=attempt,
+                    outcome=AiModelCallOutcome.AUTH_FAILED,
+                    input_tokens=0,
+                    output_tokens=0,
+                    latency_ms=latency_ms,
+                    settle_reservation=False,
+                    release_reservation=True,
+                    total_calls_for_quota=idx + 1,
+                    fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                )
                 raise
             except Exception as exc:
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
@@ -791,8 +827,7 @@ class GatewayModel(Model):
             if http_client is not None:
                 stack.push_async_callback(http_client.aclose)
             try:
-                if self.analysis is not None:
-                    await self.analysis.check()
+                await self._authorize_analysis_target(target, attempt)
                 inner_resp = await stack.enter_async_context(
                     inner_model.request_stream(
                         filtered_messages,
@@ -834,6 +869,23 @@ class GatewayModel(Model):
                         total_calls_for_quota=idx + 1,
                         fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
                     )
+                raise
+            except AppError:
+                await stack.aclose()
+                latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                await self._finalize_call(
+                    reservation_id=reservation_id,
+                    target=target,
+                    attempt=attempt,
+                    outcome=AiModelCallOutcome.AUTH_FAILED,
+                    input_tokens=0,
+                    output_tokens=0,
+                    latency_ms=latency_ms,
+                    settle_reservation=False,
+                    release_reservation=True,
+                    total_calls_for_quota=idx + 1,
+                    fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                )
                 raise
             except Exception as exc:
                 await stack.aclose()

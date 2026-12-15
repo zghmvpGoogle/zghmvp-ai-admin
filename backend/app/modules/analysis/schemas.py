@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.ai.protocol import AnalysisFactCitation, AnalysisFieldBinding
 from app.auth.field_policy import FieldPolicyLevel
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import (
@@ -342,7 +343,8 @@ class ProposalBase(Strict):
     workspace_id: UUID
     revision: UUID
     draft_revision: UUID | None = None
-    dataset_id: UUID
+    dataset_id: UUID | None = None
+    source_node_id: Identifier | None = None
     initial_version: int | None = Field(default=None, ge=1, strict=True, description="仅空画布预选数据集的版本")
     anchor: Identifier | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
@@ -350,6 +352,15 @@ class ProposalBase(Strict):
 
     @model_validator(mode="after")
     def check_source(self) -> Self:
+        if self.dataset_id is None:
+            excel_nodes = [
+                n for n in self.draft.definition.nodes if n.type == "excel" and bool(n.config.get("columns"))
+            ]
+            if self.initial_version is not None or self.draft.dataset_versions or not excel_nodes:
+                raise ValueError("纯文件提案必须绑定当前画布中已配置列结构的本地文件节点")
+            if self.source_node_id is not None and not any(n.id == self.source_node_id for n in excel_nodes):
+                raise ValueError("指定的本地文件来源节点不存在或尚未完成列结构配置")
+            return self
         if self.draft.definition.nodes:
             if self.initial_version is not None or self.dataset_id not in self.draft.dataset_versions:
                 raise ValueError("提案须选择现有数据集入口")
@@ -359,9 +370,15 @@ class ProposalBase(Strict):
 
     @property
     def dataset_versions(self) -> dict[UUID, int]:
+        if self.dataset_id is None:
+            return {}
         if self.initial_version is not None:
             return {self.dataset_id: self.initial_version}
         return self.draft.dataset_versions
+
+    @property
+    def is_pure_file(self) -> bool:
+        return self.dataset_id is None and not self.draft.dataset_versions
 
 
 class ProposalRequest(Strict):
@@ -377,6 +394,10 @@ class ProposalRequest(Strict):
         return self
 
 
+FieldBindingItem = AnalysisFieldBinding
+FactCitation = AnalysisFactCitation
+
+
 class ProposalReview(Strict):
     proposal_id: UUID
     state: Literal["ready", "accepted", "applied_local", "rejected", "conflict", "expired", "cancelled"]
@@ -384,6 +405,14 @@ class ProposalReview(Strict):
     operation_count: int
     output_count: int = 0
     column_count: int = 0
+    stale: bool = False
+    stale_reason: str | None = None
+    plan_revision: UUID | None = None
+    source_versions: dict[str, int] = Field(default_factory=dict)
+    effective_model_access_level: DatasetModelAccessLevel | None = None
+    used_model_id: UUID | None = None
+    field_bindings: list[FieldBindingItem] = Field(default_factory=list)
+    fact_citations: list[FactCitation] = Field(default_factory=list)
 
 
 class DraftWrite(DraftContent):
