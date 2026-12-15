@@ -80,7 +80,9 @@ class DataSourceItem(BaseModel):
     code: str = Field(description="租户内唯一不可变编码")
     name: str = Field(description="数据源名称")
     description: str | None = Field(default=None, description="用途说明")
-    db_kind: DataSourceDbKind = Field(description="数据库类型（固定 postgresql）")
+    db_kind: DataSourceDbKind = Field(
+        description="只读数据源类型（支持 postgresql，三期将陆续开放 http_json / clickhouse_http / remote_file_https）"
+    )
     host: str = Field(description="数据库主机地址")
     port: int = Field(description="数据库端口号")
     database_name: str = Field(description="业务数据库名")
@@ -119,7 +121,10 @@ class CreateDataSourceRequest(BaseModel):
     code: str = Field(pattern=DATA_SOURCE_CODE_PATTERN, description="租户内唯一数据源编码（创建后不可修改）")
     name: str = Field(min_length=1, max_length=64, description="数据源名称")
     description: str | None = Field(default=None, max_length=200, description="用途说明（可选）")
-    db_kind: DataSourceDbKind = Field(default=DataSourceDbKind.POSTGRESQL, description="数据库类型（postgresql）")
+    db_kind: DataSourceDbKind = Field(
+        default=DataSourceDbKind.POSTGRESQL,
+        description="只读数据源类型（当前开放 postgresql，三期将陆续开放扩展只读连接器）",
+    )
     host: str = Field(min_length=1, max_length=255, description="数据库主机地址")
     port: int = Field(default=5432, ge=1, le=65535, description="数据库端口号")
     database_name: str = Field(min_length=1, max_length=63, description="业务数据库名")

@@ -20,7 +20,7 @@ export interface DataSourceItem {
   name: string;
   /** 用途说明 */
   description?: string | null;
-  /** 数据库类型（固定 postgresql） */
+  /** 只读数据源类型（支持 postgresql，三期将陆续开放 http_json / clickhouse_http / remote_file_https） */
   db_kind: DataSourceDbKind;
   /** 数据库主机地址 */
   host: string;

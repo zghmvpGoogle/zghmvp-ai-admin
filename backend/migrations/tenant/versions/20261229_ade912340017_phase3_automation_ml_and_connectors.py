@@ -153,8 +153,21 @@ def upgrade() -> None:
             name=op.f("ck_analysis_schedules_target_kind"),
         ),
         sa.CheckConstraint(
+            "(target_kind = 'canvas_run' AND canvas_id IS NOT NULL AND derived_dataset_id IS NULL "
+            "AND report_id IS NULL) OR "
+            "(target_kind = 'derived_refresh' AND derived_dataset_id IS NOT NULL AND canvas_id IS NULL "
+            "AND report_id IS NULL) OR "
+            "(target_kind = 'auto_report' AND report_id IS NOT NULL AND canvas_id IS NULL "
+            "AND derived_dataset_id IS NULL)",
+            name=op.f("ck_analysis_schedules_target_ref_matches_kind"),
+        ),
+        sa.CheckConstraint(
             "trigger_kind IN ('cron', 'on_source_update')",
             name=op.f("ck_analysis_schedules_trigger_kind"),
+        ),
+        sa.CheckConstraint(
+            "trigger_kind <> 'cron' OR (cron_expr IS NOT NULL AND btrim(cron_expr) <> '')",
+            name=op.f("ck_analysis_schedules_cron_expr_required_for_cron"),
         ),
         sa.CheckConstraint("status IN ('active', 'paused', 'revoked')", name=op.f("ck_analysis_schedules_status")),
         sa.CheckConstraint("version >= 1", name=op.f("ck_analysis_schedules_version_positive")),
@@ -266,7 +279,7 @@ def upgrade() -> None:
             name=op.f("ck_analysis_autonomous_tasks_max_steps_range"),
         ),
         sa.CheckConstraint("used_steps >= 0", name=op.f("ck_analysis_autonomous_tasks_used_steps_non_negative")),
-        sa.CheckConstraint("token_budget >= 100", name=op.f("ck_analysis_autonomous_tasks_token_budget_min")),
+        sa.CheckConstraint("token_budget >= 1000", name=op.f("ck_analysis_autonomous_tasks_token_budget_min")),
         sa.CheckConstraint("used_tokens >= 0", name=op.f("ck_analysis_autonomous_tasks_used_tokens_non_negative")),
         sa.CheckConstraint(
             "estimated_cost_micro_usd >= 0", name=op.f("ck_analysis_autonomous_tasks_cost_non_negative")
@@ -332,6 +345,7 @@ def downgrade() -> None:
     op.drop_index("ix_analysis_node_cache_canvas_node", table_name="analysis_node_cache")
     op.drop_table("analysis_node_cache")
 
+    # 若库中已写入非 postgresql 扩展连接器行，收窄 CHECK 约束将按开发期 Fail-Fast 直接失败，防止静默丢数据。
     op.drop_table("tenant_data_source_connectors")
     op.drop_constraint(op.f("ck_tenant_data_sources_db_kind"), "tenant_data_sources", type_="check")
     op.create_check_constraint(

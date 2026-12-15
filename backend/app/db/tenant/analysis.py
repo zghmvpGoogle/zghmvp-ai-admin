@@ -1087,7 +1087,20 @@ class AnalysisSchedule(TenantBase):
     __table_args__ = (
         CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
         CheckConstraint("target_kind IN ('canvas_run', 'derived_refresh', 'auto_report')", name="target_kind"),
+        CheckConstraint(
+            "(target_kind = 'canvas_run' AND canvas_id IS NOT NULL AND derived_dataset_id IS NULL "
+            "AND report_id IS NULL) OR "
+            "(target_kind = 'derived_refresh' AND derived_dataset_id IS NOT NULL AND canvas_id IS NULL "
+            "AND report_id IS NULL) OR "
+            "(target_kind = 'auto_report' AND report_id IS NOT NULL AND canvas_id IS NULL "
+            "AND derived_dataset_id IS NULL)",
+            name="target_ref_matches_kind",
+        ),
         CheckConstraint("trigger_kind IN ('cron', 'on_source_update')", name="trigger_kind"),
+        CheckConstraint(
+            "trigger_kind <> 'cron' OR (cron_expr IS NOT NULL AND btrim(cron_expr) <> '')",
+            name="cron_expr_required_for_cron",
+        ),
         CheckConstraint("status IN ('active', 'paused', 'revoked')", name="status"),
         CheckConstraint("version >= 1", name="version_positive"),
         Index("ix_analysis_schedules_project_status", "project_id", "status"),
@@ -1238,7 +1251,7 @@ class AnalysisAutonomousTask(TenantBase):
         ),
         CheckConstraint("max_steps >= 1 AND max_steps <= 20", name="max_steps_range"),
         CheckConstraint("used_steps >= 0", name="used_steps_non_negative"),
-        CheckConstraint("token_budget >= 100", name="token_budget_min"),
+        CheckConstraint("token_budget >= 1000", name="token_budget_min"),
         CheckConstraint("used_tokens >= 0", name="used_tokens_non_negative"),
         CheckConstraint("estimated_cost_micro_usd >= 0", name="cost_non_negative"),
         CheckConstraint(
