@@ -22,6 +22,7 @@ export interface CanvasSave {
   proposal_id?: string | null;
   draft_revision?: string | null;
   project_id?: string | null;
+  note?: string | null;
   id?: string | null;
   version?: number | null;
 }

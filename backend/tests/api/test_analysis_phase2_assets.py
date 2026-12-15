@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from uuid import UUID, uuid4
@@ -45,6 +45,7 @@ from app.core.secret_box import generate_encryption_key
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.analysis import (
     AnalysisCanvas,
+    AnalysisCanvasVersion,
     AnalysisDashboard,
     AnalysisDataset,
     AnalysisDatasetPolicy,
@@ -84,7 +85,7 @@ async def _open_sessions(
     platform_url: str,
     tenant_id: UUID,
     config_store: ConfigStore,
-) -> AsyncIterator[tuple[AsyncSession, AsyncSession]]:
+) -> AsyncGenerator[tuple[AsyncSession, AsyncSession]]:
     engine = create_platform_engine(platform_url)
     factory = create_platform_session_factory(engine)
     pool = TenantEnginePool()
@@ -301,7 +302,21 @@ def test_canvas_versions_snapshot_diff_rollback_and_python_confirmation_reset(
                             ps, ts, tenant_id=tenant_a.tenant_id, account_id=outsider.account_id
                         )
 
-                        # 1. 老画布尚无历史快照行 -> 首版回退兼容返回当前 v1 摘要
+                        # 1. 新保存画布已自动写入不可变 v1 快照
+                        auto_list = await versions_service.list_canvas_versions(alice_ctx, ts, ps, canvas_id=canvas_id)
+                        assert auto_list.current_version == 1
+                        assert len(auto_list.items) == 1
+                        assert auto_list.items[0].id is not None
+                        assert auto_list.items[0].version == 1
+                        assert auto_list.items[0].is_current is True
+                        await ts.rollback()
+                        await ps.rollback()
+
+                        # 1b. 删除快照模拟老画布尚无历史快照行 -> 首版回退兼容返回当前 v1 摘要
+                        await ts.execute(
+                            sa.delete(AnalysisCanvasVersion).where(AnalysisCanvasVersion.canvas_id == canvas_id)
+                        )
+                        await ts.commit()
                         fallback_list = await versions_service.list_canvas_versions(
                             alice_ctx, ts, ps, canvas_id=canvas_id
                         )

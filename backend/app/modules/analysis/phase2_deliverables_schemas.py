@@ -15,7 +15,7 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from app.db.tenant.analysis import AnalysisReportMode
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.registry import FieldName, Strict
-from app.modules.analysis.schemas import Identifier, Name, ProjectDescription
+from app.modules.analysis.schemas_common import Identifier, Name, ProjectDescription
 
 WidgetId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 ReportTitle = Annotated[str, Field(min_length=1, max_length=120)]

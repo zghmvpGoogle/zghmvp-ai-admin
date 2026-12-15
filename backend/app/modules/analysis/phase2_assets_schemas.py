@@ -12,10 +12,10 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from app.db.tenant.analysis import AnalysisDerivedRefreshMode, AnalysisRuleKind
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.plan import Edge, Parameter, Position
-from app.engine.analytics.registry import FieldName, NodeLabel, Strict
-from app.modules.analysis.schemas import (
+from app.engine.analytics.registry import NodeLabel, Strict
+from app.modules.analysis.schemas_common import (
     Classification,
-    FieldMeta,
+    DerivedBinding,
     Identifier,
     Name,
     ProjectDescription,
@@ -497,39 +497,6 @@ class SubflowChange(Strict):
 # ---------------------------------------------------------------------------
 # Q14/Q15：显式派生数据集快照与血缘影响分析
 # ---------------------------------------------------------------------------
-
-
-class DerivedBinding(Strict):
-    """显式派生数据集定义载荷（存入 AnalysisDataset.definition.derived）。"""
-
-    columns: dict[FieldName, Classification] = Field(min_length=1, max_length=64)
-    field_metadata: dict[FieldName, FieldMeta] = Field(default_factory=dict, max_length=64)
-    snapshot_version: int = Field(default=1, ge=1)
-    source_canvas_id: UUID | None = None
-    source_canvas_version: int = Field(default=1, ge=1)
-    source_node_id: Identifier
-    source_port: Identifier
-    total_rows: int = Field(default=0, ge=0)
-    refresh_mode: AnalysisDerivedRefreshMode = AnalysisDerivedRefreshMode.MANUAL
-    upstream_dataset_ids: list[UUID] = Field(default_factory=list)
-    rule_versions: dict[str, int] = Field(default_factory=dict)
-    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-    @model_validator(mode="after")
-    def _validate_derived_binding(self) -> Self:
-        if "suppressed" in self.columns or "persons" in self.columns:
-            raise ValueError("派生数据集字段与保护标记冲突")
-        if self.field_metadata:
-            if not set(self.field_metadata).issubset(self.columns):
-                raise ValueError("字段元数据引用了未声明的列")
-            seen_ids: set[str] = set()
-            for col, meta in self.field_metadata.items():
-                if meta.role != self.columns[col]:
-                    raise ValueError("字段元数据角色必须与列分类一致")
-                if meta.field_id in seen_ids:
-                    raise ValueError("稳定字段标识不能重复")
-                seen_ids.add(meta.field_id)
-        return self
 
 
 class DerivedDatasetDefinition(Strict):

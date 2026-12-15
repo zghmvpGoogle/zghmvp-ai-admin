@@ -518,7 +518,7 @@ async def replace_dataset_policies(
     is_org_or_person = definition.kind in ("employees", "departments") or bool(
         definition.external and definition.external.person_related
     )
-    has_no_dept_column = definition.kind == "file" or bool(
+    has_no_dept_column = definition.kind in {"file", "derived"} or bool(
         definition.external and not definition.external.person_related and not definition.external.department_id_column
     )
     known_columns = set(all_columns_for_definition(definition))

@@ -203,7 +203,7 @@ class AnalysisFieldBinding(BaseModel):
 
     source_node_id: str | None = None
     dataset_id: UUID | None = None
-    source_kind: Literal["excel", "file", "external", "employees", "departments"]
+    source_kind: Literal["excel", "file", "derived", "external", "employees", "departments"]
     port: str = "output"
     field_id: str
     column: str

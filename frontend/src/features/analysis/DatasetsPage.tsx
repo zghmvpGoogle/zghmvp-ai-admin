@@ -43,6 +43,7 @@ const labels: Record<DatasetItem['kind'], string> = {
   departments: '部门',
   external: '外部只读表',
   file: '持久文件集',
+  derived: '派生数据集',
 }
 const blank: ExternalBinding = { source_id: '', table: '', columns: {}, person_related: true }
 const STANDALONE_PROJECT = '__standalone__'

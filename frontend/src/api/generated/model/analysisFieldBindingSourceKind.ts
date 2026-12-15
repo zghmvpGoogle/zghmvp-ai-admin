@@ -11,6 +11,7 @@ export type AnalysisFieldBindingSourceKind = typeof AnalysisFieldBindingSourceKi
 export const AnalysisFieldBindingSourceKind = {
   excel: 'excel',
   file: 'file',
+  derived: 'derived',
   external: 'external',
   employees: 'employees',
   departments: 'departments',

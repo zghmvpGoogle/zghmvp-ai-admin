@@ -20,7 +20,6 @@ from app.auth.analysis_access import (
     evaluate_project_access,
 )
 from app.auth.authorization import scope_filter_all
-from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import UtcClock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
@@ -56,7 +55,7 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.execution import Execution
-from app.engine.analytics.graph import Issue, PlanGraph
+from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.nodes import (
@@ -69,6 +68,7 @@ from app.engine.analytics.nodes import (
     PythonNode,
     SourceNode,
     SqlNode,
+    SubflowNode,
     UnionNode,
     registry,
 )
@@ -87,6 +87,40 @@ from app.engine.analytics.sandbox import (
 )
 from app.modules.analysis import excel, runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.dataset_meta import (
+    _READ as _READ,
+)
+from app.modules.analysis.dataset_meta import (
+    BUILTIN_FIELDS as BUILTIN_FIELDS,
+)
+from app.modules.analysis.dataset_meta import (
+    DATASET_OBJECT as DATASET_OBJECT,
+)
+from app.modules.analysis.dataset_meta import (
+    all_columns_for_definition as all_columns_for_definition,
+)
+from app.modules.analysis.dataset_meta import (
+    builtin_fields_for_kind as builtin_fields_for_kind,
+)
+from app.modules.analysis.dataset_meta import (
+    external_fields_for_binding as external_fields_for_binding,
+)
+from app.modules.analysis.dataset_meta import (
+    field_metadata_for_definition as field_metadata_for_definition,
+)
+from app.modules.analysis.dataset_meta import (
+    file_fields_for_binding as file_fields_for_binding,
+)
+from app.modules.analysis.dataset_meta import (
+    has_permission as has_permission,
+)
+from app.modules.analysis.dataset_meta import (
+    readable as readable,
+)
+from app.modules.analysis.dataset_meta import (
+    visible_fields_for_definition as visible_fields_for_definition,
+)
+from app.modules.analysis.derived_storage import load_derived_dataset_frame
 from app.modules.analysis.file_datasets_service import load_file_dataset_frame
 from app.modules.analysis.node_evidence import (
     EvidenceContext,
@@ -99,161 +133,8 @@ from app.modules.analysis.schemas import (
     Classification,
     DatasetDefinition,
     ExternalBinding,
-    FieldMeta,
-    FileBinding,
 )
 from app.modules.data_sources.service import extract_analysis_columns
-
-DATASET_OBJECT = ObjectGrantObjectType.ANALYSIS_DATASET
-
-
-_READ = {
-    "employees": USER_EMPLOYEE_READ,
-    "departments": ORG_DEPARTMENT_READ,
-    "external": ANALYSIS_DATASET_READ,
-    "file": ANALYSIS_DATASET_READ,
-}
-
-
-# 人员键只用于去重，姓名、工号、联系方式等均不进入可选字段。
-BUILTIN_FIELDS: dict[str, dict[str, Classification]] = {
-    "employees": {"department_name": "dimension"},
-    "departments": {"name": "dimension"},
-}
-
-
-def has_permission(ctx: TenantContext, permission: str) -> bool:
-    return not ctx.is_support_session and ctx.grants.has_permission_anywhere(permission)
-
-
-def all_columns_for_definition(definition: DatasetDefinition) -> list[str]:
-    if definition.external:
-        return list(definition.external.columns)
-    if definition.file:
-        return list(definition.file.columns)
-    return list(BUILTIN_FIELDS[definition.kind])
-
-
-def file_fields_for_binding(
-    binding: FileBinding,
-    *,
-    policy_access: EffectiveDatasetAccess | None = None,
-) -> dict[str, Classification]:
-    base = dict(binding.columns)
-    if policy_access is None or policy_access.uses_legacy_object_grants:
-        return base
-    visible: dict[str, Classification] = {}
-    for col, cls in base.items():
-        lvl = policy_access.field_levels.get(col, FieldPolicyLevel.PLAIN)
-        if lvl is FieldPolicyLevel.HIDE:
-            continue
-        visible[col] = "dimension" if lvl is FieldPolicyLevel.MASK else cls
-    return visible
-
-
-def visible_fields_for_definition(
-    definition: DatasetDefinition,
-    *,
-    policy_access: EffectiveDatasetAccess | None = None,
-) -> dict[str, Classification]:
-    if definition.external:
-        return external_fields_for_binding(definition.external, policy_access=policy_access)
-    if definition.file:
-        return file_fields_for_binding(definition.file, policy_access=policy_access)
-    return builtin_fields_for_kind(definition.kind, policy_access=policy_access)
-
-
-def field_metadata_for_definition(
-    definition: DatasetDefinition,
-    visible_fields: dict[str, Classification],
-) -> dict[str, FieldMeta]:
-    declared: dict[str, FieldMeta] = {}
-    if definition.external:
-        declared = dict(definition.external.field_metadata)
-    elif definition.file:
-        declared = dict(definition.file.field_metadata)
-    result: dict[str, FieldMeta] = {}
-    for col, role in visible_fields.items():
-        if col in declared:
-            meta = declared[col]
-            result[col] = FieldMeta(field_id=meta.field_id, label=meta.label, role=role)
-        else:
-            default_label = "部门" if col == "department_name" else ("部门名称" if col == "name" else col)
-            result[col] = FieldMeta(field_id=col, label=default_label, role=role)
-    return result
-
-
-def readable(
-    ctx: TenantContext,
-    definition: DatasetDefinition,
-    *,
-    policy_access: EffectiveDatasetAccess | None = None,
-) -> bool:
-    if not has_permission(ctx, _READ[definition.kind]):
-        return False
-    if definition.kind == "employees" and not has_permission(ctx, ORG_DEPARTMENT_READ):
-        return False
-    if definition.kind == "file":
-        return True
-    if binding := definition.external:
-        if binding.employee_no_column and not has_permission(ctx, USER_EMPLOYEE_READ):
-            return False
-        # 五级策略下，无部门列的非涉人市场表或经显式整表/业务键限行授权的非涉人外表不再强求组织部门读权；
-        # 涉人表与部门域等效范围仍严格要求 ORG_DEPARTMENT_READ。
-        if not binding.person_related and not binding.department_id_column:
-            needs_dept_perm = policy_access is not None and (
-                policy_access.uses_legacy_object_grants or policy_access.requires_department_domain
-            )
-        else:
-            needs_dept_perm = (
-                binding.person_related
-                or policy_access is None
-                or policy_access.uses_legacy_object_grants
-                or policy_access.requires_department_domain
-            )
-        if needs_dept_perm and not has_permission(ctx, ORG_DEPARTMENT_READ):
-            return False
-    return True
-
-
-def external_fields_for_binding(
-    binding: ExternalBinding,
-    *,
-    policy_access: EffectiveDatasetAccess | None = None,
-) -> dict[str, Classification]:
-    base: dict[str, Classification]
-    if not binding.person_related:
-        base = dict(binding.columns)
-    else:
-        # 部门取自系统主部门，不信任外表自报的部门名称或其他维度。
-        base = {**{k: v for k, v in binding.columns.items() if v == "measure"}, "department_name": "dimension"}
-    if policy_access is None or policy_access.uses_legacy_object_grants:
-        return base
-    visible: dict[str, Classification] = {}
-    for col, cls in base.items():
-        lvl = policy_access.field_levels.get(col, FieldPolicyLevel.PLAIN)
-        if lvl is FieldPolicyLevel.HIDE:
-            continue
-        # 脱敏字段变为受控字符串，度量降级为维度以防数值运算或原值泄露。
-        visible[col] = "dimension" if lvl is FieldPolicyLevel.MASK else cls
-    return visible
-
-
-def builtin_fields_for_kind(
-    kind: str,
-    *,
-    policy_access: EffectiveDatasetAccess | None = None,
-) -> dict[str, Classification]:
-    base = dict(BUILTIN_FIELDS[kind])
-    if policy_access is None or policy_access.uses_legacy_object_grants:
-        return base
-    visible: dict[str, Classification] = {}
-    for col, cls in base.items():
-        lvl = policy_access.field_levels.get(col, FieldPolicyLevel.PLAIN)
-        if lvl is FieldPolicyLevel.HIDE:
-            continue
-        visible[col] = "dimension" if lvl is FieldPolicyLevel.MASK else cls
-    return visible
 
 
 def _apply_policy_or_error(
@@ -769,6 +650,42 @@ async def _load(
             restricted=_policy_restricted(policy_access),
         )
 
+    if derived_binding := definition.derived:
+        if policy_access.uses_legacy_object_grants or policy_access.requires_department_domain:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集须通过显式整表或业务键策略授权")
+        derived_fields = file_fields_for_binding(derived_binding, policy_access=policy_access)
+        if not derived_fields:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该派生数据集上没有可见字段")
+        frame = await load_derived_dataset_frame(
+            ctx,
+            db,
+            dataset=row,
+            settings=settings,
+            max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
+            structure_only=structure_only,
+        )
+        scope_tag = f"scope:{row.id}"
+        frame = frame.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+        filtered = _apply_policy_or_error(
+            frame,
+            policy_access,
+            preserve_internal_columns=(ROW_DEPARTMENT,),
+        )
+        selected = [*derived_fields, ROW_DEPARTMENT]
+        can_combine = can_combine_op
+        return _input(
+            ctx,
+            filtered.select(selected),
+            derived_fields,
+            None,
+            frozenset({scope_tag}),
+            scope_kind="business_scope",
+            combine_allowed=can_combine,
+            cross_source_combine=can_combine,
+            code_allowed=can_code,
+            restricted=_policy_restricted(policy_access),
+        )
+
     builtin_fields = builtin_fields_for_kind(kind, policy_access=policy_access)
     if not builtin_fields:
         raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该数据集上没有可见字段")
@@ -937,10 +854,31 @@ async def authorized_dependencies(
     return personal
 
 
+def subflow_contains_python(node: SubflowNode) -> bool:
+    """递归检查子流程节点内部是否嵌入未单独签章的 Python 代码步骤。"""
+    stack: list[object] = list(node.config.steps)
+    while stack:
+        raw = stack.pop()
+        if not isinstance(raw, dict):
+            continue
+        node_type = raw.get("type")
+        if node_type == "python":
+            return True
+        if node_type == "subflow":
+            cfg = raw.get("config")
+            if isinstance(cfg, dict) and isinstance(cfg.get("steps"), list):
+                stack.extend(cfg["steps"])
+    return False
+
+
 def code_contributing_sources(graph: PlanGraph) -> set[UUID]:
-    """回溯计算流向任一 SQL/Python 代码节点的全部上游数据集编号（穿透分流、改名、组合等任意算子）。"""
+    """回溯计算流向任一 SQL/Python 代码节点（含内部包含代码步骤的子流程）的全部上游数据集编号。"""
     nodes_by_id = {node.id: node for node in graph.order}
-    todo = [node.id for node in graph.order if isinstance(node, SqlNode | PythonNode)]
+    todo = [
+        node.id
+        for node in graph.order
+        if isinstance(node, SqlNode | PythonNode) or (isinstance(node, SubflowNode) and _subflow_has_code_node(node))
+    ]
     visited: set[str] = set(todo)
     dataset_ids: set[UUID] = set()
     while todo:
@@ -1160,8 +1098,27 @@ def stored_plan(row: AnalysisCanvas) -> Plan:
         raise invalid_plan([Issue(code="invalid_definition")]) from exc
 
 
+def _strip_validated_uuid_refs(value: object) -> object:
+    """递归移除经严格 UUID 校验的系统对象引用键，防止合法 UUID 片段误触发个人信息常量拦截。"""
+    if isinstance(value, dict):
+        cleaned: dict[str, object] = {}
+        for k, v in value.items():
+            if k in {"dataset_id", "rule_set_id", "subflow_id"} and isinstance(v, str):
+                try:
+                    UUID(v)
+                    continue
+                except ValueError:
+                    pass
+            cleaned[k] = _strip_validated_uuid_refs(v)
+        return cleaned
+    if isinstance(value, list):
+        return [_strip_validated_uuid_refs(item) for item in value]
+    return value
+
+
 def check_constants(plan: Plan, parameters: list[Parameter], name: str = "") -> None:
-    definition = plan.model_dump_json(exclude={"nodes": {"__all__": {"config": {"dataset_id"}}}})
+    raw = plan.model_dump(mode="json")
+    definition = str(_strip_validated_uuid_refs(raw))
     if any(re.search(r"[0-9]{7,}|@", value) for value in (name, definition, *(p.name for p in parameters))):
         raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
 
@@ -1245,7 +1202,13 @@ async def collect_source_refs(db: AsyncSession, graph: PlanGraph) -> dict[UUID, 
             row = rows_by_id.get(node.config.dataset_id)
             if row is not None:
                 definition = DatasetDefinition.model_validate(row.definition)
-                input_ver = definition.file.input_version if definition.file else None
+                input_ver = (
+                    definition.file.input_version
+                    if definition.file
+                    else definition.derived.snapshot_version
+                    if definition.derived
+                    else None
+                )
                 refs[node.source_id] = build_source_version_ref(
                     dataset_id=row.id,
                     name=row.name,
@@ -1455,7 +1418,13 @@ async def validate_candidate(
         if item.type == "python":
             require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
         try:
-            nodes.append(_NODE.validate_python(item.model_dump()))
+            parsed_node = _NODE.validate_python(item.model_dump())
+            if isinstance(parsed_node, SubflowNode) and subflow_contains_python(parsed_node):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+                )
+            nodes.append(parsed_node)
         except ValidationError as exc:
             for error in exc.errors(include_input=False, include_context=False):
                 loc = error["loc"]

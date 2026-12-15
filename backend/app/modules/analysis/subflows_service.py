@@ -27,7 +27,6 @@ from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
 from app.auth.permissions import (
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
-    ANALYSIS_PYTHON_AUTHOR,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
@@ -290,7 +289,11 @@ async def _validate_subflow_payload(
     )
 
     if any(node.type == "python" for node in definition.nodes):
-        require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+            detail={"reason": "python_not_allowed_in_subflow"},
+        )
 
     definition_dict = definition.model_dump(mode="json")
     ds_ids = extract_dataset_ids_from_definition(definition_dict)

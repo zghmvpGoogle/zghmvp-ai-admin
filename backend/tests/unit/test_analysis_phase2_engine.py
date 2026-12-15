@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -47,7 +48,7 @@ from app.engine.analytics.rules import (
     diff_rule_versions,
     validate_safe_regex,
 )
-from app.engine.analytics.sandbox import ROW_DEPARTMENT, Limits, View
+from app.engine.analytics.sandbox import ROW_DEPARTMENT, Limits, ScopeKind, View
 from app.engine.analytics.stats import METRIC_LABELS, WindowStatsConfig
 from app.modules.analysis import validation
 from app.modules.analysis.node_evidence import EvidenceContext, build_source_version_ref
@@ -85,7 +86,7 @@ def _biz_view(
     cross_source_combine: bool = True,
     code_allowed: bool = True,
     restricted: bool = False,
-    scope_kind: str = "business_scope",
+    scope_kind: ScopeKind = "business_scope",
 ) -> View:
     n = len(next(iter(data.values()))) if data else 0
     frame = pl.DataFrame({**data, ROW_DEPARTMENT: [scope_tag] * n})
@@ -98,7 +99,7 @@ def _biz_view(
         department_domain=DOMAIN,
         department_identity=ROW_DEPARTMENT,
         authorized_departments=frozenset({scope_tag}),
-        scope_kind=scope_kind,  # type: ignore[arg-type]
+        scope_kind=scope_kind,
         combine_allowed=combine_allowed,
         cross_source_combine=cross_source_combine,
         code_allowed=code_allowed,
@@ -560,7 +561,7 @@ def test_clean_node_regex_replace_extract_outlier_and_limits() -> None:
 
 @pytest.mark.parametrize("how", ["inner", "left", "right", "full"])
 @pytest.mark.parametrize("scope_kind", ["department_domain", "business_scope"])
-def test_join_supports_inner_left_right_full_with_consistent_schema(how: str, scope_kind: str) -> None:
+def test_join_supports_inner_left_right_full_with_consistent_schema(how: str, scope_kind: ScopeKind) -> None:
     """验证同域与跨源业务表均支持 inner / left / right / full 四向关联且列名/键列一致。"""
     left_id, right_id = uuid4(), uuid4()
     left_view = _biz_view(
@@ -1161,8 +1162,10 @@ def test_subflow_depth_limit_3_cycles_and_security_inheritance() -> None:
     ds_id = uuid4()
     base_view = _biz_view({"name": ["  a  "], "val": [10.0]}, measures={"val"}, dimensions=("name",))
 
-    def wrap_subflow(depth: int, inner_step: dict[str, object], *, fixed_id: UUID | None = None) -> dict[str, object]:
-        current = inner_step
+    def wrap_subflow(
+        depth: int, inner_step: Mapping[str, object], *, fixed_id: UUID | None = None
+    ) -> dict[str, object]:
+        current: dict[str, object] = dict(inner_step)
         for level in range(depth, 0, -1):
             current = {
                 "id": f"sf_{level}",

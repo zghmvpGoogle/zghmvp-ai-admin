@@ -1414,18 +1414,13 @@ def test_dynamic_report_refresh_static_snapshot_zero_drift_temp_excel_block_and_
                             )
                         )
                         conn.execute(
-                            sa.insert(AnalysisCanvasVersion).values(
-                                id=uuid4(),
-                                canvas_id=c_agg_id,
-                                version=1,
-                                name="季度均价汇总画布",
-                                definition={},
-                                parameters=[],
-                                is_recipe=False,
-                                dataset_ids=[ds_id],
+                            sa.update(AnalysisCanvasVersion)
+                            .where(
+                                AnalysisCanvasVersion.canvas_id == c_agg_id,
+                                AnalysisCanvasVersion.version == 1,
+                            )
+                            .values(
                                 rule_versions={str(rule_set_id): 1},
-                                plan_sha256="1" * 64,
-                                created_by=owner_emp,
                             )
                         )
                 finally:

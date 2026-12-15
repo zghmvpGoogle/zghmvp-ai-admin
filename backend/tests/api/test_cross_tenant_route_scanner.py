@@ -58,6 +58,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "confirmation_id",
         "conversation_id",
         "data_source_id",
+        "dashboard_id",
         "dataset_id",
         "canvas_id",
         "run_id",
@@ -74,14 +75,18 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "part_number",
         "project_id",
         "provider_code",
+        "publish_version",
+        "report_id",
         "result_id",
         "role_id",
         "rule_id",
+        "rule_set_id",
         "scene",
         "service_account_id",
         "session_id",
         "source_id",
         "source_type",
+        "subflow_id",
         "template_id",
         "type_id",
         "version_id",
@@ -216,6 +221,45 @@ def _build_minimal_payload(
         "executeAnalysisCanvas": {"version": 1},
         "createAnalysisExport": {"version": 1, "node_id": "root", "port": "output", "export_format": "xlsx"},
         "verifyAnalysisExport": {},
+        "rollbackCanvasVersion": {"expected_version": 1, "target_version": 1},
+        "createAnalysisRuleSet": {
+            "name": "跨租户探测规则集",
+            "rule_kind": "value_mapping",
+            "rules": [{"source": "A", "target": "B"}],
+        },
+        "publishAnalysisRuleVersion": {
+            "expected_version": 1,
+            "rules": [{"source": "A", "target": "C"}],
+        },
+        "createAnalysisSubflow": {
+            "name": "跨租户探测子流程",
+            "input_ports": [{"name": "in_main", "label": "主输入", "node_id": "c1", "port": "main"}],
+            "output_ports": [{"name": "out_main", "label": "主输出", "node_id": "c1", "port": "main"}],
+            "definition": {
+                "schema_version": 2,
+                "nodes": [{"id": "c1", "type": "clean", "config_version": 1, "config": {"operations": []}}],
+                "edges": [],
+            },
+        },
+        "updateAnalysisSubflow": {"expected_version": 1, "name": "跨租户篡改子流程"},
+        "createAnalysisDerivedDataset": {
+            "name": "跨租户探测派生集",
+            "canvas_id": tenant_b_ids["canvas_id"],
+            "canvas_version": 1,
+            "node_id": "root",
+            "port": "output",
+        },
+        "refreshAnalysisDerivedDataset": {"expected_version": 1},
+        "createAnalysisDashboard": {"name": "跨租户探测仪表盘"},
+        "updateAnalysisDashboard": {"version": 1, "name": "跨租户篡改仪表盘"},
+        "queryAnalysisDashboardData": {"filter_values": {}},
+        "createAnalysisReport": {
+            "title": "跨租户探测报告",
+            "blocks": [{"block_id": "t1", "block_type": "text", "title": "概述", "content": "探测"}],
+        },
+        "updateAnalysisReport": {"version": 1, "title": "跨租户篡改报告"},
+        "renderAnalysisDynamicReport": {"parameter_values": {}},
+        "publishAnalysisStaticReport": {"version": 1, "publish_note": "跨租户探测发布"},
         "deriveAnalysisSchema": {"version": 1},
         "confirmAnalysisPython": {"version": 1, "code_sha256": "a" * 64},
         "createAnalysisNodeComment": {"node_id": "root", "body": "跨租户探测评论"},
@@ -687,11 +731,94 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert export_resp.status_code == 200, export_resp.text
                 tb_export_id = export_resp.json()["id"]
+
+                canary_rule_set = f"CANARY_TB_RULE_{uuid4().hex[:8]}"
+                rule_resp = client.post(
+                    "/api/v1/tenant/analysis/rules",
+                    headers=tb_headers,
+                    json={
+                        "name": canary_rule_set,
+                        "rule_kind": "value_mapping",
+                        "rules": [{"source": "华南区", "target": "华南"}],
+                    },
+                )
+                assert rule_resp.status_code == 200, rule_resp.text
+                tb_rule_set_id = rule_resp.json()["id"]
+
+                canary_subflow = f"CANARY_TB_SUBFLOW_{uuid4().hex[:8]}"
+                subflow_resp = client.post(
+                    "/api/v1/tenant/analysis/subflows",
+                    headers=tb_headers,
+                    json={
+                        "name": canary_subflow,
+                        "input_ports": [{"name": "in_main", "label": "输入", "node_id": "c1", "port": "main"}],
+                        "output_ports": [{"name": "out_main", "label": "输出", "node_id": "c1", "port": "main"}],
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [{"id": "c1", "type": "clean", "config_version": 1, "config": {"operations": []}}],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert subflow_resp.status_code == 200, subflow_resp.text
+                tb_subflow_id = subflow_resp.json()["id"]
+
+                canary_dashboard = f"CANARY_TB_DASH_{uuid4().hex[:8]}"
+                dash_resp = client.post(
+                    "/api/v1/tenant/analysis/dashboards",
+                    headers=tb_headers,
+                    json={
+                        "name": canary_dashboard,
+                        "layout": {
+                            "columns": 12,
+                            "widgets": [
+                                {
+                                    "widget_id": "w1",
+                                    "title": f"卡片_{canary_dashboard}",
+                                    "widget_type": "table",
+                                    "canvas_id": tb_file_canvas_id,
+                                    "node_id": "root",
+                                    "port": "output",
+                                    "position": {"x": 0, "y": 0, "w": 6, "h": 4},
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert dash_resp.status_code == 200, dash_resp.text
+                tb_dashboard_id = dash_resp.json()["id"]
+
+                canary_report = f"CANARY_TB_REPORT_{uuid4().hex[:8]}"
+                report_resp = client.post(
+                    "/api/v1/tenant/analysis/reports",
+                    headers=tb_headers,
+                    json={
+                        "title": canary_report,
+                        "blocks": [
+                            {
+                                "block_id": "intro",
+                                "block_type": "text",
+                                "title": "摘要",
+                                "content": f"租户乙机密报告_{canary_report}",
+                            }
+                        ],
+                    },
+                )
+                assert report_resp.status_code == 200, report_resp.text
+                tb_report_id = report_resp.json()["id"]
+                pub_resp = client.post(
+                    f"/api/v1/tenant/analysis/reports/{tb_report_id}/publish",
+                    headers=tb_headers,
+                    json={"version": 1, "publish_note": f"封版_{canary_report}"},
+                )
+                assert pub_resp.status_code == 200, pub_resp.text
+
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
                     "comment_id": tb_comment_id,
                     "run_id": tb_run_id,
                     "node_id": "root",
+                    "dashboard_id": tb_dashboard_id,
                     "dataset_id": tb_dataset_id,
                     "announcement_id": tb_ann_id,
                     "approval_id": str(uuid4()),
@@ -713,14 +840,18 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "part_number": "1",
                     "project_id": tb_project_id,
                     "provider_code": "deepseek",
+                    "publish_version": "1",
+                    "report_id": tb_report_id,
                     "result_id": str(uuid4()),
                     "role_id": tb_role_id,
                     "rule_id": str(uuid4()),
+                    "rule_set_id": tb_rule_set_id,
                     "scene": "chat_assistant",
                     "service_account_id": tb_sa_id,
                     "session_id": tb_session_id,
                     "source_id": str(uuid4()),
                     "source_type": "direct_grant",
+                    "subflow_id": tb_subflow_id,
                     "template_id": tb_tpl_id,
                     "type_id": tb_type_id,
                     "version_id": str(uuid4()),
@@ -748,6 +879,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_file_ds,
                     tb_run_id,
                     tb_export_id,
+                    tb_rule_set_id,
+                    canary_rule_set,
+                    tb_subflow_id,
+                    canary_subflow,
+                    tb_dashboard_id,
+                    canary_dashboard,
+                    tb_report_id,
+                    canary_report,
                     "乙方专属画布",
                     "乙方导出画布",
                     tb_dataset_id,
@@ -780,6 +919,12 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "deleteAnalysisDataset": {"version": "1"},
                     "deleteAnalysisDatasetBatch": {"version": "1"},
                     "deleteAnalysisCanvas": {"version": "1"},
+                    "diffCanvasVersions": {"from_version": "1", "to_version": "1"},
+                    "diffAnalysisRuleVersions": {"from_version": "1", "to_version": "1"},
+                    "deleteAnalysisRuleSet": {"expected_version": "1"},
+                    "deleteAnalysisSubflow": {"expected_version": "1"},
+                    "deleteAnalysisDashboard": {"version": "1"},
+                    "deleteAnalysisReport": {"version": "1"},
                     "discardAnalysisDraft": {"revision": tenant_b_ids["canvas_id"]},
                     "listAnnouncementTargetOptions": {"type": "department"},
                     "listTenantAuditEvents": {
@@ -856,6 +1001,31 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "saveAnalysisDataset",
                             "renameAnalysisDataset",
                             "deleteAnalysisDataset",
+                            "listCanvasVersions",
+                            "diffCanvasVersions",
+                            "rollbackCanvasVersion",
+                            "getAnalysisRuleSet",
+                            "publishAnalysisRuleVersion",
+                            "diffAnalysisRuleVersions",
+                            "explainAnalysisRuleImpact",
+                            "deleteAnalysisRuleSet",
+                            "getAnalysisSubflow",
+                            "updateAnalysisSubflow",
+                            "deleteAnalysisSubflow",
+                            "refreshAnalysisDerivedDataset",
+                            "getAnalysisDatasetLineage",
+                            "getAnalysisDashboard",
+                            "updateAnalysisDashboard",
+                            "deleteAnalysisDashboard",
+                            "queryAnalysisDashboardData",
+                            "getAnalysisReport",
+                            "updateAnalysisReport",
+                            "deleteAnalysisReport",
+                            "renderAnalysisDynamicReport",
+                            "publishAnalysisStaticReport",
+                            "listAnalysisReportSnapshots",
+                            "getAnalysisReportSnapshot",
+                            "exportAnalysisReportSnapshot",
                         }:
                             assert resp.status_code == 404, resp.text
                             assert resp.json()["code"] == ErrorCode.NOT_FOUND.value
@@ -902,6 +1072,10 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_ds,
                     canary_dataset,
                     canary_comment,
+                    canary_rule_set,
+                    canary_subflow,
+                    canary_dashboard,
+                    canary_report,
                 ):
                     assert content_canary not in all_logs, f"后端日志泄露租户 B 业务内容：{content_canary}"
 

@@ -13,4 +13,9 @@ export const ChartConfigChartType = {
   line: 'line',
   pie: 'pie',
   table: 'table',
+  scatter: 'scatter',
+  heatmap: 'heatmap',
+  funnel: 'funnel',
+  boxplot: 'boxplot',
+  kpi: 'kpi',
 } as const;

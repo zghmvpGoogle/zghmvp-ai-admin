@@ -191,6 +191,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
       </div>
     )
   }
+  const cartesianType: 'bar' | 'line' = type === 'line' ? 'line' : 'bar'
   return (
     <div className="flex min-h-0 flex-1 p-2">
       <ResponsiveChart
@@ -203,7 +204,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           xAxis: { type: 'category', data: labels, axisLabel: { hideOverlap: true } },
           yAxis: { type: 'value' },
           series: values.map((name) => ({
-            type,
+            type: cartesianType,
             name,
             data: result.rows.map((r) => {
               const v = r[name]

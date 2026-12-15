@@ -6,6 +6,7 @@
  */
 import type { AggregateNode } from './aggregateNode';
 import type { ChartNode } from './chartNode';
+import type { CleanNode } from './cleanNode';
 import type { ConvertNode } from './convertNode';
 import type { DatasetNode } from './datasetNode';
 import type { DeduplicateNode } from './deduplicateNode';
@@ -16,6 +17,7 @@ import type { FormulaNode } from './formulaNode';
 import type { JoinNode } from './joinNode';
 import type { LookupNode } from './lookupNode';
 import type { MissingNode } from './missingNode';
+import type { NodeGroup } from './nodeGroup';
 import type { OrgMatchNode } from './orgMatchNode';
 import type { OutputNode } from './outputNode';
 import type { PlanPositions } from './planPositions';
@@ -25,12 +27,17 @@ import type { SelectNode } from './selectNode';
 import type { SortNode } from './sortNode';
 import type { SplitNode } from './splitNode';
 import type { SqlNode } from './sqlNode';
+import type { StandardizeNode } from './standardizeNode';
+import type { SubflowNode } from './subflowNode';
 import type { TrimNode } from './trimNode';
 import type { UnionNode } from './unionNode';
 import type { UniqueNode } from './uniqueNode';
+import type { WindowStatsNode } from './windowStatsNode';
 
 export interface Plan {
   positions?: PlanPositions;
+  /** @maxItems 32 */
+  groups?: NodeGroup[];
   schema_version: 2;
   /** @maxItems 128 */
   edges: Edge[];
@@ -38,5 +45,5 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
+  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | CleanNode | StandardizeNode | WindowStatsNode | SubflowNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

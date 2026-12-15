@@ -6,7 +6,7 @@
  */
 
 /**
- * 分析结果可复核导出格式枚举（ADR 0024 第六节）。
+ * 分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。
  */
 export type AnalysisExportFormat = typeof AnalysisExportFormat[keyof typeof AnalysisExportFormat];
 
@@ -14,4 +14,9 @@ export type AnalysisExportFormat = typeof AnalysisExportFormat[keyof typeof Anal
 export const AnalysisExportFormat = {
   xlsx: 'xlsx',
   csv: 'csv',
+  json: 'json',
+  parquet: 'parquet',
+  html: 'html',
+  md: 'md',
+  canvas_json: 'canvas_json',
 } as const;

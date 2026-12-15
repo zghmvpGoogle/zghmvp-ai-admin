@@ -56,6 +56,7 @@ _KIND_LABELS: dict[SourceEvidenceKind, str] = {
     "departments": "部门组织视图",
     "external": "实时只读外部库表",
     "file": "持久文件数据集",
+    "derived": "显式派生数据集",
     "excel": "临时本地表格",
 }
 
@@ -159,6 +160,21 @@ def build_source_version_ref(
             f"持久文件数据集（输入版本 v{input_version}），同输入版本下可复算"
             if input_version is not None
             else "持久文件数据集，按已保存批次版本可复算"
+        )
+        return SourceVersionRef(
+            dataset_id=dataset_id,
+            name=name,
+            kind=kind,
+            version=version,
+            input_version=input_version,
+            snapshot_reproducible=True,
+            reproducibility_note=note,
+        )
+    if kind == "derived":
+        note = (
+            f"显式派生数据集（快照版本 v{input_version}），同快照版本及上游授权有效时可复算"
+            if input_version is not None
+            else "显式派生数据集，按已保存派生快照及上游授权可复算"
         )
         return SourceVersionRef(
             dataset_id=dataset_id,

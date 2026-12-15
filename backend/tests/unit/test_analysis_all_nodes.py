@@ -988,7 +988,7 @@ def test_phase2_nodes_clean_standardize_window_stats_and_subflow_end_to_end() ->
     _, outputs = _run_graph(plan, {ds_id: market})
     win_rows = _rows(outputs, "n_win")
     assert [r["brand"] for r in win_rows] == ["贵州茅台", "贵州茅台", "五粮液", "泸州老窖"]
-    assert sum(float(r["sales_market_share"]) for r in win_rows) == pytest.approx(1.0)
+    assert sum(float(str(r["sales_market_share"])) for r in win_rows) == pytest.approx(1.0)
     sub_rows = _rows(outputs, "n_sub")
     assert sub_rows == [
         {"brand": "贵州茅台", "total_sales": 300.0},

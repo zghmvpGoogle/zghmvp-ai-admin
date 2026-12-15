@@ -13,5 +13,6 @@ export const SourceVersionRefKind = {
   departments: 'departments',
   external: 'external',
   file: 'file',
+  derived: 'derived',
   excel: 'excel',
 } as const;

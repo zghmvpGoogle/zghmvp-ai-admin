@@ -7,9 +7,12 @@
 import type { DraftNode } from './draftNode';
 import type { DraftPlanPositions } from './draftPlanPositions';
 import type { Edge } from './edge';
+import type { NodeGroup } from './nodeGroup';
 
 export interface DraftPlan {
   positions?: DraftPlanPositions;
+  /** @maxItems 32 */
+  groups?: NodeGroup[];
   schema_version: 2;
   /** @maxItems 128 */
   edges: Edge[];

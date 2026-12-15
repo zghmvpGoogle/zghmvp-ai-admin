@@ -6,7 +6,7 @@ import type { PortResult } from './model'
 
 export type ExecutionMode = 'full' | 'sample_preview' | 'schema_only'
 
-export type SourceEvidenceKind = 'employees' | 'departments' | 'external' | 'file' | 'excel'
+export type SourceEvidenceKind = 'employees' | 'departments' | 'external' | 'file' | 'derived' | 'excel'
 
 export interface SourceVersionRef {
   dataset_id?: string | null
@@ -46,6 +46,7 @@ const SOURCE_KIND_LABELS: Record<SourceEvidenceKind, string> = {
   departments: '部门组织视图',
   external: '实时只读外部库表',
   file: '持久文件数据集',
+  derived: '显式派生数据集',
   excel: '临时本地表格',
 }
 
