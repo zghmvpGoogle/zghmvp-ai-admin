@@ -4,7 +4,14 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 
-import { DataSourceStatus, ErrorCode, SessionType, type DataSourceItem } from '@/api/generated/model'
+import {
+  DataSourceDbKind,
+  DataSourceSslMode,
+  DataSourceStatus,
+  ErrorCode,
+  SessionType,
+  type DataSourceItem,
+} from '@/api/generated/model'
 import { handlers } from '@/api/generated/msw/handlers'
 import { createAppRouter } from '@/app/router'
 import { setDefaultApiRuntime } from '@/lib/api-client'
@@ -359,5 +366,236 @@ describe('DataSourcesPage 租户业务数据源管理页', () => {
     })
     expect(dialog.queryByText(/禁止连接系统内部平台库/)).not.toBeInTheDocument()
     expect(dialog.queryByText(/已过期的结果/)).not.toBeInTheDocument()
+  })
+
+  test('列表展示 4 种数据源类型徽章，且新建扩展只读连接器自动切换默认端口、呈现安全提示并携带 connector_config', async () => {
+    const user = userEvent.setup()
+    let previewPayload: Record<string, unknown> | null = null
+    let createPayload: Record<string, unknown> | null = null
+
+    const allKindItems: DataSourceItem[] = [
+      makeDataSourceItem({
+        id: '00000000-0000-4000-8000-000000000901',
+        code: 'pg_dw',
+        name: '核心 PG 数仓',
+        db_kind: DataSourceDbKind.postgresql,
+      }),
+      makeDataSourceItem({
+        id: '00000000-0000-4000-8000-000000000902',
+        code: 'market_api',
+        name: '外部行情 JSON API',
+        db_kind: DataSourceDbKind.http_json,
+        host: 'api.market.example.com',
+        port: 443,
+        ssl_mode: DataSourceSslMode.require,
+        allowed_tables: ['v1/quotes.json'],
+        connector_config: {
+          endpoint_path: '/v1',
+          records_path: 'data.items',
+          auth_header_mode: 'bearer',
+          query_timeout_seconds: 8,
+          max_bytes: 5 * 1024 * 1024,
+        },
+      }),
+      makeDataSourceItem({
+        id: '00000000-0000-4000-8000-000000000903',
+        code: 'ch_ro',
+        name: '点击流 ClickHouse 只读库',
+        db_kind: DataSourceDbKind.clickhouse_http,
+        host: 'ch.example.com',
+        port: 8443,
+        ssl_mode: DataSourceSslMode.require,
+        allowed_tables: ['events_daily'],
+        connector_config: {
+          endpoint_path: '/',
+          auth_header_mode: 'basic',
+          query_timeout_seconds: 10,
+          max_bytes: 10 * 1024 * 1024,
+        },
+      }),
+      makeDataSourceItem({
+        id: '00000000-0000-4000-8000-000000000904',
+        code: 'remote_parquet',
+        name: '远程归档 Parquet 文件源',
+        db_kind: DataSourceDbKind.remote_file_https,
+        host: 'files.example.com',
+        port: 443,
+        ssl_mode: DataSourceSslMode.require,
+        allowed_tables: ['2026/sales.parquet'],
+        connector_config: {
+          endpoint_path: '/exports',
+          file_format: 'parquet',
+          auth_header_mode: 'none',
+          query_timeout_seconds: 12,
+          max_bytes: 10 * 1024 * 1024,
+        },
+      }),
+    ]
+
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: allKindItems, total: allKindItems.length, page: 1, page_size: 20 }),
+      ),
+      http.post('/api/v1/tenant/data-sources/preview-connection', async ({ request }) => {
+        previewPayload = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({
+          ok: true,
+          latency_ms: 21,
+          server_version: 'HTTPS JSON',
+          message: '只读连接测试通过',
+          tested_at: '2026-12-15T08:00:00Z',
+        })
+      }),
+      http.post('/api/v1/tenant/data-sources', async ({ request }) => {
+        createPayload = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json(
+          makeDataSourceItem({
+            id: '00000000-0000-4000-8000-000000000988',
+            code: String(createPayload.code),
+            name: String(createPayload.name),
+            db_kind: createPayload.db_kind as DataSourceDbKind,
+            host: String(createPayload.host),
+            port: Number(createPayload.port),
+            connector_config: (createPayload.connector_config as Record<string, unknown> | undefined) ?? {},
+          }),
+          { status: 201 },
+        )
+      }),
+    )
+
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
+
+    // 验证 4 种数据源类型徽章在列表中均正确渲染
+    expect(await screen.findByText('核心 PG 数仓')).toBeInTheDocument()
+    expect(screen.getByText('PostgreSQL')).toBeInTheDocument()
+    expect(screen.getByText('HTTPS JSON')).toBeInTheDocument()
+    expect(screen.getByText('ClickHouse HTTP')).toBeInTheDocument()
+    expect(screen.getByText('远程 HTTPS 文件')).toBeInTheDocument()
+
+    // 打开新建弹窗，先验证 ClickHouse HTTP 自动切换端口为 8443，再切换至 HTTP JSON 自动切为 443
+    await user.click(screen.getByRole('button', { name: '新建数据源' }))
+    const dialog = await screen.findByRole('dialog')
+
+    await user.click(within(dialog).getByRole('button', { name: /数据源连接器类型/ }))
+    await user.click(await screen.findByRole('option', { name: 'ClickHouse 只读 HTTP' }))
+    expect(within(dialog).getByLabelText(/^端口/)).toHaveValue('8443')
+
+    await user.click(within(dialog).getByRole('button', { name: /数据源连接器类型/ }))
+    await user.click(await screen.findByRole('option', { name: '远程 HTTPS CSV/Parquet 文件' }))
+    expect(within(dialog).getByLabelText(/^端口/)).toHaveValue('443')
+    expect(within(dialog).getByRole('button', { name: /远程文件格式/ })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /数据源连接器类型/ }))
+    await user.click(await screen.findByRole('option', { name: '只读 HTTPS JSON API' }))
+    expect(within(dialog).getByLabelText(/^端口/)).toHaveValue('443')
+    expect(within(dialog).getByText(/扩展只读连接器安全底线/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/强制 HTTPS 传输并禁用 3xx 重定向/)).toBeInTheDocument()
+
+    await user.type(within(dialog).getByLabelText(/数据源编码/), 'orders_api')
+    await user.type(within(dialog).getByLabelText(/数据源名称/), '订单公开只读 API')
+    await user.type(within(dialog).getByLabelText(/HTTPS 主机域名/), 'api.orders.example.com')
+    await user.type(within(dialog).getByLabelText(/业务数据库名/), 'orders_domain')
+
+    const endpointInput = within(dialog).getByLabelText(/接口 \/ 目录路径/)
+    await user.clear(endpointInput)
+    await user.type(endpointInput, '/v2')
+    await user.type(within(dialog).getByLabelText(/JSON 记录数组路径/), 'data.items')
+
+    await user.click(within(dialog).getByRole('button', { name: /认证头模式/ }))
+    await user.click(await screen.findByRole('option', { name: /Bearer 令牌/ }))
+
+    await user.type(within(dialog).getByLabelText(/只读账号/), 'api_reader')
+    await user.type(within(dialog).getByLabelText(/只读加密凭据/), 'BearerToken#2026')
+    await user.type(within(dialog).getByLabelText(/允许访问的白名单资源路径/), 'orders/daily.json')
+
+    await user.click(within(dialog).getByRole('button', { name: '测试连接' }))
+    expect(await within(dialog).findByText('只读连接测试通过')).toBeInTheDocument()
+    expect(previewPayload).toMatchObject({
+      db_kind: DataSourceDbKind.http_json,
+      host: 'api.orders.example.com',
+      port: 443,
+      allowed_tables: ['orders/daily.json'],
+      connector_config: {
+        endpoint_path: '/v2',
+        records_path: 'data.items',
+        auth_header_mode: 'bearer',
+        query_timeout_seconds: 10,
+        max_bytes: 10 * 1024 * 1024,
+      },
+    })
+
+    await user.click(within(dialog).getByRole('button', { name: '创建数据源' }))
+    expect(await screen.findByText('已新建业务数据源「订单公开只读 API」')).toBeInTheDocument()
+    expect(createPayload).toMatchObject({
+      code: 'orders_api',
+      db_kind: DataSourceDbKind.http_json,
+      connector_config: {
+        endpoint_path: '/v2',
+        records_path: 'data.items',
+        auth_header_mode: 'bearer',
+        query_timeout_seconds: 10,
+        max_bytes: 10 * 1024 * 1024,
+      },
+    })
+  })
+
+  test('编辑非 PG 扩展数据源修改接口路径且留空凭据时拦截提交，重填凭据后携带 connector_config 提交', async () => {
+    const user = userEvent.setup()
+    let patchPayload: Record<string, unknown> | null = null
+
+    const remoteFileItem = makeDataSourceItem({
+      id: DS_ID,
+      code: 'remote_csv',
+      name: '远程对账 CSV 源',
+      db_kind: DataSourceDbKind.remote_file_https,
+      host: 'files.example.com',
+      port: 443,
+      ssl_mode: DataSourceSslMode.require,
+      allowed_tables: ['daily.csv'],
+      connector_config: {
+        endpoint_path: '/v1/exports',
+        file_format: 'csv',
+        auth_header_mode: 'bearer',
+        query_timeout_seconds: 10,
+        max_bytes: 10 * 1024 * 1024,
+      },
+    })
+
+    server.use(
+      http.get('/api/v1/tenant/data-sources', () =>
+        HttpResponse.json({ items: [remoteFileItem], total: 1, page: 1, page_size: 20 }),
+      ),
+      http.patch(`/api/v1/tenant/data-sources/${DS_ID}`, async ({ request }) => {
+        patchPayload = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...remoteFileItem, version: 2 })
+      }),
+    )
+
+    renderDataSourcesPage(['data_source:read', 'data_source:manage'])
+    const row = (await screen.findByText('远程对账 CSV 源')).closest('tr')
+    await user.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }))
+
+    const dialog = await screen.findByRole('dialog')
+    const endpointInput = within(dialog).getByLabelText(/接口 \/ 目录路径/)
+    await user.clear(endpointInput)
+    await user.type(endpointInput, '/v2/exports')
+
+    await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
+    expect(await within(dialog).findByText(/必须重新输入加密凭据以防重定向外泄/)).toBeInTheDocument()
+    expect(patchPayload).toBeNull()
+
+    await user.type(within(dialog).getByLabelText(/只读加密凭据/), 'RotatedToken#8888')
+    await user.click(within(dialog).getByRole('button', { name: '保存修改' }))
+    expect(await screen.findByText('已保存业务数据源「远程对账 CSV 源」配置')).toBeInTheDocument()
+    expect(patchPayload).toMatchObject({
+      expected_version: 1,
+      connector_config: {
+        endpoint_path: '/v2/exports',
+        file_format: 'csv',
+        auth_header_mode: 'bearer',
+        query_timeout_seconds: 10,
+        max_bytes: 10 * 1024 * 1024,
+      },
+    })
   })
 })

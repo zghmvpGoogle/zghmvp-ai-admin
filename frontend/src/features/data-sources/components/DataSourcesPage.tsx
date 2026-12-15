@@ -4,7 +4,12 @@ import { CheckCircle2, Database, Plus, XCircle } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
-import { DataSourceStatus, type DataSourceConnectionTestResponse, type DataSourceItem } from '@/api/generated/model'
+import {
+  DataSourceDbKind,
+  DataSourceStatus,
+  type DataSourceConnectionTestResponse,
+  type DataSourceItem,
+} from '@/api/generated/model'
 import { Can, hasPermission } from '@/components/common/Can'
 import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
@@ -13,6 +18,7 @@ import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilt
 import { DataSourceFormModal } from '@/features/data-sources/components/DataSourceFormModal'
 import { DataSourceTablesModal } from '@/features/data-sources/components/DataSourceTablesModal'
 import {
+  DATA_SOURCE_DB_KIND_META,
   DATA_SOURCE_DEFAULT_PAGE,
   DATA_SOURCE_PAGE_SIZE_OPTIONS,
   DATA_SOURCE_PERMISSIONS,
@@ -29,7 +35,10 @@ import {
   useEnableDataSource,
   useTestDataSourceConnection,
 } from '@/features/data-sources/hooks'
-import { resolveDataSourceActionError } from '@/features/data-sources/utils/data-source-helpers'
+import {
+  readConnectorConfigFromItem,
+  resolveDataSourceActionError,
+} from '@/features/data-sources/utils/data-source-helpers'
 import { toListDataSourcesApiParams, type DataSourcesSearchParams } from '@/lib/data-sources-search'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
@@ -239,35 +248,52 @@ export function DataSourcesPage({
       {
         id: 'name',
         header: '业务数据源',
-        cell: (item) => (
-          <div className="flex max-w-[240px] min-w-[160px] flex-col gap-0.5">
-            <span className="truncate font-medium text-foreground" title={item.name}>
-              {item.name}
-            </span>
-            <span className="truncate font-mono text-xs text-muted" title={item.code}>
-              {item.code}
-            </span>
-            {item.description ? (
-              <span className="truncate text-xs text-muted" title={item.description}>
-                {item.description}
+        cell: (item) => {
+          const kindMeta = DATA_SOURCE_DB_KIND_META[item.db_kind]
+          return (
+            <div className="flex max-w-[260px] min-w-[180px] flex-col gap-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate font-medium text-foreground" title={item.name}>
+                  {item.name}
+                </span>
+                <ProChip tone={kindMeta.tone}>{kindMeta.badgeLabel}</ProChip>
+              </div>
+              <span className="truncate font-mono text-xs text-muted" title={item.code}>
+                {item.code}
               </span>
-            ) : null}
-          </div>
-        ),
+              {item.description ? (
+                <span className="truncate text-xs text-muted" title={item.description}>
+                  {item.description}
+                </span>
+              ) : null}
+            </div>
+          )
+        },
       },
       {
         id: 'endpoint',
-        header: 'PostgreSQL 连接目标',
+        header: '只读连接目标',
         cell: (item) => {
-          const endpointText = `${item.host}:${String(item.port)}`
-          const dbText = `${item.database_name}.${item.schema_name}`
+          const endpointText =
+            item.db_kind === DataSourceDbKind.postgresql
+              ? `${item.host}:${String(item.port)}`
+              : `https://${item.host}:${String(item.port)}`
+          const cfg = readConnectorConfigFromItem(item)
+          const subText =
+            item.db_kind === DataSourceDbKind.postgresql
+              ? `${item.database_name}.${item.schema_name}`
+              : item.db_kind === DataSourceDbKind.clickhouse_http
+                ? `${item.database_name} · ${cfg.endpointPath}`
+                : item.db_kind === DataSourceDbKind.remote_file_https
+                  ? `${cfg.endpointPath} · ${cfg.fileFormat.toUpperCase()}`
+                  : `${cfg.endpointPath}${cfg.recordsPath ? ` · ${cfg.recordsPath}` : ''}`
           return (
-            <div className="flex max-w-[240px] min-w-[160px] flex-col gap-0.5">
+            <div className="flex max-w-[260px] min-w-[160px] flex-col gap-0.5">
               <span className="truncate font-mono text-xs text-foreground tabular-nums" title={endpointText}>
                 {endpointText}
               </span>
-              <span className="truncate font-mono text-xs text-muted" title={dbText}>
-                {dbText}
+              <span className="truncate font-mono text-xs text-muted" title={subText}>
+                {subText}
               </span>
             </div>
           )
@@ -288,16 +314,17 @@ export function DataSourcesPage({
       },
       {
         id: 'allowed_tables',
-        header: '白名单表',
+        header: '白名单表 / 资源',
         cell: (item) => {
           const tables = item.allowed_tables ?? []
           const preview = tables.join(', ')
+          const unit = DATA_SOURCE_DB_KIND_META[item.db_kind].allowResourcePaths ? '条路径' : '张表'
           return (
             <div className="flex max-w-[180px] min-w-[120px] flex-col gap-0.5">
               <span className="text-xs font-medium text-foreground tabular-nums">
-                {formatNumber(tables.length)} 张表
+                {formatNumber(tables.length)} {unit}
               </span>
-              <span className="truncate font-mono text-xs text-muted" title={preview || '未配置白名单表'}>
+              <span className="truncate font-mono text-xs text-muted" title={preview || '未配置白名单'}>
                 {preview || '未配置'}
               </span>
             </div>
@@ -450,7 +477,7 @@ export function DataSourcesPage({
 
       <ProTable
         title="业务数据源管理"
-        description="管理本租户的只读 PostgreSQL 连接与白名单表，供分析数据集取数。"
+        description="管理本租户的只读 PostgreSQL、HTTPS JSON API、ClickHouse HTTP 与远程 HTTPS CSV/Parquet 连接及白名单资源，供分析数据集取数。"
         ariaLabel="业务数据源列表"
         minTableWidthClassName="min-w-[1040px]"
         columns={columns}
@@ -498,7 +525,7 @@ export function DataSourcesPage({
             <p className="text-sm font-medium text-foreground">暂无业务数据源</p>
             <p className="text-xs text-muted">
               {canManage
-                ? '点击右上角「新建数据源」接入本租户只读 PostgreSQL 业务库并登记允许读取的白名单表。'
+                ? '点击右上角「新建数据源」接入本租户只读 PostgreSQL 业务库或 HTTPS JSON / ClickHouse HTTP / 远程文件只读连接器。'
                 : '当前租户尚未配置业务数据源，请联系拥有管理权限的管理员新增配置。'}
             </p>
           </div>
@@ -574,13 +601,15 @@ export function DataSourcesPage({
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <span className="text-muted">目标数据库</span>
-                      <p className="mt-0.5 font-mono break-all text-foreground">
-                        {testModalState.item.database_name}.{testModalState.item.schema_name}
+                      <span className="text-muted">连接器类型</span>
+                      <p className="mt-0.5 font-medium text-foreground">
+                        {DATA_SOURCE_DB_KIND_META[testModalState.item.db_kind].badgeLabel}
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <span className="text-muted">PostgreSQL 版本</span>
+                      <span className="text-muted">
+                        {testModalState.item.db_kind === DataSourceDbKind.postgresql ? 'PostgreSQL 版本' : '服务端信息'}
+                      </span>
                       <p className="mt-0.5 font-mono break-words text-foreground">
                         {testModalState.result.server_version ?? '—'}
                       </p>

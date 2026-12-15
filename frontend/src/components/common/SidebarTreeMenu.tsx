@@ -4,6 +4,7 @@ import {
   BarChart3,
   BookOpen,
   Building2,
+  CalendarClock,
   ChevronRight,
   ClipboardCheck,
   Clock,
@@ -62,6 +63,7 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
       'tenant.analysis.rules',
       'tenant.analysis.dashboards',
       'tenant.analysis.reports',
+      'tenant.analysis.schedules',
     ],
   },
   {
@@ -208,6 +210,9 @@ function renderChildMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('report')) {
     return <FileText className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('schedule')) {
+    return <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey.includes('department') || menuKey.includes('org') || menuKey === 'platform.tenants') {
     return <Building2 className="size-4 shrink-0" aria-hidden="true" />
