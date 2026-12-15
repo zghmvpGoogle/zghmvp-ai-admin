@@ -461,6 +461,12 @@ async def _verify_upstream_lineage_access(
         extra_ops = tuple(sorted(extra_ops_set))
 
         up_derived_binding = _parse_derived_binding(up_ds)
+        if snap.get("kind") == "derived" and up_derived_binding is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "上游血缘数据集类型与派生快照不一致，拒绝读取",
+                detail={"dataset_id": str(up_ds_id), "reason": "upstream_derived_kind_mismatch"},
+            )
         if up_derived_binding is not None:
             up_snap_ver = _parse_positive_int(snap.get("input_version"))
             if up_snap_ver is None:
@@ -857,3 +863,104 @@ async def _org_match_scope_status(
     covers = org_match_scope_covers(cur_org, base_org)
     strictly_wider = covers and not org_match_scope_covers(base_org, cur_org)
     return covers, strictly_wider
+
+
+async def _reverify_consumed_source_before_commit(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    dataset: AnalysisDataset,
+    orig_eval: _EvaluatedSource,
+    project_id: UUID | None,
+    require_export_operation: bool,
+    extra_operations: Sequence[str],
+) -> None:
+    """写前事务守卫内按本次实际消费快照版本逐层复核权限、行列范围、字段策略、附加操作与输入版本一致性（防 TOCTOU）。"""
+    consumed_derived_ver: int | None = None
+    require_pinned = orig_eval.definition.derived is not None or orig_eval.definition.kind == "derived"
+    if orig_eval.definition.derived is not None:
+        consumed_derived_ver = _parse_positive_int(orig_eval.definition.derived.snapshot_version)
+    if require_pinned and consumed_derived_ver is None:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "写前复核缺少派生数据集消费快照版本依据，请重试",
+            detail={"dataset_id": str(dataset.id), "reason": "missing_derived_snapshot_version"},
+        )
+
+    rechecked, denied_reason = await _evaluate_source_for_export(
+        ctx,
+        db,
+        dataset,
+        project_id=project_id,
+        require_export_operation=require_export_operation,
+        derived_snapshot_version=consumed_derived_ver,
+        require_pinned_derived_snapshot=require_pinned,
+    )
+    if rechecked is None:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "依赖来源数据集导出权限已变更，请重试"
+            if require_export_operation
+            else "依赖来源数据集运行权限已变更，请重试",
+            detail={
+                "dataset_id": str(dataset.id),
+                "reason": denied_reason or ("export_denied" if require_export_operation else "run_denied"),
+            },
+        )
+
+    for col, orig_lvl in orig_eval.field_levels.items():
+        if orig_lvl is FieldPolicyLevel.HIDE:
+            continue
+        cur_lvl = rechecked.field_levels.get(col, FieldPolicyLevel.HIDE)
+        if not is_field_level_at_least(cur_lvl, orig_lvl):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集字段策略已收窄，请重试",
+                detail={"dataset_id": str(dataset.id), "reason": "field_policy_degraded"},
+            )
+
+    if not _is_row_scope_at_least(rechecked.row_scope_detail, orig_eval.row_scope_detail):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "依赖来源数据集访问范围或字段策略已收窄，请重试",
+            detail={
+                "dataset_id": str(dataset.id),
+                "reason": "export_scope_narrowed" if require_export_operation else "run_scope_narrowed",
+            },
+        )
+
+    op_ok, op_reason = await _verify_extra_operations_cover_scope(
+        ctx,
+        db,
+        dataset,
+        definition=rechecked.definition,
+        project_id=project_id,
+        extra_operations=extra_operations,
+        baseline_scope_detail=orig_eval.row_scope_detail,
+        uses_legacy_object_grants=rechecked.policy_access.uses_legacy_object_grants,
+    )
+    if not op_ok:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "依赖来源数据集所需代码或组合授权已撤销或收窄，请重试",
+            detail={"dataset_id": str(dataset.id), "reason": op_reason or "operation_revoked"},
+        )
+
+    if orig_eval.definition.derived is not None and (
+        rechecked.definition.derived is None
+        or rechecked.definition.derived.snapshot_version != orig_eval.definition.derived.snapshot_version
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "依赖来源派生数据集在提交前已更新，请刷新后重试",
+            detail={"dataset_id": str(dataset.id), "reason": "derived_snapshot_version_changed"},
+        )
+    if orig_eval.definition.file is not None and (
+        rechecked.definition.file is None
+        or rechecked.definition.file.input_version != orig_eval.definition.file.input_version
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "依赖来源持久文件在提交前已更新，请刷新后重试",
+            detail={"dataset_id": str(dataset.id), "reason": "file_input_version_changed"},
+        )

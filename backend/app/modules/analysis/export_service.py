@@ -97,6 +97,7 @@ from app.modules.analysis.scope_verify import (
     _is_row_scope_at_least,
     _org_match_scope_status,
     _parse_positive_int,
+    _reverify_consumed_source_before_commit,
     _verify_extra_operations_cover_scope,
 )
 from app.modules.analysis.validation import (
@@ -1014,42 +1015,15 @@ async def create_analysis_export(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效")
-        rechecked, denied_reason = await _evaluate_source_for_export(
+        await _reverify_consumed_source_before_commit(
             ctx,
             db,
-            ds,
+            dataset=ds,
+            orig_eval=evaluated_by_id[ds_id],
             project_id=live_canvas.project_id,
             require_export_operation=True,
-        )
-        if rechecked is None:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集导出权限已变更，请重试",
-                detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
-            )
-        orig_src = evaluated_by_id[ds_id]
-        if not _is_row_scope_at_least(rechecked.row_scope_detail, orig_src.row_scope_detail):
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集导出范围或字段策略已收窄，请重试",
-                detail={"dataset_id": str(ds_id), "reason": "export_scope_narrowed"},
-            )
-        op_ok, op_reason = await _verify_extra_operations_cover_scope(
-            ctx,
-            db,
-            ds,
-            definition=rechecked.definition,
-            project_id=live_canvas.project_id,
             extra_operations=extra_ops_by_source.get(ds_id, ()),
-            baseline_scope_detail=orig_src.row_scope_detail,
-            uses_legacy_object_grants=rechecked.policy_access.uses_legacy_object_grants,
         )
-        if not op_ok:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "依赖来源数据集所需组合或代码授权已变更或收窄，请重试",
-                detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_revoked"},
-            )
     if org_match_scope.get("has_org_match"):
         covers_org, _ = await _org_match_scope_status(ctx, db, {"org_match_scope": org_match_scope})
         if not covers_org:
