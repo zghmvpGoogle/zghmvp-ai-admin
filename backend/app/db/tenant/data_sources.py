@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -25,9 +26,12 @@ from app.db.tenant.base import TenantBase
 
 
 class DataSourceDbKind(StrEnum):
-    """业务数据源数据库类型（支持只读 PostgreSQL）。"""
+    """业务数据源只读连接器类型（一期 PostgreSQL + 三期扩展只读 HTTP JSON / ClickHouse HTTP / 远程文件）。"""
 
     POSTGRESQL = "postgresql"
+    HTTP_JSON = "http_json"
+    CLICKHOUSE_HTTP = "clickhouse_http"
+    REMOTE_FILE_HTTPS = "remote_file_https"
 
 
 class DataSourceSslMode(StrEnum):
@@ -57,7 +61,10 @@ class TenantDataSource(TenantBase):
             "description IS NULL OR (btrim(description) <> '' AND char_length(description) <= 200)",
             name="description_not_blank",
         ),
-        CheckConstraint("db_kind IN ('postgresql')", name="db_kind"),
+        CheckConstraint(
+            "db_kind IN ('postgresql', 'http_json', 'clickhouse_http', 'remote_file_https')",
+            name="db_kind",
+        ),
         CheckConstraint("btrim(host) <> '' AND char_length(host) <= 255", name="host_not_blank"),
         CheckConstraint("port >= 1 AND port <= 65535", name="port_range"),
         CheckConstraint(
@@ -146,6 +153,31 @@ class TenantDataSource(TenantBase):
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class TenantDataSourceConnector(TenantBase):
+    """三期扩展只读连接器附加配置（1:1 绑定 tenant_data_sources，仅存非密连接参数，凭据仍走 encrypted_password）。"""
+
+    __tablename__ = "tenant_data_source_connectors"
+    __table_args__ = (CheckConstraint("jsonb_typeof(connector_config) = 'object'", name="connector_config_object"),)
+
+    data_source_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tenant_data_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    connector_config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -6,11 +6,14 @@
  */
 
 /**
- * 业务数据源数据库类型（支持只读 PostgreSQL）。
+ * 业务数据源只读连接器类型（一期 PostgreSQL + 三期扩展只读 HTTP JSON / ClickHouse HTTP / 远程文件）。
  */
 export type DataSourceDbKind = typeof DataSourceDbKind[keyof typeof DataSourceDbKind];
 
 
 export const DataSourceDbKind = {
   postgresql: 'postgresql',
+  http_json: 'http_json',
+  clickhouse_http: 'clickhouse_http',
+  remote_file_https: 'remote_file_https',
 } as const;

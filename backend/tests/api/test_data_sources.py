@@ -300,6 +300,32 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                     assert resp_bad.status_code == 403, f"{bad_label} 应返回 403，实际：{resp_bad.text}"
                     assert resp_bad.json()["code"] == ErrorCode.PERMISSION_DENIED
 
+                # --- P3-01 Fail-Fast 防护：扩展连接器尚未落地前，非 postgresql db_kind 必明确拒绝且零落库 ---
+                for unsupported_kind in ("http_json", "clickhouse_http", "remote_file_https"):
+                    resp_kind = client.post(
+                        "/api/v1/tenant/data-sources",
+                        headers=_auth(tok_a),
+                        json={
+                            "code": f"bad_{unsupported_kind[:10]}",
+                            "name": f"未开放连接器-{unsupported_kind}",
+                            "db_kind": unsupported_kind,
+                            "host": biz_host,
+                            "port": biz_port,
+                            "database_name": biz_db_name,
+                            "schema_name": "public",
+                            "username": biz_user,
+                            "password": biz_pass,
+                            "ssl_mode": "disable",
+                        },
+                    )
+                    assert resp_kind.status_code == 422, f"{unsupported_kind} 应 Fail-Fast 返回 422：{resp_kind.text}"
+                    body_kind = resp_kind.json()
+                    assert body_kind["code"] == ErrorCode.VALIDATION_FAILED
+                    assert body_kind["detail"]["reason"] == "data_source_kind_not_supported"
+                resp_empty_list = client.get("/api/v1/tenant/data-sources", headers=_auth(tok_a))
+                assert resp_empty_list.status_code == 200
+                assert resp_empty_list.json()["total"] == 0
+
                 # --- 内部库防护 2：实时连库探针拦截伪装名但带 zghmvp-tenant: 注释或 platform_accounts 哨兵表的库 ---
                 for bad_live_payload in (
                     {

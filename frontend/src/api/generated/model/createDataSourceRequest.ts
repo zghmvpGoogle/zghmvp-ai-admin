@@ -24,7 +24,7 @@ export interface CreateDataSourceRequest {
   name: string;
   /** 用途说明（可选） */
   description?: string | null;
-  /** 数据库类型（postgresql） */
+  /** 只读数据源类型（当前开放 postgresql，三期将陆续开放扩展只读连接器） */
   db_kind?: DataSourceDbKind;
   /**
      * 数据库主机地址

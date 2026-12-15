@@ -45,6 +45,10 @@ ANALYSIS_PER_TENANT_KEY: Final[str] = "analysis.concurrent_per_tenant"
 ANALYSIS_MODEL_ACCESS_LEVELS_KEY: Final[str] = "analysis.model_access_levels"
 ANALYSIS_MODEL_TIER_GRANTS_KEY: Final[str] = "analysis.model_tier_grants"
 DEFAULT_ANALYSIS_MODEL_TIER_GRANTS: Final[str] = '{"*": "detail"}'
+ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY: Final[str] = "analysis.proactive_insights_disabled"
+ANALYSIS_AUTONOMOUS_MAX_STEPS_KEY: Final[str] = "analysis.autonomous_max_steps"
+ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY: Final[str] = "analysis.autonomous_token_budget"
+ANALYSIS_CACHE_TTL_SECONDS_KEY: Final[str] = "analysis.cache_ttl_seconds"
 TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
@@ -1465,6 +1469,60 @@ for _default_declaration in (
         minimum=2,
         maximum=4096,
         custom_validator=validate_analysis_model_tier_grants,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY,
+        title="关闭主动分析洞察",
+        description=(
+            "开启后禁止 AI 主动洞察任务生成非显式请求的推荐发现（租户可自主关闭主动洞察，平台强制关闭时租户不可放开）"
+        ),
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.BOOL,
+        default=False,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.HIGHER,
+        effect=ConfigEffect.IMMEDIATE,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_AUTONOMOUS_MAX_STEPS_KEY,
+        title="自主探索最大步数",
+        description="单次 AI 自主探索任务允许渐进执行的最大步骤上限（租户仅可调小）",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=6,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.TIMES,
+        minimum=1,
+        maximum=20,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY,
+        title="自主探索令牌预算",
+        description="单次 AI 自主探索任务的 Token 预算上限，耗尽即停止新增调用并保留已完成步骤（租户仅可调小）",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=20000,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=1000,
+        maximum=500000,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_CACHE_TTL_SECONDS_KEY,
+        title="节点增量缓存有效期",
+        description="租户隔离的画布节点增量计算缓存保留时长（秒，临时 Excel 禁入缓存，租户仅可调短）",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=3600,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.SECONDS,
+        minimum=60,
+        maximum=86400,
     ),
     ConfigDeclaration(
         name=AI_CONFIRMATION_TTL_SECONDS_KEY,

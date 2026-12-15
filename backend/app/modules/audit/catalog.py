@@ -246,6 +246,11 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_REPORT_PUBLISH: "发布不可变静态分析报告快照",
         TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ: "复核并查看不可变静态分析报告快照",
         TenantAuditAction.ANALYSIS_REPORT_EXPORT: "复核并导出不可变静态分析报告快照",
+        TenantAuditAction.ANALYSIS_SCHEDULE_WRITE: "维护分析后台调度任务",
+        TenantAuditAction.ANALYSIS_SCHEDULE_RUN: "执行分析后台调度与幂等交付",
+        TenantAuditAction.ANALYSIS_SCHEDULE_REVIEW: "审核自动定期分析报告草稿",
+        TenantAuditAction.ANALYSIS_AUTONOMOUS_TASK: "执行或控制 AI 自主分析探索任务",
+        TenantAuditAction.ANALYSIS_CACHE_PURGE: "清理画布节点增量计算缓存",
     }
 )
 
@@ -333,6 +338,13 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "has_dingtalk_dept_id": "是否关联钉钉部门",
         "has_phone": "是否填写手机号",
         "hostname": "执行主机名",
+        "idempotency_key": "幂等执行键",
+        "purged_count": "清理缓存条目数",
+        "schedule_id": "后台调度编号",
+        "target_kind": "调度目标类型",
+        "task_id": "自主探索任务编号",
+        "used_steps": "已执行步骤数",
+        "used_tokens": "已消耗令牌数",
         "initial_admin_account_id": "初始管理员账号编号",
         "initial_admin_mode": "初始管理员配置方式",
         "initiated_by_account_id": "发起人账号编号",

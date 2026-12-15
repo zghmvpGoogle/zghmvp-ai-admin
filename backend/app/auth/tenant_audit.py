@@ -210,6 +210,11 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_REPORT_PUBLISH = "analysis_report.publish"
     ANALYSIS_REPORT_SNAPSHOT_READ = "analysis_report.snapshot_read"
     ANALYSIS_REPORT_EXPORT = "analysis_report.export"
+    ANALYSIS_SCHEDULE_WRITE = "analysis_schedule.write"
+    ANALYSIS_SCHEDULE_RUN = "analysis_schedule.run"
+    ANALYSIS_SCHEDULE_REVIEW = "analysis_schedule.review"
+    ANALYSIS_AUTONOMOUS_TASK = "analysis_autonomous.task"
+    ANALYSIS_CACHE_PURGE = "analysis_cache.purge"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -2010,6 +2015,70 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "snapshot_sha256": (str, type(None)),
                     "file_size_bytes": (int, type(None)),
                     "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SCHEDULE_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "schedule_id": str,
+                    "operation": str,
+                    "target_kind": str,
+                    "status": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SCHEDULE_RUN: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT, TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "schedule_id": str,
+                    "run_id": str,
+                    "idempotency_key": str,
+                    "status": str,
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SCHEDULE_REVIEW: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "schedule_id": str,
+                    "run_id": str,
+                    "decision": str,
+                    "publish_version": (int, type(None)),
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_AUTONOMOUS_TASK: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "task_id": str,
+                    "canvas_id": str,
+                    "operation": str,
+                    "mode": str,
+                    "status": str,
+                    "used_steps": int,
+                    "used_tokens": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_CACHE_PURGE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "canvas_id": (str, type(None)),
+                    "purged_count": int,
                 }
             ),
         ),

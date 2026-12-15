@@ -71,6 +71,7 @@ from app.tenancy import parse_platform_database_url
 _DATA_SOURCE_NOT_FOUND_MESSAGE: Final[str] = "业务数据源不存在"
 _VERSION_CONFLICT_MESSAGE: Final[str] = "业务数据源已被他人修改，请刷新后重试"
 _SERVICE_ACCOUNT_FORBIDDEN_MESSAGE: Final[str] = "服务账号禁止管理或探测业务数据源凭据"
+_UNSUPPORTED_DB_KIND_MESSAGE: Final[str] = "当前仅支持 PostgreSQL 只读数据源，该扩展连接器类型暂未开放"
 _PASSWORD_REQUIRED_ON_TARGET_CHANGE_MESSAGE: Final[str] = (
     "修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码"
 )
@@ -118,6 +119,26 @@ def _raise_field_validation_error(
         message,
         detail={"fields": [{"loc": list(loc), "code": code, "message": message}]},
     )
+
+
+def _assert_supported_db_kind(db_kind: str) -> None:
+    """扩展连接器落地前，严禁将非 PostgreSQL 数据源静默按 psycopg 路径落库或探测（Fail-Fast）。"""
+    if db_kind != DataSourceDbKind.POSTGRESQL.value:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            _UNSUPPORTED_DB_KIND_MESSAGE,
+            detail={
+                "reason": "data_source_kind_not_supported",
+                "db_kind": db_kind,
+                "fields": [
+                    {
+                        "loc": ["body", "db_kind"],
+                        "code": "data_source_kind_not_supported",
+                        "message": _UNSUPPORTED_DB_KIND_MESSAGE,
+                    }
+                ],
+            },
+        )
 
 
 async def _rollback_sessions(*sessions: AsyncSession) -> None:
@@ -290,6 +311,7 @@ async def create_data_source(
         actor_account_id = fresh_ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
         now = read_clock(clock)
 
+        _assert_supported_db_kind(payload.db_kind.value)
         assert_safe_target_static(
             host=payload.host,
             database_name=payload.database_name,
@@ -419,6 +441,7 @@ async def update_data_source(
         ).scalar_one_or_none()
         if row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
+        _assert_supported_db_kind(row.db_kind)
 
         if int(row.version) != payload.expected_version:
             raise AppError(
@@ -650,6 +673,7 @@ async def run_data_source_connection_test(
         ).scalar_one_or_none()
         if row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
+        _assert_supported_db_kind(row.db_kind)
 
         plaintext_password = _decrypt_password(secret_box, tenant_id=fresh_ctx.tenant_id, row=row)
         target = BusinessPgTarget(
@@ -729,6 +753,7 @@ async def preview_data_source_connection(
         ).scalar_one_or_none()
         if existing_row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
+        _assert_supported_db_kind(existing_row.db_kind)
         _assert_password_reuse_allowed(
             existing=existing_row,
             host=payload.host,
@@ -779,6 +804,7 @@ async def inspect_data_source_tables(
     ).scalar_one_or_none()
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
+    _assert_supported_db_kind(row.db_kind)
 
     allowed_tables = list(row.allowed_tables or [])
     if not allowed_tables:
@@ -859,6 +885,7 @@ async def _prepare_readonly_fetch_context(
             "数据源已停用",
             detail={"reason": "data_source_disabled"},
         )
+    _assert_supported_db_kind(row.db_kind)
 
     allowed_tables = list(row.allowed_tables or [])
     if not allowed_tables:

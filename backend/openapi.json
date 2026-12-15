@@ -48303,7 +48303,7 @@
           },
           "db_kind": {
             "$ref": "#/components/schemas/DataSourceDbKind",
-            "description": "数据库类型（postgresql）",
+            "description": "只读数据源类型（当前开放 postgresql，三期将陆续开放扩展只读连接器）",
             "default": "postgresql"
           },
           "host": {
@@ -50620,10 +50620,13 @@
       "DataSourceDbKind": {
         "type": "string",
         "enum": [
-          "postgresql"
+          "postgresql",
+          "http_json",
+          "clickhouse_http",
+          "remote_file_https"
         ],
         "title": "DataSourceDbKind",
-        "description": "业务数据源数据库类型（支持只读 PostgreSQL）。"
+        "description": "业务数据源只读连接器类型（一期 PostgreSQL + 三期扩展只读 HTTP JSON / ClickHouse HTTP / 远程文件）。"
       },
       "DataSourceItem": {
         "properties": {
@@ -50657,7 +50660,7 @@
           },
           "db_kind": {
             "$ref": "#/components/schemas/DataSourceDbKind",
-            "description": "数据库类型（固定 postgresql）"
+            "description": "只读数据源类型（支持 postgresql，三期将陆续开放 http_json / clickhouse_http / remote_file_https）"
           },
           "host": {
             "type": "string",
