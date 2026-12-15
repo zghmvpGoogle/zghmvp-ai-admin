@@ -1782,6 +1782,33 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                         assert step_bk.steps[-1].evidence_json["used_model_id"] == str(backup_id)
                         assert step_bk.steps[-1].evidence_json["used_model_name"] == "deepseek-backup-r1"
 
+                        # 场景 3b：主模型被停用（enabled=False）、备选模型可用且获 summary 授权
+                        # -> 切至备选并记录 used_model_id
+                        await _set_grants({primary_id: "summary", backup_id: "summary"})
+                        primary_row = await ps.get(AiModel, primary_id)
+                        assert primary_row is not None
+                        primary_row.enabled = False
+                        await ps.commit()
+                        t_disabled_primary = await autonomous_service.start_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主模型停用切备选验证"),
+                        )
+                        assert t_disabled_primary.model_access_level_ceiling is DatasetModelAccessLevel.SUMMARY
+                        step_dp = await autonomous_service.step_autonomous_task(
+                            alice_ctx,
+                            ts,
+                            ps,
+                            t_disabled_primary.id,
+                            p3.StepAutonomousTaskRequest(action_kind="profile_schema"),
+                        )
+                        assert step_dp.steps[-1].evidence_json["used_model_id"] == str(backup_id)
+                        primary_row = await ps.get(AiModel, primary_id)
+                        assert primary_row is not None
+                        primary_row.enabled = True
+                        await ps.commit()
+
                         # 场景 4：主备模型均为 none（即便无关第三模型为 detail）-> 严格 Fail-Closed 403
                         await _set_grants({primary_id: "none", backup_id: "none", unrelated_id: "detail"})
                         with pytest.raises(AppError) as both_none_exc:
@@ -1881,9 +1908,13 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ("add_summary", "month 维度下的广告花费"),
                                 ("add_summary", "广告花费按 month 加总"),
                                 ("add_summary", "按 month 看广告花费"),
+                                ("add_summary", "按 month 和分类汇总 revenue"),
+                                ("add_summary", "按来源统计 revenue"),
                                 ("add_anomaly_check", "聚焦收入列"),
                                 ("add_anomaly_check", "广告花费有没有异常"),
                                 ("add_anomaly_check", "看下广告花费的离群点"),
+                                ("add_anomaly_check", "数量有没有异常"),
+                                ("add_anomaly_check", "人数有没有异常"),
                                 ("add_forecast", "对广告花费做趋势预测"),
                                 ("add_forecast", "广告花费接下来走势如何"),
                             ):
@@ -1932,6 +1963,81 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             unmatched_goal_terms = (goal_cn_exc.value.detail or {}).get("unmatched_terms")
                             assert isinstance(unmatched_goal_terms, list)
                             assert "广告花费" in unmatched_goal_terms
+                            await ts.rollback()
+
+                            # 反例 1c（步骤指令非空但仅写动作词时必须回退读取 goal，
+                            # 既不丢弃 goal 精确列，也不放过 goal 中文业务词）
+                            for g_text, g_action, g_inst, expect_col in (
+                                ("检测 ad_spend 异常", "add_anomaly_check", "做异常检测", "ad_spend"),
+                                ("预测 ad_spend 走势", "add_forecast", "做趋势预测", "ad_spend"),
+                                ("按 month 汇总 ad_spend", "add_summary", "做汇总", "ad_spend"),
+                            ):
+                                g_tk = await autonomous_service.start_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    p3.StartAutonomousTaskRequest(canvas_id=cid, goal=g_text, max_steps=4),
+                                )
+                                # 先制造一个上游 avg(revenue) 汇总节点，确保不会错绑 revenue_avg
+                                g_tk = await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_tk.id,
+                                    p3.StepAutonomousTaskRequest(
+                                        action_kind="add_summary",
+                                        instruction="按 month 求 revenue 平均",
+                                    ),
+                                )
+                                g_step = await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_tk.id,
+                                    p3.StepAutonomousTaskRequest(action_kind=g_action, instruction=g_inst),
+                                )
+                                last_node = g_step.working_plan_json["nodes"][-1]
+                                if g_action == "add_summary":
+                                    assert last_node["config"]["groups"] == ["month"]
+                                    assert last_node["config"]["measures"][0]["column"] == expect_col
+                                else:
+                                    assert last_node["config"]["value_column"] == expect_col
+
+                            # goal 含中文业务词 + instruction 仅写“做异常检测” -> 即使上游有 revenue_avg 也必须 422 澄清
+                            g_cn_anom_tk = await autonomous_service.start_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                p3.StartAutonomousTaskRequest(canvas_id=cid, goal="检测广告花费异常", max_steps=4),
+                            )
+                            g_cn_anom_tk = await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                g_cn_anom_tk.id,
+                                p3.StepAutonomousTaskRequest(
+                                    action_kind="add_summary",
+                                    instruction="按 month 求 revenue 平均",
+                                ),
+                            )
+                            with pytest.raises(AppError) as g_cn_anom_exc:
+                                await autonomous_service.step_autonomous_task(
+                                    alice_ctx,
+                                    ts,
+                                    ps,
+                                    g_cn_anom_tk.id,
+                                    p3.StepAutonomousTaskRequest(
+                                        action_kind="add_anomaly_check",
+                                        instruction="做异常检测",
+                                    ),
+                                )
+                            assert g_cn_anom_exc.value.code is ErrorCode.VALIDATION_FAILED
+                            assert (g_cn_anom_exc.value.detail or {}).get("reason") == (
+                                "autonomous_field_clarification_required"
+                            )
+                            unmatched_g_anom = (g_cn_anom_exc.value.detail or {}).get("unmatched_terms")
+                            assert isinstance(unmatched_g_anom, list)
+                            assert "广告花费" in unmatched_g_anom
                             await ts.rollback()
 
                             # 对照正例：上游已有唯一汇总指标（ad_spend_avg）且指令无残余中文业务词时，允许确定性承接
