@@ -189,6 +189,9 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_PYTHON_EXECUTE = "analysis_python.execute"
     ANALYSIS_DATASET_READ = "analysis_dataset.read"
     ANALYSIS_DATASET_WRITE = "analysis_dataset.write"
+    ANALYSIS_PROJECT_WRITE = "analysis_project.write"
+    ANALYSIS_PROJECT_MEMBER_WRITE = "analysis_project.member_write"
+    ANALYSIS_DATASET_POLICY_WRITE = "analysis_dataset.policy_write"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -1740,6 +1743,21 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
             category=TenantAuditCategory.DATA_ACCESS,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
             detail_field_types=MappingProxyType({}),
+        ),
+        TenantAuditAction.ANALYSIS_PROJECT_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({"version": int, "status": str}),
+        ),
+        TenantAuditAction.ANALYSIS_PROJECT_MEMBER_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({"member_count": int}),
+        ),
+        TenantAuditAction.ANALYSIS_DATASET_POLICY_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType({"policy_count": int, "migration_status": str}),
         ),
     }
 )

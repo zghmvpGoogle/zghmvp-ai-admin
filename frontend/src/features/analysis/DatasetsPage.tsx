@@ -246,7 +246,7 @@ function ReferencingCanvasesModal({
   onOpenCanvas?: (canvasId: string) => void
   close: () => void
 }) {
-  const canvasesQuery = useListAnalysisCanvases({
+  const canvasesQuery = useListAnalysisCanvases(undefined, {
     query: {
       queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant),
     },
@@ -519,7 +519,7 @@ function TenantDatasets({
   const canReadCanvas = hasPermission(permissions, 'analysis:canvas:read')
   const canManageCanvas = hasPermission(permissions, 'analysis:canvas:manage')
   const canManageDataSource = hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)
-  const query = useListAnalysisDatasets({
+  const query = useListAnalysisDatasets(undefined, {
     query: { queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant) },
   })
   const [dialog, show] = useState<Dialog | null>(null)

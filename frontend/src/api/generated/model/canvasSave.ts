@@ -21,6 +21,7 @@ export interface CanvasSave {
   sql_confirmations?: CanvasSaveSqlConfirmations;
   proposal_id?: string | null;
   draft_revision?: string | null;
+  project_id?: string | null;
   id?: string | null;
   version?: number | null;
 }

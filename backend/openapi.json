@@ -28937,6 +28937,30 @@
         ],
         "summary": "查看可用数据集与字段结构",
         "operationId": "listAnalysisDatasets",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -28963,11 +28987,6 @@
             }
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "x-route-category": "tenant",
         "x-permission": "analysis:dataset:read"
       },
@@ -28977,15 +28996,20 @@
         ],
         "summary": "保存数据集与协作者",
         "operationId": "saveAnalysisDataset",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DatasetSave"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -29012,13 +29036,407 @@
             }
           }
         },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/datasets/{dataset_id}/policies": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看数据集五级授权策略",
+        "operationId": "listAnalysisDatasetPolicies",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetPolicyList"
+                },
+                "example": {
+                  "dataset_id": "00000000-0000-0000-0000-000000000001",
+                  "version": 1,
+                  "project_id": null,
+                  "scope_migration_status": "not_applicable",
+                  "items": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      },
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "替换数据集五级授权策略（含行级业务范围、字段策略与模型访问档位）",
+        "operationId": "replaceAnalysisDatasetPolicies",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetPolicyReplace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/projects": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看我参与的分析项目",
+        "operationId": "listAnalysisProjects",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProjectList"
+                },
+                "example": {
+                  "items": [],
+                  "can_create": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "BearerAuth": []
           }
         ],
         "x-route-category": "tenant",
-        "x-permission": "analysis:dataset:manage"
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "创建分析项目并配置初始成员角色",
+        "operationId": "createAnalysisProject",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisProjectCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProjectChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/projects/{project_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看单个分析项目详情与成员列表",
+        "operationId": "getAnalysisProject",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProjectItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "市场价格分析",
+                  "description": null,
+                  "status": "active",
+                  "version": 1,
+                  "my_role": "owner",
+                  "can_edit": true,
+                  "can_manage_members": true,
+                  "members": [],
+                  "created_at": "2026-12-15T00:00:00Z",
+                  "updated_at": "2026-12-15T00:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "patch": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "修改分析项目名称、说明或归档状态",
+        "operationId": "updateAnalysisProject",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisProjectUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProjectChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/projects/{project_id}/members": {
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "替换分析项目成员与角色",
+        "operationId": "replaceAnalysisProjectMembers",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisProjectMembersReplace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisProjectChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000001",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
       }
     },
     "/api/v1/tenant/analysis/datasets/{dataset_id}": {
@@ -30799,6 +31217,40 @@
         ],
         "summary": "查看画布与配方",
         "operationId": "listAnalysisCanvases",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "standalone_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Standalone Only"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -30824,11 +31276,6 @@
             }
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:read"
       },
@@ -30838,15 +31285,20 @@
         ],
         "summary": "保存画布或配方",
         "operationId": "saveAnalysisCanvas",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CanvasSave"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -30874,11 +31326,6 @@
             }
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:manage"
       }
@@ -30936,6 +31383,7 @@
                   "parameters": [],
                   "python_provenance": {},
                   "id": "00000000-0000-4000-8000-000000000001",
+                  "project_id": null,
                   "version": 1,
                   "updated_at": "2026-12-12T00:00:00Z",
                   "confirmations": {},
@@ -38186,6 +38634,318 @@
         "type": "object",
         "title": "AnalysisConversationRequest"
       },
+      "AnalysisProjectChange": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "AnalysisProjectChange"
+      },
+      "AnalysisProjectCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisProjectMemberInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Members"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "AnalysisProjectCreate"
+      },
+      "AnalysisProjectItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisProjectStatus"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "my_role": {
+            "$ref": "#/components/schemas/AnalysisProjectRole"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "can_manage_members": {
+            "type": "boolean",
+            "title": "Can Manage Members"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisProjectMemberItem"
+            },
+            "type": "array",
+            "title": "Members"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "version",
+          "my_role",
+          "can_edit",
+          "can_manage_members",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AnalysisProjectItem"
+      },
+      "AnalysisProjectList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisProjectItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "can_create": {
+            "type": "boolean",
+            "title": "Can Create"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "can_create"
+        ],
+        "title": "AnalysisProjectList"
+      },
+      "AnalysisProjectMemberInput": {
+        "properties": {
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          },
+          "role": {
+            "$ref": "#/components/schemas/AnalysisProjectRole"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id",
+          "role"
+        ],
+        "title": "AnalysisProjectMemberInput"
+      },
+      "AnalysisProjectMemberItem": {
+        "properties": {
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          },
+          "role": {
+            "$ref": "#/components/schemas/AnalysisProjectRole"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id",
+          "role"
+        ],
+        "title": "AnalysisProjectMemberItem"
+      },
+      "AnalysisProjectMembersReplace": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisProjectMemberInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Members"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "members"
+        ],
+        "title": "AnalysisProjectMembersReplace"
+      },
+      "AnalysisProjectRole": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "editor",
+          "analyst",
+          "viewer"
+        ],
+        "title": "AnalysisProjectRole",
+        "description": "分析项目成员角色枚举。"
+      },
+      "AnalysisProjectStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "archived"
+        ],
+        "title": "AnalysisProjectStatus",
+        "description": "分析项目状态枚举。"
+      },
+      "AnalysisProjectUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisProjectStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "AnalysisProjectUpdate"
+      },
       "AnalysisResult": {
         "properties": {
           "nodes": {
@@ -40146,6 +40906,18 @@
             "format": "uuid",
             "title": "Id"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
           "version": {
             "type": "integer",
             "title": "Version"
@@ -40338,6 +41110,18 @@
               }
             ],
             "title": "Draft Revision"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "id": {
             "anyOf": [
@@ -43186,6 +43970,22 @@
             ],
             "title": "Kind"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "scope_migration_status": {
+            "$ref": "#/components/schemas/DatasetScopeMigrationStatus",
+            "default": "not_applicable"
+          },
           "columns": {
             "additionalProperties": {
               "type": "string",
@@ -43210,6 +44010,13 @@
             },
             "type": "array",
             "title": "Filterable"
+          },
+          "masked_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Masked Columns"
           },
           "person_related": {
             "type": "boolean",
@@ -43265,6 +44072,18 @@
         ],
         "title": "DatasetList"
       },
+      "DatasetModelAccessLevel": {
+        "type": "string",
+        "enum": [
+          "none",
+          "schema",
+          "summary",
+          "sample",
+          "detail"
+        ],
+        "title": "DatasetModelAccessLevel",
+        "description": "模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。"
+      },
       "DatasetNode": {
         "properties": {
           "config_version": {
@@ -43309,6 +44128,262 @@
         ],
         "title": "DatasetNode"
       },
+      "DatasetPolicyEffect": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "title": "DatasetPolicyEffect",
+        "description": "分析数据集五级策略效果（拒绝优先）。"
+      },
+      "DatasetPolicyInput": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          },
+          "effect": {
+            "$ref": "#/components/schemas/DatasetPolicyEffect",
+            "default": "allow"
+          },
+          "row_scope_mode": {
+            "$ref": "#/components/schemas/DatasetRowScopeMode"
+          },
+          "row_scope_config": {
+            "$ref": "#/components/schemas/DatasetRowScopeConfigInput"
+          },
+          "field_policies": {
+            "patternProperties": {
+              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                "$ref": "#/components/schemas/FieldPolicyLevel"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Field Policies"
+          },
+          "allowed_operations": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "run",
+                "edit",
+                "combine",
+                "code",
+                "export",
+                "share"
+              ]
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Allowed Operations"
+          },
+          "model_access_level": {
+            "$ref": "#/components/schemas/DatasetModelAccessLevel",
+            "default": "none"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id",
+          "row_scope_mode"
+        ],
+        "title": "DatasetPolicyInput"
+      },
+      "DatasetPolicyItem": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "grantee_type": {
+            "$ref": "#/components/schemas/ObjectGrantGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          },
+          "effect": {
+            "$ref": "#/components/schemas/DatasetPolicyEffect",
+            "default": "allow"
+          },
+          "row_scope_mode": {
+            "$ref": "#/components/schemas/DatasetRowScopeMode"
+          },
+          "row_scope_config": {
+            "$ref": "#/components/schemas/DatasetRowScopeConfigInput"
+          },
+          "field_policies": {
+            "patternProperties": {
+              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                "$ref": "#/components/schemas/FieldPolicyLevel"
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Field Policies"
+          },
+          "allowed_operations": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "run",
+                "edit",
+                "combine",
+                "code",
+                "export",
+                "share"
+              ]
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Allowed Operations"
+          },
+          "model_access_level": {
+            "$ref": "#/components/schemas/DatasetModelAccessLevel",
+            "default": "none"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Granted At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id",
+          "row_scope_mode",
+          "id",
+          "granted_at"
+        ],
+        "title": "DatasetPolicyItem"
+      },
+      "DatasetPolicyList": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "scope_migration_status": {
+            "$ref": "#/components/schemas/DatasetScopeMigrationStatus"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetPolicyItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "version",
+          "scope_migration_status",
+          "items"
+        ],
+        "title": "DatasetPolicyList"
+      },
+      "DatasetPolicyReplace": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetPolicyInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Policies"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "policies"
+        ],
+        "title": "DatasetPolicyReplace"
+      },
       "DatasetRename": {
         "properties": {
           "name": {
@@ -43331,6 +44406,82 @@
         ],
         "title": "DatasetRename"
       },
+      "DatasetRowScopeConfigInput": {
+        "properties": {
+          "column": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RowScopeFilterInput"
+                },
+                "type": "array",
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filters"
+          },
+          "department_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DatasetRowScopeConfigInput"
+      },
+      "DatasetRowScopeMode": {
+        "type": "string",
+        "enum": [
+          "all_rows",
+          "business_key",
+          "department_domain",
+          "none"
+        ],
+        "title": "DatasetRowScopeMode",
+        "description": "分析数据集行级范围模式（范围未知一律拒绝，绝不默认全租户可读）。"
+      },
       "DatasetSave": {
         "properties": {
           "name": {
@@ -43349,6 +44500,18 @@
             "type": "array",
             "maxItems": 200,
             "title": "Grants"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "id": {
             "anyOf": [
@@ -43382,6 +44545,16 @@
           "definition"
         ],
         "title": "DatasetSave"
+      },
+      "DatasetScopeMigrationStatus": {
+        "type": "string",
+        "enum": [
+          "not_applicable",
+          "migrated_equivalent",
+          "pending_manual_review"
+        ],
+        "title": "DatasetScopeMigrationStatus",
+        "description": "存量外部表范围迁移状态枚举（ADR 0024 第七节）。"
       },
       "DecideAccessReviewItemRequest": {
         "properties": {
@@ -53841,6 +55014,31 @@
         ],
         "title": "RolePermissionCatalogItem",
         "description": "当前租户套餐内单个可分配的有效权限码条目。"
+      },
+      "RowScopeFilterInput": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "Column"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column",
+          "values"
+        ],
+        "title": "RowScopeFilterInput"
       },
       "Run": {
         "properties": {

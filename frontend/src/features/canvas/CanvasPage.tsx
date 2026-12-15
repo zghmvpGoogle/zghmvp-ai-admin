@@ -148,7 +148,7 @@ export function CanvasPage({
     }
   }, [staleCrossTenant, onCanvasChange])
 
-  const query = useListAnalysisDatasets({
+  const query = useListAnalysisDatasets(undefined, {
     query: {
       queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
       enabled: !!tenant && canReadDatasets,

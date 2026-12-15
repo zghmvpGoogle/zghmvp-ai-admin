@@ -24,6 +24,12 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AnalysisProjectChange,
+  AnalysisProjectCreate,
+  AnalysisProjectItem,
+  AnalysisProjectList,
+  AnalysisProjectMembersReplace,
+  AnalysisProjectUpdate,
   AnalysisResult,
   CanvasChange,
   CanvasGrantSave,
@@ -34,6 +40,8 @@ import type {
   Confirmation,
   DatasetChange,
   DatasetList,
+  DatasetPolicyList,
+  DatasetPolicyReplace,
   DatasetRename,
   DatasetSave,
   DeleteAnalysisCanvasParams,
@@ -50,6 +58,8 @@ import type {
   GetAnalysisDraftParams,
   InspectAnalysisExcelBody,
   ListAnalysisCanvasRunsParams,
+  ListAnalysisCanvasesParams,
+  ListAnalysisDatasetsParams,
   NodeTypes,
   ProposalRequest,
   ProposalReview,
@@ -214,20 +224,27 @@ export type listAnalysisDatasetsResponseError = (listAnalysisDatasetsResponseDef
 
 export type listAnalysisDatasetsResponse = (listAnalysisDatasetsResponseSuccess | listAnalysisDatasetsResponseError)
 
-export const getListAnalysisDatasetsUrl = () => {
+export const getListAnalysisDatasetsUrl = (params?: ListAnalysisDatasetsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/tenant/analysis/datasets`
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/datasets?${stringifiedParams}` : `/api/v1/tenant/analysis/datasets`
 }
 
 /**
  * @summary 查看可用数据集与字段结构
  */
-export const listAnalysisDatasets = async ( options?: RequestInit): Promise<listAnalysisDatasetsResponse> => {
+export const listAnalysisDatasets = async (params?: ListAnalysisDatasetsParams, options?: RequestInit): Promise<listAnalysisDatasetsResponse> => {
 
-  return apiFetch<listAnalysisDatasetsResponse>(getListAnalysisDatasetsUrl(),
+  return apiFetch<listAnalysisDatasetsResponse>(getListAnalysisDatasetsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -240,23 +257,23 @@ export const listAnalysisDatasets = async ( options?: RequestInit): Promise<list
 
 
 
-export const getListAnalysisDatasetsQueryKey = () => {
+export const getListAnalysisDatasetsQueryKey = (params?: ListAnalysisDatasetsParams,) => {
     return [
-    `/api/v1/tenant/analysis/datasets`
+    `/api/v1/tenant/analysis/datasets`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListAnalysisDatasetsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisDatasets>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>>, }
+export const getListAnalysisDatasetsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisDatasets>>, TError = ErrorResponse>(params?: ListAnalysisDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>>, }
 ) => {
 
 const {query: queryOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListAnalysisDatasetsQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisDatasetsQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisDatasets>>> = ({ signal }) => listAnalysisDatasets({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisDatasets>>> = ({ signal }) => listAnalysisDatasets(params, { signal });
 
 
 
@@ -271,7 +288,7 @@ export type ListAnalysisDatasetsQueryError = ErrorResponse
 
 /** @summary 查看可用数据集与字段结构 */
 export function useListAnalysisDatasets<TData = Awaited<ReturnType<typeof listAnalysisDatasets>>, TError = ErrorResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>> & Pick<
+ params: undefined |  ListAnalysisDatasetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAnalysisDatasets>>,
           TError,
@@ -282,7 +299,7 @@ export function useListAnalysisDatasets<TData = Awaited<ReturnType<typeof listAn
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /** @summary 查看可用数据集与字段结构 */
 export function useListAnalysisDatasets<TData = Awaited<ReturnType<typeof listAnalysisDatasets>>, TError = ErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>> & Pick<
+ params?: ListAnalysisDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAnalysisDatasets>>,
           TError,
@@ -293,16 +310,16 @@ export function useListAnalysisDatasets<TData = Awaited<ReturnType<typeof listAn
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /** @summary 查看可用数据集与字段结构 */
 export function useListAnalysisDatasets<TData = Awaited<ReturnType<typeof listAnalysisDatasets>>, TError = ErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>>, }
+ params?: ListAnalysisDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /** @summary 查看可用数据集与字段结构 */
 export function useListAnalysisDatasets<TData = Awaited<ReturnType<typeof listAnalysisDatasets>>, TError = ErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>>, }
+ params?: ListAnalysisDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasets>>, TError, TData>>, }
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListAnalysisDatasetsQueryOptions(options)
+  const queryOptions = getListAnalysisDatasetsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -403,6 +420,726 @@ export const useSaveAnalysisDataset = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getSaveAnalysisDatasetMutationOptions(options), queryClient);
+    }
+    export type listAnalysisDatasetPoliciesResponse200 = {
+  data: DatasetPolicyList
+  status: 200
+}
+
+export type listAnalysisDatasetPoliciesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisDatasetPoliciesResponseSuccess = (listAnalysisDatasetPoliciesResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisDatasetPoliciesResponseError = (listAnalysisDatasetPoliciesResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisDatasetPoliciesResponse = (listAnalysisDatasetPoliciesResponseSuccess | listAnalysisDatasetPoliciesResponseError)
+
+export const getListAnalysisDatasetPoliciesUrl = (datasetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/datasets/${datasetId}/policies`
+}
+
+/**
+ * @summary 查看数据集五级授权策略
+ */
+export const listAnalysisDatasetPolicies = async (datasetId: string, options?: RequestInit): Promise<listAnalysisDatasetPoliciesResponse> => {
+
+  return apiFetch<listAnalysisDatasetPoliciesResponse>(getListAnalysisDatasetPoliciesUrl(datasetId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisDatasetPoliciesQueryKey = (datasetId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/datasets/${datasetId}/policies`
+    ] as const;
+    }
+
+
+export const getListAnalysisDatasetPoliciesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError = ErrorResponse>(datasetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisDatasetPoliciesQueryKey(datasetId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>> = ({ signal }) => listAnalysisDatasetPolicies(datasetId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: datasetId !== null && datasetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisDatasetPoliciesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>>
+export type ListAnalysisDatasetPoliciesQueryError = ErrorResponse
+
+
+/** @summary 查看数据集五级授权策略 */
+export function useListAnalysisDatasetPolicies<TData = Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError = ErrorResponse>(
+ datasetId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看数据集五级授权策略 */
+export function useListAnalysisDatasetPolicies<TData = Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError = ErrorResponse>(
+ datasetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看数据集五级授权策略 */
+export function useListAnalysisDatasetPolicies<TData = Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError = ErrorResponse>(
+ datasetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看数据集五级授权策略 */
+export function useListAnalysisDatasetPolicies<TData = Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError = ErrorResponse>(
+ datasetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisDatasetPolicies>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisDatasetPoliciesQueryOptions(datasetId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type replaceAnalysisDatasetPoliciesResponse200 = {
+  data: DatasetChange
+  status: 200
+}
+
+export type replaceAnalysisDatasetPoliciesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type replaceAnalysisDatasetPoliciesResponseSuccess = (replaceAnalysisDatasetPoliciesResponse200) & {
+  headers: Headers;
+};
+export type replaceAnalysisDatasetPoliciesResponseError = (replaceAnalysisDatasetPoliciesResponseDefault) & {
+  headers: Headers;
+};
+
+export type replaceAnalysisDatasetPoliciesResponse = (replaceAnalysisDatasetPoliciesResponseSuccess | replaceAnalysisDatasetPoliciesResponseError)
+
+export const getReplaceAnalysisDatasetPoliciesUrl = (datasetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/datasets/${datasetId}/policies`
+}
+
+/**
+ * @summary 替换数据集五级授权策略（含行级业务范围、字段策略与模型访问档位）
+ */
+export const replaceAnalysisDatasetPolicies = async (datasetId: string,
+    datasetPolicyReplace: DatasetPolicyReplace, options?: RequestInit): Promise<replaceAnalysisDatasetPoliciesResponse> => {
+
+  return apiFetch<replaceAnalysisDatasetPoliciesResponse>(getReplaceAnalysisDatasetPoliciesUrl(datasetId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(datasetPolicyReplace)
+  }
+);}
+
+
+
+
+
+export const getReplaceAnalysisDatasetPoliciesMutationKey = () => ['replaceAnalysisDatasetPolicies'] as const;
+
+export const getReplaceAnalysisDatasetPoliciesMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisDatasetPolicies>>, TError,ReplaceAnalysisDatasetPoliciesMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisDatasetPolicies>>, TError,ReplaceAnalysisDatasetPoliciesMutationVariables, TContext> => {
+
+const mutationKey = getReplaceAnalysisDatasetPoliciesMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceAnalysisDatasetPolicies>>, ReplaceAnalysisDatasetPoliciesMutationVariables> = (props) => {
+          const {datasetId,data} = props ?? {};
+
+          return  replaceAnalysisDatasetPolicies(datasetId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceAnalysisDatasetPoliciesMutationResult = NonNullable<Awaited<ReturnType<typeof replaceAnalysisDatasetPolicies>>>
+    export type ReplaceAnalysisDatasetPoliciesMutationBody = DatasetPolicyReplace
+    export type ReplaceAnalysisDatasetPoliciesMutationError = ErrorResponse
+    export type ReplaceAnalysisDatasetPoliciesMutationVariables = {datasetId: string;data: DatasetPolicyReplace}
+
+    /** @summary 替换数据集五级授权策略（含行级业务范围、字段策略与模型访问档位） */
+export const useReplaceAnalysisDatasetPolicies = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisDatasetPolicies>>, TError,ReplaceAnalysisDatasetPoliciesMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceAnalysisDatasetPolicies>>,
+        TError,
+        ReplaceAnalysisDatasetPoliciesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReplaceAnalysisDatasetPoliciesMutationOptions(options), queryClient);
+    }
+    export type listAnalysisProjectsResponse200 = {
+  data: AnalysisProjectList
+  status: 200
+}
+
+export type listAnalysisProjectsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisProjectsResponseSuccess = (listAnalysisProjectsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisProjectsResponseError = (listAnalysisProjectsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisProjectsResponse = (listAnalysisProjectsResponseSuccess | listAnalysisProjectsResponseError)
+
+export const getListAnalysisProjectsUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/projects`
+}
+
+/**
+ * @summary 查看我参与的分析项目
+ */
+export const listAnalysisProjects = async ( options?: RequestInit): Promise<listAnalysisProjectsResponse> => {
+
+  return apiFetch<listAnalysisProjectsResponse>(getListAnalysisProjectsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisProjectsQueryKey = () => {
+    return [
+    `/api/v1/tenant/analysis/projects`
+    ] as const;
+    }
+
+
+export const getListAnalysisProjectsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisProjects>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisProjects>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisProjectsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisProjects>>> = ({ signal }) => listAnalysisProjects({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisProjects>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisProjectsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisProjects>>>
+export type ListAnalysisProjectsQueryError = ErrorResponse
+
+
+/** @summary 查看我参与的分析项目 */
+export function useListAnalysisProjects<TData = Awaited<ReturnType<typeof listAnalysisProjects>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisProjects>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisProjects>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisProjects>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看我参与的分析项目 */
+export function useListAnalysisProjects<TData = Awaited<ReturnType<typeof listAnalysisProjects>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisProjects>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisProjects>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisProjects>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看我参与的分析项目 */
+export function useListAnalysisProjects<TData = Awaited<ReturnType<typeof listAnalysisProjects>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisProjects>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看我参与的分析项目 */
+export function useListAnalysisProjects<TData = Awaited<ReturnType<typeof listAnalysisProjects>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisProjects>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisProjectsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type createAnalysisProjectResponse200 = {
+  data: AnalysisProjectChange
+  status: 200
+}
+
+export type createAnalysisProjectResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type createAnalysisProjectResponseSuccess = (createAnalysisProjectResponse200) & {
+  headers: Headers;
+};
+export type createAnalysisProjectResponseError = (createAnalysisProjectResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAnalysisProjectResponse = (createAnalysisProjectResponseSuccess | createAnalysisProjectResponseError)
+
+export const getCreateAnalysisProjectUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/projects`
+}
+
+/**
+ * @summary 创建分析项目并配置初始成员角色
+ */
+export const createAnalysisProject = async (analysisProjectCreate: AnalysisProjectCreate, options?: RequestInit): Promise<createAnalysisProjectResponse> => {
+
+  return apiFetch<createAnalysisProjectResponse>(getCreateAnalysisProjectUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisProjectCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateAnalysisProjectMutationKey = () => ['createAnalysisProject'] as const;
+
+export const getCreateAnalysisProjectMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisProject>>, TError,CreateAnalysisProjectMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAnalysisProject>>, TError,CreateAnalysisProjectMutationVariables, TContext> => {
+
+const mutationKey = getCreateAnalysisProjectMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnalysisProject>>, CreateAnalysisProjectMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAnalysisProject(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnalysisProjectMutationResult = NonNullable<Awaited<ReturnType<typeof createAnalysisProject>>>
+    export type CreateAnalysisProjectMutationBody = AnalysisProjectCreate
+    export type CreateAnalysisProjectMutationError = ErrorResponse
+    export type CreateAnalysisProjectMutationVariables = {data: AnalysisProjectCreate}
+
+    /** @summary 创建分析项目并配置初始成员角色 */
+export const useCreateAnalysisProject = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisProject>>, TError,CreateAnalysisProjectMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnalysisProject>>,
+        TError,
+        CreateAnalysisProjectMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAnalysisProjectMutationOptions(options), queryClient);
+    }
+    export type getAnalysisProjectResponse200 = {
+  data: AnalysisProjectItem
+  status: 200
+}
+
+export type getAnalysisProjectResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisProjectResponseSuccess = (getAnalysisProjectResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisProjectResponseError = (getAnalysisProjectResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisProjectResponse = (getAnalysisProjectResponseSuccess | getAnalysisProjectResponseError)
+
+export const getGetAnalysisProjectUrl = (projectId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/projects/${projectId}`
+}
+
+/**
+ * @summary 查看单个分析项目详情与成员列表
+ */
+export const getAnalysisProject = async (projectId: string, options?: RequestInit): Promise<getAnalysisProjectResponse> => {
+
+  return apiFetch<getAnalysisProjectResponse>(getGetAnalysisProjectUrl(projectId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisProjectQueryKey = (projectId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/projects/${projectId}`
+    ] as const;
+    }
+
+
+export const getGetAnalysisProjectQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisProject>>, TError = ErrorResponse>(projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProject>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisProjectQueryKey(projectId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisProject>>> = ({ signal }) => getAnalysisProject(projectId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: projectId !== null && projectId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProject>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisProjectQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisProject>>>
+export type GetAnalysisProjectQueryError = ErrorResponse
+
+
+/** @summary 查看单个分析项目详情与成员列表 */
+export function useGetAnalysisProject<TData = Awaited<ReturnType<typeof getAnalysisProject>>, TError = ErrorResponse>(
+ projectId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProject>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisProject>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisProject>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个分析项目详情与成员列表 */
+export function useGetAnalysisProject<TData = Awaited<ReturnType<typeof getAnalysisProject>>, TError = ErrorResponse>(
+ projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProject>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisProject>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisProject>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个分析项目详情与成员列表 */
+export function useGetAnalysisProject<TData = Awaited<ReturnType<typeof getAnalysisProject>>, TError = ErrorResponse>(
+ projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProject>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个分析项目详情与成员列表 */
+export function useGetAnalysisProject<TData = Awaited<ReturnType<typeof getAnalysisProject>>, TError = ErrorResponse>(
+ projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProject>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisProjectQueryOptions(projectId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type updateAnalysisProjectResponse200 = {
+  data: AnalysisProjectChange
+  status: 200
+}
+
+export type updateAnalysisProjectResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type updateAnalysisProjectResponseSuccess = (updateAnalysisProjectResponse200) & {
+  headers: Headers;
+};
+export type updateAnalysisProjectResponseError = (updateAnalysisProjectResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateAnalysisProjectResponse = (updateAnalysisProjectResponseSuccess | updateAnalysisProjectResponseError)
+
+export const getUpdateAnalysisProjectUrl = (projectId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/projects/${projectId}`
+}
+
+/**
+ * @summary 修改分析项目名称、说明或归档状态
+ */
+export const updateAnalysisProject = async (projectId: string,
+    analysisProjectUpdate: AnalysisProjectUpdate, options?: RequestInit): Promise<updateAnalysisProjectResponse> => {
+
+  return apiFetch<updateAnalysisProjectResponse>(getUpdateAnalysisProjectUrl(projectId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisProjectUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateAnalysisProjectMutationKey = () => ['updateAnalysisProject'] as const;
+
+export const getUpdateAnalysisProjectMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisProject>>, TError,UpdateAnalysisProjectMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisProject>>, TError,UpdateAnalysisProjectMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAnalysisProjectMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAnalysisProject>>, UpdateAnalysisProjectMutationVariables> = (props) => {
+          const {projectId,data} = props ?? {};
+
+          return  updateAnalysisProject(projectId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAnalysisProjectMutationResult = NonNullable<Awaited<ReturnType<typeof updateAnalysisProject>>>
+    export type UpdateAnalysisProjectMutationBody = AnalysisProjectUpdate
+    export type UpdateAnalysisProjectMutationError = ErrorResponse
+    export type UpdateAnalysisProjectMutationVariables = {projectId: string;data: AnalysisProjectUpdate}
+
+    /** @summary 修改分析项目名称、说明或归档状态 */
+export const useUpdateAnalysisProject = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisProject>>, TError,UpdateAnalysisProjectMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAnalysisProject>>,
+        TError,
+        UpdateAnalysisProjectMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAnalysisProjectMutationOptions(options), queryClient);
+    }
+    export type replaceAnalysisProjectMembersResponse200 = {
+  data: AnalysisProjectChange
+  status: 200
+}
+
+export type replaceAnalysisProjectMembersResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type replaceAnalysisProjectMembersResponseSuccess = (replaceAnalysisProjectMembersResponse200) & {
+  headers: Headers;
+};
+export type replaceAnalysisProjectMembersResponseError = (replaceAnalysisProjectMembersResponseDefault) & {
+  headers: Headers;
+};
+
+export type replaceAnalysisProjectMembersResponse = (replaceAnalysisProjectMembersResponseSuccess | replaceAnalysisProjectMembersResponseError)
+
+export const getReplaceAnalysisProjectMembersUrl = (projectId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/projects/${projectId}/members`
+}
+
+/**
+ * @summary 替换分析项目成员与角色
+ */
+export const replaceAnalysisProjectMembers = async (projectId: string,
+    analysisProjectMembersReplace: AnalysisProjectMembersReplace, options?: RequestInit): Promise<replaceAnalysisProjectMembersResponse> => {
+
+  return apiFetch<replaceAnalysisProjectMembersResponse>(getReplaceAnalysisProjectMembersUrl(projectId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisProjectMembersReplace)
+  }
+);}
+
+
+
+
+
+export const getReplaceAnalysisProjectMembersMutationKey = () => ['replaceAnalysisProjectMembers'] as const;
+
+export const getReplaceAnalysisProjectMembersMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisProjectMembers>>, TError,ReplaceAnalysisProjectMembersMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisProjectMembers>>, TError,ReplaceAnalysisProjectMembersMutationVariables, TContext> => {
+
+const mutationKey = getReplaceAnalysisProjectMembersMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceAnalysisProjectMembers>>, ReplaceAnalysisProjectMembersMutationVariables> = (props) => {
+          const {projectId,data} = props ?? {};
+
+          return  replaceAnalysisProjectMembers(projectId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceAnalysisProjectMembersMutationResult = NonNullable<Awaited<ReturnType<typeof replaceAnalysisProjectMembers>>>
+    export type ReplaceAnalysisProjectMembersMutationBody = AnalysisProjectMembersReplace
+    export type ReplaceAnalysisProjectMembersMutationError = ErrorResponse
+    export type ReplaceAnalysisProjectMembersMutationVariables = {projectId: string;data: AnalysisProjectMembersReplace}
+
+    /** @summary 替换分析项目成员与角色 */
+export const useReplaceAnalysisProjectMembers = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisProjectMembers>>, TError,ReplaceAnalysisProjectMembersMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceAnalysisProjectMembers>>,
+        TError,
+        ReplaceAnalysisProjectMembersMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReplaceAnalysisProjectMembersMutationOptions(options), queryClient);
     }
     export type renameAnalysisDatasetResponse200 = {
   data: DatasetChange
@@ -732,20 +1469,27 @@ export type listAnalysisCanvasesResponseError = (listAnalysisCanvasesResponseDef
 
 export type listAnalysisCanvasesResponse = (listAnalysisCanvasesResponseSuccess | listAnalysisCanvasesResponseError)
 
-export const getListAnalysisCanvasesUrl = () => {
+export const getListAnalysisCanvasesUrl = (params?: ListAnalysisCanvasesParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/tenant/analysis/canvases`
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/canvases?${stringifiedParams}` : `/api/v1/tenant/analysis/canvases`
 }
 
 /**
  * @summary 查看画布与配方
  */
-export const listAnalysisCanvases = async ( options?: RequestInit): Promise<listAnalysisCanvasesResponse> => {
+export const listAnalysisCanvases = async (params?: ListAnalysisCanvasesParams, options?: RequestInit): Promise<listAnalysisCanvasesResponse> => {
 
-  return apiFetch<listAnalysisCanvasesResponse>(getListAnalysisCanvasesUrl(),
+  return apiFetch<listAnalysisCanvasesResponse>(getListAnalysisCanvasesUrl(params),
   {
     ...options,
     method: 'GET'
@@ -758,23 +1502,23 @@ export const listAnalysisCanvases = async ( options?: RequestInit): Promise<list
 
 
 
-export const getListAnalysisCanvasesQueryKey = () => {
+export const getListAnalysisCanvasesQueryKey = (params?: ListAnalysisCanvasesParams,) => {
     return [
-    `/api/v1/tenant/analysis/canvases`
+    `/api/v1/tenant/analysis/canvases`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListAnalysisCanvasesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
+export const getListAnalysisCanvasesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(params?: ListAnalysisCanvasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
 ) => {
 
 const {query: queryOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListAnalysisCanvasesQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisCanvasesQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisCanvases>>> = ({ signal }) => listAnalysisCanvases({ signal });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisCanvases>>> = ({ signal }) => listAnalysisCanvases(params, { signal });
 
 
 
@@ -789,7 +1533,7 @@ export type ListAnalysisCanvasesQueryError = ErrorResponse
 
 /** @summary 查看画布与配方 */
 export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>> & Pick<
+ params: undefined |  ListAnalysisCanvasesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAnalysisCanvases>>,
           TError,
@@ -800,7 +1544,7 @@ export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAn
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /** @summary 查看画布与配方 */
 export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>> & Pick<
+ params?: ListAnalysisCanvasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAnalysisCanvases>>,
           TError,
@@ -811,16 +1555,16 @@ export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAn
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /** @summary 查看画布与配方 */
 export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
+ params?: ListAnalysisCanvasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /** @summary 查看画布与配方 */
 export function useListAnalysisCanvases<TData = Awaited<ReturnType<typeof listAnalysisCanvases>>, TError = ErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
+ params?: ListAnalysisCanvasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvases>>, TError, TData>>, }
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListAnalysisCanvasesQueryOptions(options)
+  const queryOptions = getListAnalysisCanvasesQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

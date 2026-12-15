@@ -22,6 +22,7 @@ export interface CanvasItem {
   parameters?: Parameter[];
   python_provenance: CanvasItemPythonProvenance;
   id: string;
+  project_id?: string | null;
   version: number;
   updated_at: string;
   confirmations: CanvasItemConfirmations;

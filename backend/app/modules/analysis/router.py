@@ -55,8 +55,157 @@ async def review_proposal(
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_READ),
     responses=contract_examples(DatasetList(items=[], can_manage=True)),
 )
-async def list_datasets(ctx: TenantContextDep, db: TenantWriteSession, platform: PlatformSessionDep) -> DatasetList:
-    return await service.list_datasets(ctx, db, platform)
+async def list_datasets(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+) -> DatasetList:
+    return await service.list_datasets(ctx, db, platform, project_id=project_id)
+
+
+@router.get(
+    "/datasets/{dataset_id}/policies",
+    operation_id="listAnalysisDatasetPolicies",
+    summary="查看数据集五级授权策略",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(
+        dto.DatasetPolicyList(
+            dataset_id=UUID(int=1),
+            version=1,
+            scope_migration_status=dto.DatasetScopeMigrationStatus.NOT_APPLICABLE,
+            items=[],
+        )
+    ),
+)
+async def list_dataset_policies(
+    dataset_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.DatasetPolicyList:
+    return await service.list_dataset_policies(ctx, db, platform, dataset_id)
+
+
+@router.put(
+    "/datasets/{dataset_id}/policies",
+    operation_id="replaceAnalysisDatasetPolicies",
+    summary="替换数据集五级授权策略（含行级业务范围、字段策略与模型访问档位）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(_CHANGE),
+)
+async def replace_dataset_policies(
+    dataset_id: UUID,
+    payload: dto.DatasetPolicyReplace,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> DatasetChange:
+    return await service.replace_dataset_policies(ctx, db, platform, dataset_id, payload, clock)
+
+
+_PROJECT_CHANGE = dto.AnalysisProjectChange(id=UUID(int=1), version=1)
+
+
+@router.get(
+    "/projects",
+    operation_id="listAnalysisProjects",
+    summary="查看我参与的分析项目",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(dto.AnalysisProjectList(items=[], can_create=True)),
+)
+async def list_projects(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.AnalysisProjectList:
+    return await service.list_projects(ctx, db, platform)
+
+
+@router.post(
+    "/projects",
+    operation_id="createAnalysisProject",
+    summary="创建分析项目并配置初始成员角色",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_PROJECT_CHANGE),
+)
+async def create_project(
+    payload: dto.AnalysisProjectCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.AnalysisProjectChange:
+    return await service.create_project(ctx, db, platform, payload, clock)
+
+
+@router.get(
+    "/projects/{project_id}",
+    operation_id="getAnalysisProject",
+    summary="查看单个分析项目详情与成员列表",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(
+        dto.AnalysisProjectItem.model_validate(
+            {
+                "id": UUID(int=1, version=4),
+                "name": "市场价格分析",
+                "description": None,
+                "status": "active",
+                "version": 1,
+                "my_role": "owner",
+                "can_edit": True,
+                "can_manage_members": True,
+                "members": [],
+                "created_at": "2026-12-15T00:00:00Z",
+                "updated_at": "2026-12-15T00:00:00Z",
+            }
+        )
+    ),
+)
+async def get_project(
+    project_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.AnalysisProjectItem:
+    return await service.get_project(ctx, db, platform, project_id)
+
+
+@router.patch(
+    "/projects/{project_id}",
+    operation_id="updateAnalysisProject",
+    summary="修改分析项目名称、说明或归档状态",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_PROJECT_CHANGE),
+)
+async def update_project(
+    project_id: UUID,
+    payload: dto.AnalysisProjectUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.AnalysisProjectChange:
+    return await service.update_project(ctx, db, platform, project_id, payload, clock)
+
+
+@router.put(
+    "/projects/{project_id}/members",
+    operation_id="replaceAnalysisProjectMembers",
+    summary="替换分析项目成员与角色",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_PROJECT_CHANGE),
+)
+async def replace_project_members(
+    project_id: UUID,
+    payload: dto.AnalysisProjectMembersReplace,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> dto.AnalysisProjectChange:
+    return await service.replace_project_members(ctx, db, platform, project_id, payload, clock)
 
 
 @router.post(
@@ -135,8 +284,14 @@ _CANVAS_CHANGE = dto.CanvasChange(id=UUID(int=1), version=1)
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
     responses=contract_examples(dto.CanvasList(items=[])),
 )
-async def list_canvases(ctx: TenantContextDep, db: TenantWriteSession, platform: PlatformSessionDep) -> dto.CanvasList:
-    return await service.canvases(ctx, db, platform)
+async def list_canvases(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> dto.CanvasList:
+    return await service.canvases(ctx, db, platform, project_id=project_id, standalone_only=standalone_only)
 
 
 @router.get(
