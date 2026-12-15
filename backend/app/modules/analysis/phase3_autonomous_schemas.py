@@ -1,0 +1,260 @@
+"""第三阶段有界预算 AI 自主探索、可关闭主动洞察与预算看板数据契约（Q19 / Q25 / Q44 / Q54）。
+
+不注册为 AI 工具：本模块仅为数据结构与入参校验契约，供自主探索服务层与路由层共用。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.db.tenant.analysis import DatasetModelAccessLevel
+
+FindingCategory = Literal[
+    "fact",
+    "statistical_finding",
+    "hypothesis",
+    "recommendation",
+    "limitation",
+]
+FindingConfidence = Literal["high", "medium", "low"]
+AutonomousTaskMode = Literal["autonomous", "proactive_insight"]
+AutonomousTaskStatus = Literal[
+    "running",
+    "paused",
+    "completed",
+    "stopped",
+    "budget_exhausted",
+    "failed",
+]
+AutonomousStepStatus = Literal["completed", "undone", "blocked", "failed"]
+AutonomousActionKind = Literal[
+    "profile_schema",
+    "add_summary",
+    "add_anomaly_check",
+    "add_forecast",
+    "synthesize_findings",
+]
+
+
+class _StrictAutonomousSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class AutonomousFindingItem(_StrictAutonomousSchema):
+    """结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。"""
+
+    category: FindingCategory = Field(
+        description="认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation"
+    )
+    title: Annotated[str, Field(min_length=1, max_length=120)] = Field(description="发现简短标题")
+    detail: Annotated[str, Field(min_length=1, max_length=1000)] = Field(description="发现详细说明")
+    evidence_node_id: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
+        default=None,
+        description="关联的工作副本画布节点标识（无对应节点时可为空）",
+    )
+    confidence: FindingConfidence = Field(description="可信度等级：high / medium / low")
+
+    @field_validator("title", "detail", mode="before")
+    @classmethod
+    def _strip_required_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("evidence_node_id", mode="before")
+    @classmethod
+    def _strip_optional_node_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class StartAutonomousTaskRequest(_StrictAutonomousSchema):
+    """发起有界预算 AI 自主探索或主动洞察任务请求。"""
+
+    canvas_id: UUID = Field(description="作为基线的正式画布标识（任务仅拷贝至独立工作副本，绝不覆写正式画布）")
+    goal: Annotated[str, Field(min_length=1, max_length=1000)] = Field(description="探索目标或待核查问题")
+    mode: AutonomousTaskMode = Field(default="autonomous", description="运行模式：autonomous 或 proactive_insight")
+    max_steps: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        strict=True,
+        description="可选步数上限（留空采用租户配置上限，不得超过租户上限）",
+    )
+    token_budget: int | None = Field(
+        default=None,
+        ge=1000,
+        le=500000,
+        strict=True,
+        description="可选令牌预算上限（留空采用租户配置上限，不得超过租户上限）",
+    )
+
+    @field_validator("goal", mode="before")
+    @classmethod
+    def _strip_goal(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class StepAutonomousTaskRequest(_StrictAutonomousSchema):
+    """推进单步自主探索工作副本请求。"""
+
+    instruction: Annotated[str, Field(max_length=500)] | None = Field(
+        default=None,
+        description="可选补充指令（引导当前探索步骤侧重点）",
+    )
+    action_kind: AutonomousActionKind | None = Field(
+        default=None,
+        description="可选显式指定探索动作类型；留空时按任务进度确定性选择下一步",
+    )
+
+    @field_validator("instruction", mode="before")
+    @classmethod
+    def _strip_instruction(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class GenerateProactiveInsightsRequest(_StrictAutonomousSchema):
+    """触发画布主动洞察请求（租户关闭主动洞察时必须 403 阻断）。"""
+
+    goal: Annotated[str, Field(min_length=1, max_length=1000)] | None = Field(
+        default=None,
+        description="可选洞察关注主题；留空时按画布当前结构执行默认巡检",
+    )
+    max_steps: int | None = Field(default=None, ge=1, le=20, strict=True)
+    token_budget: int | None = Field(default=None, ge=1000, le=500000, strict=True)
+
+    @field_validator("goal", mode="before")
+    @classmethod
+    def _strip_optional_goal(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class AutonomousStepItem(_StrictAutonomousSchema):
+    """单个自主探索步骤的工作副本前后快照与核查证据。"""
+
+    id: UUID
+    task_id: UUID
+    step_no: int = Field(ge=1)
+    action_kind: str
+    status: AutonomousStepStatus
+    summary: str
+    plan_before_json: dict[str, Any]
+    plan_after_json: dict[str, Any]
+    evidence_json: dict[str, Any]
+    tokens_used: int = Field(ge=0)
+    created_at: datetime
+
+
+class AutonomousTaskItem(_StrictAutonomousSchema):
+    """自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。"""
+
+    id: UUID
+    canvas_id: UUID
+    project_id: UUID | None = None
+    goal: str
+    mode: AutonomousTaskMode
+    status: AutonomousTaskStatus
+    max_steps: int = Field(ge=1)
+    used_steps: int = Field(ge=0)
+    remaining_steps: int = Field(ge=0)
+    token_budget: int = Field(ge=1000)
+    used_tokens: int = Field(ge=0)
+    remaining_tokens: int = Field(ge=0)
+    estimated_cost_micro_usd: int = Field(ge=0)
+    model_access_level_ceiling: DatasetModelAccessLevel
+    working_plan_json: dict[str, Any]
+    base_canvas_version: int = Field(ge=1)
+    findings: list[AutonomousFindingItem] = Field(default_factory=list)
+    applied_to_draft: bool = False
+    owner_employee_id: UUID
+    version: int = Field(ge=1)
+    steps: list[AutonomousStepItem] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None = None
+
+
+class AutonomousTaskListResponse(_StrictAutonomousSchema):
+    """自主探索任务列表响应。"""
+
+    items: list[AutonomousTaskItem]
+    total: int = Field(ge=0)
+
+
+class ApplyAutonomousDraftResponse(_StrictAutonomousSchema):
+    """将自主探索工作副本写入调用者个人草稿的结果响应（绝不修改正式画布）。"""
+
+    task_id: UUID
+    canvas_id: UUID
+    draft_revision: UUID
+    applied_to_draft: bool = True
+    working_plan_json: dict[str, Any]
+    task: AutonomousTaskItem
+
+
+class AutonomousBudgetSummaryResponse(_StrictAutonomousSchema):
+    """AI 自主探索与主动洞察预算看板汇总响应（Q54）。"""
+
+    max_steps_limit: int = Field(ge=1, description="当前租户生效的单任务最大步数上限")
+    token_budget_limit: int = Field(ge=1000, description="当前租户生效的单任务令牌预算上限")
+    proactive_insights_disabled: bool = Field(description="当前租户是否已关闭主动分析洞察")
+    project_id: UUID | None = None
+    canvas_id: UUID | None = None
+    total_tasks: int = Field(ge=0)
+    running_tasks: int = Field(ge=0)
+    paused_tasks: int = Field(ge=0)
+    completed_tasks: int = Field(ge=0)
+    stopped_tasks: int = Field(ge=0)
+    budget_exhausted_tasks: int = Field(ge=0)
+    failed_tasks: int = Field(ge=0)
+    total_used_steps: int = Field(ge=0)
+    total_used_tokens: int = Field(ge=0)
+    total_estimated_cost_micro_usd: int = Field(ge=0)
+    personal_used_steps: int = Field(ge=0)
+    personal_used_tokens: int = Field(ge=0)
+    personal_estimated_cost_micro_usd: int = Field(ge=0)
+    personal_running_tasks: int = Field(ge=0)
+    personal_completed_tasks: int = Field(ge=0)
+
+
+class ProactiveInsightsResponse(_StrictAutonomousSchema):
+    """可关闭主动分析洞察查询/触发响应（Q44）。"""
+
+    disabled: bool
+    canvas_id: UUID
+    findings: list[AutonomousFindingItem] = Field(default_factory=list)
+    task_id: UUID | None = None
+
+
+__all__ = [
+    "ApplyAutonomousDraftResponse",
+    "AutonomousActionKind",
+    "AutonomousBudgetSummaryResponse",
+    "AutonomousFindingItem",
+    "AutonomousStepItem",
+    "AutonomousStepStatus",
+    "AutonomousTaskItem",
+    "AutonomousTaskListResponse",
+    "AutonomousTaskMode",
+    "AutonomousTaskStatus",
+    "FindingCategory",
+    "FindingConfidence",
+    "GenerateProactiveInsightsRequest",
+    "ProactiveInsightsResponse",
+    "StartAutonomousTaskRequest",
+    "StepAutonomousTaskRequest",
+]
