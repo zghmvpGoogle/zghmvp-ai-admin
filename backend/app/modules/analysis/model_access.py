@@ -227,13 +227,24 @@ def _policy_ceiling(sources: Sequence[SourceAccessInput], *, purpose: ModelAcces
     return min_model_access_level(*levels)
 
 
-def _tenant_allowed_ceiling(
+def _tenant_allowed_set(
     allowed_levels: Collection[DatasetModelAccessLevel] | None,
-) -> DatasetModelAccessLevel:
+) -> frozenset[DatasetModelAccessLevel]:
     if allowed_levels is None:
-        return DatasetModelAccessLevel.DETAIL
-    non_none = [lvl for lvl in allowed_levels if lvl is not DatasetModelAccessLevel.NONE]
-    return max_model_access_level(*non_none) if non_none else DatasetModelAccessLevel.NONE
+        return frozenset(DatasetModelAccessLevel)
+    return frozenset(allowed_levels)
+
+
+def _highest_allowed_within(
+    cap: DatasetModelAccessLevel,
+    allowed_set: frozenset[DatasetModelAccessLevel],
+) -> DatasetModelAccessLevel:
+    eligible = [
+        lvl
+        for lvl in allowed_set
+        if lvl is not DatasetModelAccessLevel.NONE and MODEL_ACCESS_RANK[lvl] <= MODEL_ACCESS_RANK[cap]
+    ]
+    return max_model_access_level(*eligible) if eligible else DatasetModelAccessLevel.NONE
 
 
 def resolve_effective_model_access(
@@ -244,11 +255,11 @@ def resolve_effective_model_access(
     requested_level: DatasetModelAccessLevel | None = None,
     tenant_allowed_levels: Collection[DatasetModelAccessLevel] | None = None,
 ) -> EffectiveModelAccessDecision:
-    """四档模型数据访问统一交集判定器（已授权内默认生效、最小必要原则、未授权/无策略默认 none）。"""
+    """四档模型数据访问统一交集判定器（已授权内默认生效、最小必要原则、按集合精确成员拦截配置缺口）。"""
     required = required_level_for_purpose(purpose, requested_level=requested_level)
-    tenant_cap = _tenant_allowed_ceiling(tenant_allowed_levels)
+    allowed_set = _tenant_allowed_set(tenant_allowed_levels)
     model_level = (
-        min_model_access_level(candidate.tenant_max_level, tenant_cap)
+        _highest_allowed_within(candidate.tenant_max_level, allowed_set)
         if candidate.tenant_authorized
         else DatasetModelAccessLevel.NONE
     )
@@ -320,6 +331,25 @@ def resolve_effective_model_access(
             used_model_id=None,
             denied_reason=reason,
             denied_message=msg,
+        )
+
+    # 严格按实际发送档做集合成员校验：若租户档位子集存在缺口（如 schema,detail 移除了 summary），
+    # 绝不得用更高档位 detail 反向放行已移除的 summary 档（主备模型一律零调用）。
+    if required not in allowed_set:
+        req_zh = model_access_label_zh(required)
+        reason = "fallback_tenant_tier_not_allowed" if candidate.is_backup else "tenant_tier_not_allowed"
+        return EffectiveModelAccessDecision(
+            allowed=False,
+            effective_level=DatasetModelAccessLevel.NONE,
+            ceiling_level=ceiling,
+            required_level=required,
+            model_level=model_level,
+            policy_level=policy_level,
+            source_purpose_cap=src_purpose_cap,
+            requires_per_call_prompt=False,
+            used_model_id=None,
+            denied_reason=reason,
+            denied_message=f"当前租户未开放「{req_zh}」模型数据访问档位，已停止发送",
         )
 
     # 最小必要原则：在交集允许范围内仅按任务所需最小档位生效，且在已授权范围内默认生效（无需逐次弹窗）。

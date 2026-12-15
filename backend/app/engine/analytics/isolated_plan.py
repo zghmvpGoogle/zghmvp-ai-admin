@@ -50,6 +50,7 @@ class Source(Strict):
     scope_kind: ScopeKind = "department_domain"
     combine_allowed: bool = True
     cross_source_combine: bool = False
+    code_allowed: bool = True
     restricted: bool = False
 
 

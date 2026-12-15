@@ -76,6 +76,7 @@ class Execution:
                         view.scope_kind,
                         view.combine_allowed,
                         view.cross_source_combine,
+                        view.code_allowed,
                         view.restricted,
                     )
                     for identifier, view in sorted(views.items())

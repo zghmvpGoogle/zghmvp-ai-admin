@@ -309,7 +309,7 @@ def test_persistent_file_dual_branch_golden_evidence_preview_and_column_order_in
                                 "row_scope_mode": "all_rows",
                                 "row_scope_config": {},
                                 "field_policies": {},
-                                "allowed_operations": ["read", "run", "edit"],
+                                "allowed_operations": ["read", "run", "edit", "code"],
                                 "model_access_level": "summary",
                             },
                             {
@@ -320,7 +320,7 @@ def test_persistent_file_dual_branch_golden_evidence_preview_and_column_order_in
                                 "row_scope_mode": "all_rows",
                                 "row_scope_config": {},
                                 "field_policies": {},
-                                "allowed_operations": ["read", "run"],
+                                "allowed_operations": ["read", "run", "code"],
                                 "model_access_level": "summary",
                             },
                         ],
@@ -560,6 +560,19 @@ def test_persistent_file_dual_branch_golden_evidence_preview_and_column_order_in
                             {"index": 3, "name": "城市", "kind": "dimension"},
                             {"index": 4, "name": "采集编号", "kind": "dimension"},
                         ],
+                        "policies": [
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(admin_emp_id),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "row_scope_config": {},
+                                "field_policies": {},
+                                "allowed_operations": ["read", "run", "edit", "code", "export"],
+                                "model_access_level": "summary",
+                            }
+                        ],
                     },
                 )
                 assert rev_created.status_code == 200, rev_created.text
@@ -732,7 +745,7 @@ def test_departmentless_market_table_evidence_truncation_and_security_rejections
                                     "row_scope_mode": "all_rows",
                                     "row_scope_config": {},
                                     "field_policies": {},
-                                    "allowed_operations": ["read", "run"],
+                                    "allowed_operations": ["read", "run", "code"],
                                     "model_access_level": "summary",
                                 }
                             ],

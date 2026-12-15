@@ -438,6 +438,10 @@ async def list_dataset_policies(
     dataset = await db.get(AnalysisDataset, dataset_id)
     if dataset is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    if dataset.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=dataset.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
     definition = dto.DatasetDefinition.model_validate(dataset.definition)
     if (definition.external is not None or dataset.source_id is not None) and not has_permission(
         ctx, DATA_SOURCE_MANAGE
@@ -497,6 +501,12 @@ async def replace_dataset_policies(
     dataset = await db.get(AnalysisDataset, dataset_id, with_for_update=True)
     if dataset is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    if dataset.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=dataset.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        if not proj.can_edit_assets:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许修改数据集策略")
     if dataset.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请刷新后重试")
 

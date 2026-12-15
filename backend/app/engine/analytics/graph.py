@@ -56,6 +56,7 @@ class PortState:
     scope_kind: ScopeKind = "department_domain"
     combine_allowed: bool = True
     cross_source_combine: bool = False
+    code_allowed: bool = True
     restricted: bool = False
 
     @property
@@ -93,6 +94,7 @@ class PortState:
             scope_kind=view.scope_kind,
             combine_allowed=view.combine_allowed,
             cross_source_combine=view.cross_source_combine,
+            code_allowed=view.code_allowed,
             restricted=view.restricted,
         )
 
@@ -105,6 +107,7 @@ class PortState:
             or (self.restricted and not state.view.restricted)
             or (not self.combine_allowed and state.view.combine_allowed)
             or (not self.cross_source_combine and state.view.cross_source_combine)
+            or (not self.code_allowed and state.view.code_allowed)
         ):
             raise ValueError("不能改变涉人来源或解除保护")
         return replace(
@@ -117,6 +120,7 @@ class PortState:
             scope_kind=state.view.scope_kind,
             combine_allowed=self.combine_allowed and state.view.combine_allowed,
             cross_source_combine=self.cross_source_combine and state.view.cross_source_combine,
+            code_allowed=self.code_allowed and state.view.code_allowed,
             restricted=self.restricted or state.view.restricted,
         )
 
@@ -144,6 +148,8 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
                 upstream.shape.view.partition(node.config.groups)
             except ValueError:
                 return "partition_not_department", "groups"
+    if isinstance(node, SqlNode | PythonNode) and not upstream.code_allowed:
+        return "code_forbidden", None
     if node.info.requires_grouped and upstream.grain != "group":
         return "requires_grouped", None
     return None
@@ -160,6 +166,7 @@ class Combination:
     scope_kind: ScopeKind = "department_domain"
     combine_allowed: bool = True
     cross_source_combine: bool = False
+    code_allowed: bool = True
     restricted: bool = False
 
     def propagate(self, left: PortState, shape: State) -> PortState:
@@ -181,6 +188,7 @@ class Combination:
             scope_kind=self.scope_kind,
             combine_allowed=self.combine_allowed,
             cross_source_combine=self.cross_source_combine,
+            code_allowed=self.code_allowed,
             restricted=self.restricted or left.restricted,
         )
 
@@ -214,6 +222,7 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
             scope_kind="department_domain",
             combine_allowed=False,
             cross_source_combine=False,
+            code_allowed=left.code_allowed and inputs[1].code_allowed,
             restricted=left.restricted or inputs[1].restricted,
         )
     if any(s.person_related for s in inputs):
@@ -221,6 +230,7 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
 
     combine_allowed = all(s.combine_allowed for s in inputs)
     cross_source_combine = all(s.cross_source_combine for s in inputs)
+    code_allowed = all(s.code_allowed for s in inputs)
     restricted = any(s.restricted for s in inputs)
     all_dept = all(s.scope_kind == "department_domain" for s in inputs)
     all_excel = all(s.scope_kind == "local_excel" for s in inputs)
@@ -276,6 +286,7 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
         scope_kind=result_scope_kind,
         combine_allowed=combine_allowed,
         cross_source_combine=cross_source_combine,
+        code_allowed=code_allowed,
         restricted=restricted,
     )
 

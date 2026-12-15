@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from collections.abc import Mapping
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import TenantContext
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
+    access_covers_baseline,
     apply_dataset_row_and_field_policy,
     evaluate_dataset_access,
     evaluate_project_access,
@@ -65,6 +67,7 @@ from app.engine.analytics.nodes import (
     Node,
     PythonNode,
     SourceNode,
+    SqlNode,
     registry,
 )
 from app.engine.analytics.org_match import OrgMatchError
@@ -372,7 +375,8 @@ async def external_view(
         raise AppError(ErrorCode.VALIDATION_FAILED, "涉人外表字段与系统部门列冲突")
     extra_scope_cols: list[str] = []
     if policy_access and not policy_access.uses_legacy_object_grants:
-        for grp in (*policy_access.allowed_row_groups, *policy_access.denied_row_groups):
+        grant_groups = tuple(g.row_scope_group for g in policy_access.policy_grants if g.row_scope_group is not None)
+        for grp in (*policy_access.allowed_row_groups, *policy_access.denied_row_groups, *grant_groups):
             for flt in grp.filters:
                 if (
                     flt.column not in binding.columns
@@ -536,6 +540,7 @@ def _policy_restricted(policy_access: EffectiveDatasetAccess) -> bool:
         policy_access.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY
         or policy_access.hidden_columns
         or policy_access.masked_columns
+        or policy_access.partially_hidden_columns
         or policy_access.denied_row_groups
         or policy_access.denied_department_ids
         or policy_access.allowed_department_ids is not None
@@ -552,6 +557,7 @@ def _input(
     scope_kind: ScopeKind = "department_domain",
     combine_allowed: bool = True,
     cross_source_combine: bool = False,
+    code_allowed: bool = True,
     restricted: bool = False,
 ) -> tuple[View, Limits]:
     measures = frozenset(k for k, v in fields.items() if v == "measure")
@@ -569,6 +575,7 @@ def _input(
             scope_kind=scope_kind,
             combine_allowed=combine_allowed,
             cross_source_combine=cross_source_combine,
+            code_allowed=code_allowed,
             restricted=restricted,
         ), analysis_limits(ctx)
     except ValueError as exc:
@@ -588,6 +595,8 @@ async def _load(
     *,
     structure_only: bool = False,
     project_id: UUID | None = None,
+    policy_override: EffectiveDatasetAccess | None = None,
+    require_code_operation: bool = False,
 ) -> tuple[View, Limits]:
     row = await db.get(AnalysisDataset, dataset_id)
     if row is None or not has_permission(ctx, ANALYSIS_DATASET_READ):
@@ -595,15 +604,18 @@ async def _load(
     definition = DatasetDefinition.model_validate(row.definition)
     kind = definition.kind
     all_cols = all_columns_for_definition(definition)
-    required_op = "read" if structure_only else "run"
-    policy_access = await evaluate_dataset_access(
-        db,
-        ctx=ctx,
-        dataset=row,
-        target_project_id=project_id,
-        required_operation=required_op,
-        all_columns=all_cols,
-    )
+    if policy_override is not None:
+        policy_access = policy_override
+    else:
+        required_op = "read" if structure_only else "run"
+        policy_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=row,
+            target_project_id=project_id,
+            required_operation=required_op,
+            all_columns=all_cols,
+        )
     if not policy_access.allowed:
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
     if policy_access.uses_legacy_object_grants:
@@ -619,6 +631,25 @@ async def _load(
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
     if not readable(ctx, definition, policy_access=policy_access):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
+
+    # 数据集级 code 操作授权核验：非旧对象授权数据集流向 SQL/Python 节点前必须逐源核准 code，
+    # 且仅当 code 策略完整覆盖当前有效行列范围时放行（防止靠分流、改名或跨区交叠绕过）。
+    if policy_access.uses_legacy_object_grants:
+        can_code = True
+    else:
+        can_code = "code" in policy_access.allowed_operations
+        if require_code_operation and not can_code:
+            code_access = await evaluate_dataset_access(
+                db,
+                ctx=ctx,
+                dataset=row,
+                target_project_id=project_id,
+                required_operation="code",
+                all_columns=all_cols,
+            )
+            can_code = code_access.allowed and access_covers_baseline(code_access, policy_access)
+        if require_code_operation and not can_code and not structure_only:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "缺少依赖来源数据集的代码分析权限（code）")
     if binding := definition.external:
         frame, allowed = await external_view(
             ctx,
@@ -646,6 +677,7 @@ async def _load(
                 scope_kind="department_domain",
                 combine_allowed=False,
                 cross_source_combine=False,
+                code_allowed=can_code,
                 restricted=True,
             )
         fields.append(ROW_DEPARTMENT)
@@ -663,6 +695,7 @@ async def _load(
                 scope_kind="business_scope",
                 combine_allowed=can_combine,
                 cross_source_combine=can_combine,
+                code_allowed=can_code,
                 restricted=_policy_restricted(policy_access),
             )
         can_combine = (
@@ -680,6 +713,7 @@ async def _load(
             scope_kind="department_domain",
             combine_allowed=can_combine,
             cross_source_combine=can_cross,
+            code_allowed=can_code,
             restricted=_policy_restricted(policy_access),
         )
 
@@ -716,6 +750,7 @@ async def _load(
             scope_kind="business_scope",
             combine_allowed=can_combine,
             cross_source_combine=can_combine,
+            code_allowed=can_code,
             restricted=_policy_restricted(policy_access),
         )
 
@@ -763,6 +798,7 @@ async def _load(
             scope_kind="department_domain",
             combine_allowed=can_combine,
             cross_source_combine=can_cross,
+            code_allowed=can_code,
             restricted=True if key else _policy_restricted(policy_access),
         )
 
@@ -834,6 +870,7 @@ async def _load(
         scope_kind="department_domain",
         combine_allowed=can_combine,
         cross_source_combine=can_cross,
+        code_allowed=can_code,
         restricted=True if person else _policy_restricted(policy_access),
     )
 
@@ -901,6 +938,26 @@ async def authorized_dependencies(
     return personal
 
 
+def _code_contributing_sources(graph: PlanGraph) -> set[UUID]:
+    """回溯计算流向任一 SQL/Python 代码节点的全部上游数据集编号（穿透分流、改名、组合等任意算子）。"""
+    nodes_by_id = {node.id: node for node in graph.order}
+    todo = [node.id for node in graph.order if isinstance(node, SqlNode | PythonNode)]
+    visited: set[str] = set(todo)
+    dataset_ids: set[UUID] = set()
+    while todo:
+        current_id = todo.pop()
+        for edge in graph.inputs.get(current_id, ()):
+            src_id = edge.source
+            if src_id in visited:
+                continue
+            visited.add(src_id)
+            src_node = nodes_by_id.get(src_id)
+            if isinstance(src_node, DatasetNode):
+                dataset_ids.add(src_node.source_id)
+            todo.append(src_id)
+    return dataset_ids
+
+
 async def authorized_sources(
     ctx: TenantContext,
     db: AsyncSession,
@@ -911,6 +968,7 @@ async def authorized_sources(
     request: dto.Run | None = None,
     clock: UtcClock = utc_now,
     project_id: UUID | None = None,
+    policy_overrides: Mapping[UUID, EffectiveDatasetAccess] | None = None,
 ) -> dict[UUID, View]:
     # 授权始终核对全图，实际读取按执行范围去重。自由本地表格走独立本地域，不触发真实外表取数。
     permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if request else (ANALYSIS_CANVAS_READ,)
@@ -919,6 +977,7 @@ async def authorized_sources(
         raise AppError(ErrorCode.VALIDATION_FAILED, "请仅为本次运行所需的 Excel 节点选择文件")
     if request and sum(map(len, request.excel_inputs.values())) > 16 * 1024**2:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "本次 Excel 输入总量过大，请减少文件或行数")
+    code_sources = _code_contributing_sources(graph)
     views: dict[UUID, View] = {}
     for node in graph.order:
         if isinstance(node, DatasetNode) and node.source_id not in views:
@@ -931,6 +990,8 @@ async def authorized_sources(
                 permissions,
                 structure_only=request is None,
                 project_id=project_id,
+                policy_override=(policy_overrides or {}).get(node.source_id),
+                require_code_operation=node.source_id in code_sources,
             )
         elif isinstance(node, ExcelNode):
             fields: dict[str, Classification] = dict(node.config.columns)
@@ -954,6 +1015,7 @@ async def authorized_sources(
                 scope_kind="local_excel",
                 combine_allowed=True,
                 cross_source_combine=True,
+                code_allowed=True,
                 restricted=False,
             )
     return views

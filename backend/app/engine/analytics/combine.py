@@ -185,6 +185,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
                 dimensions=(*left.view.dimensions, *table.columns[2:]),
                 combine_allowed=False,
                 cross_source_combine=False,
+                code_allowed=left.view.code_allowed and right.view.code_allowed,
                 restricted=left.view.restricted or right.view.restricted,
             )
         )
@@ -196,6 +197,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
     all_excel = all(v.scope_kind == "local_excel" for v in raw_views)
     combine_allowed = all(v.combine_allowed for v in raw_views)
     cross_source_combine = all(v.cross_source_combine for v in raw_views)
+    code_allowed = all(v.code_allowed for v in raw_views)
     restricted = any(v.restricted for v in raw_views)
 
     if all_dept or all_excel:
@@ -234,6 +236,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
                     frame=frame,
                     combine_allowed=combine_allowed,
                     cross_source_combine=cross_source_combine,
+                    code_allowed=code_allowed,
                     restricted=restricted,
                 )
             )
@@ -243,6 +246,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
                 joined,
                 combine_allowed=combine_allowed,
                 cross_source_combine=cross_source_combine,
+                code_allowed=code_allowed,
                 restricted=restricted,
             )
         )
@@ -289,6 +293,7 @@ def combine(node: JoinNode | LookupNode | UnionNode, inputs: list[State], limits
                 scope_kind="business_scope",
                 combine_allowed=combine_allowed,
                 cross_source_combine=cross_source_combine,
+                code_allowed=code_allowed,
                 restricted=restricted,
             )
         )

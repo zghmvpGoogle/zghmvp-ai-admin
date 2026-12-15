@@ -410,17 +410,59 @@ async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> Ana
     row = await db.get(AnalysisDataset, dataset_id, with_for_update=True)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
-    access = await check_object_access(
+    definition = DatasetDefinition.model_validate(row.definition)
+    all_cols = all_columns_for_definition(definition)
+
+    # 1. 项目归属数据集：在行锁内统一重验项目成员写权限与归档状态，严禁撤员、降级或归档后借旧对象身份绕过。
+    if row.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        if not proj.can_edit_assets:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许修改数据集")
+
+    # 2. 五级策略与旧对象授权分流：仅独立旧契约数据集沿用 object_access，其余一律按五级 edit 策略或有效管理权限判定。
+    read_access = await evaluate_dataset_access(
         db,
         ctx=ctx,
-        object_type=DATASET_OBJECT,
-        object_id=row.id,
-        owner_employee_id=row.owner_employee_id,
-        manage_permission=ANALYSIS_DATASET_MANAGE,
+        dataset=row,
+        target_project_id=row.project_id,
+        required_operation="read",
+        all_columns=all_cols,
     )
-    if not access.can_read:
+    if read_access.uses_legacy_object_grants:
+        access = await check_object_access(
+            db,
+            ctx=ctx,
+            object_type=DATASET_OBJECT,
+            object_id=row.id,
+            owner_employee_id=row.owner_employee_id,
+            manage_permission=ANALYSIS_DATASET_MANAGE,
+        )
+        if not access.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        if not access.can_edit or not readable(ctx, definition):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
+        return row
+
+    has_manage = has_permission(ctx, ANALYSIS_DATASET_MANAGE)
+    edit_access = await evaluate_dataset_access(
+        db,
+        ctx=ctx,
+        dataset=row,
+        target_project_id=row.project_id,
+        required_operation="edit",
+        all_columns=all_cols,
+    )
+    if not read_access.allowed and not has_manage:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
-    if not access.can_edit or not readable(ctx, DatasetDefinition.model_validate(row.definition)):
+    if not edit_access.allowed and not has_manage:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
+    is_deptless_or_file = definition.kind == "file" or bool(
+        definition.external and not definition.external.person_related and not definition.external.department_id_column
+    )
+    effective_policy = edit_access if edit_access.allowed else read_access
+    if not readable(ctx, definition, policy_access=effective_policy) and not (has_manage and is_deptless_or_file):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
     return row
 
@@ -475,10 +517,14 @@ async def save(
         if "project_id" in payload.model_fields_set and payload.project_id != row.project_id:
             if row.project_id is not None:
                 old_proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+                if not old_proj.can_read:
+                    raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
                 if not old_proj.can_edit_assets:
                     raise AppError(ErrorCode.PERMISSION_DENIED, "无权将数据集移出原项目")
             if payload.project_id is not None:
                 proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+                if not proj.can_read:
+                    raise AppError(ErrorCode.NOT_FOUND, "目标分析项目不存在或无权访问")
                 if not proj.can_edit_assets:
                     raise AppError(ErrorCode.PERMISSION_DENIED, "无权将数据集归属到目标项目")
             row.project_id = payload.project_id
@@ -488,6 +534,8 @@ async def save(
             raise AppError(ErrorCode.VALIDATION_FAILED, "新数据集不应指定版本")
         if payload.project_id is not None:
             proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+            if not proj.can_read:
+                raise AppError(ErrorCode.NOT_FOUND, "目标分析项目不存在或无权访问")
             if not proj.can_edit_assets:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "无权在目标项目中创建数据集")
         row = AnalysisDataset(id=uuid4(), owner_employee_id=ctx.employee_id, project_id=payload.project_id)
@@ -655,7 +703,11 @@ async def analysis_snapshot_with_access(
                     uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
                     person_related=is_person_related,
                     protected_summary_available=summary_ready,
-                    has_masked_or_hidden_columns=bool(policy_access.masked_columns or policy_access.hidden_columns),
+                    has_masked_or_hidden_columns=bool(
+                        policy_access.masked_columns
+                        or policy_access.hidden_columns
+                        or policy_access.partially_hidden_columns
+                    ),
                 )
             )
             datasets.append(

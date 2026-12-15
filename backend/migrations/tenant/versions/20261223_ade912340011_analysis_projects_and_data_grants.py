@@ -32,6 +32,7 @@ def _migrate_existing_external_datasets(conn: sa.Connection) -> None:
         grants_by_dataset.setdefault(row[0], []).append((row[1], row[2], bool(row[3]), row[4], row[5]))
 
     datasets = conn.execute(sa.text("SELECT id, owner_employee_id, source_id, definition FROM analysis_datasets")).all()
+    migrated_or_blocked = 0
 
     for dataset_id, owner_emp_id, source_id, raw_def in datasets:
         if not isinstance(raw_def, dict):
@@ -40,11 +41,13 @@ def _migrate_existing_external_datasets(conn: sa.Connection) -> None:
                 sa.text(
                     "UPDATE analysis_datasets "
                     "SET scope_migration_status = 'pending_manual_review', "
-                    "legacy_scope_snapshot = CAST(:snap AS jsonb) "
+                    "legacy_scope_snapshot = CAST(:snap AS jsonb), "
+                    "version = version + 1 "
                     "WHERE id = :id"
                 ),
                 {"id": dataset_id, "snap": json.dumps(snapshot, ensure_ascii=False)},
             )
+            migrated_or_blocked += 1
             continue
 
         kind = raw_def.get("kind")
@@ -58,11 +61,13 @@ def _migrate_existing_external_datasets(conn: sa.Connection) -> None:
                 sa.text(
                     "UPDATE analysis_datasets "
                     "SET scope_migration_status = 'pending_manual_review', "
-                    "legacy_scope_snapshot = CAST(:snap AS jsonb) "
+                    "legacy_scope_snapshot = CAST(:snap AS jsonb), "
+                    "version = version + 1 "
                     "WHERE id = :id"
                 ),
                 {"id": dataset_id, "snap": json.dumps(snapshot, ensure_ascii=False)},
             )
+            migrated_or_blocked += 1
             continue
 
         person_related = bool(ext.get("person_related", True))
@@ -104,11 +109,13 @@ def _migrate_existing_external_datasets(conn: sa.Connection) -> None:
                 sa.text(
                     "UPDATE analysis_datasets "
                     "SET scope_migration_status = 'pending_manual_review', "
-                    "legacy_scope_snapshot = CAST(:snap AS jsonb) "
+                    "legacy_scope_snapshot = CAST(:snap AS jsonb), "
+                    "version = version + 1 "
                     "WHERE id = :id"
                 ),
                 {"id": dataset_id, "snap": json.dumps(snapshot, ensure_ascii=False)},
             )
+            migrated_or_blocked += 1
             continue
 
         snapshot = {
@@ -120,11 +127,13 @@ def _migrate_existing_external_datasets(conn: sa.Connection) -> None:
             sa.text(
                 "UPDATE analysis_datasets "
                 "SET scope_migration_status = 'migrated_equivalent', "
-                "legacy_scope_snapshot = CAST(:snap AS jsonb) "
+                "legacy_scope_snapshot = CAST(:snap AS jsonb), "
+                "version = version + 1 "
                 "WHERE id = :id"
             ),
             {"id": dataset_id, "snap": json.dumps(snapshot, ensure_ascii=False)},
         )
+        migrated_or_blocked += 1
 
         # 按原有 object_grants 生成等效 department_domain 策略，严禁自动放宽为 all_rows。
         inserted_owner = False
@@ -176,6 +185,10 @@ def _migrate_existing_external_datasets(conn: sa.Connection) -> None:
                     "row_cfg": json.dumps({"column": dept_col}, ensure_ascii=False),
                 },
             )
+
+    # 发生存量外部表策略转换或歧义阻断时确定性推进租户策略版本号，使升级前旧分析凭据与授权缓存必然失效。
+    if migrated_or_blocked > 0:
+        conn.execute(sa.text("UPDATE policy_version SET version = version + 1, updated_at = now() WHERE id = 1"))
 
 
 def upgrade() -> None:

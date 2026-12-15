@@ -41,6 +41,7 @@ from app.auth.analysis_access import (
     EffectiveDatasetAccess,
     evaluate_dataset_access,
     evaluate_project_access,
+    intersect_dataset_access,
 )
 from app.auth.authorization import align_read_grants_to_snapshot, refresh_tenant_grants, scope_filter_all
 from app.auth.field_policy import FieldPolicyLevel, is_field_level_at_least
@@ -250,6 +251,28 @@ def _serialize_row_scope_detail(
     access: EffectiveDatasetAccess,
     effective_department_ids: frozenset[str] | None,
 ) -> dict[str, Any]:
+    serialized_grants: list[dict[str, Any]] = []
+    for grant in access.effective_grants:
+        grant_depts: list[str] | None = None
+        if grant.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN and effective_department_ids is not None:
+            depts = (
+                effective_department_ids & grant.allowed_department_ids
+                if grant.allowed_department_ids is not None
+                else effective_department_ids
+            )
+            grant_depts = sorted(depts)
+        serialized_grants.append(
+            {
+                "row_scope_mode": grant.row_scope_mode.value,
+                "filters": (
+                    [{"column": f.column, "values": list(f.values)} for f in grant.row_scope_group.filters]
+                    if grant.row_scope_group is not None
+                    else []
+                ),
+                "effective_department_ids": grant_depts,
+                "field_levels": {col: lvl.value for col, lvl in sorted(grant.field_levels.items())},
+            }
+        )
     return {
         "uses_legacy_grants": access.uses_legacy_object_grants,
         "row_scope_mode": access.row_scope_mode.value,
@@ -262,6 +285,7 @@ def _serialize_row_scope_detail(
         "department_column": access.department_column,
         "effective_department_ids": sorted(effective_department_ids) if effective_department_ids is not None else None,
         "denied_department_ids": sorted(access.denied_department_ids),
+        "grants": serialized_grants,
     }
 
 
@@ -274,7 +298,7 @@ def _group_covered_by(
     target_filters: Sequence[Mapping[str, Any]],
     candidate_groups: Sequence[Sequence[Mapping[str, Any]]],
 ) -> bool:
-    """判断一条导出时的 AND 业务键过滤组是否被当前某一条允许组完全覆盖（保守 fail-closed）。"""
+    """判断一条导出时的 AND 业务键过滤组是否被候选允许组并集完全覆盖（支持单列值拆分，保守 fail-closed）。"""
     target_map: dict[str, set[str]] = {}
     for item in target_filters:
         col = str(item.get("column", ""))
@@ -283,6 +307,7 @@ def _group_covered_by(
             return False
         target_map[col] = vals
 
+    cand_maps: list[dict[str, set[str]]] = []
     for cand in candidate_groups:
         cand_map: dict[str, set[str]] = {}
         valid = True
@@ -293,11 +318,57 @@ def _group_covered_by(
                 valid = False
                 break
             cand_map[col] = vals
-        if not valid:
+        if valid and cand_map:
+            cand_maps.append(cand_map)
+
+    def _single_covers(t_map: Mapping[str, set[str]]) -> bool:
+        return any(all(col in t_map and t_map[col] <= cand_vals for col, cand_vals in cm.items()) for cm in cand_maps)
+
+    if _single_covers(target_map):
+        return True
+
+    for split_col, split_vals in target_map.items():
+        if len(split_vals) <= 1 or len(split_vals) > 64:
             continue
-        # 候选组限制的每一列都必须在目标组里出现，且候选允许值集合包含目标允许值集合
-        if all(col in target_map and target_map[col] <= cand_vals for col, cand_vals in cand_map.items()):
+        if all(_single_covers({**target_map, split_col: {val}}) for val in split_vals):
             return True
+    return False
+
+
+def _serialized_grants_cover_one(
+    candidates: Sequence[Mapping[str, Any]],
+    target: Mapping[str, Any],
+) -> bool:
+    if not candidates:
+        return False
+    if any(str(c.get("row_scope_mode")) == DatasetRowScopeMode.ALL_ROWS.value for c in candidates):
+        return True
+    t_mode = str(target.get("row_scope_mode", DatasetRowScopeMode.NONE.value))
+    if t_mode == DatasetRowScopeMode.ALL_ROWS.value:
+        return False
+    if t_mode == DatasetRowScopeMode.BUSINESS_KEY.value:
+        t_filters = list(target.get("filters") or [])
+        if not t_filters:
+            return False
+        cand_groups = [
+            list(c.get("filters") or [])
+            for c in candidates
+            if str(c.get("row_scope_mode")) == DatasetRowScopeMode.BUSINESS_KEY.value and c.get("filters")
+        ]
+        return _group_covered_by(t_filters, cand_groups)
+    if t_mode == DatasetRowScopeMode.DEPARTMENT_DOMAIN.value:
+        t_depts = target.get("effective_department_ids")
+        if t_depts is None:
+            return False
+        covered: set[str] = set()
+        has_dept_cand = False
+        for c in candidates:
+            if str(c.get("row_scope_mode")) == DatasetRowScopeMode.DEPARTMENT_DOMAIN.value:
+                c_depts = c.get("effective_department_ids")
+                if c_depts is not None:
+                    has_dept_cand = True
+                    covered.update(str(v) for v in c_depts)
+        return has_dept_cand and {str(v) for v in t_depts} <= covered
     return False
 
 
@@ -305,7 +376,7 @@ def _is_row_scope_at_least(
     current: Mapping[str, Any],
     baseline: Mapping[str, Any],
 ) -> bool:
-    """保守判定当前行级范围是否至少覆盖导出基线范围；无法证明覆盖时一律返回 False。"""
+    """保守判定当前行级与逐行字段绑定范围是否至少覆盖导出基线范围；无法证明覆盖时一律返回 False。"""
     cur_mode = str(current.get("row_scope_mode", DatasetRowScopeMode.NONE.value))
     base_mode = str(baseline.get("row_scope_mode", DatasetRowScopeMode.NONE.value))
     if cur_mode == DatasetRowScopeMode.NONE.value:
@@ -320,8 +391,31 @@ def _is_row_scope_at_least(
     if not (cur_denied_depts <= base_denied_depts):
         return False
     for deny_grp in cur_denies:
-        if deny_grp not in base_denies:
+        if deny_grp not in base_denies and not _group_covered_by(deny_grp, base_denies):
             return False
+
+    cur_grants = current.get("grants")
+    base_grants = baseline.get("grants")
+    if isinstance(cur_grants, list) and isinstance(base_grants, list) and cur_grants and base_grants:
+        for bg in base_grants:
+            if not _serialized_grants_cover_one(cur_grants, bg):
+                return False
+            bg_fields = bg.get("field_levels") or {}
+            for col, raw_b_lvl in bg_fields.items():
+                b_lvl = FieldPolicyLevel(str(raw_b_lvl))
+                if b_lvl is FieldPolicyLevel.HIDE:
+                    continue
+                cur_at_least = [
+                    cg
+                    for cg in cur_grants
+                    if is_field_level_at_least(
+                        FieldPolicyLevel(str((cg.get("field_levels") or {}).get(col, FieldPolicyLevel.HIDE.value))),
+                        b_lvl,
+                    )
+                ]
+                if not _serialized_grants_cover_one(cur_at_least, bg):
+                    return False
+        return True
 
     if cur_mode == DatasetRowScopeMode.ALL_ROWS.value:
         return True
@@ -445,7 +539,14 @@ async def _evaluate_source_for_export(
         )
         if not export_access.allowed:
             return None, export_access.denied_reason or "export_denied"
-        effective_access = export_access
+        # 导出计算、证据与二次复核一律以 run ∩ export 精确交集为准，杜绝仅准 run 的区域混入导出文件
+        effective_access = intersect_dataset_access(
+            run_access,
+            export_access,
+            satisfied_operations=frozenset({"run", "export"}),
+        )
+        if not effective_access.allowed:
+            return None, effective_access.denied_reason or "export_run_scope_disjoint"
     else:
         effective_access = run_access
 
@@ -762,6 +863,24 @@ def _render_csv_bytes(*, frame: pl.DataFrame, suppressed: bool) -> bytes:
     return text_buf.getvalue().encode("utf-8-sig")
 
 
+def _extract_target_subplan(plan: Plan, node_id: str) -> tuple[Plan, PlanGraph]:
+    """裁剪出仅包含目标节点及其全部上游祖先的规范子图计划，消除多分支旁支来源缺失导致的 KeyError 与越界假设。"""
+    full_graph = PlanGraph(plan, node_id)
+    if full_graph.issues:
+        raise invalid_plan(full_graph.issues)
+    scope_ids = {node.id for node in full_graph.order}
+    sub_plan = Plan(
+        schema_version=plan.schema_version,
+        nodes=list(full_graph.order),
+        edges=[edge for edge in plan.edges if edge.source in scope_ids and edge.target in scope_ids],
+        positions={k: v for k, v in plan.positions.items() if k in scope_ids},
+    )
+    sub_graph = PlanGraph(sub_plan, node_id)
+    if sub_graph.issues:
+        raise invalid_plan(sub_graph.issues)
+    return sub_plan, sub_graph
+
+
 async def _execute_target_node_full(
     ctx: TenantContext,
     db: AsyncSession,
@@ -780,12 +899,10 @@ async def _execute_target_node_full(
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
-    dataset_personal: Mapping[UUID, bool],
+    policy_overrides: Mapping[UUID, EffectiveDatasetAccess] | None = None,
 ) -> tuple[State, pl.DataFrame]:
-    """在服务端按调用者实时权限于隔离进程执行目标节点全量计算，返回最终状态与可见 DataFrame。"""
-    graph = PlanGraph(plan, node_id)
-    if graph.issues:
-        raise invalid_plan(graph.issues)
+    """在服务端按调用者实时权限（或 run ∩ export 交集覆盖）于隔离进程执行目标子图全量计算。"""
+    sub_plan, graph = _extract_target_subplan(plan, node_id)
     target_node = next((n for n in graph.order if n.id == node_id), None)
     if target_node is None or port not in {p.name for p in target_node.info.outputs}:
         raise invalid_plan([Issue(code="unknown_output", node_id=node_id, port=port)])
@@ -806,10 +923,10 @@ async def _execute_target_node_full(
         request=run_req,
         clock=clock,
         project_id=project_id,
+        policy_overrides=policy_overrides,
     )
-    other_sources = {
-        k: (dataset_personal[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
-    }
+    if sub_plan.sources.keys() != views.keys():
+        raise AppError(ErrorCode.VALIDATION_FAILED, "目标导出子图来源与授权视图不一致")
     limits = analysis_limits(ctx)
     org_lookups, org_issues = await load_org_match_lookups(
         ctx,
@@ -822,7 +939,7 @@ async def _execute_target_node_full(
     )
     if org_issues:
         raise invalid_plan(org_issues)
-    versions = await dataset_versions(db, plan.dataset_ids)
+    versions = await dataset_versions(db, sub_plan.dataset_ids)
     config = get_active_config_store()
     execution = Execution(
         tenant=ctx.tenant_id,
@@ -830,8 +947,8 @@ async def _execute_target_node_full(
         employee=ctx.employee_id,
         policy=ctx.grants.policy_version,
         config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-        dataset_versions={k: (versions[d] if d is not None else 1) for k, d in plan.sources.items()},
-        other_sources=other_sources,
+        dataset_versions={k: (versions[d] if d is not None else 1) for k, d in sub_plan.sources.items()},
+        other_sources={},
         views=views,
         values=parameter_values,
         threshold=limits.threshold,
@@ -848,7 +965,7 @@ async def _execute_target_node_full(
             parameters,
             parameter_values,
             limits,
-            other_sources=other_sources,
+            other_sources={},
         )
         if graph.issues:
             raise invalid_plan(graph.issues)
@@ -1004,11 +1121,8 @@ async def create_analysis_export(
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权执行并导出该画布")
 
     plan = stored_plan(canvas)
-    _check_python_confirmed(canvas, plan)
-
-    graph = PlanGraph(plan, payload.node_id)
-    if graph.issues:
-        raise invalid_plan(graph.issues)
+    sub_plan, graph = _extract_target_subplan(plan, payload.node_id)
+    _check_python_confirmed(canvas, sub_plan)
     target_node = next((n for n in graph.order if n.id == payload.node_id), None)
     if target_node is None or payload.port not in {p.name for p in target_node.info.outputs}:
         raise invalid_plan([Issue(code="unknown_output", node_id=payload.node_id, port=payload.port)])
@@ -1023,7 +1137,7 @@ async def create_analysis_export(
 
     dep_dataset_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
     evaluated_sources: list[_EvaluatedSource] = []
-    dataset_personal: dict[UUID, bool] = {}
+    evaluated_by_id: dict[UUID, _EvaluatedSource] = {}
     for ds_id in dep_dataset_ids:
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
@@ -1042,8 +1156,7 @@ async def create_analysis_export(
                 detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
             )
         evaluated_sources.append(evaluated)
-        defn = evaluated.definition
-        dataset_personal[ds_id] = defn.external.person_related if defn.external else defn.kind == "employees"
+        evaluated_by_id[ds_id] = evaluated
 
     parameters_declared = [Parameter.model_validate(p) for p in canvas.parameters]
     canvas_id_val = canvas.id
@@ -1056,8 +1169,8 @@ async def create_analysis_export(
     platform_config_version = config.platform_version
     tenant_config_version = config.tenant_version(ctx.tenant_id)
     min_group_size = analysis_limits(ctx).threshold
-    plan_json_dict = plan.model_dump(mode="json")
-    plan_sha256 = digest(plan.model_dump_json())
+    plan_json_dict = sub_plan.model_dump(mode="json")
+    plan_sha256 = digest(sub_plan.model_dump_json())
 
     now = read_clock(clock)
     watermark_text = await _load_watermark_text(ctx, db, platform, exported_at=now)
@@ -1068,12 +1181,12 @@ async def create_analysis_export(
         execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
     )
 
-    # 2. 在隔离执行进程按调用者实时权限全量计算目标节点（内部会结束只读快照）
+    # 2. 在隔离执行进程按与证据完全一致的 run ∩ export 范围全量计算目标子图（内部会结束只读快照）
     target_state, visible_frame = await _execute_target_node_full(
         ctx,
         db,
         platform,
-        plan=plan,
+        plan=sub_plan,
         parameters=parameters_declared,
         parameter_values=dict(payload.parameters),
         node_id=payload.node_id,
@@ -1086,7 +1199,7 @@ async def create_analysis_export(
         box=box,
         settings=settings,
         clock=clock,
-        dataset_personal=dataset_personal,
+        policy_overrides={src.dataset_id: src.policy_access for src in evaluated_sources},
     )
 
     suppressed = target_state.hidden
@@ -1199,6 +1312,13 @@ async def create_analysis_export(
                 ErrorCode.PERMISSION_DENIED,
                 "依赖来源数据集导出权限已变更，请重试",
                 detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
+            )
+        orig_src = evaluated_by_id[ds_id]
+        if not _is_row_scope_at_least(rechecked.row_scope_detail, orig_src.row_scope_detail):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集导出范围或字段策略已收窄，请重试",
+                detail={"dataset_id": str(ds_id), "reason": "export_scope_narrowed"},
             )
     if org_match_scope.get("has_org_match"):
         covers_org, _ = await _org_match_scope_status(ctx, db, {"org_match_scope": org_match_scope})
@@ -1740,7 +1860,15 @@ async def verify_analysis_export(
         )
     plan = Plan.model_validate(raw_plan)
     try:
-        _check_python_confirmed(canvas, plan)
+        sub_plan, _ = _extract_target_subplan(plan, record_node_id)
+    except AppError:
+        return await _finish_verify(
+            verified=False,
+            status="canvas_unavailable",
+            reason="导出记录中的目标子图无效，无法重算复核",
+        )
+    try:
+        _check_python_confirmed(canvas, sub_plan)
     except AppError:
         return await _finish_verify(
             verified=False,
@@ -1749,7 +1877,7 @@ async def verify_analysis_export(
         )
 
     snap_sources = ev.get("sources") or []
-    dataset_personal: dict[UUID, bool] = {}
+    verify_policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
     scope_sufficient = True
     scope_strictly_wider = False
     any_missing_field_for_plan = False
@@ -1776,8 +1904,7 @@ async def verify_analysis_export(
                 status="insufficient_permission",
                 reason="当前账号缺少部分来源数据集的执行权限，无法复核完整导出结果",
             )
-        defn = evaluated.definition
-        dataset_personal[ds_id] = defn.external.person_related if defn.external else defn.kind == "employees"
+        verify_policy_overrides[ds_id] = evaluated.policy_access
 
         snap_field_levels = snap.get("field_levels") or {}
         for col, raw_snap_lvl in snap_field_levels.items():
@@ -1819,7 +1946,7 @@ async def verify_analysis_export(
             fresh_ctx,
             db,
             platform,
-            plan=plan,
+            plan=sub_plan,
             parameters=parameters_declared,
             parameter_values=parameters_values,
             node_id=record_node_id,
@@ -1832,7 +1959,7 @@ async def verify_analysis_export(
             box=box,
             settings=settings,
             clock=clock,
-            dataset_personal=dataset_personal,
+            policy_overrides=verify_policy_overrides,
         )
     except AppError as exc:
         if not scope_sufficient or exc.code in {ErrorCode.PERMISSION_DENIED, ErrorCode.VALIDATION_FAILED}:

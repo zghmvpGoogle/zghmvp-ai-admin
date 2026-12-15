@@ -53,7 +53,6 @@ from app.auth.permissions import (
     PermissionScope,
     list_permission_codes,
 )
-from app.auth.policy_version import PolicyChangePublisher, bump_policy_version
 from app.core.config_store import ConfigStore, bind_config_store
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, build_secret_aad, generate_encryption_key
@@ -1430,7 +1429,8 @@ async def _run_migration_and_restore_drill(admin_url: URL) -> MigrationAndRestor
             finally:
                 await pre_async.dispose()
 
-            # 5. 核验租户库身份标记并升级至 tenant head，随后递增权限策略版本使旧分析凭据失效
+            # 5. 核验租户库身份标记并升级至 tenant head：绝不手动 bump_policy_version，
+            #    验证真实迁移路径自动递增 policy_version 与 analysis_datasets.version 使旧分析凭据必然失效。
             up_engine = create_migration_sync_engine(tenant_sync_str)
             try:
                 with up_engine.connect() as conn:
@@ -1449,20 +1449,18 @@ async def _run_migration_and_restore_drill(admin_url: URL) -> MigrationAndRestor
             finally:
                 up_engine.dispose()
             upgraded_rev = read_database_alembic_revision(admin_url_str, database_name=tenant_db_name) or ""
-            post_bump_async = create_async_engine(_to_async_url(tenant_url), poolclass=NullPool)
+            post_check_async = create_async_engine(_to_async_url(tenant_url), poolclass=NullPool)
             try:
-                sf_bump = async_sessionmaker(post_bump_async, expire_on_commit=False)
-                async with (
-                    PolicyChangePublisher(platform_engine=post_bump_async, cache=None) as publisher,
-                    sf_bump() as sess_bump,
-                ):
-                    await bump_policy_version(sess_bump, tenant_id=tenant_id, publisher=publisher)
-                    await sess_bump.commit()
+                sf_post = async_sessionmaker(post_check_async, expire_on_commit=False)
+                async with sf_post() as sess_post:
                     grants_post = await load_tenant_grants(
-                        sess_bump,
+                        sess_post,
                         tenant_id=tenant_id,
                         employee_id=emp_a_id,
                         plan_permissions=plan_perms,
+                    )
+                    ds_ab_post_ver = await sess_post.scalar(
+                        sa.select(AnalysisDataset.version).where(AnalysisDataset.id == ds_ab_id)
                     )
                     ctx_post = TenantContext(
                         tenant_id=tenant_id,
@@ -1476,14 +1474,14 @@ async def _run_migration_and_restore_drill(admin_url: URL) -> MigrationAndRestor
                         request_id="req-p110-post",
                         grants=grants_post,
                     )
-                    aad_post = binding(ctx_post, canvas_id, 1, {ds_ab_id: 1}, 5)
+                    aad_post = binding(ctx_post, canvas_id, 1, {ds_ab_id: int(ds_ab_post_ver or 1)}, 5)
                     old_cred_invalidated = False
                     try:
                         open_evidence(old_token, box, aad_post, lambda: fixed_now)
                     except AppError as exc:
                         old_cred_invalidated = exc.code is ErrorCode.VALIDATION_FAILED
             finally:
-                await post_bump_async.dispose()
+                await post_check_async.dispose()
 
             # 6. 核验升级后 A/B 部门防放宽与歧义外表阻断
             (
