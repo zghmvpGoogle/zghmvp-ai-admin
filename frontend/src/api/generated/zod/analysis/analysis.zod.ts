@@ -3499,6 +3499,10 @@ export const ValidateAnalysisDraftBody = zod.object({
 })).max(validateAnalysisDraftBodyParametersMax).optional()
 })
 
+export const validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
+
+export const validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneTruncatedDefault = false;
+export const validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const validateAnalysisDraft200ResponseNodesItemRowCountOneMin = 0;
 
 export const validateAnalysisDraft200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -3510,6 +3514,28 @@ export const validateAnalysisDraft200ResponseSqlPendingItemRegExp = new RegExp('
 export const ValidateAnalysisDraft200Response = zod.object({
   "nodes": zod.array(zod.object({
   "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
+  "node_evidence": zod.union([zod.object({
+  "run_id": zod.string(),
+  "node_id": zod.string(),
+  "node_type": zod.string(),
+  "execution_mode": zod.enum(['full', 'sample_preview', 'schema_only']),
+  "is_sample": zod.boolean(),
+  "sample_limitation": zod.union([zod.string(),zod.null()]).optional(),
+  "input_row_counts": zod.record(zod.string(), zod.int()).optional(),
+  "output_row_count": zod.int().min(validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneOutputRowCountMin),
+  "row_delta": zod.union([zod.int(),zod.null()]).optional(),
+  "truncated": zod.boolean().default(validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneTruncatedDefault),
+  "source_versions": zod.array(zod.object({
+  "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'excel']),
+  "version": zod.union([zod.int(),zod.null()]).optional(),
+  "input_version": zod.union([zod.int(),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
+  "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
+}).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
+  "formula_or_metric_summary": zod.array(zod.string()).optional()
+}).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
@@ -3795,6 +3821,10 @@ export const PreviewAnalysisDraftBody = zod.object({
 }).optional()
 })
 
+export const previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
+
+export const previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneTruncatedDefault = false;
+export const previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const previewAnalysisDraft200ResponseNodesItemRowCountOneMin = 0;
 
 export const previewAnalysisDraft200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -3805,6 +3835,28 @@ export const previewAnalysisDraft200ResponseCandidateDefault = true;
 export const PreviewAnalysisDraft200Response = zod.object({
   "nodes": zod.array(zod.object({
   "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
+  "node_evidence": zod.union([zod.object({
+  "run_id": zod.string(),
+  "node_id": zod.string(),
+  "node_type": zod.string(),
+  "execution_mode": zod.enum(['full', 'sample_preview', 'schema_only']),
+  "is_sample": zod.boolean(),
+  "sample_limitation": zod.union([zod.string(),zod.null()]).optional(),
+  "input_row_counts": zod.record(zod.string(), zod.int()).optional(),
+  "output_row_count": zod.int().min(previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneOutputRowCountMin),
+  "row_delta": zod.union([zod.int(),zod.null()]).optional(),
+  "truncated": zod.boolean().default(previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneTruncatedDefault),
+  "source_versions": zod.array(zod.object({
+  "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'excel']),
+  "version": zod.union([zod.int(),zod.null()]).optional(),
+  "input_version": zod.union([zod.int(),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
+  "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
+}).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
+  "formula_or_metric_summary": zod.array(zod.string()).optional()
+}).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
@@ -3868,6 +3920,10 @@ export const DeriveAnalysisSchemaBody = zod.object({
 }).optional()
 })
 
+export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
+
+export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneTruncatedDefault = false;
+export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const deriveAnalysisSchema200ResponseNodesItemRowCountOneMin = 0;
 
 export const deriveAnalysisSchema200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -3878,6 +3934,28 @@ export const deriveAnalysisSchema200ResponseStatusOneNodesItemDurationMsMin = 0;
 export const DeriveAnalysisSchema200Response = zod.object({
   "nodes": zod.array(zod.object({
   "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
+  "node_evidence": zod.union([zod.object({
+  "run_id": zod.string(),
+  "node_id": zod.string(),
+  "node_type": zod.string(),
+  "execution_mode": zod.enum(['full', 'sample_preview', 'schema_only']),
+  "is_sample": zod.boolean(),
+  "sample_limitation": zod.union([zod.string(),zod.null()]).optional(),
+  "input_row_counts": zod.record(zod.string(), zod.int()).optional(),
+  "output_row_count": zod.int().min(deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneOutputRowCountMin),
+  "row_delta": zod.union([zod.int(),zod.null()]).optional(),
+  "truncated": zod.boolean().default(deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneTruncatedDefault),
+  "source_versions": zod.array(zod.object({
+  "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'excel']),
+  "version": zod.union([zod.int(),zod.null()]).optional(),
+  "input_version": zod.union([zod.int(),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
+  "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
+}).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
+  "formula_or_metric_summary": zod.array(zod.string()).optional()
+}).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),
@@ -3940,6 +4018,10 @@ export const ExecuteAnalysisCanvasBody = zod.object({
 }).optional()
 })
 
+export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
+
+export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneTruncatedDefault = false;
+export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const executeAnalysisCanvas200ResponseNodesItemRowCountOneMin = 0;
 
 export const executeAnalysisCanvas200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -3950,6 +4032,28 @@ export const executeAnalysisCanvas200ResponseStatusOneNodesItemDurationMsMin = 0
 export const ExecuteAnalysisCanvas200Response = zod.object({
   "nodes": zod.array(zod.object({
   "evidence": zod.union([zod.string(),zod.null()]).optional().describe('本次受保护汇总的短时分析凭据'),
+  "node_evidence": zod.union([zod.object({
+  "run_id": zod.string(),
+  "node_id": zod.string(),
+  "node_type": zod.string(),
+  "execution_mode": zod.enum(['full', 'sample_preview', 'schema_only']),
+  "is_sample": zod.boolean(),
+  "sample_limitation": zod.union([zod.string(),zod.null()]).optional(),
+  "input_row_counts": zod.record(zod.string(), zod.int()).optional(),
+  "output_row_count": zod.int().min(executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneOutputRowCountMin),
+  "row_delta": zod.union([zod.int(),zod.null()]).optional(),
+  "truncated": zod.boolean().default(executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneTruncatedDefault),
+  "source_versions": zod.array(zod.object({
+  "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'excel']),
+  "version": zod.union([zod.int(),zod.null()]).optional(),
+  "input_version": zod.union([zod.int(),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
+  "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
+}).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
+  "formula_or_metric_summary": zod.array(zod.string()).optional()
+}).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
   "columns": zod.record(zod.string(), zod.string()),

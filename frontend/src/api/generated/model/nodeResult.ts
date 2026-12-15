@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { NodeEvidence } from './nodeEvidence';
 import type { NodeResultColumns } from './nodeResultColumns';
 import type { NodeResultRowsItem } from './nodeResultRowsItem';
 import type { Sentence } from './sentence';
@@ -11,6 +12,8 @@ import type { Sentence } from './sentence';
 export interface NodeResult {
   /** 本次受保护汇总的短时分析凭据 */
   evidence?: string | null;
+  /** 本节点结构化计算依据与核查证据（不含任何原始行数据） */
+  node_evidence?: NodeEvidence | null;
   node_id: string;
   port: string;
   columns: NodeResultColumns;

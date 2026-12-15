@@ -510,8 +510,44 @@ class Run(CanvasVersion):
     parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
 
 
+ExecutionMode = Literal["full", "sample_preview", "schema_only"]
+SourceEvidenceKind = Literal["employees", "departments", "external", "file", "excel"]
+
+
+class SourceVersionRef(Strict):
+    """节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。"""
+
+    dataset_id: UUID | None = None
+    name: str
+    kind: SourceEvidenceKind
+    version: int | None = None
+    input_version: int | None = None
+    snapshot_reproducible: bool = True
+    reproducibility_note: str | None = None
+
+
+class NodeEvidence(Strict):
+    """本节点结构化计算依据与核查证据（不含任何业务原始行数据）。"""
+
+    run_id: str
+    node_id: str
+    node_type: str
+    execution_mode: ExecutionMode
+    is_sample: bool
+    sample_limitation: str | None = None
+    input_row_counts: dict[str, int] = Field(default_factory=dict)
+    output_row_count: int = Field(ge=0)
+    row_delta: int | None = None
+    truncated: bool = False
+    source_versions: list[SourceVersionRef] = Field(default_factory=list)
+    formula_or_metric_summary: list[str] = Field(default_factory=list)
+
+
 class NodeResult(BaseModel):
     evidence: str | None = Field(default=None, description="本次受保护汇总的短时分析凭据")
+    node_evidence: NodeEvidence | None = Field(
+        default=None, description="本节点结构化计算依据与核查证据（不含任何原始行数据）"
+    )
     node_id: str
     port: str
     columns: dict[str, str]

@@ -465,6 +465,14 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         assert candidate.json()["candidate"]
                         draft_root, draft_node = candidate.json()["nodes"]
                         saved_root, saved_node = fixed.json()["nodes"]
+                        # 涉人明细与隐藏结果的 node_evidence 绝不泄露真实行数，且明确区分候选预览与正式运行。
+                        draft_root_ev = draft_root.pop("node_evidence")
+                        saved_root_ev = saved_root.pop("node_evidence")
+                        assert draft_root_ev["execution_mode"] == "sample_preview"
+                        assert draft_root_ev["is_sample"] is True
+                        assert draft_root_ev["output_row_count"] == 0
+                        assert saved_root_ev["execution_mode"] == "schema_only"
+                        assert saved_root_ev["output_row_count"] == 0
                         assert saved_root == draft_root
                         assert saved_root["schema_only"]
                         assert not saved_root["rows"]
@@ -472,6 +480,11 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                             assert "row_count" not in node
                             assert "truncated" not in node
                         # 仅正式分组汇总签发凭据。所有可见字段、洞察和保护信息仍须完全一致。
+                        draft_node_ev = draft_node.pop("node_evidence")
+                        saved_node_ev = saved_node.pop("node_evidence")
+                        assert draft_node_ev["execution_mode"] == "sample_preview"
+                        assert draft_node_ev["is_sample"] is True
+                        assert saved_node_ev["execution_mode"] == "full"
                         assert draft_node.pop("evidence") is None
                         token = saved_node.pop("evidence")
                         if target == "agg":

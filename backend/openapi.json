@@ -51499,6 +51499,100 @@
         "title": "NewInitialAdminInput",
         "description": "初始租户管理员入参：新建平台账号模式。"
       },
+      "NodeEvidence": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "node_type": {
+            "type": "string",
+            "title": "Node Type"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "full",
+              "sample_preview",
+              "schema_only"
+            ],
+            "title": "Execution Mode"
+          },
+          "is_sample": {
+            "type": "boolean",
+            "title": "Is Sample"
+          },
+          "sample_limitation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Limitation"
+          },
+          "input_row_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Input Row Counts"
+          },
+          "output_row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Output Row Count"
+          },
+          "row_delta": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Delta"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "source_versions": {
+            "items": {
+              "$ref": "#/components/schemas/SourceVersionRef"
+            },
+            "type": "array",
+            "title": "Source Versions"
+          },
+          "formula_or_metric_summary": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Formula Or Metric Summary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "node_id",
+          "node_type",
+          "execution_mode",
+          "is_sample",
+          "output_row_count"
+        ],
+        "title": "NodeEvidence",
+        "description": "本节点结构化计算依据与核查证据（不含任何业务原始行数据）。"
+      },
       "NodeResult": {
         "properties": {
           "evidence": {
@@ -51512,6 +51606,17 @@
             ],
             "title": "Evidence",
             "description": "本次受保护汇总的短时分析凭据"
+          },
+          "node_evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本节点结构化计算依据与核查证据（不含任何原始行数据）"
           },
           "node_id": {
             "type": "string",
@@ -57586,6 +57691,83 @@
           "config"
         ],
         "title": "SortNode"
+      },
+      "SourceVersionRef": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "employees",
+              "departments",
+              "external",
+              "file",
+              "excel"
+            ],
+            "title": "Kind"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "input_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Version"
+          },
+          "snapshot_reproducible": {
+            "type": "boolean",
+            "title": "Snapshot Reproducible",
+            "default": true
+          },
+          "reproducibility_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reproducibility Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "SourceVersionRef",
+        "description": "节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。"
       },
       "SplitNode": {
         "properties": {

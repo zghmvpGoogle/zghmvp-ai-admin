@@ -3,7 +3,7 @@
 import asyncio
 import re
 from time import monotonic
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import polars as pl
 import sqlalchemy as sa
@@ -83,6 +83,11 @@ from app.engine.analytics.sandbox import (
 from app.modules.analysis import excel, runs
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.file_datasets_service import load_file_dataset_frame
+from app.modules.analysis.node_evidence import (
+    EvidenceContext,
+    build_source_version_ref,
+    fallback_evidence_context,
+)
 from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.results import PortResults
 from app.modules.analysis.schemas import (
@@ -1125,6 +1130,38 @@ async def check_draft_sources(
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "草稿依赖的数据集已变更，请重新打开")
 
 
+async def collect_source_refs(db: AsyncSession, graph: PlanGraph) -> dict[UUID, dto.SourceVersionRef]:
+    """在当前只读事务快照中收集画布全部来源的版本元数据（不读取任何业务行）。"""
+    dataset_ids = {node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)}
+    rows_by_id: dict[UUID, AnalysisDataset] = {}
+    if dataset_ids:
+        rows = await db.scalars(sa.select(AnalysisDataset).where(AnalysisDataset.id.in_(dataset_ids)))
+        rows_by_id = {row.id: row for row in rows}
+    refs: dict[UUID, dto.SourceVersionRef] = {}
+    for node in graph.order:
+        if isinstance(node, DatasetNode) and node.source_id not in refs:
+            row = rows_by_id.get(node.config.dataset_id)
+            if row is not None:
+                definition = DatasetDefinition.model_validate(row.definition)
+                input_ver = definition.file.input_version if definition.file else None
+                refs[node.source_id] = build_source_version_ref(
+                    dataset_id=row.id,
+                    name=row.name,
+                    kind=definition.kind,
+                    version=row.version,
+                    input_version=input_ver,
+                )
+        elif isinstance(node, ExcelNode) and node.source_id not in refs:
+            refs[node.source_id] = build_source_version_ref(
+                dataset_id=None,
+                name=node.label or f"本地临时表格（{node.id}）",
+                kind="excel",
+                version=None,
+                input_version=None,
+            )
+    return refs
+
+
 type NodeLog = tuple[Node, int, int, bool, bool]
 
 
@@ -1143,6 +1180,7 @@ async def evaluate(
     inference: runs.RunTracker | None = None,
     other_sources: dict[UUID, bool] | None = None,
     org_lookups: dict[str, pl.DataFrame] | None = None,
+    evidence_context: EvidenceContext | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
@@ -1160,7 +1198,18 @@ async def evaluate(
             issues.extend(graph.issues)
         elif graph.issues:
             raise invalid_plan(graph.issues)
-        results = PortResults(graph, limits, schema_only=schema_only, stream=tracker.stream if tracker else None)
+        active_evidence = evidence_context or fallback_evidence_context(
+            graph,
+            run_id=str(request.run_id) if request is not None else str(uuid4()),
+            execution_mode="schema_only" if schema_only else "full",
+        )
+        results = PortResults(
+            graph,
+            limits,
+            schema_only=schema_only,
+            stream=tracker.stream if tracker else None,
+            evidence_context=active_evidence,
+        )
         outputs: dict[tuple[str, str], State] = {}
         if inference:
             if not schema_only or request is not None:
@@ -1309,6 +1358,12 @@ async def validate_candidate(
         raise_on_denied=False,
     )
     issues.extend(org_issues)
+    source_refs = await collect_source_refs(db, graph)
+    evidence_context = EvidenceContext(
+        run_id=str(uuid4()),
+        execution_mode="schema_only",
+        source_refs=source_refs,
+    )
     result = await evaluate(
         graph,
         payload.parameters,
@@ -1320,6 +1375,7 @@ async def validate_candidate(
         issues=issues,
         inference=inference,
         org_lookups=org_lookups,
+        evidence_context=evidence_context,
     )
     if inference:
         # 手工搭图可暂留仅有结构的涉人分支。提案不得把未汇总的涉人端口当作输出。
