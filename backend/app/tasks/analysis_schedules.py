@@ -5,7 +5,7 @@
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import Field, SecretStr
@@ -14,10 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, Settings, SettingsError, load_settings
+from app.engine.analytics.nodes import Scalar
 from app.modules.analysis import service as analysis_service
 from app.tasks.registry import (
     DEFAULT_QUEUE,
     TaskNonRetryableError,
+    TaskPayload,
     TaskRetryPolicy,
     TenantTaskPayload,
     register_task,
@@ -33,6 +35,7 @@ from app.tasks.tenant_context import (
 from app.tenancy import TenantEnginePool
 
 ANALYSIS_SCHEDULE_TASK_NAME = "analysis.run_schedule"
+ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME = "analysis.dispatch_due_schedules"
 
 register_task_kind(
     TaskKindDescriptor(
@@ -43,6 +46,15 @@ register_task_kind(
         progress_total_known=False,
     )
 )
+register_task_kind(
+    TaskKindDescriptor(
+        kind=ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME,
+        kind_label="分析到期定时调度巡检分发",
+        workspace=TaskWorkspace.PLATFORM,
+        default_visibility=TaskVisibility.SYSTEM,
+        progress_total_known=False,
+    )
+)
 
 
 class AnalysisScheduleTaskPayload(TenantTaskPayload):
@@ -50,6 +62,13 @@ class AnalysisScheduleTaskPayload(TenantTaskPayload):
 
     schedule_id: UUID = Field(description="调度定义编号")
     run_id: UUID = Field(description="调度运行台账编号")
+    parameter_overrides: dict[str, Scalar] = Field(default_factory=dict, description="负责人入队时透传的参数覆盖")
+
+
+class PeriodicAnalysisScheduleDispatchPayload(TaskPayload):
+    """平台每分钟扫描到期分析 Cron 调度并按租户投递发件箱的周期任务载荷（v1）。"""
+
+    payload_version: Literal[1] = Field(default=1, description="任务载荷版本号")
 
 
 class _ScheduleRunResultLike(Protocol):
@@ -121,6 +140,7 @@ async def run_analysis_schedule_task(payload: AnalysisScheduleTaskPayload) -> st
             tenant_id=payload.tenant_id,
             schedule_id=payload.schedule_id,
             run_id=payload.run_id,
+            parameter_overrides=payload.parameter_overrides,
             box=box,
             settings=settings,
             engine_pool=engine_pool,
@@ -139,8 +159,37 @@ async def run_analysis_schedule_task(payload: AnalysisScheduleTaskPayload) -> st
     return str(result.status)
 
 
+@register_task(
+    name=ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME,
+    payload_models={1: PeriodicAnalysisScheduleDispatchPayload},
+    retry_policy=TaskRetryPolicy(max_retries=1, exponential_wait_seconds=15),
+    queue=DEFAULT_QUEUE,
+    lock="analysis:dispatch_due_schedules",
+    periodic_cron="* * * * *",
+    periodic_tz="Asia/Shanghai",
+)
+async def run_analysis_schedule_dispatch_task(payload: PeriodicAnalysisScheduleDispatchPayload) -> int:
+    """每分钟扫描全部就绪租户内到期的活跃 Cron 分析调度，经租户发件箱幂等投递执行并推进 next_run_at。"""
+    _ = payload
+    runtime = get_current_task_runtime()
+    if runtime is None:
+        raise RuntimeError("分析定时调度分发任务运行上下文未初始化")
+    dispatcher = getattr(analysis_service, "dispatch_due_analysis_schedules", None)
+    if not callable(dispatcher):
+        raise RuntimeError("分析定时调度分发入口 dispatch_due_analysis_schedules 尚未在 service 中挂载")
+    return int(
+        await dispatcher(
+            runtime.platform_session_factory,
+            engine_pool=runtime.engine_pool,
+        )
+    )
+
+
 __all__ = [
+    "ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME",
     "ANALYSIS_SCHEDULE_TASK_NAME",
     "AnalysisScheduleTaskPayload",
+    "PeriodicAnalysisScheduleDispatchPayload",
+    "run_analysis_schedule_dispatch_task",
     "run_analysis_schedule_task",
 ]

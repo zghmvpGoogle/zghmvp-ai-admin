@@ -172,12 +172,15 @@ from app.modules.analysis.rules_service import (
     list_rule_sets,
     publish_rule_version,
 )
+from app.modules.analysis.schedule_triggers import enqueue_source_update_schedules_in_tx
 from app.modules.analysis.schedules_service import (
     create_schedule,
     delete_schedule,
+    dispatch_due_analysis_schedules,
     execute_queued_schedule_run,
     execute_schedule_run,
     get_schedule,
+    get_schedule_run_draft,
     list_schedule_runs,
     list_schedules,
     pause_schedule,
@@ -281,6 +284,7 @@ __all__ = [
     "diff_canvas_versions",
     "diff_rule_versions",
     "discard_draft",
+    "dispatch_due_analysis_schedules",
     "download_analysis_export",
     "ensure_model_target_authorized",
     "execute_queued_schedule_run",
@@ -300,6 +304,7 @@ __all__ = [
     "get_report_snapshot",
     "get_rule_set",
     "get_schedule",
+    "get_schedule_run_draft",
     "get_subflow",
     "list_analysis_exports",
     "list_autonomous_tasks",
@@ -730,6 +735,16 @@ async def save(
         granted_by_employee_id=ctx.employee_id,
         now=read_clock(clock),
     )
+    if payload.id is not None:
+        await enqueue_source_update_schedules_in_tx(
+            db,
+            tenant_id=ctx.tenant_id,
+            dataset_id=row.id,
+            source_version=row.version,
+            actor_account_id=ctx.require_human_account_id(),
+            actor_employee_id=ctx.employee_id,
+            clock=clock,
+        )
     result = DatasetChange(id=row.id)
     await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_WRITE, row.id)
     return result
@@ -1897,6 +1912,8 @@ async def _run(
                     cache_hit=True,
                 )
                 cached_result = dto.AnalysisResult(nodes=[cached_node_result])
+                if binding is not None:
+                    evidence.attach_evidence(cached_result, plan, box, binding, clock)
                 if tracker.stream:
                     tracker.stream.prepare(cached_result, tracker.status, candidate, limits.output_bytes)
                 return cached_result

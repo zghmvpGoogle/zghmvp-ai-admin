@@ -21,14 +21,17 @@ import base64
 import io
 import ipaddress
 import json
+import logging
 import re
 import socket
+import ssl
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 from urllib.parse import urlencode, urlsplit
 
+import httpcore2
 import httpx2 as httpx
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
@@ -41,6 +44,10 @@ from app.modules.data_sources.connector import (
     InspectedTable,
     ProbeConnectionResult,
 )
+
+logger = logging.getLogger(__name__)
+
+_UNIFORM_UNREACHABLE_MESSAGE: Final[str] = "无法连接到外部只读数据源，请检查目标地址、网络连通性与 TLS 证书配置"
 
 MIN_QUERY_TIMEOUT_SECONDS: Final[int] = 1
 MAX_QUERY_TIMEOUT_SECONDS: Final[int] = 15
@@ -176,21 +183,39 @@ _CLICKHOUSE_FORBIDDEN_KEYWORDS: Final[frozenset[str]] = frozenset(
 _CLICKHOUSE_FORBIDDEN_TABLE_FUNCS: Final[frozenset[str]] = frozenset(
     {
         "URL",
+        "URLCLUSTER",
         "REMOTE",
         "REMOTESECURE",
         "REMOTE_SECURE",
         "FILE",
+        "FILECLUSTER",
         "S3",
         "S3CLUSTER",
+        "GCS",
+        "AZUREBLOBSTORAGE",
+        "AZUREBLOBSTORAGECLUSTER",
+        "COSN",
+        "OSS",
         "HDFS",
+        "HDFSCLUSTER",
+        "ICEBERG",
+        "ICEBERGS3",
+        "ICEBERGLOCAL",
+        "DELTALAKE",
+        "HUDI",
+        "MONGODB",
+        "SQLITE",
         "MYSQL",
+        "MYSQLCLUSTER",
         "POSTGRESQL",
+        "POSTGRESQLCLUSTER",
         "JDBC",
         "ODBC",
         "EXECUTABLE",
         "EXECUTABLEPOOL",
         "CLUSTER",
         "CLUSTERALLREPLICAS",
+        "INPUT",
     }
 )
 
@@ -787,8 +812,8 @@ def assert_clickhouse_readonly_select(sql_text: str) -> str:
                 detail={"reason": "clickhouse_readonly_violation"},
             )
 
-    # 阻断外部表函数（如 url()/remote()/file()/s3()），防止经 ClickHouse 发起二次 SSRF。
-    func_calls = re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", stripped_literals)
+    # 阻断外部表函数（含反引号/双引号包裹的 url/remote/file/s3/gcs 等），防止经 ClickHouse 发起二次 SSRF。
+    func_calls = re.findall(r'[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s*\(', stripped_literals)
     for fn_name in func_calls:
         if fn_name.upper() in _CLICKHOUSE_FORBIDDEN_TABLE_FUNCS:
             raise AppError(
@@ -864,21 +889,131 @@ def _sanitize_external_error(
     return compact[:255]
 
 
-class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
-    """httpx2 同步传输层只读防 SSRF 守卫：强制仅允许 GET、HTTPS 与目标白名单并二次校验解析地址。"""
+class _PinnedPublicIpBackend(httpcore2.SyncBackend):
+    """固定已校验公网 IP 的同步 TCP 后端：建连阶段绝不二次解析 DNS，根除 DNS 重绑定并保留原域名 TLS SNI。"""
 
     def __init__(
         self,
         *,
         expected_host: str,
         expected_port: int,
+        pinned_ips: tuple[str, ...],
+    ) -> None:
+        self._expected_host = expected_host.rstrip(".").lower()
+        self._expected_port = int(expected_port)
+        self._pinned_ips = tuple(pinned_ips)
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore2.NetworkStream:
+        normalized_host = host.rstrip(".").lower()
+        if normalized_host != self._expected_host or int(port) != self._expected_port:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "外部请求连接目标与已校验数据源主机不一致，已按防 SSRF 策略拦截",
+                detail={"reason": "ssrf_host_mismatch"},
+            )
+        if not self._pinned_ips:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "缺少已校验的公网解析地址，已拒绝建立外部连接",
+                detail={"reason": "ssrf_dns_failed"},
+            )
+
+        last_exc: Exception | None = None
+        for pinned_ip in self._pinned_ips:
+            parsed_ip = _parse_ip_literal(pinned_ip)
+            if parsed_ip is None or not _is_public_global_ip(parsed_ip):
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "固定连接地址未通过公网安全校验，已拦截外部连接",
+                    detail={"reason": "ssrf_ip_forbidden"},
+                )
+            try:
+                stream = super().connect_tcp(
+                    str(parsed_ip),
+                    int(port),
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except AppError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                continue
+
+            # 建连后二次核对实际对端 IP 属于已校验集合且为全局公网地址
+            raw_sock = getattr(stream, "_sock", None)
+            if raw_sock is not None:
+                try:
+                    peer_addr = raw_sock.getpeername()
+                    peer_ip_text = str(peer_addr[0]) if peer_addr else ""
+                    peer_ip = _parse_ip_literal(peer_ip_text)
+                except OSError:
+                    stream.close()
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "无法核对外部连接对端地址，已主动断开连接",
+                        detail={"reason": "ssrf_peer_check_failed"},
+                    ) from None
+                if peer_ip is None or not _is_public_global_ip(peer_ip) or str(peer_ip) not in self._pinned_ips:
+                    stream.close()
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "外部连接对端地址与已校验公网地址不一致，已主动断开连接",
+                        detail={"reason": "ssrf_dns_rebinding_blocked"},
+                    )
+            return stream
+
+        assert last_exc is not None
+        raise last_exc
+
+
+class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
+    """httpx2 同步传输层只读防 SSRF 守卫：强制仅允许 GET、HTTPS、固定公网 IP 建连与防 DNS 重绑定复核。"""
+
+    def __init__(
+        self,
+        *,
+        expected_host: str,
+        expected_port: int,
+        pinned_ips: tuple[str, ...],
         dns_resolver: DnsResolver | None = None,
         inner: httpx.BaseTransport | None = None,
     ) -> None:
         self._expected_host = expected_host.lower()
         self._expected_port = expected_port
+        self._pinned_ips = tuple(pinned_ips)
         self._dns_resolver = dns_resolver
-        self._inner: httpx.BaseTransport = inner if inner is not None else httpx.HTTPTransport(verify=True)
+        if inner is not None:
+            self._inner: httpx.BaseTransport = inner
+        else:
+            http_transport = httpx.HTTPTransport(
+                verify=True,
+                http1=True,
+                http2=False,
+                retries=0,
+                trust_env=False,
+            )
+            pool = http_transport._pool
+            if not isinstance(pool, httpcore2.ConnectionPool):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    _UNIFORM_UNREACHABLE_MESSAGE,
+                    detail={"reason": "external_connector_unreachable"},
+                )
+            pool._network_backend = _PinnedPublicIpBackend(
+                expected_host=self._expected_host,
+                expected_port=self._expected_port,
+                pinned_ips=self._pinned_ips,
+            )
+            self._inner = http_transport
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if request.method.upper() != "GET":
@@ -893,6 +1028,12 @@ class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
                 ErrorCode.PERMISSION_DENIED,
                 "外部请求目标与已校验数据源主机不一致，已按防 SSRF 策略拦截",
                 detail={"reason": "ssrf_host_mismatch"},
+            )
+        if not set(validated.resolved_ips).issubset(set(self._pinned_ips)):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "目标域名 DNS 解析结果在请求期间发生变更，已按防 DNS 重绑定策略拦截",
+                detail={"reason": "ssrf_dns_rebinding_blocked"},
             )
         return self._inner.handle_request(request)
 
@@ -917,7 +1058,7 @@ def _send_readonly_get(
     transport: httpx.BaseTransport | None = None,
     dns_resolver: DnsResolver | None = None,
 ) -> _HttpGetResult:
-    """发起受纵深防 SSRF、禁止重定向、显式超时与流式字节硬上限保护的纯内存 GET 请求。"""
+    """发起受固定公网 IP 防重绑定、禁重定向、显式超时与流式字节硬上限保护的纯内存 GET 请求。"""
     validated = validate_and_resolve_external_url(url, dns_resolver=dns_resolver)
     bounded_timeout = max(MIN_QUERY_TIMEOUT_SECONDS, min(int(timeout_seconds), MAX_QUERY_TIMEOUT_SECONDS))
     bounded_max_bytes = max(MIN_RESPONSE_MAX_BYTES, min(int(max_bytes), MAX_RESPONSE_MAX_BYTES))
@@ -925,6 +1066,7 @@ def _send_readonly_get(
     guarded = _ReadonlyHttpsGuardTransport(
         expected_host=validated.host,
         expected_port=validated.port,
+        pinned_ips=validated.resolved_ips,
         dns_resolver=dns_resolver,
         inner=transport,
     )
@@ -934,14 +1076,17 @@ def _send_readonly_get(
         write=min(5.0, float(bounded_timeout)),
         pool=5.0,
     )
+    # 强制 identity 传输编码，规避压缩炸弹在流式解码单块内触发内存放大
+    request_headers = {"Accept-Encoding": "identity", **dict(headers)}
     try:
         with (
             httpx.Client(
                 transport=guarded,
                 timeout=timeout,
                 follow_redirects=False,
+                trust_env=False,
             ) as client,
-            client.stream("GET", validated.url, headers=dict(headers)) as response,
+            client.stream("GET", validated.url, headers=request_headers) as response,
         ):
             status = int(response.status_code)
             if 300 <= status < 400:
@@ -965,7 +1110,8 @@ def _send_readonly_get(
                     )
 
             buf = bytearray()
-            for chunk in response.iter_bytes(chunk_size=_STREAM_CHUNK_SIZE):
+            chunk_limit = min(_STREAM_CHUNK_SIZE, bounded_max_bytes)
+            for chunk in response.iter_bytes(chunk_size=chunk_limit):
                 if not chunk:
                     continue
                 if len(buf) + len(chunk) > bounded_max_bytes:
@@ -983,18 +1129,17 @@ def _send_readonly_get(
             )
     except AppError:
         raise
-    except httpx.TimeoutException:
+    except (httpx.HTTPError, httpcore2.NetworkError, httpcore2.ProtocolError, OSError, ssl.SSLError) as exc:
+        # 统一对外网络/TLS 错误提示，严禁把“连接拒绝 / 证书校验失败 / 协议版本 / 超时”暴露为盲探内网端口旁路
+        safe_log = _sanitize_external_error(str(exc), secrets=secrets_to_redact, default_message="network_error")
+        logger.warning(
+            "外部只读数据源网络请求失败",
+            extra={"error_type": type(exc).__name__, "sanitized_detail": safe_log},
+        )
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
-            f"连接外部只读数据源超时（超过 {bounded_timeout} 秒）",
-            detail={"reason": "connector_timeout"},
-        ) from None
-    except httpx.HTTPError as exc:
-        safe = _sanitize_external_error(str(exc), secrets=secrets_to_redact, default_message="无法连接外部只读数据源")
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            f"外部数据源请求失败：{safe}"[:255],
-            detail={"reason": "connector_request_failed"},
+            _UNIFORM_UNREACHABLE_MESSAGE,
+            detail={"reason": "external_connector_unreachable"},
         ) from None
 
 

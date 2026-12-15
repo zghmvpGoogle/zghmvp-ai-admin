@@ -279,6 +279,22 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert run1["status"] == "pending_review"
                 assert run1["delivered_at"] is None
                 assert run1["published_snapshot_version"] is None
+                # 运行台账仅暴露安全元数据摘要，绝不含 frozen_blocks 明细行
+                assert "frozen_blocks" not in (run1["draft_report_snapshot"] or {})
+
+                runs_list_resp = client.get(f"/api/v1/tenant/analysis/schedules/{schedule_id}/runs", headers=hdr)
+                assert runs_list_resp.status_code == 200, runs_list_resp.text
+                listed_run = runs_list_resp.json()["items"][0]
+                assert "frozen_blocks" not in (listed_run["draft_report_snapshot"] or {})
+
+                # 独立草稿详情接口按当前查看者实时权限核验后返回完整 frozen_blocks
+                draft_resp = client.get(
+                    f"/api/v1/tenant/analysis/schedules/{schedule_id}/runs/{run1['id']}/draft",
+                    headers=hdr,
+                )
+                assert draft_resp.status_code == 200, draft_resp.text
+                assert draft_resp.json()["run_id"] == run1["id"]
+                assert len(draft_resp.json()["draft_report_snapshot"]["frozen_blocks"]) >= 1
 
                 # 重放同一幂等键不重复执行
                 trig2 = client.post(

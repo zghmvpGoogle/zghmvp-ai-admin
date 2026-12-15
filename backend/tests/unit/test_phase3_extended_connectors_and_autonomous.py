@@ -24,6 +24,7 @@ import copy
 import io
 import json
 import secrets
+import ssl
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlsplit
@@ -82,10 +83,12 @@ from app.main import create_app
 from app.modules.analysis import autonomous_service
 from app.modules.analysis import phase3_autonomous_schemas as p3
 from app.modules.data_sources.extended_connectors import (
+    _UNIFORM_UNREACHABLE_MESSAGE,
     ClickHouseHttpConnectorConfig,
     ExtendedConnectorTarget,
     HttpJsonConnectorConfig,
     RemoteFileHttpsConnectorConfig,
+    _PinnedPublicIpBackend,
     assert_clickhouse_readonly_select,
     extract_extended_table_sync,
     inspect_extended_tables_sync,
@@ -313,6 +316,10 @@ def test_connector_config_rejects_secrets_and_enforces_whitelist() -> None:
         "SELECT 1 SETTINGS readonly = 0",
         "OPTIMIZE TABLE sales FINAL",
         "SELECT * FROM url('http://127.0.0.1:8123', 'RawBLOB')",
+        "SELECT * FROM `url`('http://127.0.0.1:8123', 'RawBLOB')",
+        "SELECT * FROM \"remote\"('127.0.0.1', db.tbl)",
+        "SELECT * FROM gcs('https://storage.googleapis.com/bucket/a.parquet')",
+        "SELECT * FROM azureBlobStorage('https://acct.blob.core.windows.net/c/f.csv')",
         "SELECT * FROM file('/etc/passwd')",
     ],
 )
@@ -527,6 +534,161 @@ def test_http_json_clickhouse_and_remote_https_files_probe_inspect_extract() -> 
     )
     assert df_pq.height == 2
     assert df_pq["gmv"].sum() == pytest.approx(3550.5)
+
+
+def test_extended_connector_blocks_dns_rebinding_pins_ip_and_hides_port_scan_oracle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回归：阻断 DNS 重绑定 TOCTOU、固定已校验公网 IP 建连，并统一网络层错误消除内网端口盲探旁路。"""
+    # 1. DNS 重绑定（首次解析返回公网 IP，请求发送前二次解析切往内网/元数据 IP）必须被拒绝。
+    dns_calls = 0
+
+    def _rebinding_dns(_host: str, _port: int) -> list[str]:
+        nonlocal dns_calls
+        dns_calls += 1
+        if dns_calls == 1:
+            return ["93.184.216.34"]
+        return ["169.254.169.254"]
+
+    target = ExtendedConnectorTarget(
+        db_kind=DataSourceDbKind.HTTP_JSON,
+        host="rebind.example.com",
+        port=443,
+        database_name="market",
+        schema_name="public",
+        username="svc",
+        password="secret_rebind_token",
+        allowed_tables=("orders",),
+        connector_config={"endpoint_path": "/v1", "auth_header_mode": "bearer"},
+    )
+    hit_inner = False
+
+    def _never_reached(_req: httpx.Request) -> httpx.Response:
+        nonlocal hit_inner
+        hit_inner = True
+        return httpx.Response(200, json=[{"a": 1}])
+
+    with pytest.raises(AppError) as rebind_exc:
+        extract_extended_table_sync(
+            target,
+            table_name="orders",
+            transport=httpx.MockTransport(_never_reached),
+            dns_resolver=_rebinding_dns,
+        )
+    assert rebind_exc.value.code is ErrorCode.PERMISSION_DENIED
+    assert rebind_exc.value.detail is not None
+    assert rebind_exc.value.detail["reason"] == "ssrf_ip_forbidden"
+    assert hit_inner is False
+
+    # DNS 重绑定切往未固定公网 IP 时同样必须被 _ReadonlyHttpsGuardTransport 拒绝（ssrf_dns_rebinding_blocked）。
+    drift_calls = 0
+
+    def _drifting_public_dns(_host: str, _port: int) -> list[str]:
+        nonlocal drift_calls
+        drift_calls += 1
+        return [f"93.184.216.{33 + drift_calls}"]
+
+    with pytest.raises(AppError) as drift_exc:
+        extract_extended_table_sync(
+            target,
+            table_name="orders",
+            transport=httpx.MockTransport(_never_reached),
+            dns_resolver=_drifting_public_dns,
+        )
+    assert drift_exc.value.code is ErrorCode.PERMISSION_DENIED
+    assert drift_exc.value.detail is not None
+    assert drift_exc.value.detail["reason"] == "ssrf_dns_rebinding_blocked"
+    assert hit_inner is False
+
+    # 2. _PinnedPublicIpBackend 直接向固定公网 IP 建连（绝不对主机名二次解析 DNS），并拒绝非预期域名/端口。
+    connected_hosts: list[tuple[str, int]] = []
+
+    class _FakeSock:
+        def getpeername(self) -> tuple[str, int]:
+            return ("93.184.216.34", 443)
+
+    class _FakeStream:
+        def get_extra_info(self, name: str) -> object:
+            return _FakeSock() if name == "socket" else None
+
+        def close(self) -> None:
+            return None
+
+    class _RecordingPinnedBackend(_PinnedPublicIpBackend):
+        def _dial_pinned(self, host: str, port: int, timeout: float | None) -> _FakeStream:
+            _ = timeout
+            connected_hosts.append((host, port))
+            return _FakeStream()
+
+    backend = _RecordingPinnedBackend(
+        expected_host="api.example.com",
+        expected_port=443,
+        pinned_ips=("93.184.216.34",),
+    )
+    import httpcore2
+
+    def _fake_parent_connect(
+        _self: object,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: object = None,
+    ) -> _FakeStream:
+        _ = (local_address, socket_options)
+        return backend._dial_pinned(host, port, timeout)
+
+    monkeypatch.setattr(httpcore2.SyncBackend, "connect_tcp", _fake_parent_connect)
+    stream = backend.connect_tcp("api.example.com", 443, timeout=3.0)
+    assert stream is not None
+    assert connected_hosts == [("93.184.216.34", 443)]
+
+    with pytest.raises(AppError) as host_exc:
+        backend.connect_tcp("evil.example.com", 443, timeout=3.0)
+    assert host_exc.value.code is ErrorCode.PERMISSION_DENIED
+    assert host_exc.value.detail is not None
+    assert host_exc.value.detail["reason"] == "ssrf_host_mismatch"
+
+    # 3. 盲探端口旁路消除：连接拒绝、超时与证书错误对外返回完全一致的固定中文提示，不暴露端口/TLS 差异。
+    class _ErrorTransport(httpx.BaseTransport):
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            _ = request
+            raise self._exc
+
+    observed_errors: list[tuple[ErrorCode, str, object]] = []
+    for err in (
+        httpx.ConnectError("Connection refused to 10.0.0.5:8080"),
+        httpx.ConnectTimeout("timed out connecting to 10.0.0.5:8443"),
+        ssl.SSLError("CERTIFICATE_VERIFY_FAILED self-signed cert"),
+    ):
+        with pytest.raises(AppError) as net_exc:
+            extract_extended_table_sync(
+                target,
+                table_name="orders",
+                transport=_ErrorTransport(err),
+                dns_resolver=_public_dns,
+            )
+        observed_errors.append((net_exc.value.code, net_exc.value.message, net_exc.value.detail))
+
+        probe_res = probe_extended_connection_sync(
+            target,
+            transport=_ErrorTransport(err),
+            dns_resolver=_public_dns,
+        )
+        assert probe_res.ok is False
+        assert probe_res.message == _UNIFORM_UNREACHABLE_MESSAGE
+        assert "10.0.0.5" not in probe_res.message
+        assert "CERTIFICATE_VERIFY_FAILED" not in probe_res.message
+
+    assert len({(code, msg, json.dumps(det, sort_keys=True)) for code, msg, det in observed_errors}) == 1
+    assert observed_errors[0] == (
+        ErrorCode.VALIDATION_FAILED,
+        _UNIFORM_UNREACHABLE_MESSAGE,
+        {"reason": "external_connector_unreachable"},
+    )
 
 
 # ===========================================================================

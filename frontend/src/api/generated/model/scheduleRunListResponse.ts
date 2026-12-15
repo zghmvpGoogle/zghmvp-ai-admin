@@ -7,7 +7,7 @@
 import type { ScheduleRunItem } from './scheduleRunItem';
 
 /**
- * 某条调度的历史运行与交付台账列表。
+ * 某条调度的历史运行与交付台账列表（不含草稿业务明细行）。
  */
 export interface ScheduleRunListResponse {
   schedule_id: string;

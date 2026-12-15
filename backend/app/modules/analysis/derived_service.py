@@ -83,6 +83,7 @@ from app.modules.analysis.derived_storage import (
     release_all_derived_dataset_snapshots as release_all_derived_dataset_snapshots,
 )
 from app.modules.analysis.org_match_service import capture_org_match_scope
+from app.modules.analysis.schedule_triggers import enqueue_source_update_schedules_in_tx
 from app.modules.analysis.validation import (
     DATASET_OBJECT,
     all_columns_for_definition,
@@ -837,6 +838,15 @@ async def refresh_derived_dataset(
                 "row_count": prepared.row_count,
                 "source_sha256": prepared.source_sha256,
             },
+        )
+        await enqueue_source_update_schedules_in_tx(
+            db,
+            tenant_id=ctx.tenant_id,
+            dataset_id=dataset_id,
+            source_version=next_snapshot_version,
+            actor_account_id=actor_account_id,
+            actor_employee_id=ctx.employee_id,
+            clock=clock,
         )
         await db.commit()
     except BaseException:

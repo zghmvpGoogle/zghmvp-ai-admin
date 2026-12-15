@@ -1818,3 +1818,611 @@ def test_phase3_schedules_end_to_end_lifecycle_security_idempotency_and_review_g
                 assert any(r.idempotency_key == "idem-proof-001" for r in run_list.items)
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_phase3_schedule_security_and_real_triggers_regression(platform_admin_url: str) -> None:
+    """回归：台账去行防越权 + 独立草稿实时复核 + 参数覆盖防代理 + Cron 到期分发 + 真实数据源更新自动入队。"""
+    base_dt = datetime(2026, 12, 16, 0, 50, 0, tzinfo=UTC)
+    clock = _fixed_clock(base_dt)
+
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        try:
+            tenant_a = sample.tenants["A"]
+            tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+            settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key())
+            box = SecretBox(settings.config_encryption_key.get_secret_value())
+
+            owner_acc = sample.accounts["赵磊"]
+            editor_acc = sample.accounts["李华"]
+            viewer_acc = sample.accounts["王芳"]
+
+            owner_emp = owner_acc.employee_ids_by_tenant["A"]
+            editor_emp = editor_acc.employee_ids_by_tenant["A"]
+            viewer_emp = viewer_acc.employee_ids_by_tenant["A"]
+
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=owner_emp,
+                department_id=tenant_a.departments["sales_1"],
+                permission_codes=[
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_MANAGE,
+                    ANALYSIS_CANVAS_EXECUTE,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_DATASET_MANAGE,
+                    ORG_DEPARTMENT_READ,
+                    USER_EMPLOYEE_READ,
+                ],
+            )
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=editor_emp,
+                department_id=tenant_a.departments["sales_1"],
+                permission_codes=[
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_MANAGE,
+                    ANALYSIS_CANVAS_EXECUTE,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_DATASET_MANAGE,
+                ],
+            )
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=viewer_emp,
+                department_id=tenant_a.departments["sales_1"],
+                permission_codes=[
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_EXECUTE,
+                    ANALYSIS_DATASET_READ,
+                ],
+            )
+
+            app = create_app(settings=settings)
+            with TestClient(app, base_url="https://testserver") as client:
+                owner_headers = _auth(_login_tenant(client, username=owner_acc.username, tenant_id=tenant_a.tenant_id))
+
+                # 1. 创建项目：Owner=owner_emp，Editor=editor_emp（全行），Viewer=viewer_emp（无 all_rows）
+                proj_resp = client.post(
+                    f"{ANALYSIS}/projects",
+                    headers=owner_headers,
+                    json={
+                        "name": "三期安全与自动触发回归项目",
+                        "members": [
+                            {"grantee_type": "employee", "grantee_id": str(editor_emp), "role": "editor"},
+                            {"grantee_type": "employee", "grantee_id": str(viewer_emp), "role": "viewer"},
+                        ],
+                    },
+                )
+                assert proj_resp.status_code == 200, proj_resp.text
+                project_id = UUID(proj_resp.json()["id"])
+
+                full_ops = ["read", "run", "edit", "code", "combine", "export"]
+                # 文件数据集：owner 与 editor 拥有 all_rows；viewer 无该数据集策略（权限显著窄于 owner）
+                ds_id, ds_ver = _create_file_dataset_via_api(
+                    client,
+                    owner_headers,
+                    name="华东敏感报价表",
+                    csv_text="city,store,price\n绝密城市A,门店01,888\n绝密城市A,门店02,112\n",
+                    project_id=str(project_id),
+                    policies=[
+                        {
+                            "project_id": str(project_id),
+                            "grantee_type": "employee",
+                            "grantee_id": str(owner_emp),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "allowed_operations": full_ops,
+                        },
+                        {
+                            "project_id": str(project_id),
+                            "grantee_type": "employee",
+                            "grantee_id": str(editor_emp),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "allowed_operations": full_ops,
+                        },
+                    ],
+                )
+                canvas_id, canvas_ver = _save_agg_canvas_via_api(
+                    client,
+                    owner_headers,
+                    name="报价汇总画布",
+                    dataset_id=ds_id,
+                    project_id=str(project_id),
+                )
+
+                report_created = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: reports_service.create_report(
+                            ctx,
+                            db,
+                            p,
+                            payload=p2d.ReportCreate(
+                                title="报价定期报告",
+                                project_id=project_id,
+                                mode=AnalysisReportMode.STATIC,
+                                blocks=[
+                                    p2d.ReportBlock(
+                                        block_id="blk_tbl",
+                                        block_type="canvas_table",
+                                        title="报价汇总表",
+                                        canvas_id=canvas_id,
+                                        node_id="agg",
+                                        port="output",
+                                    ),
+                                ],
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+                report_id = report_created.id
+
+                auto_sched = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.create_schedule(
+                            ctx,
+                            db,
+                            p,
+                            payload=dto.CreateScheduleRequest(
+                                name="定期报价自动报告",
+                                project_id=project_id,
+                                target_kind=AnalysisScheduleTargetKind.AUTO_REPORT,
+                                report_id=report_id,
+                                trigger_kind=AnalysisScheduleTriggerKind.CRON,
+                                cron_expr="0 9 * * *",
+                                timezone="Asia/Shanghai",
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+
+                # 2. 阻塞项 1 验证：
+                # (a) 保留前缀 sched: 禁止外部手填
+                with pytest.raises(ValidationError):
+                    dto.TriggerScheduleRequest(idempotency_key="sched:forged:cron:20261216T0100")
+
+                # (b) 项目只读成员禁止触发调度；非负责人协作者禁止携带 parameter_overrides
+                with pytest.raises(AppError) as viewer_trig_exc:
+                    asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=viewer_acc.account_id,
+                            employee_id=viewer_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=auto_sched.id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="viewer-try"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                            ),
+                        )
+                    )
+                assert viewer_trig_exc.value.code is ErrorCode.PERMISSION_DENIED
+
+                with pytest.raises(AppError) as override_exc:
+                    asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=editor_acc.account_id,
+                            employee_id=editor_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=auto_sched.id,
+                                payload=dto.TriggerScheduleRequest(
+                                    idempotency_key="editor-override-try",
+                                    parameter_overrides={"region": "华东"},
+                                ),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                            ),
+                        )
+                    )
+                assert override_exc.value.code is ErrorCode.PERMISSION_DENIED
+                assert (override_exc.value.detail or {}).get("reason") == "schedule_override_owner_only"
+
+                # (c) 负责人生成草稿：低权限 viewer 读台账无明细、读草稿 403 且写拒绝审计；全权 editor 可读并写放行审计
+                pending = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=auto_sched.id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="owner-draft-01"),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                assert pending.status is AnalysisScheduleRunStatus.PENDING_REVIEW
+                assert pending.draft_report_snapshot is not None
+                assert "frozen_blocks" not in pending.draft_report_snapshot
+                assert "绝密城市A" not in pending.model_dump_json()
+
+                viewer_runs = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=viewer_acc.account_id,
+                        employee_id=viewer_emp,
+                        fn=lambda ctx, db, p: schedules_service.list_schedule_runs(
+                            ctx, db, p, schedule_id=auto_sched.id
+                        ),
+                    )
+                )
+                assert len(viewer_runs.items) == 1
+                assert "frozen_blocks" not in (viewer_runs.items[0].draft_report_snapshot or {})
+                assert "绝密城市A" not in viewer_runs.model_dump_json()
+
+                with pytest.raises(AppError) as viewer_draft_exc:
+                    asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=viewer_acc.account_id,
+                            employee_id=viewer_emp,
+                            fn=lambda ctx, db, p: schedules_service.get_schedule_run_draft(
+                                ctx, db, p, schedule_id=auto_sched.id, run_id=pending.id
+                            ),
+                        )
+                    )
+                assert viewer_draft_exc.value.code is ErrorCode.PERMISSION_DENIED
+
+                editor_draft = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=editor_acc.account_id,
+                        employee_id=editor_emp,
+                        fn=lambda ctx, db, p: schedules_service.get_schedule_run_draft(
+                            ctx, db, p, schedule_id=auto_sched.id, run_id=pending.id
+                        ),
+                    )
+                )
+                assert editor_draft.run_id == pending.id
+                frozen_tbl = editor_draft.draft_report_snapshot["frozen_blocks"][0]
+                assert frozen_tbl["rows"][0]["city"] == "绝密城市A"
+                assert frozen_tbl["rows"][0]["sum_price"] == pytest.approx(1000.0)
+
+                # 核实草稿查看的 DENIED 与 ALLOWED 审计均已独立提交
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        audit_outcomes = {
+                            str(row[0])
+                            for row in conn.execute(
+                                sa.select(TenantAuditEvent.outcome).where(
+                                    TenantAuditEvent.action == TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ.value,
+                                    TenantAuditEvent.target_id == str(pending.id),
+                                )
+                            ).all()
+                        }
+                        assert {"denied", "allowed"}.issubset(audit_outcomes)
+                finally:
+                    eng.dispose()
+
+                # (d) 报告在草稿生成后发生编辑变更 -> approve 必须返回 409 OBJECT_VERSION_CONFLICT
+                asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: reports_service.update_report(
+                            ctx,
+                            db,
+                            p,
+                            report_id=report_id,
+                            payload=p2d.ReportUpdate(version=1, title="已修改的定期报告标题"),
+                            clock=clock,
+                        ),
+                    )
+                )
+                with pytest.raises(AppError) as stale_approve_exc:
+                    asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.review_auto_report_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=auto_sched.id,
+                                run_id=pending.id,
+                                payload=dto.ReviewScheduleRunRequest(action="approve"),
+                                clock=clock,
+                            ),
+                        )
+                    )
+                assert stale_approve_exc.value.code is ErrorCode.OBJECT_VERSION_CONFLICT
+                assert (stale_approve_exc.value.detail or {}).get("reason") == "report_version_changed"
+
+                # 3. 阻塞项 2 验证 A：Cron 到期分发器 -> 租户发件箱 -> 队列执行 -> 台账幂等
+                cron_sched = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.create_schedule(
+                            ctx,
+                            db,
+                            p,
+                            payload=dto.CreateScheduleRequest(
+                                name="每日九点画布刷新",
+                                project_id=project_id,
+                                target_kind=AnalysisScheduleTargetKind.CANVAS_RUN,
+                                canvas_id=canvas_id,
+                                trigger_kind=AnalysisScheduleTriggerKind.CRON,
+                                cron_expr="0 9 * * *",
+                                timezone="Asia/Shanghai",
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+                # 推进时钟到 09:00 Asia/Shanghai（01:00 UTC）触发到期巡检
+                due_dt = datetime(2026, 12, 16, 1, 0, 5, tzinfo=UTC)
+                due_clock = _fixed_clock(due_dt)
+
+                async def _dispatch_and_execute() -> tuple[
+                    int, int, dto.ScheduleRunItem | None, dto.ScheduleRunItem | None
+                ]:
+                    p_eng = create_async_engine(url, poolclass=NullPool)
+                    try:
+                        p_sf = async_sessionmaker(p_eng, expire_on_commit=False)
+                        dispatched_1 = await schedules_service.dispatch_due_analysis_schedules(p_sf, clock=due_clock)
+                        dispatched_2 = await schedules_service.dispatch_due_analysis_schedules(p_sf, clock=due_clock)
+                        eng_sync = create_engine(tenant_a_db_url, poolclass=NullPool)
+                        try:
+                            with eng_sync.connect() as conn:
+                                run_row = conn.execute(
+                                    sa.select(
+                                        AnalysisScheduleRun.id,
+                                        AnalysisScheduleRun.status,
+                                        AnalysisScheduleRun.trigger_source,
+                                        AnalysisScheduleRun.outbox_id,
+                                    ).where(AnalysisScheduleRun.schedule_id == cron_sched.id)
+                                ).one()
+                                queued_run_id = run_row[0]
+                                assert run_row[1] == AnalysisScheduleRunStatus.QUEUED.value
+                                assert run_row[2] == "cron"
+                                assert run_row[3] is not None
+                                outbox_exists = conn.execute(
+                                    sa.select(TenantOutbox.id).where(
+                                        TenantOutbox.business_op_id == run_row[3],
+                                        TenantOutbox.task_name == dto.ANALYSIS_SCHEDULE_TASK_NAME,
+                                    )
+                                ).scalar_one_or_none()
+                                assert outbox_exists is not None
+                                new_next_run = conn.execute(
+                                    sa.select(AnalysisSchedule.next_run_at).where(AnalysisSchedule.id == cron_sched.id)
+                                ).scalar_one()
+                                assert new_next_run is not None
+                                assert new_next_run > due_dt
+                        finally:
+                            eng_sync.dispose()
+                        exec_1 = await schedules_service.execute_queued_schedule_run(
+                            p_sf,
+                            tenant_id=tenant_a.tenant_id,
+                            schedule_id=cron_sched.id,
+                            run_id=queued_run_id,
+                            box=box,
+                            settings=settings,
+                            clock=due_clock,
+                        )
+                        exec_2 = await schedules_service.execute_queued_schedule_run(
+                            p_sf,
+                            tenant_id=tenant_a.tenant_id,
+                            schedule_id=cron_sched.id,
+                            run_id=queued_run_id,
+                            box=box,
+                            settings=settings,
+                            clock=due_clock,
+                        )
+                        return dispatched_1, dispatched_2, exec_1, exec_2
+                    finally:
+                        await p_eng.dispose()
+
+                d1, d2, q_exec_1, q_exec_2 = asyncio.run(_dispatch_and_execute())
+                assert d1 >= 1
+                assert d2 == 0
+                assert q_exec_1 is not None
+                assert q_exec_1.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert q_exec_1.delivered_at is not None
+                assert q_exec_2 is not None
+                assert q_exec_2.deduplicated is True
+                assert q_exec_2.id == q_exec_1.id
+
+                # 4. 阻塞项 2 验证 B：真实文件集追加批次 & 真实派生集刷新自动将匹配的 on_source_update 调度写入发件箱
+                derived_ds = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: derived_service.create_derived_dataset(
+                            ctx,
+                            db,
+                            p,
+                            payload=p2a.DerivedDatasetCreate(
+                                name="下游派生集",
+                                project_id=project_id,
+                                canvas_id=canvas_id,
+                                canvas_version=canvas_ver,
+                                node_id="agg",
+                                port="output",
+                                run_id=uuid4(),
+                            ),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                on_upd_derived_sched = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.create_schedule(
+                            ctx,
+                            db,
+                            p,
+                            payload=dto.CreateScheduleRequest(
+                                name="文件集追加自动触发派生刷新",
+                                project_id=project_id,
+                                target_kind=AnalysisScheduleTargetKind.DERIVED_REFRESH,
+                                derived_dataset_id=derived_ds.id,
+                                trigger_kind=AnalysisScheduleTriggerKind.ON_SOURCE_UPDATE,
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+                # 通过真实 HTTP 接口向文件数据集追加批次 -> 同一事务自动为 on_upd_derived_sched 写入 queued 台账与发件箱
+                batch_resp = client.post(
+                    f"{ANALYSIS}/datasets/{ds_id}/batches",
+                    headers=owner_headers,
+                    json={
+                        "expected_version": ds_ver,
+                        "original_filename": "batch2.csv",
+                        "batch_label": "新增批次2",
+                        "xlsx": _b64("city,store,price\n绝密城市A,门店03,50\n"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "city", "kind": "dimension"},
+                            {"index": 2, "name": "store", "kind": "dimension"},
+                            {"index": 3, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert batch_resp.status_code == 200, batch_resp.text
+
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        upd_runs = conn.execute(
+                            sa.select(
+                                AnalysisScheduleRun.id,
+                                AnalysisScheduleRun.status,
+                                AnalysisScheduleRun.trigger_source,
+                                AnalysisScheduleRun.outbox_id,
+                            ).where(AnalysisScheduleRun.schedule_id == on_upd_derived_sched.id)
+                        ).all()
+                        assert len(upd_runs) == 1
+                        assert upd_runs[0][1] == AnalysisScheduleRunStatus.QUEUED.value
+                        assert upd_runs[0][2] == "source_update"
+                        assert upd_runs[0][3] is not None
+                        ob = conn.execute(
+                            sa.select(TenantOutbox.id).where(TenantOutbox.business_op_id == upd_runs[0][3])
+                        ).scalar_one_or_none()
+                        assert ob is not None
+                finally:
+                    eng.dispose()
+
+                # 刷新派生集本身不得无限自触发其自身的 derived_refresh 调度
+                refreshed = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: derived_service.refresh_derived_dataset(
+                            ctx,
+                            db,
+                            p,
+                            dataset_id=derived_ds.id,
+                            payload=p2a.DerivedDatasetRefresh(expected_version=derived_ds.version, run_id=uuid4()),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                assert refreshed.snapshot_version == 2
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        after_self_count = int(
+                            conn.execute(
+                                sa.select(sa.func.count())
+                                .select_from(AnalysisScheduleRun)
+                                .where(AnalysisScheduleRun.schedule_id == on_upd_derived_sched.id)
+                            ).scalar_one()
+                        )
+                        assert after_self_count == 1
+                finally:
+                    eng.dispose()
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))

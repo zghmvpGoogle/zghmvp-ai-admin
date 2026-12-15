@@ -55,6 +55,7 @@ from app.db.tenant.files import FileCategory
 from app.db.tenant.object_grants import ObjectGrantGranteeType
 from app.modules.analysis import excel
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.schedule_triggers import enqueue_source_update_schedules_in_tx
 from app.modules.files import service as files_service
 
 
@@ -633,6 +634,15 @@ async def append_dataset_batch(
                 "source_sha256": source_sha256,
                 "stored_file_id": str(stored_file.id),
             },
+        )
+        await enqueue_source_update_schedules_in_tx(
+            db,
+            tenant_id=ctx.tenant_id,
+            dataset_id=dataset_id,
+            source_version=next_input_version,
+            actor_account_id=ctx.require_human_account_id(),
+            actor_employee_id=ctx.employee_id,
+            clock=clock,
         )
         await db.commit()
     except BaseException:

@@ -2118,6 +2118,20 @@ _SAMPLE_BUDGET_SUMMARY = p3a.AutonomousBudgetSummaryResponse(
     personal_running_tasks=1,
     personal_completed_tasks=0,
 )
+_SAMPLE_SCHEDULE_RUN_DRAFT = p3s.ScheduleRunDraftResponse(
+    schedule_id=UUID(int=72),
+    run_id=UUID(int=74),
+    status=dto.p3_schedules.AnalysisScheduleRunStatus.PENDING_REVIEW,
+    draft_report_snapshot={
+        "schema_version": 1,
+        "report_id": str(UUID(int=76)),
+        "report_version": 1,
+        "title": "每周经营报告草稿",
+        "frozen_blocks": [],
+        "block_summaries": [],
+        "source_versions": [],
+    },
+)
 _SAMPLE_PROACTIVE_INSIGHTS = p3a.ProactiveInsightsResponse(
     disabled=False,
     canvas_id=UUID(int=71),
@@ -2379,6 +2393,23 @@ async def trigger_schedule(
     return await service.trigger_schedule_run(
         ctx, db, platform, schedule_id=schedule_id, payload=payload, box=box, settings=settings, clock=clock
     )
+
+
+@router.get(
+    "/schedules/{schedule_id}/runs/{run_id}/draft",
+    operation_id="getAnalysisScheduleRunDraft",
+    summary="按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SCHEDULE_RUN_DRAFT),
+)
+async def get_schedule_run_draft(
+    schedule_id: UUID,
+    run_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3s.ScheduleRunDraftResponse:
+    return await service.get_schedule_run_draft(ctx, db, platform, schedule_id=schedule_id, run_id=run_id)
 
 
 @router.post(

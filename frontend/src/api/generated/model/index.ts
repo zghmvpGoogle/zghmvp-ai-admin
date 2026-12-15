@@ -841,6 +841,8 @@ export * from './scheduleItem';
 export * from './scheduleItemDeliveryConfig';
 export * from './scheduleItemParameters';
 export * from './scheduleListResponse';
+export * from './scheduleRunDraftResponse';
+export * from './scheduleRunDraftResponseDraftReportSnapshot';
 export * from './scheduleRunItem';
 export * from './scheduleRunItemDraftReportSnapshot';
 export * from './scheduleRunItemResultSummary';

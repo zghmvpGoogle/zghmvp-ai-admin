@@ -4131,6 +4131,22 @@ export const responseExamples = {
       "updated_at": "2026-12-16T09:00:00Z"
     }
   },
+  "getAnalysisScheduleRunDraft": {
+    "200": {
+      "schedule_id": "00000000-0000-0000-0000-000000000048",
+      "run_id": "00000000-0000-0000-0000-00000000004a",
+      "status": "pending_review",
+      "draft_report_snapshot": {
+        "schema_version": 1,
+        "report_id": "00000000-0000-0000-0000-00000000004c",
+        "report_version": 1,
+        "title": "每周经营报告草稿",
+        "frozen_blocks": [],
+        "block_summaries": [],
+        "source_versions": []
+      }
+    }
+  },
   "getAnalysisSubflow": {
     "200": {
       "id": "00000000-0000-0000-0000-00000000001f",
@@ -17014,6 +17030,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/python-nodes/:node_id/confirm", () => HttpResponse.json(responseExamples["confirmAnalysisPython"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version/export", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportAnalysisReportSnapshot"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/analysis/schedules/:schedule_id/runs/:run_id/draft", () => HttpResponse.json(responseExamples["getAnalysisScheduleRunDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/runs/:run_id/review", () => HttpResponse.json(responseExamples["reviewAnalysisScheduleRun"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["deleteAnalysisNodeComment"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["updateAnalysisNodeComment"]["200"], { status: 200 })),

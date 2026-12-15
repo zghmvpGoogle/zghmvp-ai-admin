@@ -1090,6 +1090,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "resumeAnalysisSchedule",
                             "deleteAnalysisSchedule",
                             "listAnalysisScheduleRuns",
+                            "getAnalysisScheduleRunDraft",
                             "triggerAnalysisSchedule",
                             "reviewAnalysisScheduleRun",
                             "startAnalysisAutonomousTask",

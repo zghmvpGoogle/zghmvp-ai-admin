@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -59,7 +60,12 @@ from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.plans import Plan as PlatformPlan
-from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
+from app.db.platform.tenants import (
+    Tenant,
+    TenantLifecycleStatus,
+    TenantMembership,
+    TenantMembershipStatus,
+)
 from app.db.tenant.analysis import (
     AnalysisCanvas,
     AnalysisDataset,
@@ -87,6 +93,10 @@ from app.modules.analysis import phase2_assets_schemas as p2a
 from app.modules.analysis import phase2_deliverables_schemas as p2d
 from app.modules.analysis import phase3_schedules_schemas as dto
 from app.modules.analysis.org_match_service import capture_org_match_scope
+from app.modules.analysis.schedule_triggers import (
+    dispatch_due_cron_schedules_in_tx,
+    schedule_depends_on_dataset,
+)
 from app.modules.analysis.validation import (
     all_columns_for_definition,
     analysis_limits,
@@ -123,6 +133,7 @@ register_task_kind(
 
 type DeliveryHook = Callable[[AnalysisSchedule, AnalysisScheduleRun], Awaitable[None]]
 
+logger = logging.getLogger(__name__)
 _EMBEDDED_PHONE_RE = re.compile(r"(?<!\d)1\d{10}(?!\d)")
 _MAX_ERROR_MESSAGE_LEN = 500
 _TERMINAL_OR_HOLDING_STATUSES = frozenset(
@@ -200,6 +211,35 @@ def _to_schedule_item(row: AnalysisSchedule, *, can_edit: bool) -> dto.ScheduleI
     )
 
 
+def _summarize_draft_report_snapshot(raw: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """提炼自动定期报告待复核草稿的安全元数据摘要（严禁在运行台账中泄露 frozen_blocks[].rows 业务明细行）。"""
+    if not isinstance(raw, Mapping):
+        return None
+    raw_frozen = raw.get("frozen_blocks")
+    frozen_blocks_count = len(raw_frozen) if isinstance(raw_frozen, list) else 0
+    raw_summaries = raw.get("block_summaries")
+    block_summaries = (
+        [dict(item) for item in raw_summaries if isinstance(item, Mapping)] if isinstance(raw_summaries, list) else []
+    )
+    raw_sources = raw.get("source_versions")
+    source_versions = (
+        [dict(item) for item in raw_sources if isinstance(item, Mapping)] if isinstance(raw_sources, list) else []
+    )
+    return {
+        "schema_version": raw.get("schema_version", 1),
+        "report_id": raw.get("report_id"),
+        "report_version": raw.get("report_version"),
+        "title": raw.get("title"),
+        "publish_note": raw.get("publish_note"),
+        "generated_at": raw.get("generated_at"),
+        "generated_by_employee_id": raw.get("generated_by_employee_id"),
+        "draft_sha256": raw.get("draft_sha256"),
+        "block_summaries": block_summaries,
+        "source_versions": source_versions,
+        "frozen_blocks_count": frozen_blocks_count,
+    }
+
+
 def _to_run_item(row: AnalysisScheduleRun, *, deduplicated: bool = False) -> dto.ScheduleRunItem:
     trigger_src: dto.TriggerSource = (
         "cron"
@@ -217,9 +257,7 @@ def _to_run_item(row: AnalysisScheduleRun, *, deduplicated: bool = False) -> dto
         attempt_count=row.attempt_count,
         outbox_id=row.outbox_id,
         result_summary=dict(row.result_summary_json or {}),
-        draft_report_snapshot=(
-            dict(row.draft_report_snapshot_json) if isinstance(row.draft_report_snapshot_json, Mapping) else None
-        ),
+        draft_report_snapshot=_summarize_draft_report_snapshot(row.draft_report_snapshot_json),
         reviewed_by_employee_id=row.reviewed_by_employee_id,
         reviewed_at=row.reviewed_at,
         published_snapshot_version=row.published_snapshot_version,
@@ -258,17 +296,14 @@ def build_idempotency_key(
 
 
 def _canvas_contains_temp_excel(canvas: AnalysisCanvas) -> bool:
-    """核查画布定义（原始节点字典与解析计划）是否包含任何未持久化临时 ExcelNode。"""
+    """核查画布定义（原始节点字典与解析计划）是否包含任何未持久化临时 ExcelNode（解析失败时 Fail-Closed 抛错）。"""
     raw_def = canvas.definition if isinstance(canvas.definition, Mapping) else {}
     raw_nodes = raw_def.get("nodes")
     if isinstance(raw_nodes, list):
         for raw_node in raw_nodes:
             if isinstance(raw_node, Mapping) and str(raw_node.get("type", "")).lower() == "excel":
                 return True
-    try:
-        plan = stored_plan(canvas)
-    except AppError:
-        return False
+    plan = stored_plan(canvas)
     return any(isinstance(node, ExcelNode) for node in plan.nodes)
 
 
@@ -520,6 +555,298 @@ async def list_schedule_runs(
         schedule_id=schedule_id,
         items=[_to_run_item(r) for r in runs],
     )
+
+
+async def _commit_draft_read_denial_audit(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    report_id: str,
+    reason: str,
+    denied_message: str,
+) -> None:
+    """查看自动报告待复核草稿被拒时，在只读事务外独立写入访问拒绝审计。"""
+    actor_account_id = ctx.account_id
+    if ctx.is_support_session or actor_account_id is None:
+        return
+    await db.rollback()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.DENIED,
+        denied_reason=denied_message,
+        target_type="analysis_schedule_run",
+        target_id=run_id,
+        detail={
+            "report_id": report_id,
+            "publish_version": 0,
+            "snapshot_sha256": None,
+            "reason": reason,
+        },
+    )
+    await db.commit()
+
+
+async def _verify_viewer_live_access_for_draft(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    schedule: AnalysisSchedule,
+    draft: Mapping[str, Any],
+) -> None:
+    """按当前查看者实时权限、字段等级与行级范围逐来源复核自动报告草稿（严禁越权查看所有者口径明细行）。"""
+    if schedule.report_id is not None:
+        report = await db.get(AnalysisReport, schedule.report_id)
+        if report is not None:
+            can_read_rep, _can_edit_rep = await reports_service._evaluate_report_access(ctx, db, report)
+            if not can_read_rep:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "您无权访问该自动报告的待复核草稿",
+                    detail={"reason": "report_access_revoked"},
+                )
+
+    ev = draft.get("evidence")
+    if not isinstance(ev, Mapping):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "待复核草稿缺少来源权限依据，已拒绝查看",
+            detail={"reason": "missing_source_evidence"},
+        )
+    snap_sources = ev.get("sources")
+    if not isinstance(snap_sources, list):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "待复核草稿缺少来源清单，已拒绝查看",
+            detail={"reason": "missing_source_evidence"},
+        )
+
+    frozen_blocks = draft.get("frozen_blocks") or []
+    has_canvas_blocks = any(isinstance(b, Mapping) and b.get("canvas_id") is not None for b in frozen_blocks)
+    if has_canvas_blocks and not snap_sources:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "待复核草稿包含画布数据块但缺少来源证据，已拒绝查看",
+            detail={"reason": "missing_source_evidence"},
+        )
+
+    checked_canvas_ids: set[UUID] = set()
+    checked_project_ids: set[UUID] = set()
+    if schedule.project_id is not None:
+        checked_project_ids.add(schedule.project_id)
+
+    for snap_src in snap_sources:
+        if not isinstance(snap_src, Mapping) or not snap_src.get("dataset_id"):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "待复核草稿来源证据损坏，已拒绝查看",
+                detail={"reason": "invalid_source_evidence"},
+            )
+        try:
+            ds_id = UUID(str(snap_src["dataset_id"]))
+            src_canvas_id = UUID(str(snap_src["canvas_id"])) if snap_src.get("canvas_id") else None
+            src_project_id = UUID(str(snap_src["canvas_project_id"])) if snap_src.get("canvas_project_id") else None
+        except ValueError:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "待复核草稿来源标识无效，已拒绝查看",
+                detail={"reason": "invalid_source_evidence"},
+            ) from None
+
+        if src_project_id is not None and src_project_id not in checked_project_ids:
+            src_proj = await evaluate_project_access(db, ctx=ctx, project_id=src_project_id)
+            if not src_proj.can_read:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "您已失去草稿引用来源所属项目的访问权限，禁止查看",
+                    detail={"reason": "source_project_access_revoked"},
+                )
+            checked_project_ids.add(src_project_id)
+
+        if src_canvas_id is not None and src_canvas_id not in checked_canvas_ids:
+            cv = await db.get(AnalysisCanvas, src_canvas_id)
+            if cv is not None and not (await canvas_access(ctx, db, cv)).can_read:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "您对草稿关联画布的访问权限已撤销，禁止查看",
+                    detail={"reason": "canvas_access_revoked"},
+                )
+            checked_canvas_ids.add(src_canvas_id)
+
+        ds = await db.get(AnalysisDataset, ds_id)
+        if ds is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "待复核草稿依赖的来源数据集已失效，禁止查看",
+                detail={"reason": "source_unavailable", "dataset_id": str(ds_id)},
+            )
+
+        pinned_derived_ver = scope_verify._parse_positive_int(snap_src.get("input_version"))
+        is_derived = snap_src.get("kind") == "derived"
+        if is_derived and pinned_derived_ver is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "待复核草稿缺少派生来源快照版本依据，禁止查看",
+                detail={"reason": "missing_derived_snapshot_version", "dataset_id": str(ds_id)},
+            )
+
+        evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+            ctx,
+            db,
+            ds,
+            project_id=src_project_id,
+            require_export_operation=False,
+            derived_snapshot_version=pinned_derived_ver,
+            require_pinned_derived_snapshot=is_derived,
+        )
+        if evaluated is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "您对草稿依赖来源数据集的实时权限不足或已撤销，禁止查看",
+                detail={"reason": denied_reason or "source_permission_revoked", "dataset_id": str(ds_id)},
+            )
+
+        snap_field_levels = snap_src.get("field_levels") or {}
+        if isinstance(snap_field_levels, Mapping):
+            for col, raw_snap_lvl in snap_field_levels.items():
+                snap_lvl = FieldPolicyLevel(str(raw_snap_lvl))
+                if snap_lvl is FieldPolicyLevel.HIDE:
+                    continue
+                cur_lvl = evaluated.field_levels.get(str(col), FieldPolicyLevel.HIDE)
+                if not is_field_level_at_least(cur_lvl, snap_lvl):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "待复核草稿包含的字段权限高于您当前授权，禁止查看",
+                        detail={"reason": "field_policy_degraded", "dataset_id": str(ds_id)},
+                    )
+
+        snap_scope_detail = snap_src.get("row_scope_detail")
+        if not isinstance(snap_scope_detail, Mapping) or not scope_verify._is_row_scope_at_least(
+            evaluated.row_scope_detail, snap_scope_detail
+        ):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "您当前的数据行范围低于草稿口径，无权查看该待复核草稿",
+                detail={"reason": "row_scope_narrowed", "dataset_id": str(ds_id)},
+            )
+
+        raw_req_ops = snap_src.get("required_operations") or []
+        extra_ops = tuple(sorted(str(op) for op in raw_req_ops if str(op) in {"code", "combine"}))
+        if extra_ops:
+            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+                ctx,
+                db,
+                ds,
+                definition=evaluated.definition,
+                project_id=src_project_id,
+                extra_operations=extra_ops,
+                baseline_scope_detail=snap_scope_detail,
+                uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+            )
+            if not op_ok:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "草稿来源所需的代码或组合授权已撤销或收窄，禁止查看",
+                    detail={"reason": op_reason or "operation_revoked", "dataset_id": str(ds_id)},
+                )
+
+    org_scopes = ev.get("org_match_scopes") or []
+    if isinstance(org_scopes, list):
+        for org_scope in org_scopes:
+            if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
+                covers_org, _ = await scope_verify._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+                if not covers_org:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "您的组织匹配可见范围低于草稿口径，禁止查看",
+                        detail={"reason": "org_match_scope_narrowed"},
+                    )
+
+
+async def get_schedule_run_draft(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    schedule_id: UUID,
+    run_id: UUID,
+) -> dto.ScheduleRunDraftResponse:
+    """按当前查看者实时权限、字段等级与行级范围逐来源复核后返回完整自动报告待复核草稿（放行与拒绝必审）。"""
+    _require_schedule_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+
+    report_id_str = ""
+    try:
+        if not has_permission(ctx, ANALYSIS_CANVAS_READ):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "缺少分析查看权限，禁止访问待复核草稿",
+                detail={"reason": "canvas_read_revoked"},
+            )
+        schedule = await db.get(AnalysisSchedule, schedule_id)
+        if schedule is None:
+            raise AppError(ErrorCode.NOT_FOUND, "分析调度不存在")
+        can_read, _can_edit = await _evaluate_schedule_access(ctx, db, schedule)
+        if not can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "分析调度不存在")
+
+        run_row = await db.get(AnalysisScheduleRun, run_id)
+        if run_row is None or run_row.schedule_id != schedule.id:
+            raise AppError(ErrorCode.NOT_FOUND, "调度运行记录不存在")
+
+        draft = run_row.draft_report_snapshot_json
+        if not isinstance(draft, Mapping):
+            raise AppError(ErrorCode.NOT_FOUND, "该调度运行记录不包含待复核报告草稿")
+
+        report_id_str = str(draft.get("report_id") or schedule.report_id or "")
+        await _verify_viewer_live_access_for_draft(ctx, db, schedule=schedule, draft=draft)
+
+        draft_sha = str(draft.get("draft_sha256")) if draft.get("draft_sha256") is not None else None
+        result = dto.ScheduleRunDraftResponse(
+            schedule_id=schedule.id,
+            run_id=run_row.id,
+            status=AnalysisScheduleRunStatus(run_row.status),
+            draft_report_snapshot=dict(draft),
+        )
+    except AppError as exc:
+        if exc.code is ErrorCode.PERMISSION_DENIED:
+            await _commit_draft_read_denial_audit(
+                ctx,
+                db,
+                run_id=run_id,
+                report_id=report_id_str,
+                reason=str((exc.detail or {}).get("reason") or "permission_denied"),
+                denied_message=exc.message,
+            )
+            await platform.rollback()
+        raise
+
+    actor_account_id = ctx.require_human_account_id("待复核草稿仅限本租户员工查看")
+    await db.rollback()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_schedule_run",
+        target_id=run_id,
+        detail={
+            "report_id": report_id_str,
+            "publish_version": 0,
+            "snapshot_sha256": draft_sha,
+            "reason": "schedule_run_draft",
+        },
+    )
+    await db.commit()
+    await platform.rollback()
+    return result
 
 
 async def create_schedule(
@@ -2140,6 +2467,7 @@ async def execute_schedule_run(
                 tenant_id=tenant_id,
                 schedule_id=schedule.id,
                 run_id=run_row.id,
+                parameter_overrides=dict(parameter_overrides or {}),
             ),
             business_op_id=run_row.id,
             run_no=run_row.attempt_count,
@@ -2467,25 +2795,33 @@ async def trigger_schedule_run(
         raise AppError(ErrorCode.NOT_FOUND, "分析调度不存在")
 
     is_owner = schedule.owner_employee_id == ctx.employee_id
-    can_read, _can_edit = await _evaluate_schedule_access(ctx, db, schedule)
+    can_read, can_edit = await _evaluate_schedule_access(ctx, db, schedule)
     if not can_read and not is_owner:
         await db.rollback()
         await platform.rollback()
         raise AppError(ErrorCode.NOT_FOUND, "分析调度不存在")
 
-    # 若调用者并非调度负责人，额外校验调用者自身项目运行/管理权限
+    # 非调度负责人禁止携带 parameter_overrides（防止代理借用负责人身份按任意参数取数），且必须具备管理/编辑权限
     if not is_owner:
-        if not has_permission(ctx, ANALYSIS_CANVAS_EXECUTE):
+        if req.parameter_overrides:
             await db.rollback()
             await platform.rollback()
-            raise AppError(ErrorCode.PERMISSION_DENIED, "缺少触发分析调度的执行权限")
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "仅调度负责人可在手动触发时覆盖运行参数",
+                detail={"reason": "schedule_override_owner_only"},
+            )
+        if not can_edit or not has_permission(ctx, ANALYSIS_CANVAS_EXECUTE):
+            await db.rollback()
+            await platform.rollback()
+            raise AppError(ErrorCode.PERMISSION_DENIED, "仅调度负责人或具备管理与执行权限的项目协作者可触发调度")
         if schedule.project_id is not None:
             proj = await evaluate_project_access(db, ctx=ctx, project_id=schedule.project_id)
             if not proj.can_read:
                 await db.rollback()
                 await platform.rollback()
                 raise AppError(ErrorCode.NOT_FOUND, "分析调度不存在")
-            if proj.archived or not proj.can_run:
+            if proj.archived or not proj.can_edit_assets or not proj.can_run:
                 await db.rollback()
                 await platform.rollback()
                 raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许触发该调度")
@@ -2794,10 +3130,22 @@ async def review_auto_report_run(
         await platform.rollback()
         return item
 
-    # action == "approve": 强校验草稿完整 + 写前防并发换源撤权复核（run ∩ export + code/combine + 无临时 Excel）
+    # action == "approve": 强校验草稿完整与报告版本一致，再执行写前防并发换源撤权复核（run ∩ export + 无临时 Excel）
     draft = run_row.draft_report_snapshot_json
     if not isinstance(draft, Mapping):
         raise AppError(ErrorCode.VALIDATION_FAILED, "运行记录缺少待复核报告草稿，无法批准发布")
+
+    draft_report_version = draft.get("report_version")
+    if isinstance(draft_report_version, int) and draft_report_version != live_report.version:
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "关联分析报告在草稿生成后已发生变更，请重新生成草稿后再复核发布",
+            detail={
+                "reason": "report_version_changed",
+                "draft_report_version": draft_report_version,
+                "current_report_version": live_report.version,
+            },
+        )
 
     await _verify_reviewer_live_sources_for_publish(ctx, db, report=live_report, draft=draft)
 
@@ -2923,37 +3271,8 @@ async def _schedule_depends_on_dataset(
     *,
     dataset_id: UUID,
 ) -> bool:
-    """判定某条调度是否直接或经派生/报告引用了指定上游数据集。"""
-    target_kind = AnalysisScheduleTargetKind(schedule.target_kind)
-    if target_kind is AnalysisScheduleTargetKind.CANVAS_RUN and schedule.canvas_id is not None:
-        canvas = await db.get(AnalysisCanvas, schedule.canvas_id)
-        return canvas is not None and dataset_id in canvas.dataset_ids
-
-    if target_kind is AnalysisScheduleTargetKind.DERIVED_REFRESH and schedule.derived_dataset_id is not None:
-        if schedule.derived_dataset_id == dataset_id:
-            return True
-        ds = await db.get(AnalysisDataset, schedule.derived_dataset_id)
-        if ds is None:
-            return False
-        binding = scope_verify._parse_derived_binding(ds)
-        if binding is not None and dataset_id in binding.upstream_dataset_ids:
-            return True
-        if binding is not None and binding.source_canvas_id is not None:
-            src_canvas = await db.get(AnalysisCanvas, binding.source_canvas_id)
-            if src_canvas is not None and dataset_id in src_canvas.dataset_ids:
-                return True
-        return False
-
-    if target_kind is AnalysisScheduleTargetKind.AUTO_REPORT and schedule.report_id is not None:
-        report = await db.get(AnalysisReport, schedule.report_id)
-        if report is None:
-            return False
-        for raw_cid in report.canvas_ids or []:
-            with contextlib.suppress(ValueError):
-                canvas = await db.get(AnalysisCanvas, UUID(str(raw_cid)))
-                if canvas is not None and dataset_id in canvas.dataset_ids:
-                    return True
-    return False
+    """判定某条调度是否直接或经派生/报告引用了指定上游数据集（委托无环底模 schedule_triggers）。"""
+    return await schedule_depends_on_dataset(db, schedule, dataset_id=dataset_id)
 
 
 async def trigger_on_source_update_schedules(
@@ -3023,6 +3342,7 @@ async def execute_queued_schedule_run(
     tenant_id: UUID,
     schedule_id: UUID,
     run_id: UUID,
+    parameter_overrides: Mapping[str, Scalar] | None = None,
     box: SecretBox,
     settings: Settings,
     engine_pool: TenantEnginePool | None = None,
@@ -3067,6 +3387,7 @@ async def execute_queued_schedule_run(
             trigger_source=trigger_src,
             idempotency_key=idem_key,
             enqueue_only=False,
+            parameter_overrides=parameter_overrides,
             existing_run_id=run_id,
             actor_ctx=None,
             box=box,
@@ -3075,14 +3396,76 @@ async def execute_queued_schedule_run(
         )
 
 
+async def dispatch_due_analysis_schedules(
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    *,
+    engine_pool: TenantEnginePool | None = None,
+    clock: UtcClock = utc_now,
+    limit_per_tenant: int = 100,
+) -> int:
+    """平台周期巡检入口：遍历全部就绪租户，幂等投递到期 Cron 调度至租户发件箱并推进 next_run_at。"""
+    now = read_clock(clock)
+    async with platform_session_factory() as platform_session:
+        tenant_rows = list(
+            (
+                await platform_session.scalars(
+                    sa.select(Tenant).where(Tenant.lifecycle_status == TenantLifecycleStatus.READY)
+                )
+            ).all()
+        )
+        ready_tenant_ids = [
+            t.id
+            for t in tenant_rows
+            if evaluate_tenant_access(
+                exists=True,
+                lifecycle_status=t.lifecycle_status,
+                schema_revision=t.schema_revision,
+                expected_schema_head=get_tenant_schema_head(),
+                expires_at=t.expires_at,
+                now=now,
+            ).allowed
+        ]
+        await platform_session.rollback()
+
+    total_enqueued = 0
+    for tid in ready_tenant_ids:
+        try:
+            async with (
+                platform_session_factory() as p_session,
+                open_tenant_session(tid, platform_session=p_session, engine_pool=engine_pool) as t_session,
+            ):
+                count = await dispatch_due_cron_schedules_in_tx(
+                    t_session,
+                    tenant_id=tid,
+                    clock=clock,
+                    limit=limit_per_tenant,
+                )
+                if count > 0:
+                    await t_session.commit()
+                else:
+                    # 即使全部命中幂等去重，也提交已推进的 next_run_at 防止重复扫描旧槽位
+                    await t_session.commit()
+                await p_session.rollback()
+                total_enqueued += count
+        except Exception as exc:
+            logger.warning(
+                "分析定时调度巡检跳过异常租户 tenant_id=%s err=%s",
+                tid,
+                type(exc).__name__,
+            )
+    return total_enqueued
+
+
 __all__ = [
     "DeliveryHook",
     "build_idempotency_key",
     "create_schedule",
     "delete_schedule",
+    "dispatch_due_analysis_schedules",
     "execute_queued_schedule_run",
     "execute_schedule_run",
     "get_schedule",
+    "get_schedule_run_draft",
     "list_schedule_runs",
     "list_schedules",
     "pause_schedule",

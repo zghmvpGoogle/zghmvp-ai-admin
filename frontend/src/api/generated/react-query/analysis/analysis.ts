@@ -152,6 +152,7 @@ import type {
   ScheduleDeleteResponse,
   ScheduleItem,
   ScheduleListResponse,
+  ScheduleRunDraftResponse,
   ScheduleRunItem,
   ScheduleRunListResponse,
   StartAutonomousTaskRequest,
@@ -9497,7 +9498,134 @@ export const useTriggerAnalysisSchedule = <TError = ErrorResponse,
       > => {
       return useMutation(getTriggerAnalysisScheduleMutationOptions(options), queryClient);
     }
-    export type reviewAnalysisScheduleRunResponse200 = {
+    export type getAnalysisScheduleRunDraftResponse200 = {
+  data: ScheduleRunDraftResponse
+  status: 200
+}
+
+export type getAnalysisScheduleRunDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisScheduleRunDraftResponseSuccess = (getAnalysisScheduleRunDraftResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisScheduleRunDraftResponseError = (getAnalysisScheduleRunDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisScheduleRunDraftResponse = (getAnalysisScheduleRunDraftResponseSuccess | getAnalysisScheduleRunDraftResponseError)
+
+export const getGetAnalysisScheduleRunDraftUrl = (scheduleId: string,
+    runId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/schedules/${scheduleId}/runs/${runId}/draft`
+}
+
+/**
+ * @summary 按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审）
+ */
+export const getAnalysisScheduleRunDraft = async (scheduleId: string,
+    runId: string, options?: RequestInit): Promise<getAnalysisScheduleRunDraftResponse> => {
+
+  return apiFetch<getAnalysisScheduleRunDraftResponse>(getGetAnalysisScheduleRunDraftUrl(scheduleId,runId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisScheduleRunDraftQueryKey = (scheduleId: string,
+    runId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/schedules/${scheduleId}/runs/${runId}/draft`
+    ] as const;
+    }
+
+
+export const getGetAnalysisScheduleRunDraftQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError = ErrorResponse>(scheduleId: string,
+    runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisScheduleRunDraftQueryKey(scheduleId,runId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>> = ({ signal }) => getAnalysisScheduleRunDraft(scheduleId,runId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: scheduleId !== null && scheduleId !== undefined && runId !== null && runId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisScheduleRunDraftQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>>
+export type GetAnalysisScheduleRunDraftQueryError = ErrorResponse
+
+
+/** @summary 按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审） */
+export function useGetAnalysisScheduleRunDraft<TData = Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError = ErrorResponse>(
+ scheduleId: string,
+    runId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审） */
+export function useGetAnalysisScheduleRunDraft<TData = Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError = ErrorResponse>(
+ scheduleId: string,
+    runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审） */
+export function useGetAnalysisScheduleRunDraft<TData = Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError = ErrorResponse>(
+ scheduleId: string,
+    runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审） */
+export function useGetAnalysisScheduleRunDraft<TData = Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError = ErrorResponse>(
+ scheduleId: string,
+    runId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisScheduleRunDraft>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisScheduleRunDraftQueryOptions(scheduleId,runId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type reviewAnalysisScheduleRunResponse200 = {
   data: ScheduleRunItem
   status: 200
 }

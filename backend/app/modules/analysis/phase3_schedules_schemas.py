@@ -26,9 +26,10 @@ from app.db.tenant.analysis import (
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.registry import Strict
 from app.modules.analysis.schemas_common import Identifier, Name, ProjectDescription
-from app.tasks.dispatch import TenantTaskPayload
+from app.tasks.dispatch import TaskPayload, TenantTaskPayload
 
 ANALYSIS_SCHEDULE_TASK_NAME = "analysis.run_schedule"
+ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME = "analysis.dispatch_due_schedules"
 
 TriggerSource = Literal["cron", "source_update", "manual"]
 ReviewAction = Literal["approve", "reject"]
@@ -330,6 +331,17 @@ class AnalysisScheduleTaskPayload(TenantTaskPayload):
 
     schedule_id: UUID = Field(description="调度定义编号")
     run_id: UUID = Field(description="调度运行台账编号")
+    parameter_overrides: dict[Identifier, Scalar] = Field(
+        default_factory=dict,
+        max_length=32,
+        description="可选：负责人入队时携带的参数覆盖（队列消费时原样透传）",
+    )
+
+
+class PeriodicAnalysisScheduleDispatchPayload(TaskPayload):
+    """平台周期扫描并按租户投递到期分析 Cron 调度的任务载荷（v1）。"""
+
+    payload_version: Literal[1] = Field(default=1, description="任务载荷版本号")
 
 
 # ---------------------------------------------------------------------------
@@ -516,6 +528,8 @@ class TriggerScheduleRequest(Strict):
         clean = value.strip()
         if not clean:
             raise ValueError("幂等键 idempotency_key 不能为空白字符串")
+        if clean.lower().startswith("sched:"):
+            raise ValueError("幂等键 idempotency_key 禁止使用系统保留前缀 sched:")
         return clean
 
 
@@ -544,10 +558,19 @@ class ScheduleRunItem(Strict):
 
 
 class ScheduleRunListResponse(Strict):
-    """某条调度的历史运行与交付台账列表。"""
+    """某条调度的历史运行与交付台账列表（不含草稿业务明细行）。"""
 
     schedule_id: UUID
     items: list[ScheduleRunItem]
+
+
+class ScheduleRunDraftResponse(Strict):
+    """按当前查看者实时权限与范围核验通过的自动报告待复核草稿完整内容。"""
+
+    schedule_id: UUID
+    run_id: UUID
+    status: AnalysisScheduleRunStatus
+    draft_report_snapshot: dict[str, Any]
 
 
 class ReviewScheduleRunRequest(Strict):
@@ -566,16 +589,19 @@ class ReviewScheduleRunRequest(Strict):
 
 
 __all__ = [
+    "ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME",
     "ANALYSIS_SCHEDULE_TASK_NAME",
     "AnalysisScheduleTaskPayload",
     "CreateScheduleRequest",
     "IdempotencyKey",
+    "PeriodicAnalysisScheduleDispatchPayload",
     "ReviewAction",
     "ReviewNote",
     "ReviewScheduleRunRequest",
     "ScheduleDeleteResponse",
     "ScheduleItem",
     "ScheduleListResponse",
+    "ScheduleRunDraftResponse",
     "ScheduleRunItem",
     "ScheduleRunListResponse",
     "TriggerScheduleRequest",

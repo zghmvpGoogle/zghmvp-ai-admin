@@ -38492,6 +38492,80 @@
         "x-permission": "analysis:canvas:execute"
       }
     },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}/runs/{run_id}/draft": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审）",
+        "operationId": "getAnalysisScheduleRunDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRunDraftResponse"
+                },
+                "example": {
+                  "schedule_id": "00000000-0000-0000-0000-000000000048",
+                  "run_id": "00000000-0000-0000-0000-00000000004a",
+                  "status": "pending_review",
+                  "draft_report_snapshot": {
+                    "schema_version": 1,
+                    "report_id": "00000000-0000-0000-0000-00000000004c",
+                    "report_version": 1,
+                    "title": "每周经营报告草稿",
+                    "frozen_blocks": [],
+                    "block_summaries": [],
+                    "source_versions": []
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/analysis/schedules/{schedule_id}/runs/{run_id}/review": {
       "post": {
         "tags": [
@@ -70082,6 +70156,38 @@
         "title": "ScheduleListResponse",
         "description": "当前用户有权查看的分析调度清单。"
       },
+      "ScheduleRunDraftResponse": {
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Schedule Id"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisScheduleRunStatus"
+          },
+          "draft_report_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Draft Report Snapshot"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schedule_id",
+          "run_id",
+          "status",
+          "draft_report_snapshot"
+        ],
+        "title": "ScheduleRunDraftResponse",
+        "description": "按当前查看者实时权限与范围核验通过的自动报告待复核草稿完整内容。"
+      },
       "ScheduleRunItem": {
         "properties": {
           "id": {
@@ -70283,7 +70389,7 @@
           "items"
         ],
         "title": "ScheduleRunListResponse",
-        "description": "某条调度的历史运行与交付台账列表。"
+        "description": "某条调度的历史运行与交付台账列表（不含草稿业务明细行）。"
       },
       "SecretSettingState": {
         "properties": {
