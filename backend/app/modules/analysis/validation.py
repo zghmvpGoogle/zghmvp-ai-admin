@@ -1189,16 +1189,27 @@ async def evaluate(
             job = Job(limits, deadline=deadline)
 
             def work(progress: Progress) -> None:
-                run(
-                    job,
-                    graph,
-                    views,
-                    execution.scope,
-                    request.port,
-                    progress,
-                    on_port=results.capture,
-                    org_lookups=org_lookups,
-                )
+                if org_lookups:
+                    run(
+                        job,
+                        graph,
+                        views,
+                        execution.scope,
+                        request.port,
+                        progress,
+                        on_port=results.capture,
+                        org_lookups=org_lookups,
+                    )
+                else:
+                    run(
+                        job,
+                        graph,
+                        views,
+                        execution.scope,
+                        request.port,
+                        progress,
+                        on_port=results.capture,
+                    )
 
             if tracker:
                 await tracker.supervise(job, work)

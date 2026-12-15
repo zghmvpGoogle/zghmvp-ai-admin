@@ -328,7 +328,7 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
       id,
       type: 'org_match',
       config_version: spec.config_version,
-    }) as unknown as Step
+    })
   }
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,

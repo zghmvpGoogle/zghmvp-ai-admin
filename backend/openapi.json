@@ -30420,6 +30420,133 @@
                       "can_add": true
                     },
                     {
+                      "label": "经办与部门匹配",
+                      "category": "组合数据",
+                      "description": "按经办工号或授权部门标识/名称左关联组织资料，保留业务原行，禁止姓名猜测与覆盖历史归属",
+                      "icon": "lookup",
+                      "privacy": "row_filter",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "org_match",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "Q56 按需左关联组织资料配置：仅接受唯一经办工号或授权部门标识/名称，禁止按姓名猜测。",
+                        "properties": {
+                          "mode": {
+                            "default": "employee_no",
+                            "description": "按唯一经办工号精确匹配员工，或直接按授权部门标识/名称匹配部门，禁止按姓名猜测。",
+                            "enum": [
+                              "employee_no",
+                              "department"
+                            ],
+                            "title": "匹配模式",
+                            "type": "string",
+                            "x-labels": {
+                              "department": "按部门标识/名称匹配部门",
+                              "employee_no": "按经办工号匹配员工"
+                            }
+                          },
+                          "left_key": {
+                            "description": "选择业务表中的文本列（工号保留前导零，绝不转整型）。",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "左表匹配列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "column"
+                          },
+                          "department_match_by": {
+                            "default": "id",
+                            "description": "推荐按部门 ID 或外部编码精确匹配；按名称匹配时不同上级下同名部门禁止静默选取。",
+                            "enum": [
+                              "id",
+                              "code",
+                              "name"
+                            ],
+                            "title": "部门匹配依据",
+                            "type": "string",
+                            "x-labels": {
+                              "code": "部门外部编码",
+                              "id": "部门 ID（稳定标识）",
+                              "name": "部门名称（同名冲突拦截）"
+                            },
+                            "x-visible-if": {
+                              "mode": "department"
+                            }
+                          },
+                          "include_primary_department": {
+                            "default": false,
+                            "description": "独立输出当前主部门列，绝不覆盖左表历史经办部门列，也不回填历史归属。",
+                            "title": "附带经办人当前主部门（非历史归属，需另核部门读权）",
+                            "type": "boolean",
+                            "x-visible-if": {
+                              "mode": "employee_no"
+                            }
+                          },
+                          "include_status": {
+                            "default": false,
+                            "description": "附带经办人在本租户的成员状态（active / disabled）。",
+                            "title": "附带经办人在职状态",
+                            "type": "boolean",
+                            "x-visible-if": {
+                              "mode": "employee_no"
+                            }
+                          },
+                          "on_conflict": {
+                            "default": "reject",
+                            "description": "不同上级下存在同名部门或右表键重复时禁止静默选首条或展开倍增行数。",
+                            "enum": [
+                              "reject",
+                              "mark_pending"
+                            ],
+                            "title": "冲突处理方式",
+                            "type": "string",
+                            "x-labels": {
+                              "mark_pending": "标为待核对（保留原行并置空匹配列）",
+                              "reject": "阻断并报错"
+                            }
+                          },
+                          "output_prefix": {
+                            "default": "matched",
+                            "description": "用于隔离输出列名，避免覆盖左表原有历史经办部门或业务字段。",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "输出列前缀",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "left_key"
+                        ],
+                        "title": "OrgMatchConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "分组汇总",
                       "category": "统计计算",
                       "description": "分组计数、求和或求平均",
@@ -52116,6 +52243,142 @@
         "title": "OpsOpenAlertRead",
         "description": "当前未恢复的平台运维告警条目。"
       },
+      "OrgMatchConfig": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "employee_no",
+              "department"
+            ],
+            "title": "匹配模式",
+            "description": "按唯一经办工号精确匹配员工，或直接按授权部门标识/名称匹配部门，禁止按姓名猜测。",
+            "default": "employee_no",
+            "x-labels": {
+              "department": "按部门标识/名称匹配部门",
+              "employee_no": "按经办工号匹配员工"
+            }
+          },
+          "left_key": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "左表匹配列",
+            "description": "选择业务表中的文本列（工号保留前导零，绝不转整型）。",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "column"
+          },
+          "department_match_by": {
+            "type": "string",
+            "enum": [
+              "id",
+              "code",
+              "name"
+            ],
+            "title": "部门匹配依据",
+            "description": "推荐按部门 ID 或外部编码精确匹配；按名称匹配时不同上级下同名部门禁止静默选取。",
+            "default": "id",
+            "x-labels": {
+              "code": "部门外部编码",
+              "id": "部门 ID（稳定标识）",
+              "name": "部门名称（同名冲突拦截）"
+            },
+            "x-visible-if": {
+              "mode": "department"
+            }
+          },
+          "include_primary_department": {
+            "type": "boolean",
+            "title": "附带经办人当前主部门（非历史归属，需另核部门读权）",
+            "description": "独立输出当前主部门列，绝不覆盖左表历史经办部门列，也不回填历史归属。",
+            "default": false,
+            "x-visible-if": {
+              "mode": "employee_no"
+            }
+          },
+          "include_status": {
+            "type": "boolean",
+            "title": "附带经办人在职状态",
+            "description": "附带经办人在本租户的成员状态（active / disabled）。",
+            "default": false,
+            "x-visible-if": {
+              "mode": "employee_no"
+            }
+          },
+          "on_conflict": {
+            "type": "string",
+            "enum": [
+              "reject",
+              "mark_pending"
+            ],
+            "title": "冲突处理方式",
+            "description": "不同上级下存在同名部门或右表键重复时禁止静默选首条或展开倍增行数。",
+            "default": "reject",
+            "x-labels": {
+              "mark_pending": "标为待核对（保留原行并置空匹配列）",
+              "reject": "阻断并报错"
+            }
+          },
+          "output_prefix": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "输出列前缀",
+            "description": "用于隔离输出列名，避免覆盖左表原有历史经办部门或业务字段。",
+            "default": "matched"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_key"
+        ],
+        "title": "OrgMatchConfig",
+        "description": "Q56 按需左关联组织资料配置：仅接受唯一经办工号或授权部门标识/名称，禁止按姓名猜测。"
+      },
+      "OrgMatchNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "const": "org_match",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/OrgMatchConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "OrgMatchNode"
+      },
       "OutputConfig": {
         "properties": {
           "display": {
@@ -52655,6 +52918,9 @@
                   "$ref": "#/components/schemas/LookupNode"
                 },
                 {
+                  "$ref": "#/components/schemas/OrgMatchNode"
+                },
+                {
                   "$ref": "#/components/schemas/AggregateNode"
                 },
                 {
@@ -52711,6 +52977,7 @@
                   "join": "#/components/schemas/JoinNode",
                   "lookup": "#/components/schemas/LookupNode",
                   "missing_values": "#/components/schemas/MissingNode",
+                  "org_match": "#/components/schemas/OrgMatchNode",
                   "output": "#/components/schemas/OutputNode",
                   "post_calc": "#/components/schemas/RatioNode",
                   "python": "#/components/schemas/PythonNode",

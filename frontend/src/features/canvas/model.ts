@@ -834,21 +834,10 @@ export function validateDraft({ plan, parameters }: Draft, specs?: Catalogue) {
   const issue = specs && missingInputs(plan, specs)[0]
   if (issue) return describeIssue(plan, specs, issue)
   if (plan.nodes.some(isDatabaseInput)) return '请先双击数据库外表节点完成选表，再保存或运行'
-  const orgMatchNodes = plan.nodes.filter(isOrgMatchNode)
-  const regularNodes = plan.nodes.filter((n) => !isOrgMatchNode(n))
-  if (orgMatchNodes.some((n) => !orgMatchNodeSchema.safeParse(n).success)) {
+  if (plan.nodes.filter(isOrgMatchNode).some((n) => !orgMatchNodeSchema.safeParse(n).success)) {
     return '请检查经办与部门匹配节点配置（仅支持按经办工号或授权部门标识/名称精确匹配，且前缀须为有效列名）。'
   }
-  const planForSchemaCheck =
-    orgMatchNodes.length > 0 && regularNodes.length > 0
-      ? { ...plan, nodes: regularNodes }
-      : orgMatchNodes.length > 0
-        ? null
-        : plan
-  if (
-    planForSchemaCheck &&
-    !SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: planForSchemaCheck, parameters }).success
-  )
+  if (!SaveAnalysisCanvasBody.safeParse({ name: '校验', definition: plan, parameters }).success)
     return '请检查必填项、代码长度与字段名。名称须以小写字母开头，仅含小写字母、数字和下划线，最多 63 位。'
   for (const n of plan.nodes) {
     if (n.type === 'select_rename') {
