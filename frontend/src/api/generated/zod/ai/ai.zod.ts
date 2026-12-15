@@ -1081,6 +1081,7 @@ export const StreamAnalysisChatBody = zod.object({
   "draft": zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(streamAnalysisChatBodyProposalOneDraftVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(streamAnalysisChatBodyProposalOneDraftDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({

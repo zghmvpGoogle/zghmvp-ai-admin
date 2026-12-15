@@ -11,6 +11,7 @@ import type { Parameter } from './parameter';
 export interface DraftWrite {
   canvas_id?: string | null;
   version?: number | null;
+  project_id?: string | null;
   dataset_versions: DraftWriteDatasetVersions;
   definition: DraftPlan;
   /** @maxItems 32 */

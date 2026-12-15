@@ -345,7 +345,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       workspaceMode === 'projects' &&
       selectedProject &&
       selectedProject.status === 'active' &&
-      selectedProject.can_edit
+      (selectedProject.can_edit || selectedProject.my_role === 'analyst')
     ) {
       onNewCanvas?.(selectedProject.id)
       return
@@ -589,18 +589,20 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                         <Users size={13} aria-hidden />
                         成员与共享
                       </Button>
-                      {manage && selectedProject.status === 'active' && selectedProject.can_edit && (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onPress={() => {
-                            openNewCanvas(selectedProject.id)
-                          }}
-                        >
-                          <Plus size={13} aria-hidden />
-                          在项目中新建画布
-                        </Button>
-                      )}
+                      {manage &&
+                        selectedProject.status === 'active' &&
+                        (selectedProject.can_edit || selectedProject.my_role === 'analyst') && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onPress={() => {
+                              openNewCanvas(selectedProject.id)
+                            }}
+                          >
+                            <Plus size={13} aria-hidden />
+                            在项目中新建画布
+                          </Button>
+                        )}
                     </div>
                   </div>
                 )}

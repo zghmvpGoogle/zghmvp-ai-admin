@@ -1,7 +1,9 @@
 """分析项目、独立分析、五级数据授权、跨项目/跨租户隔离与存量迁移全链路测试（P1-04 / #311）。"""
 
 import asyncio
+import base64
 import secrets
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -1290,5 +1292,207 @@ def test_external_policy_requires_data_source_manage_builtin_policy_and_emp_only
                     ).status_code
                     == 403
                 )
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_project_scoped_draft_validation_save_preview_and_revocation(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """新项目画布草稿（canvas_id=None, project_id=P）支持项目专属授权数据集校验/保存/预览，并阻断非成员与撤员后读取。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), TEST_CONFIG_ENCRYPTION_KEY).model_copy(
+            update={"file_storage_root": tmp_path}
+        )
+
+        owner_acc = sample.accounts["李华"]
+        owner_emp = owner_acc.employee_ids_by_tenant["A"]
+        analyst_acc = sample.accounts["赵磊"]
+        analyst_emp = analyst_acc.employee_ids_by_tenant["A"]
+        outsider_acc = sample.accounts["张明"]
+        outsider_emp = outsider_acc.employee_ids_by_tenant["A"]
+
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=owner_emp,
+            department_id=tenant_a.departments["sales_1"],
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+            ],
+            data_scope_type=TenantDataScopeType.ALL,
+        )
+        for emp_id, dept_key in ((analyst_emp, "sales_2"), (outsider_emp, "sales_1")):
+            _grant_tenant_role(
+                tenant_a_db_url,
+                employee_id=emp_id,
+                department_id=tenant_a.departments[dept_key],
+                permission_codes=[
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_MANAGE,
+                    ANALYSIS_CANVAS_EXECUTE,
+                ],
+                data_scope_type=TenantDataScopeType.DEPARTMENT,
+            )
+
+        try:
+            with TestClient(create_app(settings=settings)) as client:
+                h_owner = _auth(_login_tenant(client, username=owner_acc.username, tenant_id=tenant_a.tenant_id))
+                h_analyst = _auth(_login_tenant(client, username=analyst_acc.username, tenant_id=tenant_a.tenant_id))
+                h_outsider = _auth(_login_tenant(client, username=outsider_acc.username, tenant_id=tenant_a.tenant_id))
+
+                proj_res = client.post(
+                    f"{ANALYSIS}/projects",
+                    headers=h_owner,
+                    json={"name": "草稿项目范围测试"},
+                )
+                assert proj_res.status_code == 200, proj_res.text
+                proj_id = proj_res.json()["id"]
+                proj_ver = proj_res.json()["version"]
+
+                mem_res = client.put(
+                    f"{ANALYSIS}/projects/{proj_id}/members",
+                    headers=h_owner,
+                    json={
+                        "version": proj_ver,
+                        "members": [
+                            {"grantee_type": "employee", "grantee_id": str(owner_emp), "role": "owner"},
+                            {"grantee_type": "employee", "grantee_id": str(analyst_emp), "role": "analyst"},
+                        ],
+                    },
+                )
+                assert mem_res.status_code == 200, mem_res.text
+                proj_ver = mem_res.json()["version"]
+
+                csv_b64 = base64.b64encode("city,price\n华东一城,120\n华北二城,999\n".encode()).decode()
+                ds_res = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=h_owner,
+                    json={
+                        "name": "项目专属价格表",
+                        "project_id": proj_id,
+                        "original_filename": "p.csv",
+                        "batch_label": "首批",
+                        "xlsx": csv_b64,
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "city", "kind": "dimension"},
+                            {"index": 2, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert ds_res.status_code == 200, ds_res.text
+                ds_id = ds_res.json()["id"]
+
+                pol_ver = client.get(f"{ANALYSIS}/datasets/{ds_id}/policies", headers=h_owner).json()["version"]
+                pol_res = client.put(
+                    f"{ANALYSIS}/datasets/{ds_id}/policies",
+                    headers=h_owner,
+                    json={
+                        "version": pol_ver,
+                        "policies": [
+                            {
+                                "project_id": proj_id,
+                                "grantee_type": "employee",
+                                "grantee_id": str(analyst_emp),
+                                "effect": "allow",
+                                "row_scope_mode": "business_key",
+                                "row_scope_config": {"column": "city", "values": ["华东一城"]},
+                                "field_policies": {},
+                                "allowed_operations": ["read", "run"],
+                                "model_access_level": "none",
+                            }
+                        ],
+                    },
+                )
+                assert pol_res.status_code == 200, pol_res.text
+                ds_ver = client.get(f"{ANALYSIS}/datasets/{ds_id}/policies", headers=h_owner).json()["version"]
+
+                draft_def = {
+                    "schema_version": 2,
+                    "nodes": [{"id": "s1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_id}}],
+                    "edges": [],
+                }
+                base_payload = {
+                    "dataset_versions": {ds_id: ds_ver},
+                    "definition": draft_def,
+                    "parameters": [],
+                }
+
+                # 不带 project_id 无法访问仅限项目内授权的数据集
+                assert (
+                    client.post(f"{ANALYSIS}/draft/validate", headers=h_analyst, json=base_payload).status_code == 403
+                )
+                assert client.put(f"{ANALYSIS}/draft", headers=h_analyst, json=base_payload).status_code == 403
+
+                # 携带 project_id=P：分析师可校验、保存、读取并预览（仅返回华东一城 1 行）
+                proj_payload = {**base_payload, "project_id": proj_id}
+                val_ok = client.post(f"{ANALYSIS}/draft/validate", headers=h_analyst, json=proj_payload)
+                assert val_ok.status_code == 200, val_ok.text
+                assert val_ok.json()["issues"] == []
+
+                save_ok = client.put(f"{ANALYSIS}/draft", headers=h_analyst, json=proj_payload)
+                assert save_ok.status_code == 200, save_ok.text
+                assert save_ok.json()["draft"]["project_id"] == proj_id
+
+                get_ok = client.get(f"{ANALYSIS}/draft", headers=h_analyst)
+                assert get_ok.status_code == 200, get_ok.text
+                assert get_ok.json()["unavailable"] is False
+                assert get_ok.json()["draft"]["project_id"] == proj_id
+
+                prev_ok = client.post(
+                    f"{ANALYSIS}/draft/preview",
+                    headers=h_analyst,
+                    json={**proj_payload, "node_id": "s1", "port": "output"},
+                )
+                assert prev_ok.status_code == 200, prev_ok.text
+                assert prev_ok.json()["nodes"][0]["rows"] == [{"city": "华东一城", "price": 120}]
+
+                # 非项目成员传 project_id=P 返回 404 防枚举
+                assert (
+                    client.post(f"{ANALYSIS}/draft/validate", headers=h_outsider, json=proj_payload).status_code == 404
+                )
+                assert client.put(f"{ANALYSIS}/draft", headers=h_outsider, json=proj_payload).status_code == 404
+
+                # 降级为 viewer 不允许在项目中保存草稿（403）
+                demote = client.put(
+                    f"{ANALYSIS}/projects/{proj_id}/members",
+                    headers=h_owner,
+                    json={
+                        "version": proj_ver,
+                        "members": [
+                            {"grantee_type": "employee", "grantee_id": str(owner_emp), "role": "owner"},
+                            {"grantee_type": "employee", "grantee_id": str(analyst_emp), "role": "viewer"},
+                        ],
+                    },
+                )
+                assert demote.status_code == 200, demote.text
+                proj_ver = demote.json()["version"]
+                assert client.put(f"{ANALYSIS}/draft", headers=h_analyst, json=proj_payload).status_code == 403
+                assert client.get(f"{ANALYSIS}/draft", headers=h_analyst).json()["unavailable"] is True
+
+                # 撤出项目成员后：校验返回 404、读取草稿标记不可用
+                remove = client.put(
+                    f"{ANALYSIS}/projects/{proj_id}/members",
+                    headers=h_owner,
+                    json={
+                        "version": proj_ver,
+                        "members": [{"grantee_type": "employee", "grantee_id": str(owner_emp), "role": "owner"}],
+                    },
+                )
+                assert remove.status_code == 200, remove.text
+                assert (
+                    client.post(f"{ANALYSIS}/draft/validate", headers=h_analyst, json=proj_payload).status_code == 404
+                )
+                assert client.get(f"{ANALYSIS}/draft", headers=h_analyst).json()["unavailable"] is True
         finally:
             asyncio.run(cleanup_golden_sample(sample))

@@ -61,6 +61,7 @@ export const ReviewAnalysisProposalBody = zod.object({
   "draft": zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(reviewAnalysisProposalBodyBaseDraftVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(reviewAnalysisProposalBodyBaseDraftDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
@@ -3378,6 +3379,7 @@ export const GetAnalysisDraft200Response = zod.object({
   "draft": zod.union([zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(getAnalysisDraft200ResponseDraftOneVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(getAnalysisDraft200ResponseDraftOneDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
@@ -3450,6 +3452,7 @@ export const saveAnalysisDraftBodyParametersMax = 32;
 export const SaveAnalysisDraftBody = zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(saveAnalysisDraftBodyVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(saveAnalysisDraftBodyDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
@@ -3511,6 +3514,7 @@ export const SaveAnalysisDraft200Response = zod.object({
   "draft": zod.union([zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(saveAnalysisDraft200ResponseDraftOneVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(saveAnalysisDraft200ResponseDraftOneDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
@@ -3589,6 +3593,7 @@ export const DiscardAnalysisDraft200Response = zod.object({
   "draft": zod.union([zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(discardAnalysisDraft200ResponseDraftOneVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(discardAnalysisDraft200ResponseDraftOneDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
@@ -3661,6 +3666,7 @@ export const validateAnalysisDraftBodyParametersMax = 32;
 export const ValidateAnalysisDraftBody = zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(validateAnalysisDraftBodyVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(validateAnalysisDraftBodyDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({
@@ -3973,6 +3979,7 @@ export const previewAnalysisDraftBodyPortRegExp = new RegExp('^[a-z][a-z0-9_]{0,
 export const PreviewAnalysisDraftBody = zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(previewAnalysisDraftBodyVersionOneMin),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_versions": zod.record(zod.string(), zod.int().min(previewAnalysisDraftBodyDatasetVersionsMinOne)),
   "definition": zod.object({
   "positions": zod.looseObject({

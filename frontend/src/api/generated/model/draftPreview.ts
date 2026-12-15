@@ -13,6 +13,7 @@ import type { Parameter } from './parameter';
 export interface DraftPreview {
   canvas_id?: string | null;
   version?: number | null;
+  project_id?: string | null;
   dataset_versions: DraftPreviewDatasetVersions;
   definition: DraftPlan;
   /** @maxItems 32 */

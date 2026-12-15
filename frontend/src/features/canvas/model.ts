@@ -943,6 +943,7 @@ const messages: Record<string, string> = {
   join_cardinality: '匹配结果行数异常，请检查右表唯一键',
   join_columns: '输出列过多或重名，请先选列或改名',
   combine_forbidden: '所选数据源缺少跨来源组合授权（combine），无法关联或追加合并',
+  code_forbidden: '所选数据源缺少代码分析许可（code），无法执行 SQL 或 Python 节点',
   org_match_employee_denied: '缺少员工读取权限（user:employee:read），无法执行经办工号匹配',
   org_match_department_denied: '缺少部门读取权限（org:department:read），无法执行部门或当前主部门匹配',
   org_match_key: '请选择上游表中的有效文本匹配列',

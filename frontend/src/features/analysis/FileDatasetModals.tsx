@@ -4,7 +4,12 @@ import { FileSpreadsheet, Layers, Trash2, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { FileTrigger } from 'react-aria-components'
 
-import type { DatasetItem, FileColumnSelection, FileDatasetCreateFileFormat } from '@/api/generated/model'
+import type {
+  AnalysisProjectItem,
+  DatasetItem,
+  FileColumnSelection,
+  FileDatasetCreateFileFormat,
+} from '@/api/generated/model'
 import {
   appendAnalysisDatasetBatch,
   createAnalysisFileDataset,
@@ -150,12 +155,28 @@ async function inspectLocalTable(
   }
 }
 
-export function CreateFileDatasetModal({ close, done }: { close: () => void; done: () => void }) {
+const STANDALONE_PROJECT = '__standalone__'
+
+export function CreateFileDatasetModal({
+  projects = [],
+  close,
+  done,
+}: {
+  projects?: readonly AnalysisProjectItem[]
+  close: () => void
+  done: () => void
+}) {
   const [name, setName] = useState('')
   const [batchLabel, setBatchLabel] = useState('批次 1')
+  const [projectId, setProjectId] = useState<string>(STANDALONE_PROJECT)
   const [parsed, setParsed] = useState<ParsedUpload | null>(null)
   const [inspecting, setInspecting] = useState(false)
   const [inspectError, setInspectError] = useState('')
+
+  const projectOptions = [
+    { value: STANDALONE_PROJECT, label: '独立分析（不归属项目）' },
+    ...projects.filter((p) => p.status === 'active' && p.can_edit).map((p) => ({ value: p.id, label: p.name })),
+  ]
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -171,6 +192,7 @@ export function CreateFileDatasetModal({ close, done }: { close: () => void; don
       if (selected.length === 0) throw new Error('请至少保留一列')
       await createAnalysisFileDataset({
         name: name.trim(),
+        project_id: projectId === STANDALONE_PROJECT ? null : projectId,
         original_filename: parsed.filename,
         batch_label: batchLabel.trim() || '批次 1',
         xlsx: parsed.base64,
@@ -267,6 +289,16 @@ export function CreateFileDatasetModal({ close, done }: { close: () => void; don
                 />
               </label>
             </div>
+
+            {projectOptions.length > 1 && (
+              <ProSelect
+                label="所属项目"
+                description="可选。归属项目后遵循项目成员与归档权限约束。"
+                value={projectId}
+                options={projectOptions}
+                onChange={setProjectId}
+              />
+            )}
 
             {parsed && (
               <div className="flex flex-col gap-2">

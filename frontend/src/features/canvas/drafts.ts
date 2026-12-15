@@ -49,7 +49,12 @@ function didDatasetVersionsChange(prev: Versions | undefined, next: Versions | u
   return prevEntries.length !== nextKeys.length || prevEntries.some(([id, version]) => next[id] !== version)
 }
 
-export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem): DraftContent {
+export function contentOf(
+  current: Draft,
+  versions: Versions,
+  saved?: CanvasItem,
+  projectId?: string | null,
+): DraftContent {
   const { plan, parameters } = current
   const selected: Versions = {}
   for (const node of plan.nodes) {
@@ -59,9 +64,11 @@ export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem
     if (version === undefined) throw new Error('草稿依赖的数据集不可用，请重新打开')
     selected[id] = version
   }
+  const effectiveProjectId = saved ? (saved.project_id ?? undefined) : (projectId ?? undefined)
   return {
     canvas_id: saved?.id,
     version: saved?.version,
+    ...(effectiveProjectId ? { project_id: effectiveProjectId } : {}),
     definition: { ...plan, nodes: plan.nodes.map((n) => ({ ...n, config: { ...n.config } })) },
     parameters,
     dataset_versions: selected,
@@ -77,6 +84,7 @@ export function draftContentKey(content: DraftContent | null, canvasId?: string)
       deleted: false,
       canvas_id: content.canvas_id ?? null,
       version: content.version ?? null,
+      project_id: content.project_id ?? null,
       definition: content.definition,
       parameters: content.parameters ?? [],
       dataset_versions: content.dataset_versions,
@@ -449,9 +457,10 @@ export function useDraftSession(
   execute: boolean,
   onCanvasChange: (id?: string) => void,
   initialCanvasId?: string,
-  options?: { specs?: Catalogue; onVersionsChanged?: () => void },
+  options?: { specs?: Catalogue; onVersionsChanged?: () => void; projectId?: string },
 ) {
   const [session] = useState(() => createDraftSession(store))
+  const projectId = options?.projectId
   const specsRef = useRef(options?.specs)
   const versionsRef = useRef(versions)
   useLayoutEffect(() => {
@@ -549,7 +558,7 @@ export function useDraftSession(
     let content: DraftContent | null = null
     if (dirty && currentVersions) {
       try {
-        content = contentOf(store.getState().current, currentVersions, saved)
+        content = contentOf(store.getState().current, currentVersions, saved, projectId)
       } catch (error: unknown) {
         session.cancelPending()
         store.setState({ draftError: message(error), draftConflictError: false, draftStatus: '' })
@@ -570,6 +579,7 @@ export function useDraftSession(
     parameters,
     versionsKey,
     saved,
+    projectId,
     session,
     store,
   ])
@@ -606,9 +616,12 @@ export function useDraftSession(
       const response =
         saved && !dirty
           ? await deriveAnalysisSchema(saved.id, { version: saved.version }, { signal })
-          : await validateAnalysisDraft(contentOf({ plan, parameters, selected: '' }, currentVersions, saved), {
-              signal,
-            })
+          : await validateAnalysisDraft(
+              contentOf({ plan, parameters, selected: '' }, currentVersions, saved, projectId),
+              {
+                signal,
+              },
+            )
       if (signal.aborted || plan !== store.getState().current.plan) return
       if (response.status !== 200) throw new Error('无法推导列结构')
       const result = response.data
@@ -630,7 +643,7 @@ export function useDraftSession(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [conflict, draftCorrupted, dirty, plan, parameters, saved, store, versionsKey, execute])
+  }, [conflict, draftCorrupted, dirty, plan, parameters, saved, projectId, store, versionsKey, execute])
 
   return session
 }
