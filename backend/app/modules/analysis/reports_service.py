@@ -1057,7 +1057,11 @@ async def publish_static_report(
 
             evaluated_sources.append(evaluated)
             policy_overrides[ds_id] = evaluated.policy_access
-            input_ver = evaluated.definition.file.input_version if evaluated.definition.file else None
+            input_ver = (
+                evaluated.definition.file.input_version
+                if evaluated.definition.file
+                else (evaluated.definition.derived.snapshot_version if evaluated.definition.derived else None)
+            )
             block_source_versions.append(
                 {
                     "dataset_id": str(evaluated.dataset_id),
@@ -1671,6 +1675,43 @@ async def get_report_snapshot(
     )
 
 
+async def _commit_report_export_denial(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    report_id: UUID,
+    publish_version: int,
+    export_format: dto.ReportExportFormat,
+    reason: str,
+    denied_message: str,
+) -> None:
+    """静态报告快照导出拒绝时强制写入租户访问拒绝审计并独立提交。"""
+    actor_account_id = ctx.account_id
+    if actor_account_id is None:
+        return
+    await db.rollback()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_EXPORT,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.DENIED,
+        denied_reason=denied_message,
+        target_type="analysis_report_snapshot",
+        target_id=report_id,
+        detail={
+            "report_id": str(report_id),
+            "publish_version": publish_version,
+            "export_format": export_format.value,
+            "snapshot_sha256": None,
+            "file_size_bytes": None,
+            "reason": reason,
+        },
+    )
+    await db.commit()
+
+
 async def export_report_snapshot(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1681,31 +1722,50 @@ async def export_report_snapshot(
     export_format: str | dto.ReportExportFormat,
     clock: UtcClock,
 ) -> Response:
-    """导出不可变静态报告快照（HTML/Markdown/JSON）：导出前强制核验 run ∩ export + code/combine，撤权即 403。"""
+    """导出不可变静态报告快照（HTML/Markdown/JSON）：强制核验 run ∩ export + code/combine，并必写放行与拒绝审计。"""
     fmt_str = export_format.value if isinstance(export_format, dto.ReportExportFormat) else str(export_format).lower()
     try:
         resolved_fmt = dto.ReportExportFormat(fmt_str)
     except ValueError:
         raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的静态报告导出格式：{export_format}") from None
 
-    fresh_ctx, snapshot = await _load_and_verify_snapshot_live_access(
-        ctx,
-        db,
-        platform,
-        report_id=report_id,
-        publish_version=publish_version,
-        require_export=True,
-    )
+    try:
+        fresh_ctx, snapshot = await _load_and_verify_snapshot_live_access(
+            ctx,
+            db,
+            platform,
+            report_id=report_id,
+            publish_version=publish_version,
+            require_export=True,
+        )
+    except AppError as exc:
+        if exc.code is ErrorCode.PERMISSION_DENIED:
+            await _commit_report_export_denial(
+                ctx,
+                db,
+                report_id=report_id,
+                publish_version=publish_version,
+                export_format=resolved_fmt,
+                reason=str((exc.detail or {}).get("reason") or "permission_denied"),
+                denied_message=exc.message,
+            )
+        raise
+
     now = read_clock(clock)
     watermark_text = await export_service._load_watermark_text(fresh_ctx, db, platform, exported_at=now)
 
+    snapshot_id = snapshot.id
+    snap_report_id = snapshot.report_id
+    snap_version = snapshot.publish_version
+    snap_title = snapshot.title
+    snap_sha = snapshot.snapshot_sha256
     content_bytes, media_type = export_formats.render_report_snapshot_export(
         resolved_fmt,
-        report_id=snapshot.report_id,
-        title=snapshot.title,
-        publish_version=snapshot.publish_version,
+        report_id=snap_report_id,
+        title=snap_title,
+        publish_version=snap_version,
         publish_note=snapshot.publish_note,
-        snapshot_sha256=snapshot.snapshot_sha256,
+        snapshot_sha256=snap_sha,
         published_at=snapshot.published_at,
         watermark_text=watermark_text,
         frozen_blocks=snapshot.frozen_blocks_json or [],
@@ -1713,10 +1773,33 @@ async def export_report_snapshot(
         exported_at=now,
     )
 
+    # 先退出只读快照并落库访问审计，审计提交成功后再交付文件字节（遵循 05-权限系统.md 导出必审铁律）
+    actor_account_id = fresh_ctx.require_human_account_id("分析报告仅限本租户员工导出")
+    await db.rollback()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_EXPORT,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=fresh_ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report_snapshot",
+        target_id=snapshot_id,
+        detail={
+            "report_id": str(snap_report_id),
+            "publish_version": snap_version,
+            "export_format": resolved_fmt.value,
+            "snapshot_sha256": snap_sha,
+            "file_size_bytes": len(content_bytes),
+            "reason": None,
+        },
+    )
+    await db.commit()
+
     ext = export_formats.file_extension_for_export_format(resolved_fmt)
-    raw_name = f"{snapshot.title}_v{snapshot.publish_version}.{ext}"
+    raw_name = f"{snap_title}_v{snap_version}.{ext}"
     clean_name, _ = files_service.sanitize_attachment_filename(raw_name)
-    ascii_fallback = f"report_{snapshot.report_id.hex[:8]}_v{snapshot.publish_version}.{ext}"
+    ascii_fallback = f"report_{snap_report_id.hex[:8]}_v{snap_version}.{ext}"
 
     return Response(
         content=content_bytes,

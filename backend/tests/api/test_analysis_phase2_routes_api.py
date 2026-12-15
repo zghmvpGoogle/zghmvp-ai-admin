@@ -23,9 +23,13 @@ from uuid import UUID
 import polars as pl
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy import create_engine, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
+from app.db.tenant.audit import TenantAuditEvent
 from app.main import create_app
 from app.tenancy import dispose_all_tenant_engines
 from tests.conftest import temporary_platform_database
@@ -881,3 +885,317 @@ def test_phase2_all_routes_end_to_end_lifecycle_and_security_gates(
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
             assert UUID(tenant_id_str) == tenant_a.tenant_id
+
+
+def test_derived_upstream_revocation_readback_channels_and_report_export_audit(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """PR #343 阻塞回归：派生集上游撤 run / 撤 code / 删除在 4 条回读通道全部阻断，且静态报告导出放行/拒绝均落审计。"""
+    storage_root = tmp_path / "phase2_blocker_reg"
+    storage_root.mkdir()
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, platform_url):
+        sample = asyncio.run(build_golden_sample(platform_url))
+        try:
+            settings = Settings(
+                app_env=AppEnv.TEST,
+                platform_database_url=SecretStr(platform_url),
+                migration_database_url=SecretStr(platform_url),
+                token_signing_key=SecretStr(secrets.token_hex(32)),
+                config_encryption_key=SecretStr(generate_encryption_key()),
+                file_storage_root=storage_root,
+                file_delivery_mode=FileDeliveryMode.DIRECT,
+            )
+            app_instance = create_app(settings=settings)
+            tenant_a = sample.tenants["A"]
+            tenant_id_str = str(tenant_a.tenant_id)
+            tenant_db_url = (
+                make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+            )
+
+            def _fetch_report_export_audits() -> list[tuple[str, str | None, dict[str, object]]]:
+                eng = create_engine(tenant_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        rows = conn.execute(
+                            select(
+                                TenantAuditEvent.outcome,
+                                TenantAuditEvent.denied_reason,
+                                TenantAuditEvent.detail,
+                            )
+                            .where(TenantAuditEvent.action == "analysis_report.export")
+                            .order_by(TenantAuditEvent.occurred_at.asc(), TenantAuditEvent.id.asc())
+                        ).all()
+                        return [(str(o), d, dict(j or {})) for o, d, j in rows]
+                finally:
+                    eng.dispose()
+
+            with TestClient(app_instance) as client:
+                admin_h = _login(client, username=tenant_a.initial_admin_username, tenant_id=tenant_id_str)
+                me_r = client.get("/api/v1/session/me", headers=admin_h)
+                assert me_r.status_code == 200, me_r.text
+                admin_emp_id = str(me_r.json()["employee"]["employee_id"])
+
+                # 1. 上传上游数据集 U（并授予管理员全操作含 code + export）
+                ds_u = _upload_csv_dataset(
+                    client,
+                    admin_h,
+                    name="上游区域销售源表",
+                    csv_text="channel,month,revenue\n[click](javascript:alert(1)),2026-01,40\n华南,2026-01,20\n",
+                )
+                ds_u_id = str(ds_u["id"])
+                u_ver = 1
+
+                def _set_u_ops(ops: list[str]) -> None:
+                    nonlocal u_ver
+                    r = client.put(
+                        f"/api/v1/tenant/analysis/datasets/{ds_u_id}/policies",
+                        headers=admin_h,
+                        json={
+                            "version": u_ver,
+                            "policies": [
+                                {
+                                    "grantee_type": "employee",
+                                    "grantee_id": admin_emp_id,
+                                    "effect": "allow",
+                                    "row_scope_mode": "all_rows",
+                                    "allowed_operations": ops,
+                                    "model_access_level": "none",
+                                }
+                            ],
+                        },
+                    )
+                    assert r.status_code == 200, r.text
+                    u_ver += 1
+
+                _set_u_ops(["read", "run", "edit", "combine", "code", "export"])
+
+                # 附加回归：未在库中存在的伪手机号 UUID 放进 rule_set_id 必须被 check_constants 拦截（422）
+                fake_phone_canvas = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "伪造规则编号探测画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_u_id},
+                                },
+                                {
+                                    "id": "std",
+                                    "type": "standardize",
+                                    "config_version": 1,
+                                    "config": {
+                                        "column": "channel",
+                                        "rule_set_id": "13800138-0000-4000-8000-013800138000",
+                                        "rule_version": 1,
+                                        "rules": [{"kind": "exact_map", "mapping": {"华南": "华南区"}}],
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "src",
+                                    "source_port": "output",
+                                    "target": "std",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert fake_phone_canvas.status_code == 422, fake_phone_canvas.text
+
+                # 2. 用 SQL 节点读取 U 建立画布 C1，再显式物化为派生集 D（血缘记录 U 需 code）
+                c1_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "上游SQL加工画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src_u",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_u_id},
+                                },
+                                {
+                                    "id": "sql_u",
+                                    "type": "sql",
+                                    "config_version": 1,
+                                    "config": {
+                                        "sql": 'SELECT "channel", sum("revenue") FROM dataset GROUP BY "channel"',
+                                        "code_source": "user",
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "src_u",
+                                    "source_port": "output",
+                                    "target": "sql_u",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert c1_r.status_code == 200, c1_r.text
+                c1_id = c1_r.json()["id"]
+
+                d_r = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "派生区域汇总D",
+                        "canvas_id": c1_id,
+                        "canvas_version": 1,
+                        "node_id": "sql_u",
+                        "port": "output",
+                    },
+                )
+                assert d_r.status_code == 200, d_r.text
+                ds_d_id = d_r.json()["id"]
+
+                # 3. 下游画布 C2 消费派生集 D，发布静态报告 R(v1) 并创建 CSV 导出 E
+                c2_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "派生下游画布C2",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src_d",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_d_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c2_r.status_code == 200, c2_r.text
+                c2_id = c2_r.json()["id"]
+
+                exp_r = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c2_id}/exports",
+                    headers=admin_h,
+                    json={"version": 1, "node_id": "src_d", "port": "output", "export_format": "csv"},
+                )
+                assert exp_r.status_code == 200, exp_r.text
+                export_id = exp_r.json()["id"]
+
+                rep_r = client.post(
+                    "/api/v1/tenant/analysis/reports",
+                    headers=admin_h,
+                    json={
+                        "title": "派生静态报告",
+                        "mode": "static",
+                        "blocks": [
+                            {
+                                "block_id": "b_d",
+                                "block_type": "canvas_table",
+                                "title": "派生汇总表",
+                                "canvas_id": c2_id,
+                                "node_id": "src_d",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_r.status_code == 200, rep_r.text
+                report_id = rep_r.json()["id"]
+
+                pub_r = client.post(
+                    f"/api/v1/tenant/analysis/reports/{report_id}/publish",
+                    headers=admin_h,
+                    json={"version": 1, "publish_note": "封版 v1"},
+                )
+                assert pub_r.status_code == 200, pub_r.text
+                # 验证派生来源在报告快照证据中记录了 snapshot_version
+                assert pub_r.json()["evidence"]["sources"][0]["input_version"] == 1
+
+                # 4. 正常导出静态报告快照（MD）-> 验证 Markdown 链接转义 + 落库 ALLOWED 访问审计
+                md_ok = client.get(
+                    f"/api/v1/tenant/analysis/reports/{report_id}/snapshots/1/export",
+                    headers=admin_h,
+                    params={"export_format": "md"},
+                )
+                assert md_ok.status_code == 200, md_ok.text
+                assert "\\[click\\]\\(javascript:alert\\(1\\)\\)" in md_ok.content.decode("utf-8")
+                audits_after_allow = _fetch_report_export_audits()
+                assert len(audits_after_allow) == 1
+                assert audits_after_allow[0][0] == "allowed"
+                assert audits_after_allow[0][2]["report_id"] == report_id
+                assert audits_after_allow[0][2]["publish_version"] == 1
+                assert audits_after_allow[0][2]["export_format"] == "md"
+                assert int(str(audits_after_allow[0][2]["file_size_bytes"])) > 0
+
+                def _assert_all_four_channels_blocked() -> None:
+                    snap_get = client.get(
+                        f"/api/v1/tenant/analysis/reports/{report_id}/snapshots/1",
+                        headers=admin_h,
+                    )
+                    assert snap_get.status_code == 403, snap_get.text
+                    snap_exp = client.get(
+                        f"/api/v1/tenant/analysis/reports/{report_id}/snapshots/1/export",
+                        headers=admin_h,
+                        params={"export_format": "json"},
+                    )
+                    assert snap_exp.status_code == 403, snap_exp.text
+                    dl = client.get(f"/api/v1/tenant/analysis/exports/{export_id}/download", headers=admin_h)
+                    assert dl.status_code == 403, dl.text
+                    ver = client.post(f"/api/v1/tenant/analysis/exports/{export_id}/verify", headers=admin_h, json={})
+                    assert ver.status_code == 200, ver.text
+                    vb = ver.json()
+                    assert vb["verified"] is False
+                    assert vb["status"] == "insufficient_permission"
+                    assert vb["expected_row_count"] is None
+                    assert vb["expected_result_sha256"] is None
+
+                # 5. 场景 A：撤销上游 U 的 run（保留 read），D 权限不变 -> 4 条回读通道阻断 + 落 DENIED 审计
+                _set_u_ops(["read"])
+                _assert_all_four_channels_blocked()
+                audits_after_deny = _fetch_report_export_audits()
+                assert len(audits_after_deny) == 2
+                assert audits_after_deny[1][0] == "denied"
+                assert audits_after_deny[1][2]["report_id"] == report_id
+                assert audits_after_deny[1][2]["export_format"] == "json"
+                assert audits_after_deny[1][2]["reason"] is not None
+
+                # 6. 场景 B：恢复 U 的 run/export，但撤销 code -> 4 条回读通道全部阻断
+                _set_u_ops(["read", "run", "export"])
+                _assert_all_four_channels_blocked()
+
+                # 7. 场景 C：恢复 U 全权限、删除 C1 并删除上游 U -> 4 条回读通道全部阻断
+                _set_u_ops(["read", "run", "edit", "combine", "code", "export"])
+                del_c1 = client.delete(
+                    f"/api/v1/tenant/analysis/canvases/{c1_id}",
+                    headers=admin_h,
+                    params={"version": 1},
+                )
+                assert del_c1.status_code == 200, del_c1.text
+                del_u = client.delete(
+                    f"/api/v1/tenant/analysis/datasets/{ds_u_id}",
+                    headers=admin_h,
+                    params={"version": u_ver},
+                )
+                assert del_u.status_code == 200, del_u.text
+                _assert_all_four_channels_blocked()
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))

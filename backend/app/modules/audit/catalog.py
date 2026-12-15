@@ -244,6 +244,7 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_DASHBOARD_WRITE: "维护多画布分析仪表盘",
         TenantAuditAction.ANALYSIS_REPORT_WRITE: "维护动态/静态分析报告",
         TenantAuditAction.ANALYSIS_REPORT_PUBLISH: "发布不可变静态分析报告快照",
+        TenantAuditAction.ANALYSIS_REPORT_EXPORT: "复核并导出不可变静态分析报告快照",
     }
 )
 
@@ -647,6 +648,7 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "resolved": "是否已解决",
         "canvas_version": "画布版本号",
         "export_format": "导出格式",
+        "file_size_bytes": "导出文件字节数",
         "result_sha256": "导出结果摘要哈希",
         "verified": "重算复核是否一致",
         "restored_from_version": "回滚来源版本号",

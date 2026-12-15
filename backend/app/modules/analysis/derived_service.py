@@ -994,9 +994,20 @@ async def get_lineage_and_impact(
                     continue
                 up_row = await db.get(AnalysisDataset, up_id)
                 still_exists = up_row is not None
-                up_name = str(item.get("name", ""))
+                up_name = "已删除来源"
                 if up_row is not None:
-                    up_name = "无权查看来源" if not _proj_visible(up_row.project_id) else up_row.name
+                    if not _proj_visible(up_row.project_id):
+                        up_name = "无权查看来源"
+                    else:
+                        up_access = await evaluate_dataset_access(
+                            db,
+                            ctx=ctx,
+                            dataset=up_row,
+                            target_project_id=dataset.project_id,
+                            required_operation="read",
+                            all_columns=_all_columns_for_any_dataset(up_row),
+                        )
+                        up_name = up_row.name if up_access.allowed else "无权查看来源"
                 raw_in_ver = item.get("input_version")
                 upstream_sources.append(
                     p2.LineageUpstreamSourceItem(

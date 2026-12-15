@@ -1,4 +1,4 @@
-"""分析来源行级范围、字段级别与 Q56 组织匹配范围基线核验辅助模块（供导出与派生血缘复用，无环依赖）。"""
+"""分析来源行级范围、字段级别、派生血缘递归撤权与组织匹配范围核验（供导出、报告与派生存储复用，无环依赖）。"""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from app.auth import TenantContext
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
     evaluate_dataset_access,
+    evaluate_project_access,
     intersect_dataset_access,
 )
 from app.auth.authorization import scope_filter_all
@@ -29,8 +30,10 @@ from app.auth.permissions import (
     ORG_DEPARTMENT_READ,
     USER_EMPLOYEE_READ,
 )
+from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import (
     AnalysisDataset,
+    AnalysisDerivedSnapshot,
     AnalysisFileBatch,
     AnalysisFileBatchStatus,
     DatasetRowScopeMode,
@@ -46,6 +49,21 @@ from app.modules.analysis.dataset_meta import (
     visible_fields_for_definition,
 )
 from app.modules.analysis.org_match_service import capture_org_match_scope_flags, org_match_scope_covers
+
+DERIVED_BOUND_OBJECT_TYPE = "analysis_derived_dataset"
+MAX_DERIVED_LINEAGE_DEPTH = 8
+
+
+def _parse_derived_binding(dataset: AnalysisDataset) -> dto.DerivedBinding | None:
+    if not isinstance(dataset.definition, Mapping) or dataset.definition.get("kind") != "derived":
+        return None
+    raw_derived = dataset.definition.get("derived")
+    if not isinstance(raw_derived, Mapping):
+        return None
+    try:
+        return dto.DerivedBinding.model_validate(raw_derived)
+    except ValueError:
+        return None
 
 
 def _serialize_row_scope_detail(
@@ -283,6 +301,275 @@ async def _effective_department_ids_for_dataset(
     return visible
 
 
+async def _evaluate_derived_upstream_access(
+    ctx: TenantContext,
+    db: AsyncSession,
+    dataset: AnalysisDataset,
+    *,
+    binding: dto.DerivedBinding,
+    project_id: UUID | None,
+) -> tuple[EffectiveDatasetAccess | None, dict[str, Any] | None, dict[str, FieldPolicyLevel], str | None]:
+    all_cols = list(binding.columns)
+    run_access = await evaluate_dataset_access(
+        db,
+        ctx=ctx,
+        dataset=dataset,
+        target_project_id=project_id,
+        required_operation="run",
+        all_columns=all_cols,
+    )
+    if not run_access.allowed or run_access.uses_legacy_object_grants:
+        return None, None, {}, run_access.denied_reason or "upstream_run_denied"
+    scope_detail = _serialize_row_scope_detail(run_access, None)
+    field_levels = {col: run_access.field_levels.get(col, FieldPolicyLevel.PLAIN) for col in all_cols}
+    return run_access, scope_detail, field_levels, None
+
+
+async def _verify_upstream_lineage_access(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    dataset: AnalysisDataset,
+    snapshot: AnalysisDerivedSnapshot,
+    visited: set[UUID],
+    depth: int = 0,
+) -> None:
+    """强制重验派生快照血缘中全部上游来源的实时 run、行/列范围、combine/code 与组织匹配权限（fail-closed）。"""
+    if depth > MAX_DERIVED_LINEAGE_DEPTH:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集血缘链超过最大复核深度，拒绝读取")
+
+    lineage = snapshot.lineage_json if isinstance(snapshot.lineage_json, Mapping) else {}
+    snap_sources = lineage.get("sources")
+    recorded_ids_raw = lineage.get("dataset_ids")
+    if not isinstance(snap_sources, list) or not snap_sources:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "派生数据集缺少有效血缘依据，拒绝读取",
+            detail={"reason": "missing_lineage_sources"},
+        )
+
+    recorded_id_set: set[str] = set()
+    if isinstance(recorded_ids_raw, list):
+        recorded_id_set = {str(x) for x in recorded_ids_raw if x is not None}
+
+    upstream_project_id: UUID | None = dataset.project_id
+    if "source_project_id" in lineage:
+        raw_src_proj = lineage.get("source_project_id")
+        if raw_src_proj is None:
+            upstream_project_id = None
+        else:
+            try:
+                upstream_project_id = UUID(str(raw_src_proj))
+            except ValueError:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集血缘项目上下文损坏，拒绝读取") from None
+            if upstream_project_id != dataset.project_id:
+                src_proj = await evaluate_project_access(db, ctx=ctx, project_id=upstream_project_id)
+                if not src_proj.can_read:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "无权访问派生数据集上游所属分析项目，拒绝读取",
+                        detail={"reason": "upstream_project_revoked"},
+                    )
+
+    raw_req_ops_map = lineage.get("upstream_required_operations")
+    req_ops_map: Mapping[str, Any] = raw_req_ops_map if isinstance(raw_req_ops_map, Mapping) else {}
+
+    verified_ids: set[str] = set()
+    for snap in snap_sources:
+        if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集上游血缘条目残缺，拒绝读取")
+        try:
+            up_ds_id = UUID(str(snap["dataset_id"]))
+        except ValueError:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集上游编号格式无效，拒绝读取") from None
+
+        verified_ids.add(str(up_ds_id))
+        if up_ds_id in visited:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "检测到派生数据集血缘循环，拒绝读取")
+
+        up_ds = await db.get(AnalysisDataset, up_ds_id)
+        if up_ds is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "上游血缘数据集已删除，拒绝读取派生数据集",
+                detail={"dataset_id": str(up_ds_id), "reason": "upstream_deleted"},
+            )
+        if up_ds.project_id is not None:
+            up_proj = await evaluate_project_access(db, ctx=ctx, project_id=up_ds.project_id)
+            if not up_proj.can_read:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游血缘数据集所属项目权限已撤销，拒绝读取派生数据集",
+                    detail={"dataset_id": str(up_ds_id), "reason": "upstream_project_revoked"},
+                )
+
+        snap_scope_detail = snap.get("row_scope_detail")
+        if not isinstance(snap_scope_detail, Mapping) or not snap_scope_detail:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "上游血缘缺少行级范围基线，拒绝读取派生数据集",
+                detail={"dataset_id": str(up_ds_id), "reason": "missing_row_scope_baseline"},
+            )
+        snap_field_levels = snap.get("field_levels")
+        if not isinstance(snap_field_levels, Mapping):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "上游血缘缺少字段策略基线，拒绝读取派生数据集",
+                detail={"dataset_id": str(up_ds_id), "reason": "missing_field_policy_baseline"},
+            )
+
+        extra_ops_set: set[str] = set()
+        for raw_op_list in (snap.get("required_operations"), req_ops_map.get(str(up_ds_id))):
+            if isinstance(raw_op_list, list):
+                for op in raw_op_list:
+                    if str(op) in {"combine", "code"}:
+                        extra_ops_set.add(str(op))
+        extra_ops = tuple(sorted(extra_ops_set))
+
+        up_derived_binding = _parse_derived_binding(up_ds)
+        if up_derived_binding is not None:
+            up_access, cur_scope_detail, cur_field_levels, denied_reason = await _evaluate_derived_upstream_access(
+                ctx,
+                db,
+                up_ds,
+                binding=up_derived_binding,
+                project_id=upstream_project_id,
+            )
+            if up_access is None or cur_scope_detail is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游派生数据集权限已撤销，拒绝读取派生数据集",
+                    detail={"dataset_id": str(up_ds_id), "reason": denied_reason or "upstream_run_denied"},
+                )
+            for col, raw_lvl in snap_field_levels.items():
+                snap_lvl = FieldPolicyLevel(str(raw_lvl))
+                if snap_lvl is FieldPolicyLevel.HIDE:
+                    continue
+                cur_lvl = cur_field_levels.get(str(col), FieldPolicyLevel.HIDE)
+                if not is_field_level_at_least(cur_lvl, snap_lvl):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "上游派生数据集字段策略已收窄，拒绝读取派生数据集",
+                        detail={"dataset_id": str(up_ds_id), "reason": "upstream_field_policy_narrowed"},
+                    )
+            if not _is_row_scope_at_least(cur_scope_detail, snap_scope_detail):
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游派生数据集行级范围已收窄，拒绝读取派生数据集",
+                    detail={"dataset_id": str(up_ds_id), "reason": "upstream_row_scope_narrowed"},
+                )
+            all_up_cols = list(up_derived_binding.columns)
+            for op in extra_ops:
+                op_access = await evaluate_dataset_access(
+                    db,
+                    ctx=ctx,
+                    dataset=up_ds,
+                    target_project_id=upstream_project_id,
+                    required_operation=op,
+                    all_columns=all_up_cols,
+                )
+                if not op_access.allowed:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "上游派生数据集所需组合或代码权限已撤销，拒绝读取派生数据集",
+                        detail={"dataset_id": str(up_ds_id), "reason": f"{op}_operation_revoked"},
+                    )
+                op_scope = _serialize_row_scope_detail(op_access, None)
+                if not _is_row_scope_at_least(op_scope, snap_scope_detail):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "上游派生数据集所需组合或代码范围已收窄，拒绝读取派生数据集",
+                        detail={"dataset_id": str(up_ds_id), "reason": f"{op}_scope_narrowed"},
+                    )
+            up_snap = await db.scalar(
+                sa.select(AnalysisDerivedSnapshot)
+                .where(
+                    AnalysisDerivedSnapshot.dataset_id == up_ds.id,
+                    AnalysisDerivedSnapshot.snapshot_version == up_derived_binding.snapshot_version,
+                )
+                .limit(1)
+            )
+            if up_snap is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游派生数据集缺少绑定版本快照血缘，拒绝读取",
+                    detail={"dataset_id": str(up_ds_id), "reason": "upstream_derived_snapshot_missing"},
+                )
+            await _verify_upstream_lineage_access(
+                ctx,
+                db,
+                dataset=up_ds,
+                snapshot=up_snap,
+                visited=visited | {up_ds.id},
+                depth=depth + 1,
+            )
+        else:
+            evaluated, denied_reason = await _evaluate_source_for_export(
+                ctx,
+                db,
+                up_ds,
+                project_id=upstream_project_id,
+                require_export_operation=False,
+            )
+            if evaluated is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游血缘数据集权限已撤销或不足，拒绝读取派生数据集",
+                    detail={"dataset_id": str(up_ds_id), "reason": denied_reason or "upstream_run_denied"},
+                )
+            for col, raw_lvl in snap_field_levels.items():
+                snap_lvl = FieldPolicyLevel(str(raw_lvl))
+                if snap_lvl is FieldPolicyLevel.HIDE:
+                    continue
+                cur_lvl = evaluated.field_levels.get(str(col), FieldPolicyLevel.HIDE)
+                if not is_field_level_at_least(cur_lvl, snap_lvl):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "上游血缘数据集字段策略已收窄，拒绝读取派生数据集",
+                        detail={"dataset_id": str(up_ds_id), "reason": "upstream_field_policy_narrowed"},
+                    )
+            if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游血缘数据集行级范围已收窄，拒绝读取派生数据集",
+                    detail={"dataset_id": str(up_ds_id), "reason": "upstream_row_scope_narrowed"},
+                )
+            if extra_ops:
+                op_ok, op_reason = await _verify_extra_operations_cover_scope(
+                    ctx,
+                    db,
+                    up_ds,
+                    definition=evaluated.definition,
+                    project_id=upstream_project_id,
+                    extra_operations=extra_ops,
+                    baseline_scope_detail=snap_scope_detail,
+                    uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+                )
+                if not op_ok:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "上游血缘数据集所需组合或代码权限已撤销，拒绝读取派生数据集",
+                        detail={"dataset_id": str(up_ds_id), "reason": op_reason or "upstream_operation_revoked"},
+                    )
+
+    if recorded_id_set and not recorded_id_set.issubset(verified_ids):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "派生数据集血缘清单与来源详情不一致，拒绝读取",
+            detail={"reason": "lineage_sources_mismatch"},
+        )
+
+    org_scope = lineage.get("org_match_scope")
+    if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
+        covers_org, _ = await _org_match_scope_status(ctx, db, lineage)
+        if not covers_org:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "上游组织匹配可见范围已收窄，拒绝读取派生数据集",
+                detail={"reason": "upstream_org_match_narrowed"},
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class _EvaluatedSource:
     dataset_id: UUID
@@ -304,7 +591,7 @@ async def _evaluate_source_for_export(
     project_id: UUID | None,
     require_export_operation: bool,
 ) -> tuple[_EvaluatedSource | None, str | None]:
-    """统一评估单个依赖来源数据集的实时权限、字段级别与行级范围快照。"""
+    """统一评估单个依赖来源数据集的实时权限、派生上游血缘、字段级别与行级范围快照。"""
     if not has_permission(ctx, ANALYSIS_DATASET_READ):
         return None, "missing_dataset_read_permission"
     definition = dto.DatasetDefinition.model_validate(dataset.definition)
@@ -362,6 +649,32 @@ async def _evaluate_source_for_export(
     visible_fields = visible_fields_for_definition(definition, policy_access=effective_access)
     if not visible_fields:
         return None, "no_visible_fields"
+
+    # 派生数据集在导出、重算校验、静态报告读取与导出等全部回读通道必须强制递归复核上游血缘撤权（fail-closed）
+    if definition.derived is not None:
+        bound_snap = await db.scalar(
+            sa.select(AnalysisDerivedSnapshot)
+            .where(
+                AnalysisDerivedSnapshot.dataset_id == dataset.id,
+                AnalysisDerivedSnapshot.snapshot_version == definition.derived.snapshot_version,
+            )
+            .limit(1)
+        )
+        if bound_snap is None:
+            return None, "derived_snapshot_missing"
+        try:
+            await _verify_upstream_lineage_access(
+                ctx,
+                db,
+                dataset=dataset,
+                snapshot=bound_snap,
+                visited={dataset.id},
+            )
+        except AppError as exc:
+            if exc.code is ErrorCode.PERMISSION_DENIED:
+                reason = str((exc.detail or {}).get("reason") or "upstream_lineage_denied")
+                return None, reason
+            raise
 
     eff_depts = await _effective_department_ids_for_dataset(ctx, db, definition, effective_access)
     scope_detail = _serialize_row_scope_detail(effective_access, eff_depts)

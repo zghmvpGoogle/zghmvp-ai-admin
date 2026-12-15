@@ -224,9 +224,17 @@ def _escape_html(value: object) -> str:
 
 
 def _escape_md_inline(value: object) -> str:
-    """转义 Markdown 文本中的尖括号与危险控制符，防止原始 HTML 注入。"""
+    """转义 Markdown 文本中的尖括号、链接括号与危险控制符，防止原始 HTML 与链接注入。"""
     text = _format_display_cell(value).replace("\r\n", "\n").replace("\r", "\n")
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace("(", "\\(")
+        .replace(")", "\\)")
+    )
 
 
 def _escape_md_cell(value: object) -> str:

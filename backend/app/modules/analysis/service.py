@@ -177,6 +177,7 @@ from app.modules.analysis.validation import (
     check_constants,
     check_draft_sources,
     collect_source_refs,
+    collect_verified_asset_ref_ids,
     dataset_input_versions,
     dataset_versions,
     dimensions,
@@ -1099,7 +1100,8 @@ async def save_canvas(
     graph = PlanGraph(plan)
     if graph.issues:
         raise invalid_plan(graph.issues)
-    check_constants(plan, payload.parameters, payload.name)
+    verified_refs = await collect_verified_asset_ref_ids(ctx, db, plan)
+    check_constants(plan, payload.parameters, payload.name, verified_ref_ids=verified_refs)
     if payload.parameters and not payload.is_recipe:
         raise AppError(ErrorCode.VALIDATION_FAILED, "只有配方可声明参数")
     proposal = await lock_for_save(ctx, db, payload.proposal_id) if payload.proposal_id else None

@@ -1,6 +1,7 @@
 """正式画布与改图提案共用的数据授权、草稿校验与结构推导。内部实现不单独注册 AI 工具。"""
 
 import asyncio
+import contextlib
 import re
 from collections.abc import Mapping
 from time import monotonic
@@ -49,7 +50,14 @@ from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
-from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, DatasetRowScopeMode
+from app.db.tenant.analysis import (
+    AnalysisCanvas,
+    AnalysisDataset,
+    AnalysisDraft,
+    AnalysisRuleSet,
+    AnalysisSubflow,
+    DatasetRowScopeMode,
+)
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
@@ -1098,27 +1106,89 @@ def stored_plan(row: AnalysisCanvas) -> Plan:
         raise invalid_plan([Issue(code="invalid_definition")]) from exc
 
 
-def _strip_validated_uuid_refs(value: object) -> object:
-    """递归移除经严格 UUID 校验的系统对象引用键，防止合法 UUID 片段误触发个人信息常量拦截。"""
+def _extract_asset_ref_uuids(value: object) -> tuple[set[UUID], set[UUID]]:
+    """递归收集画布定义中引用的 rule_set_id 与 subflow_id（仅收集合法 UUID）。"""
+    rule_ids: set[UUID] = set()
+    subflow_ids: set[UUID] = set()
+    stack: list[object] = [value]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if k == "rule_set_id" and isinstance(v, str):
+                    with contextlib.suppress(ValueError):
+                        rule_ids.add(UUID(v))
+                elif k == "subflow_id" and isinstance(v, str):
+                    with contextlib.suppress(ValueError):
+                        subflow_ids.add(UUID(v))
+                else:
+                    stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return rule_ids, subflow_ids
+
+
+async def collect_verified_asset_ref_ids(
+    ctx: TenantContext,
+    db: AsyncSession,
+    plan: Plan,
+) -> set[UUID]:
+    """核验画布中引用的 rule_set_id / subflow_id 真实存在且对调用者可见，防止伪造含手机号片段的 UUID 绕过常量防护。"""
+    rule_ids, subflow_ids = _extract_asset_ref_uuids(plan.model_dump(mode="json"))
+    verified: set[UUID] = set()
+    if rule_ids:
+        rows = (await db.scalars(sa.select(AnalysisRuleSet).where(AnalysisRuleSet.id.in_(rule_ids)))).all()
+        for row in rows:
+            if (
+                row.project_id is None
+                or (await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)).can_read
+            ):
+                verified.add(row.id)
+    if subflow_ids:
+        rows = (await db.scalars(sa.select(AnalysisSubflow).where(AnalysisSubflow.id.in_(subflow_ids)))).all()
+        for row in rows:
+            if (
+                row.project_id is None
+                or (await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)).can_read
+            ):
+                verified.add(row.id)
+    return verified
+
+
+def _strip_validated_uuid_refs(value: object, *, verified_ref_ids: set[UUID]) -> object:
+    """递归移除经严格校验的对象引用键（rule_set_id/subflow_id 仅移除已核实存在的真实对象编号）。"""
     if isinstance(value, dict):
         cleaned: dict[str, object] = {}
         for k, v in value.items():
-            if k in {"dataset_id", "rule_set_id", "subflow_id"} and isinstance(v, str):
-                try:
-                    UUID(v)
-                    continue
-                except ValueError:
-                    pass
-            cleaned[k] = _strip_validated_uuid_refs(v)
+            if isinstance(v, str):
+                if k == "dataset_id":
+                    try:
+                        UUID(v)
+                        continue
+                    except ValueError:
+                        pass
+                elif k in {"rule_set_id", "subflow_id"}:
+                    try:
+                        if UUID(v) in verified_ref_ids:
+                            continue
+                    except ValueError:
+                        pass
+            cleaned[k] = _strip_validated_uuid_refs(v, verified_ref_ids=verified_ref_ids)
         return cleaned
     if isinstance(value, list):
-        return [_strip_validated_uuid_refs(item) for item in value]
+        return [_strip_validated_uuid_refs(item, verified_ref_ids=verified_ref_ids) for item in value]
     return value
 
 
-def check_constants(plan: Plan, parameters: list[Parameter], name: str = "") -> None:
+def check_constants(
+    plan: Plan,
+    parameters: list[Parameter],
+    name: str = "",
+    *,
+    verified_ref_ids: set[UUID] | None = None,
+) -> None:
     raw = plan.model_dump(mode="json")
-    definition = str(_strip_validated_uuid_refs(raw))
+    definition = str(_strip_validated_uuid_refs(raw, verified_ref_ids=verified_ref_ids or set()))
     if any(re.search(r"[0-9]{7,}|@", value) for value in (name, definition, *(p.name for p in parameters))):
         raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
 
@@ -1446,7 +1516,8 @@ async def validate_candidate(
         else payload.definition.edges,
         positions=payload.definition.positions,
     )
-    check_constants(plan, payload.parameters)
+    verified_refs = await collect_verified_asset_ref_ids(ctx, db, plan)
+    check_constants(plan, payload.parameters, verified_ref_ids=verified_refs)
     graph = PlanGraph(plan)
     views = await authorized_sources(ctx, db, graph, box, settings, project_id=target_project_id)
     limits = analysis_limits(ctx)
