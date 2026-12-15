@@ -280,3 +280,106 @@ def test_business_key_row_filtering_and_department_domain_intersection() -> None
     clipped = apply_dataset_row_and_field_policy(frame, access)
     assert clipped.height == 1
     assert clipped["price"].to_list() == [pytest.approx(10.0)]
+
+
+def test_department_domain_deny_excludes_denied_departments_and_fails_closed() -> None:
+    ds_id = uuid4()
+    emp_id = uuid4()
+    dept_a = str(uuid4())
+    dept_b = str(uuid4())
+
+    allow_dept = _policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        effect=DatasetPolicyEffect.ALLOW,
+        row_scope_mode=DatasetRowScopeMode.DEPARTMENT_DOMAIN,
+        row_scope_config={"column": "dept_id"},
+    )
+    deny_dept_b = _policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        effect=DatasetPolicyEffect.DENY,
+        row_scope_mode=DatasetRowScopeMode.DEPARTMENT_DOMAIN,
+        row_scope_config={"department_ids": [dept_b]},
+        allowed_operations=[],
+        model_access_level=DatasetModelAccessLevel.DETAIL,
+    )
+
+    access = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[allow_dept, deny_dept_b],
+        employee_id=emp_id,
+        direct_depts=set(),
+        ancestor_depts=set(),
+        target_project_id=None,
+        required_operation="run",
+        all_columns=("brand", "price"),
+    )
+    assert access.allowed is True
+    assert access.denied_department_ids == frozenset({dept_b})
+
+    frame = pl.DataFrame(
+        {
+            "dept_id": [dept_a, dept_a, dept_b],
+            "brand": ["星辰", "星辰", "星辰"],
+            "price": [10.0, 20.0, 90.0],
+        }
+    )
+    clipped = apply_dataset_row_and_field_policy(
+        frame,
+        access,
+        allowed_department_ids=frozenset({dept_a, dept_b}),
+        department_id_column="dept_id",
+    )
+    assert clipped.height == 2
+    assert clipped["price"].to_list() == [pytest.approx(10.0), pytest.approx(20.0)]
+
+    # 部门域拒绝在未指定 department_ids 时按整域拒绝（fail-closed）；传空数组亦拒绝。
+    deny_whole_domain = _policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        effect=DatasetPolicyEffect.DENY,
+        row_scope_mode=DatasetRowScopeMode.DEPARTMENT_DOMAIN,
+        row_scope_config={},
+        allowed_operations=[],
+    )
+    whole_res = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[allow_dept, deny_whole_domain],
+        employee_id=emp_id,
+        direct_depts=set(),
+        ancestor_depts=set(),
+        target_project_id=None,
+        required_operation="run",
+        all_columns=("brand", "price"),
+    )
+    assert whole_res.allowed is False
+    assert whole_res.denied_reason == "explicit_deny"
+
+    deny_empty = _policy(
+        dataset_id=ds_id,
+        grantee_type=ObjectGrantGranteeType.EMPLOYEE,
+        grantee_id=emp_id,
+        effect=DatasetPolicyEffect.DENY,
+        row_scope_mode=DatasetRowScopeMode.DEPARTMENT_DOMAIN,
+        row_scope_config={"department_ids": []},
+        allowed_operations=[],
+    )
+    empty_res = evaluate_policies_in_memory(
+        dataset_project_id=None,
+        scope_migration_status=DatasetScopeMigrationStatus.MIGRATED_EQUIVALENT.value,
+        policies=[allow_dept, deny_empty],
+        employee_id=emp_id,
+        direct_depts=set(),
+        ancestor_depts=set(),
+        target_project_id=None,
+        required_operation="run",
+        all_columns=("brand", "price"),
+    )
+    assert empty_res.allowed is False
+    assert empty_res.denied_reason == "invalid_deny_scope"

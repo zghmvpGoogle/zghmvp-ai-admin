@@ -151,6 +151,46 @@ def external_fields_for_binding(
     return visible
 
 
+def builtin_fields_for_kind(
+    kind: str,
+    *,
+    policy_access: EffectiveDatasetAccess | None = None,
+) -> dict[str, Classification]:
+    base = dict(BUILTIN_FIELDS[kind])
+    if policy_access is None or policy_access.uses_legacy_object_grants:
+        return base
+    visible: dict[str, Classification] = {}
+    for col, cls in base.items():
+        lvl = policy_access.field_levels.get(col, FieldPolicyLevel.PLAIN)
+        if lvl is FieldPolicyLevel.HIDE:
+            continue
+        visible[col] = "dimension" if lvl is FieldPolicyLevel.MASK else cls
+    return visible
+
+
+def _apply_policy_or_error(
+    frame: pl.DataFrame,
+    access: EffectiveDatasetAccess,
+    *,
+    allowed_department_ids: frozenset[str] | None = None,
+    department_id_column: str | None = None,
+    preserve_internal_columns: tuple[str, ...] = (),
+) -> pl.DataFrame:
+    """执行五级策略裁剪并将任何策略缺失/失效异常统一转为稳定业务错误码，禁止泄漏裸 ValueError 返回 500。"""
+    try:
+        return apply_dataset_row_and_field_policy(
+            frame,
+            access,
+            allowed_department_ids=allowed_department_ids,
+            department_id_column=department_id_column,
+            preserve_internal_columns=preserve_internal_columns,
+        )
+    except ValueError as exc:
+        if not access.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, str(exc)) from exc
+        raise AppError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
+
+
 def dimensions(fields: dict[str, Classification]) -> list[str]:
     return [k for k, v in fields.items() if v == "dimension"]
 
@@ -275,22 +315,26 @@ async def external_view(
     if emp:
         frame = frame.drop([k for k in (DEPARTMENT_KEY, DEPARTMENT_NAME) if k in frame.columns])
     if structure_only:
-        if policy_access and not policy_access.uses_legacy_object_grants:
-            preserve = [k for k in (emp, dept) if k]
-            frame = apply_dataset_row_and_field_policy(
-                frame,
-                policy_access,
-                allowed_department_ids=frozenset(),
-                department_id_column=dept,
-                preserve_internal_columns=preserve,
-            )
-        return (
+        frame = (
             frame.with_columns(
                 pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH)
             )
             if emp
             else frame.with_columns(pl.lit(None, dtype=pl.String).alias(ROW_DEPARTMENT))
-        ), frozenset()
+        )
+        if policy_access and not policy_access.uses_legacy_object_grants:
+            dept_col = DEPARTMENT_KEY if emp else (dept or ROW_DEPARTMENT)
+            preserve = tuple(
+                k for k in (emp, dept, DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH, ROW_DEPARTMENT) if k
+            )
+            frame = _apply_policy_or_error(
+                frame,
+                policy_access,
+                allowed_department_ids=frozenset(),
+                department_id_column=dept_col,
+                preserve_internal_columns=preserve,
+            )
+        return frame, frozenset()
     if emp:
         members = sa.select(Employee.employee_no).where(
             Employee.employee_no.is_not(None),
@@ -333,15 +377,20 @@ async def external_view(
             frame = frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
         frame = frame.with_columns(employee_no.replace_strict(keys, return_dtype=pl.String).alias(DEPARTMENT_KEY))
         labeled = await _with_department_labels(ctx, db, frame)
+        allowed_depts = frozenset(keys.values())
         if policy_access and not policy_access.uses_legacy_object_grants:
-            labeled = apply_dataset_row_and_field_policy(
+            if policy_access.allowed_department_ids is not None:
+                allowed_depts = allowed_depts & policy_access.allowed_department_ids
+            if policy_access.denied_department_ids:
+                allowed_depts = allowed_depts - policy_access.denied_department_ids
+            labeled = _apply_policy_or_error(
                 labeled,
                 policy_access,
-                allowed_department_ids=frozenset(keys.values()),
+                allowed_department_ids=allowed_depts,
                 department_id_column=DEPARTMENT_KEY,
                 preserve_internal_columns=(emp, DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH),
             )
-        return labeled, frozenset(keys.values())
+        return labeled, allowed_depts
 
     # 非涉人外部表：支持五级策略（显式整表 / 业务键限行 / 部门域等效）与既有部门域过渡路径。
     if (
@@ -349,9 +398,10 @@ async def external_view(
         and not policy_access.uses_legacy_object_grants
         and policy_access.row_scope_mode in {DatasetRowScopeMode.ALL_ROWS, DatasetRowScopeMode.BUSINESS_KEY}
     ):
-        filtered = apply_dataset_row_and_field_policy(
+        filtered = _apply_policy_or_error(
             frame,
             policy_access,
+            department_id_column=dept,
             preserve_internal_columns=(ROW_DEPARTMENT,),
         )
         scope_tag = f"scope:{dataset_id or binding.source_id}"
@@ -374,7 +424,9 @@ async def external_view(
     if policy_access is not None and not policy_access.uses_legacy_object_grants:
         if policy_access.allowed_department_ids is not None:
             allowed = allowed & policy_access.allowed_department_ids
-        filtered = apply_dataset_row_and_field_policy(
+        if policy_access.denied_department_ids:
+            allowed = allowed - policy_access.denied_department_ids
+        filtered = _apply_policy_or_error(
             frame,
             policy_access,
             allowed_department_ids=allowed,
@@ -479,16 +531,32 @@ async def _load(
             fields.append(ROW_DEPARTMENT)
         return _input(ctx, frame.select(fields), external_fields, binding.employee_no_column, allowed)
 
+    builtin_fields = builtin_fields_for_kind(kind, policy_access=policy_access)
+    if not builtin_fields:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该数据集上没有可见字段")
+
     if structure_only:
         schema = {k: pl.Float64 if v == "measure" else pl.String for k, v in BUILTIN_FIELDS[kind].items()}
         key = None if kind == "departments" else "person_key"
+        dept_col = DEPARTMENT_KEY if key else ROW_DEPARTMENT
         if key:
             schema[key] = pl.String
             schema[DEPARTMENT_KEY] = pl.String
             schema[DEPARTMENT_MATCH] = pl.String
         else:
             schema[ROW_DEPARTMENT] = pl.String
-        return _input(ctx, pl.DataFrame(schema=schema), BUILTIN_FIELDS[kind], key, frozenset())
+        struct_frame = pl.DataFrame(schema=schema)
+        if not policy_access.uses_legacy_object_grants:
+            preserve = (key, DEPARTMENT_KEY, DEPARTMENT_MATCH) if key else (ROW_DEPARTMENT,)
+            struct_frame = _apply_policy_or_error(
+                struct_frame,
+                policy_access,
+                allowed_department_ids=frozenset(),
+                department_id_column=dept_col,
+                preserve_internal_columns=preserve,
+            )
+        selected = [*builtin_fields, *((key, DEPARTMENT_KEY, DEPARTMENT_MATCH) if key else (ROW_DEPARTMENT,))]
+        return _input(ctx, struct_frame.select(selected), builtin_fields, key, frozenset())
 
     permissions = (ANALYSIS_DATASET_READ, _READ[kind], *execution_permissions)
     if kind == "departments":
@@ -522,8 +590,24 @@ async def _load(
     if kind == "employees":
         frame = await _with_department_labels(ctx, db, frame)
     person = kind == "employees"
-    allowed = frozenset(frame[DEPARTMENT_KEY if person else ROW_DEPARTMENT].unique().to_list())
-    return _input(ctx, frame, BUILTIN_FIELDS[kind], "person_key" if person else None, allowed)
+    dept_col = DEPARTMENT_KEY if person else ROW_DEPARTMENT
+    allowed = frozenset(frame[dept_col].unique().to_list())
+    if not policy_access.uses_legacy_object_grants:
+        if policy_access.allowed_department_ids is not None:
+            allowed = allowed & policy_access.allowed_department_ids
+        if policy_access.denied_department_ids:
+            allowed = allowed - policy_access.denied_department_ids
+        preserve = ("person_key", DEPARTMENT_KEY, DEPARTMENT_MATCH) if person else (ROW_DEPARTMENT,)
+        frame = _apply_policy_or_error(
+            frame,
+            policy_access,
+            allowed_department_ids=allowed,
+            department_id_column=dept_col,
+            preserve_internal_columns=preserve,
+        )
+        allowed = frozenset(frame[dept_col].unique().to_list())
+    selected = [*builtin_fields, *(("person_key", DEPARTMENT_KEY, DEPARTMENT_MATCH) if person else (ROW_DEPARTMENT,))]
+    return _input(ctx, frame.select(selected), builtin_fields, "person_key" if person else None, allowed)
 
 
 # 画布定义含代码和协作者，不能作为通用助手工具注册。分析场景仅可使用结构化操作。
@@ -682,7 +766,12 @@ async def authorized_dependency(
         return None
     if not readable(ctx, definition, policy_access=policy_access):
         return None
-    if definition.external and not external_fields_for_binding(definition.external, policy_access=policy_access):
+    visible_fields = (
+        external_fields_for_binding(definition.external, policy_access=policy_access)
+        if definition.external
+        else builtin_fields_for_kind(definition.kind, policy_access=policy_access)
+    )
+    if not visible_fields:
         return None
     return definition
 

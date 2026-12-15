@@ -96,6 +96,7 @@ from app.modules.analysis.validation import (
     authorized_dependencies,
     authorized_dependency,
     authorized_sources,
+    builtin_fields_for_kind,
     canvas_access,
     check_constants,
     check_draft_sources,
@@ -272,7 +273,7 @@ async def list_datasets(
         fields = (
             external_fields_for_binding(binding, policy_access=policy_access)
             if binding
-            else BUILTIN_FIELDS[definition.kind]
+            else builtin_fields_for_kind(definition.kind, policy_access=policy_access)
         )
         if not fields:
             continue
@@ -518,7 +519,7 @@ async def analysis_snapshot(
         fields = (
             external_fields_for_binding(binding, policy_access=policy_access)
             if binding
-            else BUILTIN_FIELDS[definition.kind]
+            else builtin_fields_for_kind(definition.kind, policy_access=policy_access)
         )
         if not fields:
             continue

@@ -95,6 +95,7 @@ class EffectiveDatasetAccess:
     denied_row_groups: tuple[RowScopeFilterGroup, ...]
     department_column: str | None
     allowed_department_ids: frozenset[str] | None
+    denied_department_ids: frozenset[str]
     field_levels: Mapping[str, FieldPolicyLevel]
     allowed_operations: frozenset[str]
     model_access_level: DatasetModelAccessLevel
@@ -301,6 +302,7 @@ def evaluate_policies_in_memory(
             denied_row_groups=(),
             department_column=None,
             allowed_department_ids=None,
+            denied_department_ids=frozenset(),
             field_levels=dict.fromkeys(columns, FieldPolicyLevel.HIDE),
             allowed_operations=frozenset(),
             model_access_level=DatasetModelAccessLevel.NONE,
@@ -328,6 +330,7 @@ def evaluate_policies_in_memory(
             denied_row_groups=(),
             department_column=None,
             allowed_department_ids=None,
+            denied_department_ids=frozenset(),
             field_levels=dict.fromkeys(columns, FieldPolicyLevel.PLAIN),
             allowed_operations=frozenset({"read", "run"}),
             model_access_level=DatasetModelAccessLevel.SCHEMA,
@@ -361,6 +364,7 @@ def evaluate_policies_in_memory(
 
     # 1. 拒绝优先（Deny-Overrides）
     denied_row_groups: list[RowScopeFilterGroup] = []
+    denied_dept_ids: set[str] = set()
     denied_ops: set[str] = set()
     field_deny_caps: dict[str, FieldPolicyLevel] = {}
     model_deny_cap: DatasetModelAccessLevel | None = None
@@ -368,8 +372,10 @@ def evaluate_policies_in_memory(
     for deny in matched_denies:
         ops = {op for op in (deny.allowed_operations or []) if op in ANALYSIS_OPERATIONS}
         mode = DatasetRowScopeMode(deny.row_scope_mode)
-        if mode is DatasetRowScopeMode.ALL_ROWS and (not ops or required_operation in ops):
-            return _deny("explicit_deny")
+        if mode is DatasetRowScopeMode.ALL_ROWS:
+            if not ops or required_operation in ops:
+                return _deny("explicit_deny")
+            denied_ops.update(ops)
         if mode is DatasetRowScopeMode.NONE and ops:
             denied_ops.update(ops)
         if mode is DatasetRowScopeMode.BUSINESS_KEY:
@@ -378,6 +384,21 @@ def evaluate_policies_in_memory(
                 # 拒绝策略行范围配置残缺时 fail-closed 整表拒绝。
                 return _deny("invalid_deny_scope")
             denied_row_groups.append(grp)
+        if mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN:
+            cfg = deny.row_scope_config or {}
+            raw_ids = cfg.get("department_ids")
+            if raw_ids is None:
+                # 未指定具体部门列表的部门域拒绝按整域拒绝处理（fail-closed）。
+                if not ops or required_operation in ops:
+                    return _deny("explicit_deny")
+                denied_ops.update(ops)
+            elif isinstance(raw_ids, list):
+                clean_ids = {str(v) for v in raw_ids if v is not None and str(v) != ""}
+                if not clean_ids:
+                    return _deny("invalid_deny_scope")
+                denied_dept_ids.update(clean_ids)
+            else:
+                return _deny("invalid_deny_scope")
         for col, raw_level in (deny.field_policies or {}).items():
             lvl = _parse_field_level(raw_level)
             if lvl is None:
@@ -490,6 +511,7 @@ def evaluate_policies_in_memory(
         denied_row_groups=tuple(denied_row_groups),
         department_column=next(iter(dept_columns), None),
         allowed_department_ids=frozenset(explicit_dept_ids) if explicit_dept_ids is not None else None,
+        denied_department_ids=frozenset(denied_dept_ids),
         field_levels=merged_fields,
         allowed_operations=frozenset(allowed_ops),
         model_access_level=best_model,
@@ -601,11 +623,18 @@ def apply_dataset_row_and_field_policy(
         effective_depts = allowed_department_ids if allowed_department_ids is not None else frozenset()
         if access.allowed_department_ids is not None:
             effective_depts = effective_depts & access.allowed_department_ids
+        if access.denied_department_ids:
+            effective_depts = effective_depts - access.denied_department_ids
         lazy = lazy.filter(pl.col(col).cast(pl.String).is_in(list(effective_depts)))
     elif access.row_scope_mode is DatasetRowScopeMode.NONE:
         raise ValueError("未知行级范围，拒绝读取")
 
-    # 2. 行级拒绝排除（拒绝优先）
+    # 2. 行级拒绝排除（拒绝优先：支持业务键拒绝与部门域拒绝）
+    if access.denied_department_ids and access.row_scope_mode is not DatasetRowScopeMode.DEPARTMENT_DOMAIN:
+        col = access.department_column or department_id_column
+        if not col or col not in available:
+            raise ValueError("部门域拒绝策略缺少有效部门映射列")
+        lazy = lazy.filter(~pl.col(col).cast(pl.String).is_in(list(access.denied_department_ids)).fill_null(False))
     for deny_grp in access.denied_row_groups:
         d_expr = _group_expr(deny_grp, available)
         lazy = lazy.filter(~d_expr.fill_null(False))

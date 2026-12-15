@@ -19,6 +19,7 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_EXECUTE,
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
+    ANALYSIS_DATASET_MANAGE,
     ANALYSIS_DATASET_READ,
     ORG_DEPARTMENT_READ,
 )
@@ -975,3 +976,319 @@ async def test_legacy_ab_department_external_dataset_migration_prevents_widening
                 assert cmp_report.passed is True, f"迁移防放宽校验失败: {cmp_report.regressions}"
         finally:
             await async_engine.dispose()
+
+
+def test_external_policy_requires_data_source_manage_builtin_policy_and_emp_only_schema(
+    platform_admin_url: str,
+) -> None:
+    """回归覆盖 PR #322 四项阻塞修复：外表策略须持 data_source:manage、内建表执行行列裁剪及仅工号结构推导。"""
+    ext_db_name = f"ext_p104_r2_{uuid4().hex[:8]}"
+    with (
+        temporary_platform_database(platform_admin_url) as (_, url),
+        _temporary_external_pg_db(
+            platform_admin_url,
+            db_name=ext_db_name,
+            init_sql=["CREATE TABLE staff_sales (emp_no TEXT NOT NULL, amount NUMERIC(10, 2) NOT NULL)"],
+        ) as (biz_host, biz_port, biz_db, biz_user, biz_pass),
+    ):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key())
+
+        ext_engine = create_engine(make_url(platform_admin_url).set(database=biz_db), poolclass=NullPool)
+        try:
+            with ext_engine.begin() as conn:
+                conn.exec_driver_sql("INSERT INTO staff_sales (emp_no, amount) VALUES ('R1', 100.0), ('R2', 200.0)")
+        finally:
+            ext_engine.dispose()
+
+        # 王芳拥有 analysis:dataset:manage 但没有 data_source:manage，绝不可读写外表策略
+        wf_acc = sample.accounts["王芳"]
+        wf_emp_id = wf_acc.employee_ids_by_tenant["A"]
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=wf_emp_id,
+            department_id=tenant_a.departments["east"],
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+                ORG_DEPARTMENT_READ,
+            ],
+        )
+
+        # 获取租户 A 管理员员工 ID
+        t_engine = create_engine(tenant_a_db_url, poolclass=NullPool)
+        try:
+            with t_engine.connect() as conn:
+                admin_emp_id = conn.execute(
+                    sa.select(Employee.id).where(Employee.account_id == tenant_a.initial_admin_account_id)
+                ).scalar_one()
+        finally:
+            t_engine.dispose()
+
+        app = create_app(settings=settings)
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_a = _auth(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                wf_headers = _auth(_login_tenant(client, username=wf_acc.username, tenant_id=tenant_a.tenant_id))
+
+                # 1. 创建仅绑定工号列的涉人外部表（department_id_column=None）
+                ds_resp = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=admin_a,
+                    json={
+                        "code": "staff_p104",
+                        "name": "员工业绩只读库",
+                        "db_kind": "postgresql",
+                        "host": biz_host,
+                        "port": biz_port,
+                        "database_name": biz_db,
+                        "schema_name": "public",
+                        "username": biz_user,
+                        "password": biz_pass,
+                        "ssl_mode": "disable",
+                        "allowed_tables": ["staff_sales"],
+                    },
+                )
+                assert ds_resp.status_code == 201, ds_resp.text
+                source_id = ds_resp.json()["id"]
+
+                emp_ds = client.post(
+                    f"{ANALYSIS}/datasets",
+                    headers=admin_a,
+                    json={
+                        "name": "涉人工号业绩表",
+                        "definition": {
+                            "kind": "external",
+                            "external": {
+                                "source_id": source_id,
+                                "table": "staff_sales",
+                                "employee_no_column": "emp_no",
+                                "person_related": True,
+                                "columns": {"amount": "measure"},
+                            },
+                        },
+                    },
+                )
+                assert emp_ds.status_code == 200, emp_ds.text
+                emp_ds_id = emp_ds.json()["id"]
+
+                # 阻塞 1：缺少 data_source:manage 访问或修改外部表策略一律返回 403
+                assert client.get(f"{ANALYSIS}/datasets/{emp_ds_id}/policies", headers=wf_headers).status_code == 403
+                assert (
+                    client.put(
+                        f"{ANALYSIS}/datasets/{emp_ds_id}/policies",
+                        headers=wf_headers,
+                        json={
+                            "version": 1,
+                            "policies": [
+                                {
+                                    "project_id": None,
+                                    "grantee_type": "employee",
+                                    "grantee_id": str(wf_emp_id),
+                                    "effect": "allow",
+                                    "row_scope_mode": "department_domain",
+                                    "row_scope_config": {},
+                                    "field_policies": {},
+                                    "allowed_operations": ["read", "run"],
+                                    "model_access_level": "schema",
+                                }
+                            ],
+                        },
+                    ).status_code
+                    == 403
+                )
+
+                # 阻塞 4：仅工号涉人外表纳入五级策略后，保存画布与结构推导必须返回 200（绝不抛 500）
+                pol_ver = client.get(f"{ANALYSIS}/datasets/{emp_ds_id}/policies", headers=admin_a).json()["version"]
+                set_emp_pol = client.put(
+                    f"{ANALYSIS}/datasets/{emp_ds_id}/policies",
+                    headers=admin_a,
+                    json={
+                        "version": pol_ver,
+                        "policies": [
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(admin_emp_id),
+                                "effect": "allow",
+                                "row_scope_mode": "department_domain",
+                                "row_scope_config": {},
+                                "field_policies": {},
+                                "allowed_operations": ["read", "run"],
+                                "model_access_level": "schema",
+                            }
+                        ],
+                    },
+                )
+                assert set_emp_pol.status_code == 200, set_emp_pol.text
+
+                emp_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=admin_a,
+                    json={
+                        "name": "涉人仅工号结构推导画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": emp_ds_id},
+                                },
+                                {
+                                    "id": "agg",
+                                    "type": "aggregate",
+                                    "config_version": 1,
+                                    "config": {
+                                        "groups": ["department_name"],
+                                        "measures": [{"op": "distinct_person", "column": None, "alias": "people"}],
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "src",
+                                    "source_port": "output",
+                                    "target": "agg",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert emp_canvas.status_code == 200, emp_canvas.text
+                schema_resp = client.post(
+                    f"{ANALYSIS}/canvases/{emp_canvas.json()['id']}/schema",
+                    headers=admin_a,
+                    json={"version": emp_canvas.json()["version"]},
+                )
+                assert schema_resp.status_code == 200, schema_resp.text
+
+                # 阻塞 2 & 3：内建部门表应用部门域拒绝（排除财务部）+ name 脱敏，再改 hide 后彻底屏蔽
+                dept_ds = client.post(
+                    f"{ANALYSIS}/datasets",
+                    headers=admin_a,
+                    json={"name": "内建部门视图", "definition": {"kind": "departments"}},
+                )
+                assert dept_ds.status_code == 200, dept_ds.text
+                dept_ds_id = dept_ds.json()["id"]
+                finance_id = str(tenant_a.departments["finance"])
+
+                dept_pol_ver = client.get(f"{ANALYSIS}/datasets/{dept_ds_id}/policies", headers=admin_a).json()[
+                    "version"
+                ]
+                set_dept_pol = client.put(
+                    f"{ANALYSIS}/datasets/{dept_ds_id}/policies",
+                    headers=admin_a,
+                    json={
+                        "version": dept_pol_ver,
+                        "policies": [
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(admin_emp_id),
+                                "effect": "allow",
+                                "row_scope_mode": "department_domain",
+                                "row_scope_config": {},
+                                "field_policies": {"name": "mask"},
+                                "allowed_operations": ["read", "run"],
+                                "model_access_level": "schema",
+                            },
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(admin_emp_id),
+                                "effect": "deny",
+                                "row_scope_mode": "department_domain",
+                                "row_scope_config": {"department_ids": [finance_id]},
+                                "field_policies": {},
+                                "allowed_operations": [],
+                                "model_access_level": "detail",
+                            },
+                        ],
+                    },
+                )
+                assert set_dept_pol.status_code == 200, set_dept_pol.text
+
+                dept_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=admin_a,
+                    json={
+                        "name": "内建部门策略画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": dept_ds_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert dept_canvas.status_code == 200, dept_canvas.text
+                dc_id = dept_canvas.json()["id"]
+                dc_ver = dept_canvas.json()["version"]
+
+                dc_run = client.post(
+                    f"{ANALYSIS}/canvases/{dc_id}/execute",
+                    headers=admin_a,
+                    json={"run_id": str(uuid4()), "version": dc_ver},
+                )
+                assert dc_run.status_code == 200, dc_run.text
+                rows = dc_run.json()["nodes"][0]["rows"]
+                # 租户 A 原有 5 个部门（根、华东大区、财务部、销售一部、销售二部），排除财务部后剩 4 个，且全部脱敏
+                assert len(rows) == 4
+                assert all("***" in str(r["name"]) for r in rows)
+                assert all("财务部" not in str(r["name"]) for r in rows)
+
+                # 将内建部门表 name 改为 hide：目录不暴露且运行被 403 拒绝
+                dept_pol_ver = client.get(f"{ANALYSIS}/datasets/{dept_ds_id}/policies", headers=admin_a).json()[
+                    "version"
+                ]
+                hide_dept = client.put(
+                    f"{ANALYSIS}/datasets/{dept_ds_id}/policies",
+                    headers=admin_a,
+                    json={
+                        "version": dept_pol_ver,
+                        "policies": [
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(admin_emp_id),
+                                "effect": "allow",
+                                "row_scope_mode": "department_domain",
+                                "row_scope_config": {},
+                                "field_policies": {"name": "hide"},
+                                "allowed_operations": ["read", "run"],
+                                "model_access_level": "schema",
+                            }
+                        ],
+                    },
+                )
+                assert hide_dept.status_code == 200, hide_dept.text
+                ds_items = client.get(f"{ANALYSIS}/datasets", headers=admin_a).json()["items"]
+                assert all(item["id"] != dept_ds_id for item in ds_items)
+                assert (
+                    client.post(
+                        f"{ANALYSIS}/canvases/{dc_id}/execute",
+                        headers=admin_a,
+                        json={"run_id": str(uuid4()), "version": dc_ver},
+                    ).status_code
+                    == 403
+                )
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))

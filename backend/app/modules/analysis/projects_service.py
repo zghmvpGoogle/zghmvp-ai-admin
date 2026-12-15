@@ -23,6 +23,7 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_MANAGE,
+    DATA_SOURCE_MANAGE,
     ORG_DEPARTMENT_READ,
     USER_EMPLOYEE_READ,
 )
@@ -437,6 +438,11 @@ async def list_dataset_policies(
     dataset = await db.get(AnalysisDataset, dataset_id)
     if dataset is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    definition = dto.DatasetDefinition.model_validate(dataset.definition)
+    if (definition.external is not None or dataset.source_id is not None) and not has_permission(
+        ctx, DATA_SOURCE_MANAGE
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "查看外部表授权策略需要数据源管理权限")
 
     rows = (
         await db.scalars(
@@ -495,6 +501,10 @@ async def replace_dataset_policies(
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请刷新后重试")
 
     definition = dto.DatasetDefinition.model_validate(dataset.definition)
+    if (definition.external is not None or dataset.source_id is not None) and not has_permission(
+        ctx, DATA_SOURCE_MANAGE
+    ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "配置外部表授权策略需要数据源管理权限")
     is_org_or_person = definition.kind in ("employees", "departments") or bool(
         definition.external and definition.external.person_related
     )
@@ -534,6 +544,12 @@ async def replace_dataset_policies(
                 raise AppError(ErrorCode.VALIDATION_FAILED, "业务键限行配置无效")
             if any(flt.column not in known_columns for flt in grp.filters):
                 raise AppError(ErrorCode.VALIDATION_FAILED, "业务键限行引用了数据集未声明的列")
+        if (
+            policy.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN
+            and policy.row_scope_config.department_ids is not None
+            and not [str(v) for v in policy.row_scope_config.department_ids if str(v).strip()]
+        ):
+            raise AppError(ErrorCode.VALIDATION_FAILED, "部门域限行配置的部门列表不能为空")
         if (
             policy.row_scope_mode is DatasetRowScopeMode.DEPARTMENT_DOMAIN
             and definition.external is not None
