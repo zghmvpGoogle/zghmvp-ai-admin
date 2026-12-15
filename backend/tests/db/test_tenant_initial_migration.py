@@ -111,6 +111,11 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_dashboards",
         "analysis_reports",
         "analysis_report_snapshots",
+        "analysis_node_cache",
+        "analysis_schedules",
+        "analysis_schedule_runs",
+        "analysis_autonomous_tasks",
+        "analysis_autonomous_steps",
         "employees",
         "employee_departments",
         "departments",
@@ -165,6 +170,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "ai_confirmations",
         "ai_model_calls",
         "tenant_data_sources",
+        "tenant_data_source_connectors",
     }
     assert set(TenantBase.metadata.tables).isdisjoint(set(PlatformBase.metadata.tables))
 

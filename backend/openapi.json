@@ -50620,10 +50620,13 @@
       "DataSourceDbKind": {
         "type": "string",
         "enum": [
-          "postgresql"
+          "postgresql",
+          "http_json",
+          "clickhouse_http",
+          "remote_file_https"
         ],
         "title": "DataSourceDbKind",
-        "description": "业务数据源数据库类型（支持只读 PostgreSQL）。"
+        "description": "业务数据源只读连接器类型（一期 PostgreSQL + 三期扩展只读 HTTP JSON / ClickHouse HTTP / 远程文件）。"
       },
       "DataSourceItem": {
         "properties": {

@@ -115,6 +115,69 @@ class AnalysisReportMode(StrEnum):
     STATIC = "static"
 
 
+class AnalysisScheduleTargetKind(StrEnum):
+    """第三阶段后台调度目标类型（Q37 / Q46）。"""
+
+    CANVAS_RUN = "canvas_run"
+    DERIVED_REFRESH = "derived_refresh"
+    AUTO_REPORT = "auto_report"
+
+
+class AnalysisScheduleTriggerKind(StrEnum):
+    """第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。"""
+
+    CRON = "cron"
+    ON_SOURCE_UPDATE = "on_source_update"
+
+
+class AnalysisScheduleStatus(StrEnum):
+    """第三阶段后台调度启停与撤权状态。"""
+
+    ACTIVE = "active"
+    PAUSED = "paused"
+    REVOKED = "revoked"
+
+
+class AnalysisScheduleRunStatus(StrEnum):
+    """第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。"""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    PENDING_REVIEW = "pending_review"
+    PUBLISHED = "published"
+    FAILED = "failed"
+    BLOCKED_REVOKED = "blocked_revoked"
+    SKIPPED_DUPLICATE = "skipped_duplicate"
+
+
+class AnalysisAutonomousMode(StrEnum):
+    """第三阶段 AI 自主探索与主动洞察任务模式（Q19 / Q25）。"""
+
+    AUTONOMOUS = "autonomous"
+    PROACTIVE_INSIGHT = "proactive_insight"
+
+
+class AnalysisAutonomousStatus(StrEnum):
+    """第三阶段 AI 自主探索任务状态（有界预算、可暂停/终止/预算耗尽停止）。"""
+
+    RUNNING = "running"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    STOPPED = "stopped"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    FAILED = "failed"
+
+
+class AnalysisAutonomousStepStatus(StrEnum):
+    """第三阶段 AI 自主探索单步工作副本执行状态（支持逐步撤销）。"""
+
+    COMPLETED = "completed"
+    UNDONE = "undone"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+
+
 class AnalysisProject(TenantBase):
     """分析项目：组织项目成员、项目内数据集与画布；project_id 为空时为独立分析。"""
 
@@ -939,3 +1002,362 @@ class AnalysisReportSnapshot(TenantBase):
         nullable=False,
     )
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisNodeCache(TenantBase):
+    """第三阶段租户/权限范围/版本隔离的增量节点结果缓存（Q36；严禁临时 Excel 与未抑制涉人明细入缓存）。"""
+
+    __tablename__ = "analysis_node_cache"
+    __table_args__ = (
+        UniqueConstraint("cache_key_sha256", name="uq_analysis_node_cache_key"),
+        CheckConstraint(
+            "char_length(cache_key_sha256) = 64 AND cache_key_sha256 ~ '^[0-9a-f]{64}$'",
+            name="cache_key_sha256",
+        ),
+        CheckConstraint(
+            "char_length(scope_signature_sha256) = 64 AND scope_signature_sha256 ~ '^[0-9a-f]{64}$'",
+            name="scope_signature_sha256",
+        ),
+        CheckConstraint(
+            "char_length(plan_sha256) = 64 AND plan_sha256 ~ '^[0-9a-f]{64}$'",
+            name="plan_sha256",
+        ),
+        CheckConstraint(
+            "char_length(result_sha256) = 64 AND result_sha256 ~ '^[0-9a-f]{64}$'",
+            name="result_sha256",
+        ),
+        CheckConstraint("row_count >= 0", name="row_count_non_negative"),
+        CheckConstraint("hit_count >= 0", name="hit_count_non_negative"),
+        Index("ix_analysis_node_cache_canvas_node", "canvas_id", "node_id"),
+        Index("ix_analysis_node_cache_owner_expires", "owner_employee_id", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    port: Mapped[str] = mapped_column(String(64), nullable=False, default="output", server_default=text("'output'"))
+    cache_key_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    scope_signature_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    upstream_dataset_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    plan_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    stored_file_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    column_schema: Mapped[dict[str, str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    result_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_hit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AnalysisSchedule(TenantBase):
+    """第三阶段后台定时与数据更新触发调度定义（Q37 / Q46：画布刷新、派生刷新与自动定期报告）。"""
+
+    __tablename__ = "analysis_schedules"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
+        CheckConstraint("target_kind IN ('canvas_run', 'derived_refresh', 'auto_report')", name="target_kind"),
+        CheckConstraint("trigger_kind IN ('cron', 'on_source_update')", name="trigger_kind"),
+        CheckConstraint("status IN ('active', 'paused', 'revoked')", name="status"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_schedules_project_status", "project_id", "status"),
+        Index("ix_analysis_schedules_owner", "owner_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    target_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    canvas_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    derived_dataset_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_datasets.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    report_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_reports.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    trigger_kind: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=AnalysisScheduleTriggerKind.CRON.value,
+        server_default=text("'cron'"),
+    )
+    cron_expr: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    timezone: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="Asia/Shanghai",
+        server_default=text("'Asia/Shanghai'"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AnalysisScheduleStatus.ACTIVE.value,
+        server_default=text("'active'"),
+    )
+    parameters_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    delivery_config_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    owner_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisScheduleRun(TenantBase):
+    """第三阶段调度执行与幂等交付台账（唯一 idempotency_key + delivered_at 防重试重复交付，支持自动报告审核发布）。"""
+
+    __tablename__ = "analysis_schedule_runs"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_analysis_schedule_runs_idempotency"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', "
+            "'blocked_revoked', 'skipped_duplicate')",
+            name="status",
+        ),
+        CheckConstraint("trigger_source IN ('cron', 'source_update', 'manual')", name="trigger_source"),
+        CheckConstraint("attempt_count >= 1", name="attempt_count_positive"),
+        Index("ix_analysis_schedule_runs_schedule_created", "schedule_id", "created_at"),
+        Index("ix_analysis_schedule_runs_status", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    schedule_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_schedules.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    trigger_source: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="manual",
+        server_default=text("'manual'"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=AnalysisScheduleRunStatus.QUEUED.value,
+        server_default=text("'queued'"),
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    outbox_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    result_summary_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    draft_report_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    reviewed_by_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_snapshot_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisAutonomousTask(TenantBase):
+    """第三阶段有界预算 AI 自主探索与主动洞察任务（仅修改独立工作副本，绝不覆盖正式画布；Q19 / Q25 / Q44 / Q54）。"""
+
+    __tablename__ = "analysis_autonomous_tasks"
+    __table_args__ = (
+        CheckConstraint("btrim(goal) <> '' AND char_length(goal) <= 1000", name="goal_not_blank"),
+        CheckConstraint("mode IN ('autonomous', 'proactive_insight')", name="mode"),
+        CheckConstraint(
+            "status IN ('running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed')",
+            name="status",
+        ),
+        CheckConstraint("max_steps >= 1 AND max_steps <= 20", name="max_steps_range"),
+        CheckConstraint("used_steps >= 0", name="used_steps_non_negative"),
+        CheckConstraint("token_budget >= 100", name="token_budget_min"),
+        CheckConstraint("used_tokens >= 0", name="used_tokens_non_negative"),
+        CheckConstraint("estimated_cost_micro_usd >= 0", name="cost_non_negative"),
+        CheckConstraint(
+            "model_access_level_ceiling IN ('none', 'schema', 'summary', 'sample', 'detail')",
+            name="model_level_ceiling",
+        ),
+        CheckConstraint("base_canvas_version >= 1", name="base_canvas_version_positive"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_autonomous_tasks_canvas_created", "canvas_id", "created_at"),
+        Index("ix_analysis_autonomous_tasks_owner_status", "owner_employee_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    goal: Mapped[str] = mapped_column(String(1000), nullable=False)
+    mode: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=AnalysisAutonomousMode.AUTONOMOUS.value,
+        server_default=text("'autonomous'"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=AnalysisAutonomousStatus.RUNNING.value,
+        server_default=text("'running'"),
+    )
+    max_steps: Mapped[int] = mapped_column(Integer, nullable=False, default=6, server_default=text("6"))
+    used_steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    token_budget: Mapped[int] = mapped_column(Integer, nullable=False, default=20000, server_default=text("20000"))
+    used_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    estimated_cost_micro_usd: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    model_access_level_ceiling: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=DatasetModelAccessLevel.NONE.value,
+        server_default=text("'none'"),
+    )
+    working_plan_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    base_canvas_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    findings_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    applied_to_draft: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    owner_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AnalysisAutonomousStep(TenantBase):
+    """第三阶段 AI 自主探索单步工作副本快照记录（支持逐步核查与确定性 Undo）。"""
+
+    __tablename__ = "analysis_autonomous_steps"
+    __table_args__ = (
+        UniqueConstraint("task_id", "step_no", name="uq_analysis_autonomous_steps_task_step"),
+        CheckConstraint("step_no >= 1", name="step_no_positive"),
+        CheckConstraint("status IN ('completed', 'undone', 'blocked', 'failed')", name="status"),
+        CheckConstraint("tokens_used >= 0", name="tokens_used_non_negative"),
+        Index("ix_analysis_autonomous_steps_task_created", "task_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_autonomous_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AnalysisAutonomousStepStatus.COMPLETED.value,
+        server_default=text("'completed'"),
+    )
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    plan_before_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    plan_after_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
