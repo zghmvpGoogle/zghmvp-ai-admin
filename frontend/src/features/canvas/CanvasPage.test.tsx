@@ -1604,7 +1604,7 @@ it('配方重跑传递 expected_input_versions；上游批次更新触发 409 �
     throw new (await import('@/lib/api-client')).ApiError(409, {
       code: ErrorCode.OBJECT_VERSION_CONFLICT,
       message: '上游文件数据集已更新，请刷新后重跑。',
-      detail: { conflict_kind: 'input_version' },
+      detail: { conflict_kind: 'input_version_mismatch' },
     })
   })
 
@@ -1814,4 +1814,95 @@ it('主页 autoRun 遇到未保存草稿时提供「预览当前草稿节点」�
     expect(calledPaths).toEqual(['/api/v1/tenant/analysis/draft/preview'])
   })
   expect(await within(screen.getByRole('region', { name: '节点结果' })).findByText('草稿预览行')).toBeVisible()
+})
+
+it('项目画布混合依赖全局策略与项目内策略数据集时按 project_id 拉取目录并提交完整期望版本', async () => {
+  const projectId = '00000000-0000-4000-8000-000000000601'
+  const globalDs = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000611',
+    name: '全局市场基准表',
+    kind: 'file' as const,
+    version: 2,
+    input_version: 3,
+  }
+  const projectOnlyDs = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000612',
+    name: '项目专属采集表',
+    kind: 'file' as const,
+    version: 1,
+    input_version: 2,
+  }
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [
+      { id: 'n_global', type: 'dataset' as const, config_version: 1, config: { dataset_id: globalDs.id } },
+      { id: 'n_proj', type: 'dataset' as const, config_version: 1, config: { dataset_id: projectOnlyDs.id } },
+    ],
+    edges: [],
+  }
+  const savedItem = {
+    ...canvas,
+    project_id: projectId,
+    definition: validDefinition,
+    parameters: [],
+    can_edit: true,
+  }
+  const executeBodies: Array<Record<string, unknown>> = []
+  const datasetQueries: Array<string | null> = []
+
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', ({ request }) => {
+      const pid = new URL(request.url).searchParams.get('project_id')
+      datasetQueries.push(pid)
+      // 仅传入 project_id 时才返回项目内策略授权的数据集，模拟真实后端范围规则。
+      const items = pid === projectId ? [globalDs, projectOnlyDs] : [globalDs]
+      return HttpResponse.json({ items, can_manage: true })
+    }),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+  const { user } = mount(savedItem.id, true)
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation((_url, init) => {
+    const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+    executeBodies.push(parsed)
+    const runId = String(parsed.run_id)
+    const frames =
+      [
+        JSON.stringify({
+          type: 'done',
+          run_id: runId,
+          status: {
+            run_id: runId,
+            state: 'succeeded',
+            nodes: [
+              { node_id: 'n_global', state: 'succeeded', duration_ms: 5 },
+              { node_id: 'n_proj', state: 'succeeded', duration_ms: 5 },
+            ],
+          },
+          candidate: false,
+          ports: [],
+        }),
+      ].join('\n') + '\n'
+    return Promise.resolve(new Response(frames, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+  })
+
+  expect(await screen.findByRole('heading', { name: savedItem.name })).toBeVisible()
+  await waitFor(() => {
+    expect(datasetQueries).toContain(projectId)
+  })
+  const runBtn = await screen.findByRole('button', { name: '运行画布' })
+  await waitFor(() => {
+    expect(runBtn).toBeEnabled()
+  })
+  await user.click(runBtn)
+
+  await waitFor(() => {
+    expect(executeBodies).toHaveLength(1)
+  })
+  expect(executeBodies[0]).toMatchObject({
+    expected_dataset_versions: { [globalDs.id]: 2, [projectOnlyDs.id]: 1 },
+    expected_input_versions: { [globalDs.id]: 3, [projectOnlyDs.id]: 2 },
+  })
 })

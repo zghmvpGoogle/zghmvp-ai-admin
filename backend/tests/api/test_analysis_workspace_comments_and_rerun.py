@@ -936,5 +936,115 @@ def test_recipe_rerun_input_version_conflict_and_revocation_cache_invalidation(
                 assert _find_node(still_ok.json(), "agg_price")["rows"] == [
                     {"city": "华南二城", "price_sum": 90.0, "price_avg": 90.0, "row_cnt": 1}
                 ]
+
+                # 9. 项目画布混合依赖「全局策略数据集 + 仅项目内策略数据集」：
+                #    不带 project_id 的目录不包含项目专属数据集，带 project_id 的目录返回完整版本并可正常重跑。
+                global_ds_resp = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=owner_h,
+                    json={
+                        "name": "全局竞品参考表",
+                        "original_filename": "global_ref.csv",
+                        "batch_label": "基准批次",
+                        "xlsx": _b64("city,brand,price\n华南二城,品牌乙,90\n"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "city", "kind": "dimension"},
+                            {"index": 2, "name": "brand", "kind": "dimension"},
+                            {"index": 3, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert global_ds_resp.status_code == 200, global_ds_resp.text
+                global_ds_id = str(global_ds_resp.json()["id"])
+                g_pol_ver = client.get(f"{ANALYSIS}/datasets/{global_ds_id}/policies", headers=owner_h).json()[
+                    "version"
+                ]
+                g_pol_put = client.put(
+                    f"{ANALYSIS}/datasets/{global_ds_id}/policies",
+                    headers=owner_h,
+                    json={
+                        "version": g_pol_ver,
+                        "policies": [
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(owner_emp),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "allowed_operations": ["read", "run", "edit"],
+                                "model_access_level": "summary",
+                            },
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(south_emp),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "allowed_operations": ["read", "run"],
+                                "model_access_level": "summary",
+                            },
+                        ],
+                    },
+                )
+                assert g_pol_put.status_code == 200, g_pol_put.text
+
+                mixed_canvas = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=owner_h,
+                    json={
+                        "name": "全局+项目混合依赖画布",
+                        "project_id": project_id,
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src_global",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": global_ds_id},
+                                },
+                                {
+                                    "id": "src_project",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_id},
+                                },
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert mixed_canvas.status_code == 200, mixed_canvas.text
+                mixed_canvas_id = mixed_canvas.json()["id"]
+
+                unscoped_ids = {i["id"] for i in client.get(f"{ANALYSIS}/datasets", headers=south_h).json()["items"]}
+                assert global_ds_id in unscoped_ids
+                assert ds_id not in unscoped_ids
+
+                scoped_items = client.get(
+                    f"{ANALYSIS}/datasets", headers=south_h, params={"project_id": project_id}
+                ).json()["items"]
+                scoped_map = {i["id"]: i for i in scoped_items}
+                assert global_ds_id in scoped_map
+                assert ds_id in scoped_map
+
+                mixed_run = client.post(
+                    f"{ANALYSIS}/canvases/{mixed_canvas_id}/execute",
+                    headers=south_h,
+                    json={
+                        "version": 1,
+                        "expected_dataset_versions": {
+                            global_ds_id: scoped_map[global_ds_id]["version"],
+                            ds_id: scoped_map[ds_id]["version"],
+                        },
+                        "expected_input_versions": {
+                            global_ds_id: scoped_map[global_ds_id]["input_version"],
+                            ds_id: scoped_map[ds_id]["input_version"],
+                        },
+                    },
+                )
+                assert mixed_run.status_code == 200, mixed_run.text
         finally:
             asyncio.run(cleanup_golden_sample(sample))

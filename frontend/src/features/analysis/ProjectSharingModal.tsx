@@ -13,7 +13,6 @@ import type {
 import {
   createAnalysisProject,
   getGetAnalysisProjectQueryKey,
-  getListAnalysisCanvasesQueryKey,
   getListAnalysisProjectsQueryKey,
   replaceAnalysisProjectMembers,
   updateAnalysisProject,
@@ -157,7 +156,9 @@ export function ProjectSharingModal({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: withTenantQueryKey(getListAnalysisProjectsQueryKey(), tenant) }),
       queryClient.invalidateQueries({ queryKey: detailQueryKey }),
-      queryClient.invalidateQueries({ queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant) }),
+      queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+      }),
     ])
   }
 

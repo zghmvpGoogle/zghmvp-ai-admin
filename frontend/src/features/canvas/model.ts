@@ -978,10 +978,10 @@ export function formatAnalysisActionError(error: unknown, plan?: Plan, specs?: C
     }
     if (error.code === 'OBJECT_VERSION_CONFLICT') {
       const conflictKind = error.detail?.conflict_kind
-      if (conflictKind === 'input_version') {
+      if (conflictKind === 'input_version_mismatch') {
         return '上游文件数据集已追加新数据批次，请刷新后使用最新数据重新运行。'
       }
-      if (conflictKind === 'dataset_version') {
+      if (conflictKind === 'dataset_version_mismatch') {
         return '依赖数据集结构或授权版本已更新，请刷新后重新运行。'
       }
     }

@@ -269,15 +269,29 @@ describe('NodeCommentsPanel 节点协作评论面板', () => {
     expect(screen.queryByRole('textbox', { name: '发表节点评论' })).toBeNull()
   })
 
-  it('画布权限被撤销返回 403 时立即触发 onRevoked 清理回调', async () => {
+  it('画布权限被撤销返回 404 时立即触发 onRevoked 清理回调，普通 403 仅就地提示不清缓存', async () => {
     server.use(
       http.get(`*/api/v1/tenant/analysis/canvases/${canvasId}/comments`, () =>
-        HttpResponse.json({ code: 'PERMISSION_DENIED', message: '无权查看该画布评论', detail: null }, { status: 403 }),
+        HttpResponse.json(
+          { code: 'PERMISSION_DENIED', message: '已归档项目不可变更评论状态', detail: null },
+          { status: 403 },
+        ),
+      ),
+    )
+
+    const deniedView = mountPanel({ selectedNodeId: 'n1' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('已归档项目不可变更评论状态')
+    expect(deniedView.onRevoked).not.toHaveBeenCalled()
+    deniedView.unmount()
+
+    server.use(
+      http.get(`*/api/v1/tenant/analysis/canvases/${canvasId}/comments`, () =>
+        HttpResponse.json({ code: 'NOT_FOUND', message: '画布不可用', detail: null }, { status: 404 }),
       ),
     )
 
     const { onRevoked } = mountPanel({ selectedNodeId: 'n1' })
-    expect(await screen.findByRole('alert')).toHaveTextContent('无权查看该画布评论')
+    expect(await screen.findByRole('alert')).toHaveTextContent('画布不可用')
     await waitFor(() => {
       expect(onRevoked).toHaveBeenCalledTimes(1)
     })

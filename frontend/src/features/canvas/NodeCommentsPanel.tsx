@@ -38,7 +38,7 @@ export interface NodeCommentsPanelProps {
 }
 
 function isRevokedError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 403 || error.status === 404)
+  return error instanceof ApiError && error.status === 404
 }
 
 function formatCommentError(error: unknown, fallback: string): string {

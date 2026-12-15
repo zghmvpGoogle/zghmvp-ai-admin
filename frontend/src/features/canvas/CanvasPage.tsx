@@ -7,7 +7,6 @@ import type { AnalysisProjectItem, CanvasItem, DatasetItem, Position, RunParamet
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
-  getListAnalysisCanvasesQueryKey,
   getListAnalysisCanvasRunsQueryKey,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
@@ -164,9 +163,16 @@ export function CanvasPage({
     }
   }, [staleCrossTenant, onCanvasChange])
 
-  const query = useListAnalysisDatasets(undefined, {
+  const [store] = useState(createWorkspace)
+  const activeProjectId = useStore(store, (s) => s.saved?.project_id ?? initialProjectId ?? undefined)
+  const datasetParams = useMemo(
+    () => (activeProjectId ? { project_id: activeProjectId } : undefined),
+    [activeProjectId],
+  )
+
+  const query = useListAnalysisDatasets(datasetParams, {
     query: {
-      queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
+      queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(datasetParams), tenant),
       enabled: !!tenant && canReadDatasets,
     },
   })
@@ -197,7 +203,6 @@ export function CanvasPage({
   const specs = useMemo(() => catalog ?? {}, [catalog])
   const source = specs.dataset
 
-  const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
   const [dismissedEntryNotice, setDismissedEntryNotice] = useState('')
@@ -445,7 +450,7 @@ export function CanvasPage({
       } else {
         if (!canReadDatasets) {
           queryClient.removeQueries({
-            queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
+            predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
           })
         }
         if (!execute) {
@@ -659,8 +664,11 @@ export function CanvasPage({
   useAnalysisBinding(tenant, saved?.id, bindingEvidence, bindingEditor, bindingContext, locateNode, aiControls)
 
   const error = formatAnalysisActionError(action.error, planSafe ? plan : undefined, catalog)
+  const conflictKind = action.error instanceof ApiError ? action.error.detail?.conflict_kind : undefined
   const isRunVersionConflict =
-    action.error instanceof ApiError && (action.error.status === 409 || action.error.code === 'OBJECT_VERSION_CONFLICT')
+    action.error instanceof ApiError &&
+    action.error.code === 'OBJECT_VERSION_CONFLICT' &&
+    (conflictKind === 'input_version_mismatch' || conflictKind === 'dataset_version_mismatch')
 
   const close = () => {
     show(null)
@@ -726,15 +734,20 @@ export function CanvasPage({
           if (!item) throw new Error('请先保存画布')
           const expectedDatasetVersions: Record<string, number> = {}
           const expectedInputVersions: Record<string, number> = {}
+          let hasMissingDataset = false
           for (const step of snapshot.current.plan.nodes) {
             if (step.type !== 'dataset' || !step.config.dataset_id) continue
             const matchedDs = datasets.find((d) => d.id === step.config.dataset_id)
-            if (!matchedDs) continue
+            if (!matchedDs) {
+              hasMissingDataset = true
+              break
+            }
             expectedDatasetVersions[matchedDs.id] = matchedDs.version
             if (matchedDs.input_version != null) {
               expectedInputVersions[matchedDs.id] = matchedDs.input_version
             }
           }
+          const sendExpected = !hasMissingDataset
           return stream.execute(item.id, {
             excel_inputs: prepared.excel_inputs,
             run_id,
@@ -742,10 +755,10 @@ export function CanvasPage({
             node_id: target,
             port: output,
             parameters: values,
-            ...(Object.keys(expectedDatasetVersions).length > 0
+            ...(sendExpected && Object.keys(expectedDatasetVersions).length > 0
               ? { expected_dataset_versions: expectedDatasetVersions }
               : {}),
-            ...(Object.keys(expectedInputVersions).length > 0
+            ...(sendExpected && Object.keys(expectedInputVersions).length > 0
               ? { expected_input_versions: expectedInputVersions }
               : {}),
           })
@@ -770,8 +783,11 @@ export function CanvasPage({
       } else if (err instanceof ApiError && (err.status === 409 || err.code === 'OBJECT_VERSION_CONFLICT')) {
         // 上游版本或文件批次冲突时立即清空旧运行结果，并刷新数据集目录等待按新版本重跑。
         store.getState().clearRun()
-        void queryClient.invalidateQueries({ queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant) })
-        void queryClient.invalidateQueries({ queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant) })
+        void queryClient.invalidateQueries({
+          predicate: (q) =>
+            q.queryKey[0] === '/api/v1/tenant/analysis/datasets' ||
+            q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+        })
       } else if (id) {
         snapshot.stopRun(id, 'failed', status.success && status.data.run_id === id ? status.data.nodes : [])
       }
@@ -1591,7 +1607,7 @@ export function CanvasPage({
                 onAction: () => {
                   action.mutate(async () => {
                     await queryClient.invalidateQueries({
-                      queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
+                      predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
                     })
                     await load(saved.id, false, false, { abandon: true })
                     announce('已刷新画布与数据集最新版本，请重新运行')
@@ -2235,7 +2251,7 @@ export function CanvasPage({
               })
               if (response.status !== 200) throw new Error('保存失败')
               await queryClient.invalidateQueries({
-                queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant),
+                predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
               })
               await load(response.data.id, true, Boolean(modal.runAfterSave), { readDraft: false })
               announce(modal.saveAsNew ? '已另存为新画布' : '画布已正式保存')

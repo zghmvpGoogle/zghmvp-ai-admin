@@ -1507,10 +1507,7 @@ async def _run(
             employee=ctx.employee_id,
             policy=ctx.grants.policy_version,
             config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-            dataset_versions={
-                k: (versions[d] * 1_000_000 + live_input_versions.get(d, 0) if d is not None else 1)
-                for k, d in plan.sources.items()
-            },
+            dataset_versions={k: (versions[d] if d is not None else 1) for k, d in plan.sources.items()},
             other_sources=other_sources,
             views=views,
             values=request.parameters,
