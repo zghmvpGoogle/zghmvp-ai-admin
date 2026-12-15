@@ -81,10 +81,15 @@ class AnalysisFileBatchStatus(StrEnum):
 
 
 class AnalysisExportFormat(StrEnum):
-    """分析结果可复核导出格式枚举（ADR 0024 第六节；二期扩展格式由 P2-04 开放）。"""
+    """分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。"""
 
     XLSX = "xlsx"
     CSV = "csv"
+    JSON = "json"
+    PARQUET = "parquet"
+    HTML = "html"
+    MD = "md"
+    CANVAS_JSON = "canvas_json"
 
 
 class AnalysisRuleKind(StrEnum):

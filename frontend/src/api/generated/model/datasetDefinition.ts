@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DatasetDefinitionKind } from './datasetDefinitionKind';
+import type { DerivedBinding } from './derivedBinding';
 import type { ExternalBinding } from './externalBinding';
 import type { FileBinding } from './fileBinding';
 
@@ -13,4 +14,5 @@ export interface DatasetDefinition {
   kind: DatasetDefinitionKind;
   external?: ExternalBinding | null;
   file?: FileBinding | null;
+  derived?: DerivedBinding | null;
 }

@@ -254,6 +254,8 @@ async def proposal_input(
             source_versions[f"dataset:{key}"] = row.version
             if definition.file is not None:
                 source_versions[f"file_input:{key}"] = definition.file.input_version
+            elif definition.derived is not None:
+                source_versions[f"derived_input:{key}"] = definition.derived.snapshot_version
             is_person_related = binding.person_related if binding else definition.kind == "employees"
             source_access_inputs.append(
                 SourceAccessInput(

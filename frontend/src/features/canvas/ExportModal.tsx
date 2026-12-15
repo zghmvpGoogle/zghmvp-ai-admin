@@ -92,6 +92,7 @@ const FORMAT_OPTIONS: readonly ProSelectOption[] = [
 
 const DATASET_KIND_LABELS: Readonly<Record<AnalysisExportSourceEvidenceKind, string>> = {
   file: '持久文件集',
+  derived: '派生数据集',
   external: '外部数据表',
   employees: '员工授权视图',
   departments: '部门授权视图',

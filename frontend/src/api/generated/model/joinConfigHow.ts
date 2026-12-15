@@ -11,4 +11,6 @@ export type JoinConfigHow = typeof JoinConfigHow[keyof typeof JoinConfigHow];
 export const JoinConfigHow = {
   inner: 'inner',
   left: 'left',
+  right: 'right',
+  full: 'full',
 } as const;

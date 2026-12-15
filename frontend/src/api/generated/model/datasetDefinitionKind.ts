@@ -13,4 +13,5 @@ export const DatasetDefinitionKind = {
   departments: 'departments',
   external: 'external',
   file: 'file',
+  derived: 'derived',
 } as const;

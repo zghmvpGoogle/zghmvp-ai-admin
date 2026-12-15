@@ -12,4 +12,8 @@ export interface JoinConfig {
   /** @pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$ */
   right_key: string;
   how?: JoinConfigHow;
+  /** 默认强制右表键唯一（多对一）；显式开启且获准组合时，关联前预估输出行数并防爆拦截。 */
+  allow_many_to_many?: boolean;
+  /** 可选自定义行数防爆上限，实际取引擎上限与该值的较小者。 */
+  max_output_rows?: number | null;
 }

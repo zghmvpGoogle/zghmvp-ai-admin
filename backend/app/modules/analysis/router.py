@@ -1,5 +1,7 @@
 """租户数据集、画布与分析配方。"""
 
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
@@ -22,7 +24,21 @@ from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
-from app.modules.analysis.schemas import DatasetChange, DatasetList, DatasetRename, DatasetSave
+from app.modules.analysis.schemas import (
+    AnalysisDerivedRefreshMode,
+    AnalysisReportMode,
+    AnalysisRuleKind,
+    DatasetChange,
+    DatasetList,
+    DatasetRename,
+    DatasetSave,
+)
+from app.modules.analysis.schemas import (
+    p2_assets as p2,
+)
+from app.modules.analysis.schemas import (
+    p2_deliverables as p2d,
+)
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
@@ -949,7 +965,7 @@ _SAMPLE_VERIFY = dto.AnalysisExportVerifyResponse.model_validate(
 
 _EXPORT_DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
     200: {
-        "description": "经二次授权复核后的可复核分析导出文件流（.xlsx 或 UTF-8-SIG .csv）",
+        "description": ("经二次授权复核后的可复核分析导出文件流（.xlsx/.csv/.json/.parquet/.html/.md/画布 .json）"),
         "headers": {
             "Content-Disposition": {
                 "description": "RFC 5987 中文附件下载头",
@@ -1007,7 +1023,7 @@ _EXPORT_DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
 @router.post(
     "/canvases/{canvas_id}/exports",
     operation_id="createAnalysisExport",
-    summary="在服务端全量计算目标节点并生成可复核 Excel/CSV 导出",
+    summary="在服务端全量计算目标节点并生成多格式可复核导出（xlsx/csv/json/parquet/html/md/canvas_json）",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
     responses=contract_examples(_SAMPLE_EXPORT_ITEM),
 )
@@ -1083,4 +1099,894 @@ async def verify_export(
 ) -> dto.AnalysisExportVerifyResponse:
     return await service.verify_analysis_export(
         ctx, db, platform, export_id=export_id, box=box, settings=settings, clock=clock
+    )
+
+
+# ---------------------------------------------------------------------------
+# 第二阶段：画布历史版本、版本化规则库、参数化子流程、派生数据集与血缘（P2-03）
+# ---------------------------------------------------------------------------
+
+_SAMPLE_TS = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
+_SAMPLE_SHA = "a" * 64
+
+_SAMPLE_CANVAS_VERSION = p2.CanvasVersionItem(
+    id=UUID(int=11),
+    canvas_id=UUID(int=1),
+    version=2,
+    name="华东渠道分析画布",
+    note="升级品牌标准化规则至 v2",
+    is_recipe=False,
+    dataset_ids=[UUID(int=2)],
+    rule_versions={str(UUID(int=21)): 2},
+    plan_sha256=_SAMPLE_SHA,
+    restored_from_version=None,
+    created_by=UUID(int=3),
+    created_at=_SAMPLE_TS,
+    is_current=True,
+)
+_SAMPLE_CANVAS_DIFF = p2.CanvasVersionDiff(
+    canvas_id=UUID(int=1),
+    from_version=1,
+    to_version=2,
+    plan_sha256_equal=False,
+    from_plan_sha256="b" * 64,
+    to_plan_sha256=_SAMPLE_SHA,
+    name_changed=False,
+    from_name="华东渠道分析画布",
+    to_name="华东渠道分析画布",
+    is_recipe_changed=False,
+    summary="新增 0 个节点、移除 0 个节点、变更 1 个节点，规则版本变化 1 项",
+)
+_SAMPLE_CANVAS_ROLLBACK = p2.CanvasRollbackResult(
+    canvas_id=UUID(int=1),
+    from_version=2,
+    new_version=3,
+    restored_from_version=1,
+    cleared_python_confirmations=False,
+    plan_sha256="b" * 64,
+)
+
+_SAMPLE_RULE_ENTRY = p2.StandardizationRuleEntry(
+    rule_id="brand_tmall",
+    kind="value_mapping",
+    source="TMall",
+    target="天猫",
+    case_sensitive=False,
+    priority=10,
+    note="统一渠道名称大小写",
+)
+_SAMPLE_RULE_ITEM = p2.RuleSetItem(
+    id=UUID(int=21),
+    project_id=None,
+    name="渠道名称标准化规则",
+    description="统一各外部渠道表中的渠道别称",
+    rule_kind=AnalysisRuleKind.VALUE_MAPPING,
+    latest_version=1,
+    version=1,
+    owner_employee_id=UUID(int=3),
+    can_edit=True,
+    latest_rules_sha256=_SAMPLE_SHA,
+    latest_rules=[_SAMPLE_RULE_ENTRY],
+    versions=[],
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_RULE_CHANGE = p2.RuleSetChange(id=UUID(int=21), version=1, latest_version=1, rules_sha256=_SAMPLE_SHA)
+_SAMPLE_RULE_DIFF = p2.RuleVersionDiff(
+    rule_set_id=UUID(int=21),
+    rule_set_name="渠道名称标准化规则",
+    from_version=1,
+    to_version=2,
+    rules_sha256_equal=False,
+    from_rules_sha256="b" * 64,
+    to_rules_sha256=_SAMPLE_SHA,
+    impact_summary="新增 1 条规则，修改 0 条规则，移除 0 条规则",
+)
+_SAMPLE_RULE_IMPACT = p2.RuleImpactReport(
+    rule_set_id=UUID(int=21),
+    rule_set_name="渠道名称标准化规则",
+    latest_version=2,
+    canvases=[],
+    subflows=[],
+    derived_datasets=[],
+    reports=[],
+    total_visible_affected=0,
+)
+
+_SAMPLE_SUBFLOW_ITEM = p2.SubflowItem(
+    id=UUID(int=31),
+    project_id=None,
+    name="通用清洗与渠道标准化子流程",
+    description="去空值并套用渠道名称标准化规则",
+    version=1,
+    input_ports=[p2.SubflowPortSpec(name="in_main", label="主输入", node_id="clean_1", port="main")],
+    output_ports=[p2.SubflowPortSpec(name="out_main", label="主输出", node_id="clean_1", port="main")],
+    parameters=[],
+    definition=p2.SubflowDefinition(
+        nodes=[p2.SubflowNodeDef(id="clean_1", type="clean", label="基础清洗", config={"operations": []})],
+        edges=[],
+        positions={},
+    ),
+    rule_versions={},
+    owner_employee_id=UUID(int=3),
+    can_edit=True,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_SUBFLOW_CHANGE = p2.SubflowChange(id=UUID(int=31), version=1)
+
+_SAMPLE_DERIVED_CHANGE = p2.DerivedDatasetChange(
+    id=UUID(int=41),
+    version=1,
+    snapshot_id=UUID(int=42),
+    snapshot_version=1,
+    source_canvas_id=UUID(int=1),
+    source_canvas_version=2,
+    source_node_id="summary_1",
+    source_port="output",
+    row_count=128,
+    source_sha256=_SAMPLE_SHA,
+    columns={"channel": "dimension", "revenue": "measure"},
+    refresh_mode=AnalysisDerivedRefreshMode.MANUAL,
+)
+_SAMPLE_LINEAGE = p2.DatasetLineageAndImpact(
+    dataset_id=UUID(int=41),
+    dataset_name="华东月度渠道汇总派生集",
+    dataset_kind="derived",
+    dataset_version=1,
+    project_id=None,
+    is_derived=True,
+    input_version=None,
+    snapshot_version=1,
+    source_canvas_id=UUID(int=1),
+    source_canvas_name="华东渠道分析画布",
+    source_canvas_version=2,
+    source_node_id="summary_1",
+    source_port="output",
+    plan_sha256=_SAMPLE_SHA,
+    rule_versions={},
+    upstream_sources=[],
+    downstream_canvases=[],
+    downstream_derived_datasets=[],
+    downstream_dashboards=[],
+    downstream_reports=[],
+    total_downstream_affected=0,
+)
+
+
+@router.get(
+    "/canvases/{canvas_id}/versions",
+    operation_id="listCanvasVersions",
+    summary="列出画布不可变历史版本清单",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(
+        p2.CanvasVersionList(canvas_id=UUID(int=1), current_version=2, items=[_SAMPLE_CANVAS_VERSION])
+    ),
+)
+async def list_canvas_versions(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.CanvasVersionList:
+    return await service.list_canvas_versions(ctx, db, platform, canvas_id=canvas_id)
+
+
+@router.get(
+    "/canvases/{canvas_id}/versions/diff",
+    operation_id="diffCanvasVersions",
+    summary="对比画布两个历史版本之间的结构化差异",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_CANVAS_DIFF),
+)
+async def diff_canvas_versions(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    from_version: int = Query(..., ge=1),
+    to_version: int = Query(..., ge=1),
+) -> p2.CanvasVersionDiff:
+    return await service.diff_canvas_versions(
+        ctx, db, platform, canvas_id=canvas_id, from_version=from_version, to_version=to_version
+    )
+
+
+@router.post(
+    "/canvases/{canvas_id}/versions/rollback",
+    operation_id="rollbackCanvasVersion",
+    summary="安全回滚画布至指定历史版本（生成递增新版本并重置过期 Python 签章）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_CANVAS_ROLLBACK),
+)
+async def rollback_canvas_version(
+    canvas_id: UUID,
+    payload: p2.CanvasRollbackRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2.CanvasRollbackResult:
+    return await service.rollback_canvas_version(ctx, db, platform, canvas_id=canvas_id, payload=payload, clock=clock)
+
+
+@router.get(
+    "/rules",
+    operation_id="listAnalysisRuleSets",
+    summary="列出当前用户可见的版本化标准化规则集",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p2.RuleSetList(items=[_SAMPLE_RULE_ITEM], can_create=True)),
+)
+async def list_rule_sets(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> p2.RuleSetList:
+    return await service.list_rule_sets(ctx, db, platform, project_id=project_id, standalone_only=standalone_only)
+
+
+@router.post(
+    "/rules",
+    operation_id="createAnalysisRuleSet",
+    summary="新建标准化规则集并发布不可变 v1 版本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_RULE_CHANGE),
+)
+async def create_rule_set(
+    payload: p2.RuleSetCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2.RuleSetChange:
+    return await service.create_rule_set(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.get(
+    "/rules/{rule_set_id}",
+    operation_id="getAnalysisRuleSet",
+    summary="查看单个标准化规则集及全部不可变历史版本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_RULE_ITEM),
+)
+async def get_rule_set(
+    rule_set_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.RuleSetItem:
+    return await service.get_rule_set(ctx, db, platform, rule_set_id=rule_set_id)
+
+
+@router.post(
+    "/rules/{rule_set_id}/versions",
+    operation_id="publishAnalysisRuleVersion",
+    summary="发布标准化规则集新不可变版本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_RULE_CHANGE),
+)
+async def publish_rule_version(
+    rule_set_id: UUID,
+    payload: p2.RuleVersionPublish,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2.RuleSetChange:
+    return await service.publish_rule_version(ctx, db, platform, rule_set_id=rule_set_id, payload=payload, clock=clock)
+
+
+@router.get(
+    "/rules/{rule_set_id}/diff",
+    operation_id="diffAnalysisRuleVersions",
+    summary="对比标准化规则集两个版本间的精确条目差异与口径说明",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_RULE_DIFF),
+)
+async def diff_rule_versions(
+    rule_set_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    from_version: int = Query(..., ge=1),
+    to_version: int = Query(..., ge=1),
+) -> p2.RuleVersionDiff:
+    return await service.diff_rule_versions(
+        ctx, db, platform, rule_set_id=rule_set_id, from_version=from_version, to_version=to_version
+    )
+
+
+@router.get(
+    "/rules/{rule_set_id}/impact",
+    operation_id="explainAnalysisRuleImpact",
+    summary="分析标准化规则集的下游可见受影响资产清单",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_RULE_IMPACT),
+)
+async def explain_rule_impact(
+    rule_set_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.RuleImpactReport:
+    return await service.explain_rule_impact(ctx, db, platform, rule_set_id=rule_set_id)
+
+
+@router.delete(
+    "/rules/{rule_set_id}",
+    operation_id="deleteAnalysisRuleSet",
+    summary="删除未被画布或子流程引用的标准化规则集",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_RULE_CHANGE),
+)
+async def delete_rule_set(
+    rule_set_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    expected_version: int = Query(..., ge=1),
+) -> p2.RuleSetChange:
+    return await service.delete_rule_set(
+        ctx, db, platform, rule_set_id=rule_set_id, expected_version=expected_version, clock=clock
+    )
+
+
+@router.get(
+    "/subflows",
+    operation_id="listAnalysisSubflows",
+    summary="列出当前用户可见的可复用参数化子流程",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p2.SubflowList(items=[_SAMPLE_SUBFLOW_ITEM], can_create=True)),
+)
+async def list_subflows(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> p2.SubflowList:
+    return await service.list_subflows(ctx, db, platform, project_id=project_id, standalone_only=standalone_only)
+
+
+@router.post(
+    "/subflows",
+    operation_id="createAnalysisSubflow",
+    summary="创建可复用参数化子流程（禁止包含临时 Excel 与嵌套循环）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SUBFLOW_CHANGE),
+)
+async def create_subflow(
+    payload: p2.SubflowCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2.SubflowChange:
+    return await service.create_subflow(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.get(
+    "/subflows/{subflow_id}",
+    operation_id="getAnalysisSubflow",
+    summary="查看单个参数化子流程详情与展开定义",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SUBFLOW_ITEM),
+)
+async def get_subflow(
+    subflow_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.SubflowItem:
+    return await service.get_subflow(ctx, db, platform, subflow_id=subflow_id)
+
+
+@router.put(
+    "/subflows/{subflow_id}",
+    operation_id="updateAnalysisSubflow",
+    summary="更新参数化子流程定义与端口（带乐观锁）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SUBFLOW_CHANGE),
+)
+async def update_subflow(
+    subflow_id: UUID,
+    payload: p2.SubflowUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2.SubflowChange:
+    return await service.update_subflow(ctx, db, platform, subflow_id=subflow_id, payload=payload, clock=clock)
+
+
+@router.delete(
+    "/subflows/{subflow_id}",
+    operation_id="deleteAnalysisSubflow",
+    summary="删除未被画布或上层子流程引用的子流程",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SUBFLOW_CHANGE),
+)
+async def delete_subflow(
+    subflow_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    expected_version: int = Query(..., ge=1),
+) -> p2.SubflowChange:
+    return await service.delete_subflow(
+        ctx, db, platform, subflow_id=subflow_id, expected_version=expected_version, clock=clock
+    )
+
+
+@router.post(
+    "/derived-datasets",
+    operation_id="createAnalysisDerivedDataset",
+    summary="将画布节点输出显式保存为带完整血缘与不可变快照的派生数据集",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(_SAMPLE_DERIVED_CHANGE),
+)
+async def create_derived_dataset(
+    payload: p2.DerivedDatasetCreate,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.DerivedDatasetChange:
+    return await service.create_derived_dataset(
+        ctx, db, platform, payload=payload, box=box, settings=settings, clock=clock
+    )
+
+
+@router.post(
+    "/derived-datasets/{dataset_id}/refresh",
+    operation_id="refreshAnalysisDerivedDataset",
+    summary="按最新源数据与来源画布重算并追加派生数据集新快照版本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(_SAMPLE_DERIVED_CHANGE),
+)
+async def refresh_derived_dataset(
+    dataset_id: UUID,
+    payload: p2.DerivedDatasetRefresh,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.DerivedDatasetChange:
+    return await service.refresh_derived_dataset(
+        ctx, db, platform, dataset_id=dataset_id, payload=payload, box=box, settings=settings, clock=clock
+    )
+
+
+@router.get(
+    "/datasets/{dataset_id}/lineage",
+    operation_id="getAnalysisDatasetLineage",
+    summary="查询数据集上游来源血缘与当前可见下游影响面",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_READ),
+    responses=contract_examples(_SAMPLE_LINEAGE),
+)
+async def get_dataset_lineage(
+    dataset_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.DatasetLineageAndImpact:
+    return await service.get_lineage_and_impact(ctx, db, platform, dataset_id=dataset_id)
+
+
+# ---------------------------------------------------------------------------
+# 第二阶段：多画布仪表盘、动态/静态分析报告与静态报告多格式导出（P2-04）
+# ---------------------------------------------------------------------------
+
+_SAMPLE_DASHBOARD_ITEM = p2d.DashboardItem(
+    id=UUID(int=51),
+    project_id=None,
+    name="渠道经营全景仪表盘",
+    description="聚合销售与预算两张分析画布的关键图表",
+    layout=p2d.DashboardLayout(columns=12, widgets=[]),
+    global_filters=[],
+    canvas_ids=[UUID(int=1)],
+    version=1,
+    owner_employee_id=UUID(int=3),
+    can_edit=True,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_DASHBOARD_CHANGE = p2d.DashboardChange(id=UUID(int=51), version=1)
+_SAMPLE_DASHBOARD_DELETE = p2d.DashboardDeleteResponse(id=UUID(int=51))
+_SAMPLE_DASHBOARD_DATA = p2d.DashboardDataResponse(
+    dashboard_id=UUID(int=51),
+    dashboard_version=1,
+    executed_at=_SAMPLE_TS,
+    applied_filters={},
+    widgets=[],
+)
+
+_SAMPLE_REPORT_ITEM = p2d.ReportItem(
+    id=UUID(int=61),
+    project_id=None,
+    title="华东月度渠道分析报告",
+    description="包含实时画布图表与人工审核结论",
+    mode=AnalysisReportMode.DYNAMIC,
+    blocks=[p2d.ReportBlock(block_id="intro", block_type="text", title="执行摘要", content="本月渠道增长稳健。")],
+    canvas_ids=[],
+    latest_published_version=0,
+    version=1,
+    owner_employee_id=UUID(int=3),
+    can_edit=True,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_REPORT_CHANGE = p2d.ReportChange(id=UUID(int=61), version=1)
+_SAMPLE_REPORT_DELETE = p2d.ReportDeleteResponse(id=UUID(int=61))
+_SAMPLE_DYNAMIC_RENDER = p2d.DynamicReportRenderResponse(
+    report_id=UUID(int=61),
+    report_version=1,
+    title="华东月度渠道分析报告",
+    mode=AnalysisReportMode.DYNAMIC,
+    rendered_at=_SAMPLE_TS,
+    blocks=[],
+)
+_SAMPLE_REPORT_SNAPSHOT = p2d.ReportSnapshotDetail(
+    id=UUID(int=62),
+    report_id=UUID(int=61),
+    publish_version=1,
+    publish_note="月度结账封版发布",
+    title="华东月度渠道分析报告",
+    snapshot_sha256=_SAMPLE_SHA,
+    published_by_account_id=UUID(int=4),
+    published_by_employee_id=UUID(int=3),
+    published_at=_SAMPLE_TS,
+    frozen_blocks=[],
+    evidence={},
+)
+_REPORT_EXPORT_RESPONSES: dict[int | str, dict[str, object]] = {
+    200: {
+        "description": "经实时权限复核后的不可变静态报告导出文件流（.html / .md / .json）",
+        "headers": {
+            "Content-Disposition": {
+                "description": "RFC 5987 中文附件下载头",
+                "schema": {"type": "string"},
+            }
+        },
+        "content": {
+            "application/octet-stream": {
+                "schema": {"type": "string", "format": "binary"},
+                "example": "PCFET0NUWVBFIGh0bWw+",
+            }
+        },
+    },
+    401: _EXPORT_DOWNLOAD_RESPONSES[401],
+    403: _EXPORT_DOWNLOAD_RESPONSES[403],
+    404: {
+        "model": ErrorResponse,
+        "content": {
+            "application/json": {
+                "example": ErrorResponse(code=ErrorCode.NOT_FOUND, message="静态报告快照不存在").model_dump(mode="json")
+            }
+        },
+    },
+}
+
+
+@router.get(
+    "/dashboards",
+    operation_id="listAnalysisDashboards",
+    summary="列出当前用户可见的多画布仪表盘",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p2d.DashboardList(items=[_SAMPLE_DASHBOARD_ITEM], can_create=True)),
+)
+async def list_dashboards(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> p2d.DashboardList:
+    return await service.list_dashboards(ctx, db, platform, project_id=project_id, standalone_only=standalone_only)
+
+
+@router.post(
+    "/dashboards",
+    operation_id="createAnalysisDashboard",
+    summary="新建多画布仪表盘",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_DASHBOARD_CHANGE),
+)
+async def create_dashboard(
+    payload: p2d.DashboardCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2d.DashboardChange:
+    return await service.create_dashboard(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.get(
+    "/dashboards/{dashboard_id}",
+    operation_id="getAnalysisDashboard",
+    summary="查看单个多画布仪表盘定义",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_DASHBOARD_ITEM),
+)
+async def get_dashboard(
+    dashboard_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.DashboardItem:
+    return await service.get_dashboard(ctx, db, platform, dashboard_id=dashboard_id)
+
+
+@router.put(
+    "/dashboards/{dashboard_id}",
+    operation_id="updateAnalysisDashboard",
+    summary="更新多画布仪表盘布局与全局筛选器",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_DASHBOARD_CHANGE),
+)
+async def update_dashboard(
+    dashboard_id: UUID,
+    payload: p2d.DashboardUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2d.DashboardChange:
+    return await service.update_dashboard(ctx, db, platform, dashboard_id=dashboard_id, payload=payload, clock=clock)
+
+
+@router.delete(
+    "/dashboards/{dashboard_id}",
+    operation_id="deleteAnalysisDashboard",
+    summary="删除多画布仪表盘",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_DASHBOARD_DELETE),
+)
+async def delete_dashboard(
+    dashboard_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    version: int | None = Query(default=None, ge=1),
+) -> p2d.DashboardDeleteResponse:
+    return await service.delete_dashboard(ctx, db, platform, dashboard_id=dashboard_id, clock=clock, version=version)
+
+
+@router.post(
+    "/dashboards/{dashboard_id}/query",
+    operation_id="queryAnalysisDashboardData",
+    summary="按当前调用者实时权限执行多画布仪表盘查询、全局筛选与组件联动",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_DASHBOARD_DATA),
+)
+async def query_dashboard_data(
+    dashboard_id: UUID,
+    payload: p2d.DashboardDataQuery,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.DashboardDataResponse:
+    return await service.query_dashboard_data(
+        ctx,
+        db,
+        platform,
+        dashboard_id=dashboard_id,
+        filter_values=payload.filter_values,
+        box=box,
+        settings=settings,
+        clock=clock,
+        linkage_filters=payload.linkage_filters,
+        source_widget_id=payload.source_widget_id,
+        max_rows_per_widget=payload.max_rows_per_widget,
+    )
+
+
+@router.get(
+    "/reports",
+    operation_id="listAnalysisReports",
+    summary="列出当前用户可见的分析报告",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p2d.ReportList(items=[_SAMPLE_REPORT_ITEM], can_create=True)),
+)
+async def list_reports(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> p2d.ReportList:
+    return await service.list_reports(ctx, db, platform, project_id=project_id, standalone_only=standalone_only)
+
+
+@router.post(
+    "/reports",
+    operation_id="createAnalysisReport",
+    summary="新建动态或静态分析报告",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_CHANGE),
+)
+async def create_report(
+    payload: p2d.ReportCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2d.ReportChange:
+    return await service.create_report(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.get(
+    "/reports/{report_id}",
+    operation_id="getAnalysisReport",
+    summary="查看单个分析报告定义",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_REPORT_ITEM),
+)
+async def get_report(
+    report_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.ReportItem:
+    return await service.get_report(ctx, db, platform, report_id=report_id)
+
+
+@router.put(
+    "/reports/{report_id}",
+    operation_id="updateAnalysisReport",
+    summary="更新分析报告内容块与模式",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_CHANGE),
+)
+async def update_report(
+    report_id: UUID,
+    payload: p2d.ReportUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2d.ReportChange:
+    return await service.update_report(ctx, db, platform, report_id=report_id, payload=payload, clock=clock)
+
+
+@router.delete(
+    "/reports/{report_id}",
+    operation_id="deleteAnalysisReport",
+    summary="删除分析报告",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_DELETE),
+)
+async def delete_report(
+    report_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    version: int | None = Query(default=None, ge=1),
+) -> p2d.ReportDeleteResponse:
+    return await service.delete_report(ctx, db, platform, report_id=report_id, clock=clock, version=version)
+
+
+@router.post(
+    "/reports/{report_id}/render",
+    operation_id="renderAnalysisDynamicReport",
+    summary="按当前调用者实时权限动态渲染分析报告全部内容块",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_DYNAMIC_RENDER),
+)
+async def render_dynamic_report(
+    report_id: UUID,
+    payload: p2d.DynamicReportRenderRequest,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.DynamicReportRenderResponse:
+    return await service.render_dynamic_report(
+        ctx,
+        db,
+        platform,
+        report_id=report_id,
+        parameter_values=payload.parameter_values,
+        box=box,
+        settings=settings,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/reports/{report_id}/publish",
+    operation_id="publishAnalysisStaticReport",
+    summary="冻结当前计算结果与来源证据并发布不可变静态报告快照",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_SNAPSHOT),
+)
+async def publish_static_report(
+    report_id: UUID,
+    payload: p2d.ReportPublishRequest,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.ReportSnapshotDetail:
+    return await service.publish_static_report(
+        ctx, db, platform, report_id=report_id, payload=payload, box=box, settings=settings, clock=clock
+    )
+
+
+@router.get(
+    "/reports/{report_id}/snapshots",
+    operation_id="listAnalysisReportSnapshots",
+    summary="列出分析报告已发布的全部不可变静态快照摘要",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p2d.ReportSnapshotList(report_id=UUID(int=61), items=[])),
+)
+async def list_report_snapshots(
+    report_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.ReportSnapshotList:
+    return await service.list_report_snapshots(ctx, db, platform, report_id=report_id)
+
+
+@router.get(
+    "/reports/{report_id}/snapshots/{publish_version}",
+    operation_id="getAnalysisReportSnapshot",
+    summary="按实时权限复核并查看指定静态报告快照完整内容与复核依据",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_REPORT_SNAPSHOT),
+)
+async def get_report_snapshot(
+    report_id: UUID,
+    publish_version: int,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.ReportSnapshotDetail:
+    return await service.get_report_snapshot(ctx, db, platform, report_id=report_id, publish_version=publish_version)
+
+
+@router.get(
+    "/reports/{report_id}/snapshots/{publish_version}/export",
+    operation_id="exportAnalysisReportSnapshot",
+    summary="按实时权限复核并导出静态报告快照（HTML / Markdown / JSON）",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=_REPORT_EXPORT_RESPONSES,
+)
+async def export_report_snapshot(
+    report_id: UUID,
+    publish_version: int,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    export_format: Annotated[p2d.ReportExportFormat, Query()] = p2d.ReportExportFormat.HTML,
+) -> Response:
+    return await service.export_report_snapshot(
+        ctx,
+        db,
+        platform,
+        report_id=report_id,
+        publish_version=publish_version,
+        export_format=export_format,
+        clock=clock,
     )

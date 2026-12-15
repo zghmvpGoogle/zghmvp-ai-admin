@@ -33,6 +33,7 @@ export interface Ticket {
 const SOURCE_KIND_LABELS: Record<FieldBindingSummary['source_kind'], string> = {
   excel: '本地文件',
   file: '持久文件',
+  derived: '派生数据集',
   external: '外部库表',
   employees: '员工视图',
   departments: '部门视图',

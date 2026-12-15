@@ -21,14 +21,29 @@ from app.engine.analytics.nodes import (
     Scalar,
     SourceNode,
     SqlNode,
+    StandardizeNode,
+    SubflowNode,
     UnionNode,
+    WindowStatsNode,
 )
 from app.engine.analytics.org_match import OrgMatchError, apply_org_match, empty_org_lookup
-from app.engine.analytics.plan import Edge, Parameter, Plan, State, bind, step
+from app.engine.analytics.plan import (
+    SUBFLOW_INPUT_SENTINEL,
+    Edge,
+    Parameter,
+    Plan,
+    State,
+    SubflowError,
+    _apply_subflow_column_map,
+    bind,
+    expand_subflow_steps,
+    step,
+)
 from app.engine.analytics.processing import ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, ScopeKind, View
+from app.engine.analytics.stats import PERSON_AGGREGATE_FORBIDDEN_METRICS
 
 type Address = tuple[str, str]
 
@@ -125,14 +140,38 @@ class PortState:
         )
 
 
+def _subflow_has_code_node(node: SubflowNode, *, depth: int = 1, seen_ids: frozenset[UUID] = frozenset()) -> bool:
+    expanded = expand_subflow_steps(node, depth=depth, seen_ids=seen_ids)
+    next_seen = seen_ids | {node.config.subflow_id}
+    for sub in expanded.order:
+        if isinstance(sub, SqlNode | PythonNode):
+            return True
+        if isinstance(sub, SubflowNode) and _subflow_has_code_node(sub, depth=depth + 1, seen_ids=next_seen):
+            return True
+    return False
+
+
 def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] | None:
     privacy = node.info.privacy
     if not upstream.sources or upstream.protected != (upstream.person_related and upstream.grain == "group"):
         return "unknown_state", None
-    if upstream.lookup_pending and privacy != "protect":
-        return "lookup_needs_protection", None
     if upstream.hidden and privacy != "display":
         return "hidden_display_only", None
+    if isinstance(node, SubflowNode):
+        try:
+            expanded = expand_subflow_steps(node)
+        except SubflowError as exc:
+            return exc.code, exc.field
+        if not upstream.code_allowed and _subflow_has_code_node(node):
+            return "code_forbidden", "steps"
+        first = expanded.order[0]
+        if upstream.lookup_pending and first.info.privacy != "protect":
+            return "lookup_needs_protection", "steps"
+        if not isinstance(first, JoinNode | UnionNode) and (failure := operation_issue(first, upstream)):
+            return failure
+        return None
+    if upstream.lookup_pending and privacy != "protect":
+        return "lookup_needs_protection", None
     if upstream.person_related:
         if isinstance(node, ProcessingNode):
             return "person_processing_forbidden", None
@@ -141,6 +180,8 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
         if upstream.protected:
             if privacy not in {"post", "display"}:
                 return "regroup_forbidden", None
+            if isinstance(node, WindowStatsNode) and node.config.metric in PERSON_AGGREGATE_FORBIDDEN_METRICS:
+                return "regroup_forbidden", "metric"
         elif privacy not in {"protect", "display"}:
             return "person_needs_aggregate", None
         elif isinstance(node, AggregateNode | PythonNode):
@@ -193,7 +234,12 @@ class Combination:
         )
 
 
-def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[PortState]) -> Combination:
+def combination_rules(
+    kind: Literal["join", "union", "lookup"],
+    inputs: list[PortState],
+    *,
+    allow_many_to_many: bool = False,
+) -> Combination:
     """静态和执行阶段共同核对输入身份、来源、跨源组合许可与列分类。"""
     if len(inputs) < 2 or any(
         not s.sources or not s.department_key or s.grain != "record" or s.protected or s.lookup_pending or s.hidden
@@ -237,6 +283,8 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
 
     if len(sources) > 1 and not combine_allowed:
         raise ValueError("跨来源组合缺少组合授权（combine）")
+    if kind == "join" and allow_many_to_many and not combine_allowed:
+        raise ValueError("多对多关联缺少组合授权（combine）")
 
     if all_dept or all_excel:
         if any(s.department_domain != left.department_domain for s in inputs):
@@ -279,7 +327,7 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
     return Combination(
         sources,
         False,
-        kind == "join",
+        kind == "join" and not allow_many_to_many,
         False,
         False,
         department_domain=result_domain,
@@ -293,7 +341,11 @@ def combination_rules(kind: Literal["join", "union", "lookup"], inputs: list[Por
 
 def combine_ports(node: JoinNode | UnionNode | LookupNode, inputs: list[PortState], limits: Limits) -> PortState:
     try:
-        rules = combination_rules(node.type, inputs)
+        rules = combination_rules(
+            node.type,
+            inputs,
+            allow_many_to_many=isinstance(node, JoinNode) and node.config.allow_many_to_many,
+        )
     except ValueError as exc:
         msg = str(exc)
         code = (
@@ -313,6 +365,79 @@ def combine_ports(node: JoinNode | UnionNode | LookupNode, inputs: list[PortStat
     return replace(port, lookup_node=node.id) if isinstance(node, LookupNode) else port
 
 
+def _validate_subflow_ports(
+    node: SubflowNode,
+    upstream: PortState,
+    params: dict[str, Scalar],
+    limits: Limits,
+    *,
+    declarations: dict[str, str],
+    deadline: float,
+    depth: int = 1,
+    seen_ids: frozenset[UUID] = frozenset(),
+    python_collector: list[tuple[PythonNode, State]] | None = None,
+) -> PortState:
+    """在零行结构上逐步骤展开并核验子流程端口状态、权限继承与隐私保护。"""
+    expanded = expand_subflow_steps(node, depth=depth, seen_ids=seen_ids)
+    mapped_shape = _apply_subflow_column_map(upstream.shape, node.config.input_column_map)
+    mapped_port = upstream.advance(mapped_shape)
+
+    sub_params = {**params, **node.config.parameter_values}
+    inferred_decls = {
+        key: ("number" if isinstance(val, int | float) and not isinstance(val, bool) else "dimension")
+        for key, val in node.config.parameter_values.items()
+    }
+    sub_decls = {**declarations, **inferred_decls}
+    next_seen = seen_ids | {node.config.subflow_id}
+
+    port_states: dict[tuple[str, str], PortState] = {(SUBFLOW_INPUT_SENTINEL, "output"): mapped_port}
+    for sub_node in expanded.order:
+        links = expanded.inputs[sub_node.id]
+        if isinstance(sub_node, JoinNode | UnionNode):
+            in_ports = [port_states[link.source, link.source_port] for link in links]
+            port_states[sub_node.id, "output"] = combine_ports(sub_node, in_ports, limits)
+            continue
+
+        (link,) = links
+        in_port = port_states[link.source, link.source_port]
+        if failure := operation_issue(sub_node, in_port):
+            raise SubflowError(failure[0], failure[1] or "steps")
+
+        if isinstance(sub_node, SubflowNode):
+            port_states[sub_node.id, "output"] = _validate_subflow_ports(
+                sub_node,
+                in_port,
+                sub_params,
+                limits,
+                declarations=sub_decls,
+                deadline=deadline,
+                depth=depth + 1,
+                seen_ids=next_seen,
+                python_collector=python_collector,
+            )
+            continue
+
+        if isinstance(sub_node, PythonNode) and python_collector is not None:
+            python_collector.append((sub_node, in_port.shape))
+
+        for out_port in sub_node.info.outputs:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError("画布校验超时")
+            out_shape = step(
+                sub_node,
+                in_port.shape,
+                sub_params,
+                replace(limits, timeout_seconds=remaining),
+                schema_only=True,
+                port=out_port.name,
+                declarations=sub_decls,
+            )
+            port_states[sub_node.id, out_port.name] = in_port.advance(out_shape)
+
+    return port_states[expanded.sink_id, "output"]
+
+
 class PlanGraph:
     def __init__(self, plan: Plan, target: str | None = None) -> None:
         self.plan = plan
@@ -322,12 +447,24 @@ class PlanGraph:
         self.inputs: dict[str, list[Edge]] = defaultdict(list)
         self.states: dict[Address, PortState] = {}
         self.params: dict[str, Scalar] = {}
+        self.subflow_python_steps: dict[str, list[tuple[PythonNode, State]]] = {}
         nodes = {n.id: n for n in plan.nodes}
         for identifier, count in Counter(n.id for n in plan.nodes).items():
             if count > 1:
                 self.issues.append(Issue(code="duplicate_node", node_id=identifier))
         for identifier in sorted(plan.positions.keys() - nodes.keys()):
             self.issues.append(Issue(code="unknown_position", node_id=identifier, field="positions"))
+        for count in Counter(g.id for g in plan.groups).values():
+            if count > 1:
+                self.issues.append(Issue(code="duplicate_group", field="groups"))
+        for group in plan.groups:
+            seen_members: set[str] = set()
+            for member_id in group.node_ids:
+                if member_id not in nodes:
+                    self.issues.append(Issue(code="unknown_group_node", node_id=member_id, field="groups"))
+                elif member_id in seen_members:
+                    self.issues.append(Issue(code="duplicate_group_node", node_id=member_id, field="groups"))
+                seen_members.add(member_id)
         if not plan.sources:
             self.issues.append(Issue(code="source_count"))
         for node in plan.nodes:
@@ -342,6 +479,11 @@ class PlanGraph:
                     not child or child.info.privacy != "protect" for child in children
                 ):
                     self.issues.append(Issue(code="lookup_needs_protection", node_id=node.id, port="output"))
+            elif isinstance(node, SubflowNode):
+                try:
+                    expand_subflow_steps(node)
+                except SubflowError as exc:
+                    self.issues.append(Issue(code=exc.code, node_id=node.id, field=exc.field))
         if target is not None and target not in nodes:
             self.issues.append(Issue(code="unknown_target", node_id=target))
             self._structural = self.issues.copy()
@@ -452,6 +594,7 @@ class PlanGraph:
         self.issues = self._structural.copy()
         self.states.clear()
         self.params.clear()
+        self.subflow_python_steps.clear()
         roots = [n for n in self.plan.nodes if isinstance(n, SourceNode)]
         # 预览旁支只用授权元数据检查全图涉人入口数，不读取实际表。
         personal = {**(other_sources or {}), **{k: bool(v.person_key) for k, v in sources.items()}}
@@ -527,6 +670,37 @@ class PlanGraph:
                     issue.code, issue.field = "invalid_config", "left_key"
                     self.issues.append(issue)
                 continue
+            if isinstance(node, SubflowNode):
+                collected_py: list[tuple[PythonNode, State]] = []
+                try:
+                    out_port = _validate_subflow_ports(
+                        node,
+                        upstream,
+                        self.params,
+                        limits,
+                        declarations=declarations,
+                        deadline=deadline,
+                        python_collector=collected_py,
+                    )
+                    self.states[node.id, "output"] = out_port
+                    if collected_py:
+                        self.subflow_python_steps[node.id] = collected_py
+                except SubflowError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                except CombinationError as exc:
+                    issue.code, issue.field = exc.code, exc.field or "steps"
+                    self.issues.append(issue)
+                except ProcessingError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                except PersonReductionError as exc:
+                    issue.code, issue.field = exc.code, "steps"
+                    self.issues.append(issue)
+                except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
+                    issue.code, issue.field = "invalid_config", "steps"
+                    self.issues.append(issue)
+                continue
             for port in node.info.outputs:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
@@ -550,6 +724,10 @@ class PlanGraph:
                     issue.code, issue.field = exc.code, "code"
                     self.issues.append(issue)
                     break
+                except SubflowError as exc:
+                    issue.code, issue.field = exc.code, exc.field
+                    self.issues.append(issue)
+                    break
                 except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
                     issue.code = "invalid_config"
                     issue.field = (
@@ -559,12 +737,35 @@ class PlanGraph:
                         if isinstance(node, PythonNode)
                         else "measures"
                         if isinstance(node, AggregateNode)
+                        else "column"
+                        if isinstance(node, StandardizeNode)
+                        else "value_column"
+                        if isinstance(node, WindowStatsNode)
                         else {"rename": "columns", "ratio": "numerator", "formula": "expression"}.get(
                             node.info.transform, "column"
                         )
                     )
+                    if isinstance(node, WindowStatsNode):
+                        if node.config.metric == "coverage" and node.config.denominator_column is not None:
+                            if node.config.denominator_column not in upstream.shape.view.frame.columns:
+                                issue.field = "denominator_column"
+                        elif (
+                            node.config.metric in {"correlation", "ols_regression"}
+                            and node.config.secondary_column not in upstream.shape.view.measures
+                        ):
+                            issue.field = "secondary_column"
                     if isinstance(node, ChartNode):
                         dimensions = upstream.shape.view.dimensions
-                        issue.field = "axis" if node.config.axis not in (dimensions or (None,)) else "measures"
+                        if node.config.secondary_axis is not None and (
+                            node.config.secondary_axis not in dimensions
+                            or node.config.secondary_axis == node.config.axis
+                        ):
+                            issue.field = "secondary_axis"
+                        elif node.config.axis not in (dimensions or (None,)) and not (
+                            node.config.chart_type in {"scatter", "boxplot", "kpi"} and node.config.axis is None
+                        ):
+                            issue.field = "axis"
+                        else:
+                            issue.field = "measures"
                     self.issues.append(issue)
                     break

@@ -1039,6 +1039,17 @@ export const streamAnalysisChatBodyProposalOneDraftVersionOneMin = 1;
 
 export const streamAnalysisChatBodyProposalOneDraftDatasetVersionsMinOne = 1;
 
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemLabelMin = 1;
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemLabelMax = 40;
+
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemNodeIdsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemNodeIdsMax = 64;
+
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemColorOneRegExp = new RegExp('^[a-zA-Z0-9#_-]{1,24}$');
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemCollapsedDefault = false;
+export const streamAnalysisChatBodyProposalOneDraftDefinitionGroupsMax = 32;
+
 export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourceRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemSourcePortRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1087,6 +1098,13 @@ export const StreamAnalysisChatBody = zod.object({
   "positions": zod.looseObject({
 
 }).optional(),
+  "groups": zod.array(zod.object({
+  "id": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemIdRegExp),
+  "label": zod.string().min(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemLabelMin).max(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemLabelMax),
+  "node_ids": zod.array(zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemNodeIdsItemRegExp)).max(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemNodeIdsMax).optional(),
+  "color": zod.union([zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemColorOneRegExp),zod.null()]).optional(),
+  "collapsed": zod.boolean().default(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsItemCollapsedDefault)
+}).describe('画布节点分组（Q23：仅用于画布整理与折叠展示，不改变执行拓扑与授权）。')).max(streamAnalysisChatBodyProposalOneDraftDefinitionGroupsMax).optional(),
   "schema_version": zod.literal(2).meta({ title: 'Schema Version' }),
   "edges": zod.array(zod.object({
   "id": zod.string().regex(streamAnalysisChatBodyProposalOneDraftDefinitionEdgesItemIdRegExp),

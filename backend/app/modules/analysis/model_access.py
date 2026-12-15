@@ -28,7 +28,7 @@ from app.core.config_store import (
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import DatasetModelAccessLevel
 
-type SourceKind = Literal["excel", "file", "external", "employees", "departments"]
+type SourceKind = Literal["excel", "file", "derived", "external", "employees", "departments"]
 type ModelAccessPurpose = Literal["structure_proposal", "summary_qa", "sample_inspect", "detail_analysis"]
 
 MODEL_ACCESS_ORDER: Final[tuple[DatasetModelAccessLevel, ...]] = (

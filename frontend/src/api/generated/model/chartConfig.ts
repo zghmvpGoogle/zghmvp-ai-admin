@@ -9,6 +9,7 @@ import type { ChartConfigChartType } from './chartConfigChartType';
 export interface ChartConfig {
   chart_type?: ChartConfigChartType;
   axis?: string | null;
+  secondary_axis?: string | null;
   /**
      * @minItems 1
      * @maxItems 32

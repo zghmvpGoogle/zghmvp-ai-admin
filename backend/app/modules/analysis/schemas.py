@@ -36,24 +36,26 @@ from app.engine.analytics.graph import Issue, PortState
 from app.engine.analytics.nodes import ExcelConfig, Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
 from app.engine.analytics.registry import FieldName, NodeLabel, NodeSpec, Strict
+from app.modules.analysis import phase2_assets_schemas as p2_assets
+from app.modules.analysis import phase2_deliverables_schemas as p2_deliverables
+from app.modules.analysis.schemas_common import (
+    AnalysisDerivedRefreshMode,
+    AnalysisReportMode,
+    AnalysisRuleKind,
+    Classification,
+    DerivedBinding,
+    FieldMeta,
+    Identifier,
+    Name,
+    ProjectDescription,
+)
 
 
 class NodeTypes(Strict):
     items: list[NodeSpec]
 
 
-Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
-Name = Annotated[str, Field(min_length=1, max_length=80)]
-Kind = Literal["employees", "departments", "external", "file"]
-Classification = Literal["dimension", "measure"]
-
-
-class FieldMeta(Strict):
-    """字段元数据：分离物理列标识、稳定字段标识、显示名称与分析角色（ADR 0024 第二节）。"""
-
-    field_id: FieldName
-    label: Annotated[str, Field(min_length=1, max_length=80)]
-    role: Classification
+Kind = Literal["employees", "departments", "external", "file", "derived"]
 
 
 class DatasetGrant(BaseModel):
@@ -131,6 +133,7 @@ class DatasetDefinition(BaseModel):
     kind: Kind
     external: ExternalBinding | None = None
     file: FileBinding | None = None
+    derived: DerivedBinding | None = None
 
     @model_validator(mode="after")
     def check_source(self) -> Self:
@@ -138,6 +141,8 @@ class DatasetDefinition(BaseModel):
             raise ValueError("仅外部表必须提供映射和分类")
         if (self.kind == "file") != (self.file is not None):
             raise ValueError("仅文件数据集必须提供文件列结构")
+        if (self.kind == "derived") != (self.derived is not None):
+            raise ValueError("仅派生数据集必须提供派生快照绑定")
         return self
 
 
@@ -199,6 +204,7 @@ class CanvasSave(CanvasFields):
     proposal_id: UUID | None = None
     draft_revision: UUID | None = None
     project_id: UUID | None = None
+    note: str | None = Field(default=None, max_length=255)
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
 
@@ -552,7 +558,7 @@ class Run(CanvasVersion):
 
 
 ExecutionMode = Literal["full", "sample_preview", "schema_only"]
-SourceEvidenceKind = Literal["employees", "departments", "external", "file", "excel"]
+SourceEvidenceKind = Literal["employees", "departments", "external", "file", "derived", "excel"]
 
 
 class SourceVersionRef(Strict):
@@ -649,7 +655,6 @@ class CanvasRunHistory(Strict):
     items: list[CanvasRunRecord]
 
 
-ProjectDescription = Annotated[str, Field(max_length=255)]
 AnalysisOperation = Literal["read", "run", "edit", "combine", "code", "export", "share"]
 
 
@@ -1028,3 +1033,12 @@ class AnalysisExportVerifyResponse(Strict):
     expected_result_sha256: str | None = None
     recomputed_result_sha256: str | None = None
     verified_at: datetime
+
+
+__all_phase2_exports__ = (
+    AnalysisDerivedRefreshMode,
+    AnalysisReportMode,
+    AnalysisRuleKind,
+    p2_assets,
+    p2_deliverables,
+)

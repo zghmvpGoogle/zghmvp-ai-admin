@@ -53,8 +53,8 @@ from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, lineage
-from app.engine.analytics.graph import Issue, PlanGraph
-from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SqlNode, registry
+from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
+from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SqlNode, SubflowNode, registry
 from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
@@ -63,6 +63,20 @@ from app.modules.analysis.comments_service import (
     delete_node_comment,
     list_node_comments,
     resolve_node_comment,
+)
+from app.modules.analysis.dashboards_service import (
+    create_dashboard,
+    delete_dashboard,
+    get_dashboard,
+    list_dashboards,
+    query_dashboard_data,
+    update_dashboard,
+)
+from app.modules.analysis.derived_service import (
+    create_derived_dataset,
+    get_lineage_and_impact,
+    refresh_derived_dataset,
+    release_all_derived_dataset_snapshots,
 )
 from app.modules.analysis.export_service import (
     create_analysis_export,
@@ -112,6 +126,27 @@ from app.modules.analysis.proposal_service import (
     receive_proposal,
     review_proposal,
 )
+from app.modules.analysis.reports_service import (
+    create_report,
+    delete_report,
+    export_report_snapshot,
+    get_report,
+    get_report_snapshot,
+    list_report_snapshots,
+    list_reports,
+    publish_static_report,
+    render_dynamic_report,
+    update_report,
+)
+from app.modules.analysis.rules_service import (
+    create_rule_set,
+    delete_rule_set,
+    diff_rule_versions,
+    explain_rule_impact,
+    get_rule_set,
+    list_rule_sets,
+    publish_rule_version,
+)
 from app.modules.analysis.schemas import (
     DatasetChange,
     DatasetDefinition,
@@ -122,6 +157,13 @@ from app.modules.analysis.schemas import (
     DatasetSave,
 )
 from app.modules.analysis.stream import RunStream
+from app.modules.analysis.subflows_service import (
+    create_subflow,
+    delete_subflow,
+    get_subflow,
+    list_subflows,
+    update_subflow,
+)
 from app.modules.analysis.validation import (
     CANVAS_OBJECT,
     DATASET_OBJECT,
@@ -135,6 +177,7 @@ from app.modules.analysis.validation import (
     check_constants,
     check_draft_sources,
     collect_source_refs,
+    collect_verified_asset_ref_ids,
     dataset_input_versions,
     dataset_versions,
     dimensions,
@@ -151,8 +194,15 @@ from app.modules.analysis.validation import (
     require_permission,
     resolve_draft_project_id,
     stored_plan,
+    subflow_contains_python,
     validate_candidate,
     visible_fields_for_definition,
+)
+from app.modules.analysis.versions_service import (
+    diff_canvas_versions,
+    list_canvas_versions,
+    record_canvas_version_snapshot,
+    rollback_canvas_version,
 )
 from app.modules.audit import service as audit_service
 
@@ -168,25 +218,50 @@ __all__ = [
     "canvases",
     "change",
     "create_analysis_export",
+    "create_dashboard",
+    "create_derived_dataset",
     "create_file_dataset",
     "create_node_comment",
     "create_project",
+    "create_report",
+    "create_rule_set",
+    "create_subflow",
+    "delete_dashboard",
     "delete_dataset_batch",
     "delete_node_comment",
+    "delete_report",
+    "delete_rule_set",
+    "delete_subflow",
     "describe_analysis",
+    "diff_canvas_versions",
+    "diff_rule_versions",
     "discard_draft",
     "download_analysis_export",
     "ensure_model_target_authorized",
+    "explain_rule_impact",
+    "export_report_snapshot",
     "get_canvas",
+    "get_dashboard",
     "get_draft",
+    "get_lineage_and_impact",
     "get_project",
+    "get_report",
+    "get_report_snapshot",
+    "get_rule_set",
+    "get_subflow",
     "list_analysis_exports",
     "list_canvas_runs",
+    "list_canvas_versions",
+    "list_dashboards",
     "list_dataset_batches",
     "list_dataset_policies",
     "list_datasets",
     "list_node_comments",
     "list_projects",
+    "list_report_snapshots",
+    "list_reports",
+    "list_rule_sets",
+    "list_subflows",
     "modify_canvas",
     "node_input",
     "node_types",
@@ -195,22 +270,31 @@ __all__ = [
     "preview_draft",
     "proposal_input",
     "publish_proposal",
+    "publish_rule_version",
+    "publish_static_report",
     "purge_proposals",
+    "query_dashboard_data",
     "read_analysis_facts",
     "receive_proposal",
+    "refresh_derived_dataset",
+    "render_dynamic_report",
     "replace_dataset_policies",
     "replace_project_members",
     "resolve_effective_model_access",
     "resolve_node_comment",
     "resolve_requested_field_bindings",
     "review_proposal",
+    "rollback_canvas_version",
     "run_canvas",
     "run_status",
     "save",
     "save_canvas",
     "save_draft",
     "select_qualified_model_candidate",
+    "update_dashboard",
     "update_project",
+    "update_report",
+    "update_subflow",
     "validate_draft",
     "verify_analysis_export",
 ]
@@ -310,6 +394,7 @@ async def list_datasets(
         definition = DatasetDefinition.model_validate(row.definition)
         binding = definition.external
         file_binding = definition.file
+        derived_binding = definition.derived
         all_cols = all_columns_for_definition(definition)
         policy_access = await evaluate_dataset_access(
             db,
@@ -361,7 +446,7 @@ async def list_datasets(
             fields = visible_fields_for_definition(definition, policy_access=policy_access)
             masked = sorted(col for col in policy_access.masked_columns if col in fields)
         management = None
-        if can_manage_this and owner_proj_can_read and definition.kind != "file":
+        if can_manage_this and owner_proj_can_read and definition.kind not in ("file", "derived"):
             grants = await grant_names(ctx, db, DATASET_OBJECT, row.id)
             management = DatasetSave(
                 id=row.id,
@@ -392,9 +477,17 @@ async def list_datasets(
                 group_by=dimensions(fields),
                 person_related=person,
                 has_department_mapping=has_dept_mapping,
-                input_version=file_binding.input_version if file_binding else None,
+                input_version=(
+                    file_binding.input_version
+                    if file_binding
+                    else derived_binding.snapshot_version
+                    if derived_binding
+                    else None
+                ),
                 batch_count=file_binding.batch_count if file_binding else None,
-                total_rows=file_binding.total_rows if file_binding else None,
+                total_rows=(
+                    file_binding.total_rows if file_binding else derived_binding.total_rows if derived_binding else None
+                ),
                 filterable=[] if person else list(fields),
                 masked_columns=masked,
                 can_edit=can_edit_item,
@@ -460,7 +553,7 @@ async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> Ana
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
     if not edit_access.allowed and not has_manage:
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
-    is_deptless_or_file = definition.kind == "file" or bool(
+    is_deptless_or_file = definition.kind in {"file", "derived"} or bool(
         definition.external and not definition.external.person_related and not definition.external.department_id_column
     )
     effective_policy = edit_access if edit_access.allowed else read_access
@@ -508,6 +601,8 @@ async def save(
     definition = payload.definition
     if definition.kind == "file":
         raise AppError(ErrorCode.VALIDATION_FAILED, "持久化文件数据集请通过文件保存接口创建与管理批次")
+    if definition.kind == "derived":
+        raise AppError(ErrorCode.VALIDATION_FAILED, "派生数据集请通过派生数据集接口创建与刷新")
     if not readable(ctx, definition):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问底层业务视图")
     if payload.id:
@@ -515,6 +610,8 @@ async def save(
         existing_def = DatasetDefinition.model_validate(row.definition)
         if existing_def.kind == "file":
             raise AppError(ErrorCode.VALIDATION_FAILED, "持久化文件数据集请通过重命名或批次接口维护")
+        if existing_def.kind == "derived":
+            raise AppError(ErrorCode.VALIDATION_FAILED, "派生数据集请通过重命名或刷新接口维护")
         _check_version(row, payload.version)
         if "project_id" in payload.model_fields_set and payload.project_id != row.project_id:
             if row.project_id is not None:
@@ -593,6 +690,10 @@ async def change(
         existing_def = DatasetDefinition.model_validate(row.definition)
         if existing_def.kind == "file":
             await release_all_dataset_file_batches(
+                db, tenant_id=ctx.tenant_id, dataset_id=row.id, now=read_clock(clock)
+            )
+        elif existing_def.kind == "derived":
+            await release_all_derived_dataset_snapshots(
                 db, tenant_id=ctx.tenant_id, dataset_id=row.id, now=read_clock(clock)
             )
         await delete_object_grants(db, object_type=DATASET_OBJECT, object_id=row.id)
@@ -999,7 +1100,8 @@ async def save_canvas(
     graph = PlanGraph(plan)
     if graph.issues:
         raise invalid_plan(graph.issues)
-    check_constants(plan, payload.parameters, payload.name)
+    verified_refs = await collect_verified_asset_ref_ids(ctx, db, plan)
+    check_constants(plan, payload.parameters, payload.name, verified_ref_ids=verified_refs)
     if payload.parameters and not payload.is_recipe:
         raise AppError(ErrorCode.VALIDATION_FAILED, "只有配方可声明参数")
     proposal = await lock_for_save(ctx, db, payload.proposal_id) if payload.proposal_id else None
@@ -1049,6 +1151,11 @@ async def save_canvas(
         if isinstance(n, PythonNode) and n.config.code_source == "ai_draft" and old.get(n.id) != n
     )
     for node in plan.nodes:
+        if isinstance(node, SubflowNode) and subflow_contains_python(node):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+            )
         if isinstance(node, SqlNode) and node.id in pending_sql:
             if payload.sql_confirmations.get(node.id) != digest(node.config.sql):
                 raise AppError(ErrorCode.VALIDATION_FAILED, "请先核对并确认 SQL 草稿")
@@ -1107,6 +1214,15 @@ async def save_canvas(
     if payload.proposal_id:
         await link_save(ctx, db, payload, row, proposal)
     db.add(row)
+    await db.flush()
+    if ctx.employee_id is not None:
+        await record_canvas_version_snapshot(
+            db,
+            canvas=row,
+            actor_employee_id=ctx.employee_id,
+            note=payload.note,
+            created_at=read_clock(clock),
+        )
     return await _finish(ctx, db, row)
 
 
@@ -1231,6 +1347,23 @@ async def save_draft(
     for node in payload.definition.nodes:
         if node.type == "python":
             require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+        elif node.type == "subflow":
+            steps = node.config.get("steps")
+            if isinstance(steps, list):
+                stack: list[object] = list(steps)
+                while stack:
+                    raw_step = stack.pop()
+                    if not isinstance(raw_step, dict):
+                        continue
+                    if raw_step.get("type") == "python":
+                        raise AppError(
+                            ErrorCode.VALIDATION_FAILED,
+                            "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+                        )
+                    if raw_step.get("type") == "subflow":
+                        sub_cfg = raw_step.get("config")
+                        if isinstance(sub_cfg, dict) and isinstance(sub_cfg.get("steps"), list):
+                            stack.extend(sub_cfg["steps"])
     await check_draft_sources(
         ctx,
         db,
@@ -1314,6 +1447,11 @@ async def validate_draft(
 
 def _check_python(row: AnalysisCanvas, plan: Plan) -> None:
     for node in plan.nodes:
+        if isinstance(node, SubflowNode) and subflow_contains_python(node):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+            )
         if isinstance(node, PythonNode):
             source = dto.PythonProvenance.model_validate(row.python_provenance[node.id])
             raw = row.confirmations.get(node.id)
@@ -1336,7 +1474,12 @@ def _restore_code(row: AnalysisCanvas | None, plan: Plan, parameters: list[Param
     declarations = [Parameter.model_validate(p) for p in row.parameters] if row else []
     nodes: list[Node] = []
     for node in plan.nodes:
-        if isinstance(node, PythonNode | SqlNode):
+        if isinstance(node, SubflowNode) and subflow_contains_python(node):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+            )
+        if isinstance(node, PythonNode | SqlNode) or (isinstance(node, SubflowNode) and _subflow_has_code_node(node)):
             original = originals.get(node.id)
             if (
                 stored is None

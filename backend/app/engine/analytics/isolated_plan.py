@@ -1,5 +1,6 @@
 """受检计划的一次性执行。协议顺序由父进程的拓扑图决定，子进程不能指定代码或改变保护口径。"""
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from uuid import UUID
@@ -21,10 +22,13 @@ from app.engine.analytics.nodes import (
     Scalar,
     SourceNode,
     SplitNode,
+    StandardizeNode,
+    SubflowNode,
     UnionNode,
+    WindowStatsNode,
 )
 from app.engine.analytics.org_match import ORG_MATCH_ERRORS, OrgMatchError, apply_org_match
-from app.engine.analytics.plan import Parameter, Plan, State, step
+from app.engine.analytics.plan import SUBFLOW_ERRORS, Parameter, Plan, State, SubflowError, step
 from app.engine.analytics.processing import DATA_ERRORS, ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.registry import Strict
@@ -177,6 +181,16 @@ def execute(
                         if exc.code.encode() in DATA_ERRORS:
                             pipe.send(exc.code.encode())
                         raise
+                    except CombinationError as exc:
+                        code = exc.code.encode()
+                        if isinstance(node, SubflowNode) and code in _COMBINATION_ERRORS:
+                            pipe.send(code)
+                        raise
+                    except SubflowError as exc:
+                        code = exc.code.encode()
+                        if code in SUBFLOW_ERRORS:
+                            pipe.send(code)
+                        raise
                 cache.states[key] = state
             state = cache.states[key]
             if request.verify_right:
@@ -200,6 +214,8 @@ def execute(
                     pipe.write_frame(visible.head(size), size)
             else:
                 pipe.write_frame(visible, limits.max_rows)
+            if isinstance(node, StandardizeNode | WindowStatsNode):
+                pipe.send(json.dumps(list(state.notes), ensure_ascii=False).encode())
 
 
 def worker(pipe: Pipe) -> None:
@@ -451,6 +467,20 @@ def _run(
                     (edge,) = graph.inputs[node.id]
                     _python(job, pipe, node, graph.states[edge.source, edge.source_port].shape, release)
                     event = pipe.receive()
+                if isinstance(node, SubflowNode):
+                    py_steps = iter(graph.subflow_python_steps.get(node.id, ()))
+                    while event == b"python":
+                        py_node, py_upstream = next(py_steps, (None, None))
+                        if py_node is None or py_upstream is None:
+                            raise ValueError("子流程未声明的 Python 执行请求")
+                        _python(job, pipe, py_node, py_upstream, release)
+                        event = pipe.receive()
+                    if event in _COMBINATION_ERRORS:
+                        raise CombinationError(event.decode(), _COMBINATION_ERRORS[event], node_id=node.id)
+                    if event in DATA_ERRORS:
+                        raise ProcessingError(event.decode(), DATA_ERRORS[event], node_id=node.id)
+                    if event in SUBFLOW_ERRORS:
+                        raise SubflowError(event.decode(), SUBFLOW_ERRORS[event], node_id=node.id)
                 small = release.small if release else 0
                 if event != small.to_bytes(4):
                     raise ValueError("分析保护判定不一致")
@@ -474,6 +504,16 @@ def _run(
                 else:
                     frame = pipe.read_frame(0 if shape.view.person_key else limits.max_rows)
                 _check_schema(graph, address, frame, shape)
+                notes: tuple[str, ...] = shape.notes
+                if isinstance(node, StandardizeNode | WindowStatsNode):
+                    raw_notes = json.loads(pipe.receive().decode())
+                    if (
+                        not isinstance(raw_notes, list)
+                        or len(raw_notes) > 16
+                        or any(not isinstance(item, str) or len(item) > 512 for item in raw_notes)
+                    ):
+                        raise ValueError("节点计算说明格式无效")
+                    notes = tuple(raw_notes)
                 if release:
                     lookup = checked.lookup_node
                     if lookup and not release.small and any(k != DEPARTMENT_NAME for k in shape.label_sources):
@@ -485,7 +525,11 @@ def _run(
                         needs_verification = True
                 if not shape.view.person_key:
                     shape = replace(
-                        shape, view=replace(shape.view, frame=frame), small_groups=small, row_count=row_count
+                        shape,
+                        view=replace(shape.view, frame=frame),
+                        small_groups=small,
+                        row_count=row_count,
+                        notes=notes,
                     )
                 outputs[address] = shape
                 if on_port and not needs_verification:

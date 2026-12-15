@@ -182,7 +182,7 @@ def test_union_strict_and_ordered() -> None:
         assert "union_schema" in str(err.value.detail)
     with pytest.raises(ValidationError):
         graph("union", how="intersect")
-    for how in ["cross", "outer", "right", "anti"]:
+    for how in ["cross", "outer", "anti"]:
         with pytest.raises(ValidationError):
             graph("join", how=how)
     with pytest.raises(AppError):

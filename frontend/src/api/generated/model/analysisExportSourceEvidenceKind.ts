@@ -13,4 +13,5 @@ export const AnalysisExportSourceEvidenceKind = {
   departments: 'departments',
   external: 'external',
   file: 'file',
+  derived: 'derived',
 } as const;

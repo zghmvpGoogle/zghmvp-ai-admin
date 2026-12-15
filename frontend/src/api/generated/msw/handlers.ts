@@ -822,6 +822,31 @@ export const responseExamples = {
       "created_at": "2026-12-06T08:00:00Z"
     }
   },
+  "createAnalysisDashboard": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000033",
+      "version": 1
+    }
+  },
+  "createAnalysisDerivedDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000029",
+      "version": 1,
+      "snapshot_id": "00000000-0000-0000-0000-00000000002a",
+      "snapshot_version": 1,
+      "source_canvas_id": "00000000-0000-0000-0000-000000000001",
+      "source_canvas_version": 2,
+      "source_node_id": "summary_1",
+      "source_port": "output",
+      "row_count": 128,
+      "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "columns": {
+        "channel": "dimension",
+        "revenue": "measure"
+      },
+      "refresh_mode": "manual"
+    }
+  },
   "createAnalysisExport": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -906,6 +931,26 @@ export const responseExamples = {
   "createAnalysisProject": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001",
+      "version": 1
+    }
+  },
+  "createAnalysisReport": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003d",
+      "version": 1
+    }
+  },
+  "createAnalysisRuleSet": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000015",
+      "version": 1,
+      "latest_version": 1,
+      "rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "createAnalysisSubflow": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000001f",
       "version": 1
     }
   },
@@ -2361,6 +2406,11 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "deleteAnalysisDashboard": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000033"
+    }
+  },
   "deleteAnalysisDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001"
@@ -2382,6 +2432,25 @@ export const responseExamples = {
       "id": "00000000-0000-4000-8000-000000000001",
       "canvas_id": "00000000-0000-4000-8000-000000000002",
       "node_id": "root"
+    }
+  },
+  "deleteAnalysisReport": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003d"
+    }
+  },
+  "deleteAnalysisRuleSet": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000015",
+      "version": 1,
+      "latest_version": 1,
+      "rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "deleteAnalysisSubflow": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000001f",
+      "version": 1
     }
   },
   "deleteAnnouncementDraft": {
@@ -2728,6 +2797,46 @@ export const responseExamples = {
     "200": {
       "nodes": [],
       "status": null
+    }
+  },
+  "diffAnalysisRuleVersions": {
+    "200": {
+      "rule_set_id": "00000000-0000-0000-0000-000000000015",
+      "rule_set_name": "渠道名称标准化规则",
+      "from_version": 1,
+      "to_version": 2,
+      "rules_sha256_equal": false,
+      "from_rules_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "to_rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "from_change_note": null,
+      "to_change_note": null,
+      "added": [],
+      "removed": [],
+      "modified": [],
+      "impact_summary": "新增 1 条规则，修改 0 条规则，移除 0 条规则"
+    }
+  },
+  "diffCanvasVersions": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-000000000001",
+      "from_version": 1,
+      "to_version": 2,
+      "plan_sha256_equal": false,
+      "from_plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "to_plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name_changed": false,
+      "from_name": "华东渠道分析画布",
+      "to_name": "华东渠道分析画布",
+      "is_recipe_changed": false,
+      "added_nodes": [],
+      "removed_nodes": [],
+      "modified_nodes": [],
+      "added_edges": [],
+      "removed_edges": [],
+      "modified_edges": [],
+      "parameter_changes": [],
+      "rule_version_changes": [],
+      "summary": "新增 0 个节点、移除 0 个节点、变更 1 个节点，规则版本变化 1 项"
     }
   },
   "disableDataSource": {
@@ -3435,6 +3544,36 @@ export const responseExamples = {
       "status": null
     }
   },
+  "explainAnalysisRuleImpact": {
+    "200": {
+      "rule_set_id": "00000000-0000-0000-0000-000000000015",
+      "rule_set_name": "渠道名称标准化规则",
+      "latest_version": 2,
+      "canvases": [],
+      "subflows": [],
+      "derived_datasets": [],
+      "reports": [],
+      "total_visible_affected": 0
+    }
+  },
+  "exportAnalysisReportSnapshot": {
+    "200": "PCFET0NUWVBFIGh0bWw+",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "静态报告快照不存在",
+      "detail": null
+    }
+  },
   "exportAnnouncementVersionRecipients": {
     "200": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
     "401": {
@@ -3610,6 +3749,7 @@ export const responseExamples = {
       "name": "部门分析",
       "definition": {
         "positions": {},
+        "groups": [],
         "schema_version": 2,
         "edges": [],
         "nodes": [
@@ -3652,6 +3792,52 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getAnalysisDashboard": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000033",
+      "project_id": null,
+      "name": "渠道经营全景仪表盘",
+      "description": "聚合销售与预算两张分析画布的关键图表",
+      "layout": {
+        "columns": 12,
+        "widgets": []
+      },
+      "global_filters": [],
+      "canvas_ids": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "version": 1,
+      "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+      "can_edit": true,
+      "created_at": "2026-12-28T09:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z"
+    }
+  },
+  "getAnalysisDatasetLineage": {
+    "200": {
+      "dataset_id": "00000000-0000-0000-0000-000000000029",
+      "dataset_name": "华东月度渠道汇总派生集",
+      "dataset_kind": "derived",
+      "dataset_version": 1,
+      "project_id": null,
+      "is_derived": true,
+      "input_version": null,
+      "snapshot_version": 1,
+      "source_canvas_id": "00000000-0000-0000-0000-000000000001",
+      "source_canvas_name": "华东渠道分析画布",
+      "source_canvas_version": 2,
+      "source_node_id": "summary_1",
+      "source_port": "output",
+      "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "rule_versions": {},
+      "upstream_sources": [],
+      "downstream_canvases": [],
+      "downstream_derived_datasets": [],
+      "downstream_dashboards": [],
+      "downstream_reports": [],
+      "total_downstream_affected": 0
+    }
+  },
   "getAnalysisDraft": {
     "200": {
       "draft": null,
@@ -3675,12 +3861,140 @@ export const responseExamples = {
       "updated_at": "2026-12-15T00:00:00Z"
     }
   },
+  "getAnalysisReport": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003d",
+      "project_id": null,
+      "title": "华东月度渠道分析报告",
+      "description": "包含实时画布图表与人工审核结论",
+      "mode": "dynamic",
+      "blocks": [
+        {
+          "block_id": "intro",
+          "block_type": "text",
+          "title": "执行摘要",
+          "content": "本月渠道增长稳健。",
+          "canvas_id": null,
+          "node_id": null,
+          "port": "output",
+          "parameters": {},
+          "metric_column": null,
+          "chart_config": {},
+          "conclusion_category": null,
+          "evidence_note": null
+        }
+      ],
+      "canvas_ids": [],
+      "latest_published_version": 0,
+      "version": 1,
+      "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+      "can_edit": true,
+      "created_at": "2026-12-28T09:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z"
+    }
+  },
+  "getAnalysisReportSnapshot": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003e",
+      "report_id": "00000000-0000-0000-0000-00000000003d",
+      "publish_version": 1,
+      "publish_note": "月度结账封版发布",
+      "title": "华东月度渠道分析报告",
+      "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "published_by_account_id": "00000000-0000-0000-0000-000000000004",
+      "published_by_employee_id": "00000000-0000-0000-0000-000000000003",
+      "published_at": "2026-12-28T09:00:00Z",
+      "frozen_blocks": [],
+      "evidence": {}
+    }
+  },
+  "getAnalysisRuleSet": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000015",
+      "project_id": null,
+      "name": "渠道名称标准化规则",
+      "description": "统一各外部渠道表中的渠道别称",
+      "rule_kind": "value_mapping",
+      "latest_version": 1,
+      "version": 1,
+      "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+      "can_edit": true,
+      "latest_rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "latest_rules": [
+        {
+          "rule_id": "brand_tmall",
+          "kind": "value_mapping",
+          "source": "TMall",
+          "sources": null,
+          "target": "天猫",
+          "pattern": null,
+          "replacement": null,
+          "operation": null,
+          "case_sensitive": false,
+          "priority": 10,
+          "note": "统一渠道名称大小写"
+        }
+      ],
+      "versions": [],
+      "created_at": "2026-12-28T09:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z"
+    }
+  },
   "getAnalysisRun": {
     "200": {
       "run_id": "00000000-0000-0000-0000-000000000001",
       "state": "queued",
       "nodes": [],
       "error_code": null
+    }
+  },
+  "getAnalysisSubflow": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000001f",
+      "project_id": null,
+      "name": "通用清洗与渠道标准化子流程",
+      "description": "去空值并套用渠道名称标准化规则",
+      "version": 1,
+      "input_ports": [
+        {
+          "name": "in_main",
+          "label": "主输入",
+          "node_id": "clean_1",
+          "port": "main",
+          "required": true
+        }
+      ],
+      "output_ports": [
+        {
+          "name": "out_main",
+          "label": "主输出",
+          "node_id": "clean_1",
+          "port": "main",
+          "required": true
+        }
+      ],
+      "parameters": [],
+      "definition": {
+        "schema_version": 2,
+        "nodes": [
+          {
+            "id": "clean_1",
+            "type": "clean",
+            "config_version": 1,
+            "label": "基础清洗",
+            "config": {
+              "operations": []
+            }
+          }
+        ],
+        "edges": [],
+        "positions": {}
+      },
+      "rule_versions": {},
+      "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+      "can_edit": true,
+      "created_at": "2026-12-28T09:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z"
     }
   },
   "getAnnouncement": {
@@ -5529,6 +5843,32 @@ export const responseExamples = {
       "page_size": 20
     }
   },
+  "listAnalysisDashboards": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-000000000033",
+          "project_id": null,
+          "name": "渠道经营全景仪表盘",
+          "description": "聚合销售与预算两张分析画布的关键图表",
+          "layout": {
+            "columns": 12,
+            "widgets": []
+          },
+          "global_filters": [],
+          "canvas_ids": [
+            "00000000-0000-0000-0000-000000000001"
+          ],
+          "version": 1,
+          "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+          "can_edit": true,
+          "created_at": "2026-12-28T09:00:00Z",
+          "updated_at": "2026-12-28T09:00:00Z"
+        }
+      ],
+      "can_create": true
+    }
+  },
   "listAnalysisDatasetBatches": {
     "200": {
       "dataset_id": "00000000-0000-0000-0000-000000000001",
@@ -5983,7 +6323,7 @@ export const responseExamples = {
         {
           "label": "关联",
           "category": "组合数据",
-          "description": "在同一部门内按等值匹配，右表键须唯一",
+          "description": "按等值键关联两张非涉人表，默认要求右表键唯一；多对多关联需显式开启并经防爆预估检查",
           "icon": "join",
           "privacy": "combine",
           "transform": "join",
@@ -6043,14 +6383,39 @@ export const responseExamples = {
                 "default": "inner",
                 "enum": [
                   "inner",
-                  "left"
+                  "left",
+                  "right",
+                  "full"
                 ],
                 "title": "关联方式",
                 "type": "string",
                 "x-labels": {
+                  "full": "全连接",
                   "inner": "内连接",
-                  "left": "左连接"
+                  "left": "左连接",
+                  "right": "右连接"
                 }
+              },
+              "allow_many_to_many": {
+                "default": false,
+                "description": "默认强制右表键唯一（多对一）；显式开启且获准组合时，关联前预估输出行数并防爆拦截。",
+                "title": "允许多对多关联",
+                "type": "boolean"
+              },
+              "max_output_rows": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "可选自定义行数防爆上限，实际取引擎上限与该值的较小者。",
+                "title": "最大输出行数上限"
               }
             },
             "required": [
@@ -6990,6 +7355,826 @@ export const responseExamples = {
           "can_add": true
         },
         {
+          "label": "高级清洗",
+          "category": "整理数据",
+          "description": "受控正则替换、正则提取与纯 Polars 异常值标记（IQR / Z-Score）",
+          "icon": "columns",
+          "privacy": "row_filter",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "clean",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "高级清洗配置：受控正则替换/提取与纯 Polars 异常值标记（Q27）。",
+            "properties": {
+              "action": {
+                "enum": [
+                  "regex_replace",
+                  "regex_extract",
+                  "outlier_flag"
+                ],
+                "title": "清洗动作",
+                "type": "string",
+                "x-labels": {
+                  "outlier_flag": "异常值标记（IQR / Z-Score）",
+                  "regex_extract": "正则提取",
+                  "regex_replace": "正则替换"
+                }
+              },
+              "column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "处理列",
+                "type": "string",
+                "x-port": "main",
+                "x-widget": "column"
+              },
+              "output_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "输出列名（留空使用默认命名）"
+              },
+              "pattern": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "安全正则表达式",
+                "x-visible-if": {
+                  "action": [
+                    "regex_replace",
+                    "regex_extract"
+                  ]
+                }
+              },
+              "replacement": {
+                "default": "",
+                "maxLength": 256,
+                "title": "替换文本",
+                "type": "string",
+                "x-visible-if": {
+                  "action": "regex_replace"
+                }
+              },
+              "group_index": {
+                "default": 0,
+                "maximum": 16,
+                "minimum": 0,
+                "title": "提取捕获组序号",
+                "type": "integer",
+                "x-visible-if": {
+                  "action": "regex_extract"
+                }
+              },
+              "max_input_length": {
+                "default": 4096,
+                "maximum": 16384,
+                "minimum": 1,
+                "title": "单值最大字符长度限制",
+                "type": "integer",
+                "x-visible-if": {
+                  "action": [
+                    "regex_replace",
+                    "regex_extract"
+                  ]
+                }
+              },
+              "method": {
+                "default": "iqr",
+                "enum": [
+                  "iqr",
+                  "zscore"
+                ],
+                "title": "异常值检测方法",
+                "type": "string",
+                "x-labels": {
+                  "iqr": "四分位距（IQR）",
+                  "zscore": "标准分（Z-Score）"
+                },
+                "x-visible-if": {
+                  "action": "outlier_flag"
+                }
+              },
+              "threshold": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 100,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "异常阈值（IQR 默认 1.5，Z-Score 默认 3.0）",
+                "x-visible-if": {
+                  "action": "outlier_flag"
+                }
+              },
+              "filter_outliers": {
+                "default": false,
+                "title": "过滤已标记异常行（默认仅标记不删行）",
+                "type": "boolean",
+                "x-visible-if": {
+                  "action": "outlier_flag"
+                }
+              }
+            },
+            "required": [
+              "action",
+              "column"
+            ],
+            "title": "CleanConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "业务标准化",
+          "category": "整理数据",
+          "description": "按版本化映射字典、文本归一化、正则替换或模糊同义词规则统一业务口径",
+          "icon": "columns",
+          "privacy": "row_filter",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "standardize",
+          "config_schema": {
+            "$defs": {
+              "StandardizationRuleItem": {
+                "additionalProperties": false,
+                "description": "单条版本化业务标准化规则条目。",
+                "properties": {
+                  "rule_id": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "规则标识"
+                  },
+                  "kind": {
+                    "enum": [
+                      "exact_map",
+                      "normalize",
+                      "regex_replace",
+                      "fuzzy_synonym"
+                    ],
+                    "title": "规则类型",
+                    "type": "string",
+                    "x-labels": {
+                      "exact_map": "精确映射",
+                      "fuzzy_synonym": "模糊同义词匹配",
+                      "normalize": "文本归一化",
+                      "regex_replace": "正则替换"
+                    }
+                  },
+                  "mapping": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "maxProperties": 2000,
+                    "title": "精确映射字典",
+                    "type": "object"
+                  },
+                  "case_sensitive": {
+                    "default": true,
+                    "title": "精确映射是否区分大小写",
+                    "type": "boolean"
+                  },
+                  "operations": {
+                    "items": {
+                      "enum": [
+                        "strip",
+                        "lower",
+                        "upper",
+                        "collapse_space"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "title": "归一化动作序列",
+                    "type": "array"
+                  },
+                  "pattern": {
+                    "anyOf": [
+                      {
+                        "maxLength": 256,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "正则表达式"
+                  },
+                  "replacement": {
+                    "default": "",
+                    "maxLength": 256,
+                    "title": "替换文本",
+                    "type": "string"
+                  },
+                  "canonical_values": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 1000,
+                    "title": "标准词表",
+                    "type": "array"
+                  },
+                  "threshold": {
+                    "default": 0.8,
+                    "maximum": 1,
+                    "minimum": 0,
+                    "title": "模糊匹配置信度阈值",
+                    "type": "number"
+                  },
+                  "max_candidates": {
+                    "default": 3,
+                    "maximum": 5,
+                    "minimum": 1,
+                    "title": "候选输出上限",
+                    "type": "integer"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "规则说明"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "title": "StandardizationRuleItem",
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "description": "版本化业务标准化规则节点配置（Q28）。",
+            "properties": {
+              "column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "目标文本列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "rule_set_id": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "标准化规则集标识"
+              },
+              "rule_version": {
+                "anyOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "规则集版本号"
+              },
+              "rule_set_name": {
+                "anyOf": [
+                  {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "标准化规则集名称"
+              },
+              "rules": {
+                "items": {
+                  "$ref": "#/$defs/StandardizationRuleItem"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "title": "标准化规则列表",
+                "type": "array"
+              },
+              "output_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "输出列名（留空覆盖原列）"
+              },
+              "include_confidence": {
+                "default": false,
+                "title": "输出匹配置信度与候选列",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "column",
+              "rules"
+            ],
+            "title": "StandardizeConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "窗口与统计分析",
+          "category": "统计计算",
+          "description": "计算同比环比、排名累计、帕累托 ABC、市场份额、覆盖率、漏斗、相关、一元回归与置信区间（不含地理空间）",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "window_stats",
+          "config_schema": {
+            "$defs": {
+              "WindowStatsMetric": {
+                "enum": [
+                  "yoy",
+                  "mom",
+                  "rank",
+                  "dense_rank",
+                  "percent_rank",
+                  "cumsum",
+                  "cumshare",
+                  "moving_avg",
+                  "pareto",
+                  "market_share",
+                  "coverage",
+                  "funnel",
+                  "correlation",
+                  "ols_regression",
+                  "confidence_interval"
+                ],
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "description": "窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。",
+            "properties": {
+              "metric": {
+                "$ref": "#/$defs/WindowStatsMetric",
+                "title": "分析算子",
+                "x-labels": {
+                  "confidence_interval": "均值置信区间（95% CI）",
+                  "correlation": "Pearson 相关分析",
+                  "coverage": "覆盖率（Coverage）",
+                  "cumshare": "累计占比（CumShare）",
+                  "cumsum": "累计求和（CumSum）",
+                  "dense_rank": "致密排名（Dense Rank）",
+                  "funnel": "漏斗转化率（Funnel）",
+                  "market_share": "市场份额（Market Share）",
+                  "mom": "环比（MoM）",
+                  "moving_avg": "移动平均（Moving Avg）",
+                  "ols_regression": "一元线性回归（OLS）",
+                  "pareto": "帕累托与 ABC 分级（Pareto）",
+                  "percent_rank": "百分位排名（Percent Rank）",
+                  "rank": "排名（Rank）",
+                  "yoy": "同比（YoY）"
+                }
+              },
+              "value_column": {
+                "description": "度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "主数值列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "secondary_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。",
+                "title": "第二数值列（相关/回归自变量 x）",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-visible-if": {
+                  "metric": [
+                    "correlation",
+                    "ols_regression"
+                  ]
+                },
+                "x-widget": "column"
+              },
+              "partition_by": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "title": "分区/分组维度",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              },
+              "order_by": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "同比、环比必填；累计、移动平均、漏斗可选。",
+                "title": "排序列（周期/阶段）",
+                "x-port": "main",
+                "x-widget": "column"
+              },
+              "descending": {
+                "default": false,
+                "title": "降序排列",
+                "type": "boolean"
+              },
+              "period_lag": {
+                "anyOf": [
+                  {
+                    "maximum": 366,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "同比默认 12（按月），环比默认 1。",
+                "title": "对比滞后期数",
+                "x-visible-if": {
+                  "metric": [
+                    "yoy",
+                    "mom"
+                  ]
+                }
+              },
+              "window_size": {
+                "default": 3,
+                "maximum": 365,
+                "minimum": 2,
+                "title": "移动窗口大小",
+                "type": "integer",
+                "x-visible-if": {
+                  "metric": "moving_avg"
+                }
+              },
+              "min_samples": {
+                "default": 1,
+                "maximum": 365,
+                "minimum": 1,
+                "title": "最小窗口样本数",
+                "type": "integer",
+                "x-visible-if": {
+                  "metric": "moving_avg"
+                }
+              },
+              "abc_a_threshold": {
+                "default": 0.8,
+                "exclusiveMaximum": 1,
+                "exclusiveMinimum": 0,
+                "title": "帕累托 A 级累计占比上限",
+                "type": "number",
+                "x-visible-if": {
+                  "metric": "pareto"
+                }
+              },
+              "abc_b_threshold": {
+                "default": 0.95,
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "title": "帕累托 B 级累计占比上限",
+                "type": "number",
+                "x-visible-if": {
+                  "metric": "pareto"
+                }
+              },
+              "denominator_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。",
+                "title": "覆盖率分母列",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-visible-if": {
+                  "metric": "coverage"
+                },
+                "x-widget": "column"
+              },
+              "target_denominator": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。",
+                "title": "覆盖率目标分母（须大于 0）",
+                "x-visible-if": {
+                  "metric": "coverage"
+                }
+              },
+              "confidence_level": {
+                "default": 0.95,
+                "maximum": 0.999,
+                "minimum": 0.5,
+                "title": "置信水平（默认 0.95）",
+                "type": "number",
+                "x-visible-if": {
+                  "metric": "confidence_interval"
+                }
+              },
+              "output_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "自定义输出列名"
+              }
+            },
+            "required": [
+              "metric",
+              "value_column"
+            ],
+            "title": "WindowStatsConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "子流程",
+          "category": "复用流程",
+          "description": "按版本嵌入可复用分析子流程，支持展开核查并严格继承上游来源授权与隐私保护",
+          "icon": "braces",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "subflow",
+          "config_schema": {
+            "$defs": {
+              "Scalar": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "可复用参数化分析子流程节点配置（Q23）。",
+            "properties": {
+              "subflow_id": {
+                "format": "uuid",
+                "title": "子流程标识",
+                "type": "string"
+              },
+              "subflow_version": {
+                "minimum": 1,
+                "title": "子流程版本号",
+                "type": "integer"
+              },
+              "subflow_name": {
+                "maxLength": 80,
+                "minLength": 1,
+                "title": "子流程名称",
+                "type": "string"
+              },
+              "input_column_map": {
+                "description": "将上游实际列名映射为子流程内部期望列名（键为上游列名，值为子流程内部列名）。",
+                "maxProperties": 64,
+                "patternProperties": {
+                  "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  }
+                },
+                "title": "输入列映射",
+                "type": "object"
+              },
+              "parameter_values": {
+                "maxProperties": 32,
+                "patternProperties": {
+                  "^[a-z][a-z0-9_]{0,62}$": {
+                    "$ref": "#/$defs/Scalar"
+                  }
+                },
+                "title": "子流程参数值",
+                "type": "object"
+              },
+              "steps": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "已绑定子步骤列表",
+                "type": "array"
+              },
+              "edges": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 64,
+                "title": "可选有向子步骤连线（留空时按 steps 顺序线性连接）",
+                "type": "array"
+              }
+            },
+            "required": [
+              "subflow_id",
+              "subflow_version",
+              "subflow_name",
+              "steps"
+            ],
+            "title": "SubflowConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
           "label": "公式",
           "category": "计算",
           "description": "用受限表达式新增一列，涉人数据须先保护汇总",
@@ -7265,7 +8450,7 @@ export const responseExamples = {
         {
           "label": "图表展示",
           "category": "展示",
-          "description": "用汇总结果绘制柱状图、折线图、饼图或表格",
+          "description": "用汇总结果绘制柱状图、折线图、饼图、散点图、数值热力矩阵、漏斗图、箱线图、指标卡或表格",
           "icon": "chart",
           "privacy": "display",
           "transform": "identity",
@@ -7304,14 +8489,24 @@ export const responseExamples = {
                   "bar",
                   "line",
                   "pie",
-                  "table"
+                  "table",
+                  "scatter",
+                  "heatmap",
+                  "funnel",
+                  "boxplot",
+                  "kpi"
                 ],
                 "title": "图表类型",
                 "type": "string",
                 "x-labels": {
                   "bar": "柱状图",
+                  "boxplot": "箱线图",
+                  "funnel": "漏斗图",
+                  "heatmap": "数值热力矩阵（非地图）",
+                  "kpi": "指标卡",
                   "line": "折线图",
                   "pie": "饼图",
+                  "scatter": "散点图",
                   "table": "表格"
                 }
               },
@@ -7331,6 +8526,25 @@ export const responseExamples = {
                 "x-role": "dimensions",
                 "x-widget": "column"
               },
+              "secondary_axis": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "纵轴分类维度（仅热力矩阵可选）",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-visible-if": {
+                  "chart_type": "heatmap"
+                },
+                "x-widget": "column"
+              },
               "measures": {
                 "items": {
                   "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
@@ -7338,7 +8552,7 @@ export const responseExamples = {
                 },
                 "maxItems": 32,
                 "minItems": 1,
-                "title": "数值度量（饼图只选一项）",
+                "title": "数值度量（饼图/漏斗图只选一项，散点图至少选两项）",
                 "type": "array",
                 "x-port": "main",
                 "x-role": "measures",
@@ -7359,6 +8573,140 @@ export const responseExamples = {
   "listAnalysisProjects": {
     "200": {
       "items": [],
+      "can_create": true
+    }
+  },
+  "listAnalysisReports": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-00000000003d",
+          "project_id": null,
+          "title": "华东月度渠道分析报告",
+          "description": "包含实时画布图表与人工审核结论",
+          "mode": "dynamic",
+          "blocks": [
+            {
+              "block_id": "intro",
+              "block_type": "text",
+              "title": "执行摘要",
+              "content": "本月渠道增长稳健。",
+              "canvas_id": null,
+              "node_id": null,
+              "port": "output",
+              "parameters": {},
+              "metric_column": null,
+              "chart_config": {},
+              "conclusion_category": null,
+              "evidence_note": null
+            }
+          ],
+          "canvas_ids": [],
+          "latest_published_version": 0,
+          "version": 1,
+          "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+          "can_edit": true,
+          "created_at": "2026-12-28T09:00:00Z",
+          "updated_at": "2026-12-28T09:00:00Z"
+        }
+      ],
+      "can_create": true
+    }
+  },
+  "listAnalysisReportSnapshots": {
+    "200": {
+      "report_id": "00000000-0000-0000-0000-00000000003d",
+      "items": []
+    }
+  },
+  "listAnalysisRuleSets": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-000000000015",
+          "project_id": null,
+          "name": "渠道名称标准化规则",
+          "description": "统一各外部渠道表中的渠道别称",
+          "rule_kind": "value_mapping",
+          "latest_version": 1,
+          "version": 1,
+          "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+          "can_edit": true,
+          "latest_rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "latest_rules": [
+            {
+              "rule_id": "brand_tmall",
+              "kind": "value_mapping",
+              "source": "TMall",
+              "sources": null,
+              "target": "天猫",
+              "pattern": null,
+              "replacement": null,
+              "operation": null,
+              "case_sensitive": false,
+              "priority": 10,
+              "note": "统一渠道名称大小写"
+            }
+          ],
+          "versions": [],
+          "created_at": "2026-12-28T09:00:00Z",
+          "updated_at": "2026-12-28T09:00:00Z"
+        }
+      ],
+      "can_create": true
+    }
+  },
+  "listAnalysisSubflows": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-00000000001f",
+          "project_id": null,
+          "name": "通用清洗与渠道标准化子流程",
+          "description": "去空值并套用渠道名称标准化规则",
+          "version": 1,
+          "input_ports": [
+            {
+              "name": "in_main",
+              "label": "主输入",
+              "node_id": "clean_1",
+              "port": "main",
+              "required": true
+            }
+          ],
+          "output_ports": [
+            {
+              "name": "out_main",
+              "label": "主输出",
+              "node_id": "clean_1",
+              "port": "main",
+              "required": true
+            }
+          ],
+          "parameters": [],
+          "definition": {
+            "schema_version": 2,
+            "nodes": [
+              {
+                "id": "clean_1",
+                "type": "clean",
+                "config_version": 1,
+                "label": "基础清洗",
+                "config": {
+                  "operations": []
+                }
+              }
+            ],
+            "edges": [],
+            "positions": {}
+          },
+          "rule_versions": {},
+          "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+          "can_edit": true,
+          "created_at": "2026-12-28T09:00:00Z",
+          "updated_at": "2026-12-28T09:00:00Z"
+        }
+      ],
       "can_create": true
     }
   },
@@ -7459,6 +8807,33 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "公告不存在",
       "detail": null
+    }
+  },
+  "listCanvasVersions": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-000000000001",
+      "current_version": 2,
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-00000000000b",
+          "canvas_id": "00000000-0000-0000-0000-000000000001",
+          "version": 2,
+          "name": "华东渠道分析画布",
+          "note": "升级品牌标准化规则至 v2",
+          "is_recipe": false,
+          "dataset_ids": [
+            "00000000-0000-0000-0000-000000000002"
+          ],
+          "rule_versions": {
+            "00000000-0000-0000-0000-000000000015": 2
+          },
+          "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "restored_from_version": null,
+          "created_by": "00000000-0000-0000-0000-000000000003",
+          "created_at": "2026-12-28T09:00:00Z",
+          "is_current": true
+        }
+      ]
     }
   },
   "listDataSources": {
@@ -9927,6 +11302,29 @@ export const responseExamples = {
       }
     }
   },
+  "publishAnalysisRuleVersion": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000015",
+      "version": 1,
+      "latest_version": 1,
+      "rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "publishAnalysisStaticReport": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003e",
+      "report_id": "00000000-0000-0000-0000-00000000003d",
+      "publish_version": 1,
+      "publish_note": "月度结账封版发布",
+      "title": "华东月度渠道分析报告",
+      "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "published_by_account_id": "00000000-0000-0000-0000-000000000004",
+      "published_by_employee_id": "00000000-0000-0000-0000-000000000003",
+      "published_at": "2026-12-28T09:00:00Z",
+      "frozen_blocks": [],
+      "evidence": {}
+    }
+  },
   "publishAnnouncement": {
     "200": {
       "announcement_id": "00000000-0000-4000-8000-000000000801",
@@ -10023,6 +11421,15 @@ export const responseExamples = {
       }
     }
   },
+  "queryAnalysisDashboardData": {
+    "200": {
+      "dashboard_id": "00000000-0000-0000-0000-000000000033",
+      "dashboard_version": 1,
+      "executed_at": "2026-12-28T09:00:00Z",
+      "applied_filters": {},
+      "widgets": []
+    }
+  },
   "recordMyAnnouncementView": {
     "200": {
       "version_id": "00000000-0000-4000-8000-000000000802",
@@ -10044,6 +11451,25 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "公告不存在",
       "detail": null
+    }
+  },
+  "refreshAnalysisDerivedDataset": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000029",
+      "version": 1,
+      "snapshot_id": "00000000-0000-0000-0000-00000000002a",
+      "snapshot_version": 1,
+      "source_canvas_id": "00000000-0000-0000-0000-000000000001",
+      "source_canvas_version": 2,
+      "source_node_id": "summary_1",
+      "source_port": "output",
+      "row_count": 128,
+      "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "columns": {
+        "channel": "dimension",
+        "revenue": "measure"
+      },
+      "refresh_mode": "manual"
     }
   },
   "refreshSession": {
@@ -10265,6 +11691,16 @@ export const responseExamples = {
   "renameAnalysisDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
+  "renderAnalysisDynamicReport": {
+    "200": {
+      "report_id": "00000000-0000-0000-0000-00000000003d",
+      "report_version": 1,
+      "title": "华东月度渠道分析报告",
+      "mode": "dynamic",
+      "rendered_at": "2026-12-28T09:00:00Z",
+      "blocks": []
     }
   },
   "reorderDictionaryItems": {
@@ -10889,6 +12325,16 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "rollbackCanvasVersion": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-000000000001",
+      "from_version": 2,
+      "new_version": 3,
+      "restored_from_version": 1,
+      "cleared_python_confirmations": false,
+      "plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
   "runAiFormFill": {
     "200": {
       "values": {
@@ -11436,6 +12882,12 @@ export const responseExamples = {
       }
     }
   },
+  "updateAnalysisDashboard": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000033",
+      "version": 1
+    }
+  },
   "updateAnalysisNodeComment": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -11457,6 +12909,18 @@ export const responseExamples = {
   "updateAnalysisProject": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001",
+      "version": 1
+    }
+  },
+  "updateAnalysisReport": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003d",
+      "version": 1
+    }
+  },
+  "updateAnalysisSubflow": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000001f",
       "version": 1
     }
   },
@@ -13591,6 +15055,11 @@ export const errorHandlers = {
     "403": http.post("*/api/v1/platform/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimatePlatformAnnouncementRecipients"]["403"], { status: 403 })),
     "404": http.post("*/api/v1/platform/announcements/:announcement_id/recipient-estimate", () => HttpResponse.json(responseExamples["estimatePlatformAnnouncementRecipients"]["404"], { status: 404 })),
   },
+  "exportAnalysisReportSnapshot": {
+    "401": http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version/export", () => HttpResponse.json(responseExamples["exportAnalysisReportSnapshot"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version/export", () => HttpResponse.json(responseExamples["exportAnalysisReportSnapshot"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version/export", () => HttpResponse.json(responseExamples["exportAnalysisReportSnapshot"]["404"], { status: 404 })),
+  },
   "exportAnnouncementVersionRecipients": {
     "401": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportAnnouncementVersionRecipients"]["401"], { status: 401 })),
     "403": http.post("*/api/v1/tenant/announcements/:announcement_id/versions/:version_id/recipients/exports", () => HttpResponse.json(responseExamples["exportAnnouncementVersionRecipients"]["403"], { status: 403 })),
@@ -14378,13 +15847,17 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/excel/inspect", () => HttpResponse.json(responseExamples["inspectAnalysisExcel"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/diff", () => HttpResponse.json(responseExamples["diffCanvasVersions"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/rollback", () => HttpResponse.json(responseExamples["rollbackCanvasVersion"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/users/employees/:employee_id/transfer/preview", () => HttpResponse.json(responseExamples["previewEmployeeTransfer"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/python-nodes/:node_id/confirm", () => HttpResponse.json(responseExamples["confirmAnalysisPython"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version/export", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportAnalysisReportSnapshot"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["deleteAnalysisNodeComment"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["updateAnalysisNodeComment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id/batches/:batch_id", () => HttpResponse.json(responseExamples["deleteAnalysisDatasetBatch"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version", () => HttpResponse.json(responseExamples["getAnalysisReportSnapshot"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["201"], { status: 201 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/test", () => HttpResponse.json(responseExamples["testPlatformAiProvider"]["200"], { status: 200 })),
@@ -14400,13 +15873,23 @@ export const handlers = [
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/runs", () => HttpResponse.json(responseExamples["listAnalysisCanvasRuns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/schema", () => HttpResponse.json(responseExamples["deriveAnalysisSchema"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/versions", () => HttpResponse.json(responseExamples["listCanvasVersions"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/dashboards/:dashboard_id/query", () => HttpResponse.json(responseExamples["queryAnalysisDashboardData"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets/:dataset_id/batches", () => HttpResponse.json(responseExamples["listAnalysisDatasetBatches"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets/:dataset_id/batches", () => HttpResponse.json(responseExamples["appendAnalysisDatasetBatch"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/datasets/:dataset_id/lineage", () => HttpResponse.json(responseExamples["getAnalysisDatasetLineage"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets/:dataset_id/policies", () => HttpResponse.json(responseExamples["listAnalysisDatasetPolicies"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/datasets/:dataset_id/policies", () => HttpResponse.json(responseExamples["replaceAnalysisDatasetPolicies"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/derived-datasets/:dataset_id/refresh", () => HttpResponse.json(responseExamples["refreshAnalysisDerivedDataset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.post("*/api/v1/tenant/analysis/exports/:export_id/verify", () => HttpResponse.json(responseExamples["verifyAnalysisExport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/projects/:project_id/members", () => HttpResponse.json(responseExamples["replaceAnalysisProjectMembers"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reports/:report_id/publish", () => HttpResponse.json(responseExamples["publishAnalysisStaticReport"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reports/:report_id/render", () => HttpResponse.json(responseExamples["renderAnalysisDynamicReport"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots", () => HttpResponse.json(responseExamples["listAnalysisReportSnapshots"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/rules/:rule_set_id/diff", () => HttpResponse.json(responseExamples["diffAnalysisRuleVersions"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/rules/:rule_set_id/impact", () => HttpResponse.json(responseExamples["explainAnalysisRuleImpact"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/rules/:rule_set_id/versions", () => HttpResponse.json(responseExamples["publishAnalysisRuleVersion"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/runs/:run_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisRun"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
@@ -14435,12 +15918,23 @@ export const handlers = [
   http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["deleteAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["getAnalysisCanvas"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/dashboards/:dashboard_id", () => HttpResponse.json(responseExamples["deleteAnalysisDashboard"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/dashboards/:dashboard_id", () => HttpResponse.json(responseExamples["getAnalysisDashboard"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/dashboards/:dashboard_id", () => HttpResponse.json(responseExamples["updateAnalysisDashboard"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/projects/:project_id", () => HttpResponse.json(responseExamples["getAnalysisProject"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/projects/:project_id", () => HttpResponse.json(responseExamples["updateAnalysisProject"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/proposals/:conversation_id", () => HttpResponse.json(responseExamples["reviewAnalysisProposal"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/reports/:report_id", () => HttpResponse.json(responseExamples["deleteAnalysisReport"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports/:report_id", () => HttpResponse.json(responseExamples["getAnalysisReport"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/reports/:report_id", () => HttpResponse.json(responseExamples["updateAnalysisReport"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/rules/:rule_set_id", () => HttpResponse.json(responseExamples["deleteAnalysisRuleSet"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/rules/:rule_set_id", () => HttpResponse.json(responseExamples["getAnalysisRuleSet"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/runs/:run_id", () => HttpResponse.json(responseExamples["getAnalysisRun"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/subflows/:subflow_id", () => HttpResponse.json(responseExamples["deleteAnalysisSubflow"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/subflows/:subflow_id", () => HttpResponse.json(responseExamples["getAnalysisSubflow"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/subflows/:subflow_id", () => HttpResponse.json(responseExamples["updateAnalysisSubflow"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.delete("*/api/v1/tenant/dictionaries/items/:item_id", () => new HttpResponse(null, { status: 204 })),
   http.put("*/api/v1/tenant/dictionaries/items/:item_id", () => HttpResponse.json(responseExamples["updateDictionaryItem"]["200"], { status: 200 })),
@@ -14487,8 +15981,11 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/writing-assist", () => HttpResponse.json(responseExamples["runAiWritingAssist"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases", () => HttpResponse.json(responseExamples["listAnalysisCanvases"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases", () => HttpResponse.json(responseExamples["saveAnalysisCanvas"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/dashboards", () => HttpResponse.json(responseExamples["listAnalysisDashboards"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/dashboards", () => HttpResponse.json(responseExamples["createAnalysisDashboard"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["listAnalysisDatasets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets", () => HttpResponse.json(responseExamples["saveAnalysisDataset"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/derived-datasets", () => HttpResponse.json(responseExamples["createAnalysisDerivedDataset"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["discardAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["getAnalysisDraft"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["saveAnalysisDraft"]["200"], { status: 200 })),
@@ -14496,6 +15993,12 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["listAnalysisProjects"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["createAnalysisProject"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["listAnalysisReports"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["createAnalysisReport"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/rules", () => HttpResponse.json(responseExamples["listAnalysisRuleSets"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/rules", () => HttpResponse.json(responseExamples["createAnalysisRuleSet"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/subflows", () => HttpResponse.json(responseExamples["listAnalysisSubflows"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/subflows", () => HttpResponse.json(responseExamples["createAnalysisSubflow"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
