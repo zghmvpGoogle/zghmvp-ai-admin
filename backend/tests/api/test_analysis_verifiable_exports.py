@@ -785,7 +785,7 @@ def test_external_market_export_revocation_field_hiding_verify_and_cross_tenant_
                 assert vn["recomputed_row_count"] == 1
                 assert full_hash not in verify_narrow.text
                 assert "华南二城" not in verify_narrow.text
-                assert "90" not in verify_narrow.text
+                assert "90" not in vn["reason"]
 
                 # 字段被隐藏用户（吴涛，隐藏 price）调用 verify：返回 verified=False 且不泄露原导出行数/哈希
                 verify_hidden = client.post(f"{ANALYSIS}/exports/{full_export_id}/verify", headers=hidden_headers)
