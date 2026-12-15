@@ -29,6 +29,9 @@ class TemplateCode(StrEnum):
     OPS_ALERT_WARNING = "ops.alert_warning"
     OPS_ALERT_RESOLVED = "ops.alert_resolved"
     ACCESS_REVIEW_STARTED = "access_review.started"
+    ANALYSIS_COMMENT_MENTION = "analysis.comment_mention"
+    ANALYSIS_DELIVERABLE_REVIEW_PENDING = "analysis.deliverable_review_pending"
+    ANALYSIS_DELIVERABLE_REVIEW_DECIDED = "analysis.deliverable_review_decided"
 
 
 class TaskSucceededVariables(BaseModel):
@@ -94,6 +97,39 @@ class AccessReviewStartedVariables(BaseModel):
     period_code: str = Field(min_length=1, max_length=32)
     campaign_title: str = Field(min_length=1, max_length=120)
     total_items: int = Field(ge=0)
+
+
+class AnalysisCommentMentionVariables(BaseModel):
+    """analysis.comment_mention 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    actor_name: str = Field(min_length=1, max_length=100)
+    canvas_name: str = Field(min_length=1, max_length=120)
+    node_id: str = Field(min_length=1, max_length=64)
+    excerpt: str = Field(min_length=1, max_length=200)
+
+
+class AnalysisDeliverableReviewPendingVariables(BaseModel):
+    """analysis.deliverable_review_pending 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    requester_name: str = Field(min_length=1, max_length=100)
+    target_kind_label: str = Field(min_length=1, max_length=32)
+    target_title: str = Field(min_length=1, max_length=120)
+    target_version: int = Field(ge=1)
+
+
+class AnalysisDeliverableReviewDecidedVariables(BaseModel):
+    """analysis.deliverable_review_decided 模板变量模型。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    decider_name: str = Field(min_length=1, max_length=100)
+    target_kind_label: str = Field(min_length=1, max_length=32)
+    target_title: str = Field(min_length=1, max_length=120)
+    outcome_label: str = Field(min_length=1, max_length=32)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +212,33 @@ _REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
         variables_model=AccessReviewStartedVariables,
         link_target=LinkTarget.ACCESS_REVIEWS_DETAIL,
     ),
+    TemplateDeclaration(
+        code=TemplateCode.ANALYSIS_COMMENT_MENTION,
+        level=NotificationLevel.NORMAL,
+        title="分析画布评论提及：{canvas_name}",
+        body="{actor_name} 在画布「{canvas_name}」节点 {node_id} 的评论中提及了您：{excerpt}",
+        variables_model=AnalysisCommentMentionVariables,
+        link_target=None,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.ANALYSIS_DELIVERABLE_REVIEW_PENDING,
+        level=NotificationLevel.IMPORTANT,
+        title="待审核分析成果：{target_title}",
+        body=(
+            "{requester_name} 提交了{target_kind_label}「{target_title}」（v{target_version}）"
+            "审核申请，请及时前往工作台复核。"
+        ),
+        variables_model=AnalysisDeliverableReviewPendingVariables,
+        link_target=None,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.ANALYSIS_DELIVERABLE_REVIEW_DECIDED,
+        level=NotificationLevel.NORMAL,
+        title="分析成果审核结果：{target_title}（{outcome_label}）",
+        body="{decider_name} 已对{target_kind_label}「{target_title}」作出审核决定：{outcome_label}。",
+        variables_model=AnalysisDeliverableReviewDecidedVariables,
+        link_target=None,
+    ),
 )
 
 
@@ -226,6 +289,9 @@ __all__ = [
     "MAX_NOTIFICATION_TITLE_LEN",
     "TEMPLATE_REGISTRY",
     "AccessReviewStartedVariables",
+    "AnalysisCommentMentionVariables",
+    "AnalysisDeliverableReviewDecidedVariables",
+    "AnalysisDeliverableReviewPendingVariables",
     "ApprovalDecidedVariables",
     "ApprovalPendingVariables",
     "OpsAlertResolvedVariables",

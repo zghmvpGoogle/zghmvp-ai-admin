@@ -215,6 +215,11 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_SCHEDULE_REVIEW = "analysis_schedule.review"
     ANALYSIS_AUTONOMOUS_TASK = "analysis_autonomous.task"
     ANALYSIS_CACHE_PURGE = "analysis_cache.purge"
+    ANALYSIS_CANVAS_MERGE = "analysis_canvas.merge"
+    ANALYSIS_DELIVERABLE_REVIEW = "analysis_deliverable.review"
+    ANALYSIS_SHARE_LINK_CREATE = "analysis_share_link.create"
+    ANALYSIS_SHARE_LINK_REVOKE = "analysis_share_link.revoke"
+    ANALYSIS_SHARE_LINK_ACCESS = "analysis_share_link.access"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -2079,6 +2084,76 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                 {
                     "canvas_id": (str, type(None)),
                     "purged_count": int,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_CANVAS_MERGE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "canvas_id": str,
+                    "base_version": int,
+                    "server_version": int,
+                    "merged_version": int,
+                    "conflict_count": int,
+                    "merge_strategy": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_DELIVERABLE_REVIEW: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "review_id": str,
+                    "target_kind": str,
+                    "target_id": str,
+                    "target_version": int,
+                    "operation": str,
+                    "status": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SHARE_LINK_CREATE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "share_link_id": str,
+                    "target_kind": str,
+                    "target_id": str,
+                    "target_version": int,
+                    "allow_embed": bool,
+                    "expires_at": str,
+                    "max_views": (int, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SHARE_LINK_REVOKE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "share_link_id": str,
+                    "target_kind": str,
+                    "target_id": str,
+                    "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_SHARE_LINK_ACCESS: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.SYSTEM}),
+            detail_field_types=MappingProxyType(
+                {
+                    "share_link_id": (str, type(None)),
+                    "target_kind": (str, type(None)),
+                    "target_id": (str, type(None)),
+                    "target_version": (int, type(None)),
+                    "is_embed": bool,
+                    "client_ip_hash": (str, type(None)),
+                    "view_count": (int, type(None)),
                 }
             ),
         ),
