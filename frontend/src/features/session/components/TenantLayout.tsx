@@ -1,7 +1,7 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { Building2, Lock, LogOut, Moon, Sun, Sparkles } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { SessionType, type SessionMenuItem } from '@/api/generated/model'
@@ -28,6 +28,9 @@ type BrandTheme = typeof BRAND_LIGHT | typeof BRAND_DARK
 const TENANT_ROUTE_PERMISSION_RULES: ReadonlyArray<{ prefix: string; permission: string }> = [
   { prefix: '/analysis/datasets', permission: 'analysis:dataset:read' },
   { prefix: '/analysis/canvas', permission: 'analysis:canvas:read' },
+  { prefix: '/analysis/rules', permission: 'analysis:canvas:read' },
+  { prefix: '/analysis/dashboards', permission: 'analysis:canvas:read' },
+  { prefix: '/analysis/reports', permission: 'analysis:canvas:read' },
   { prefix: '/analysis/data-sources', permission: 'data_source:read' },
   { prefix: '/system/departments', permission: 'org:department:read' },
   { prefix: '/system/users', permission: 'user:employee:read' },
@@ -70,6 +73,21 @@ function normalizePath(path: string): string {
 function getAvatarLabel(name: string): string {
   const trimmed = name.trim()
   return trimmed.slice(0, 1).toUpperCase() || '员'
+}
+
+const ANALYSIS_DELIVERABLE_MENUS: readonly SessionMenuItem[] = [
+  { key: 'tenant.analysis.rules', title: '标准化规则库', path: '/analysis/rules' },
+  { key: 'tenant.analysis.dashboards', title: '多画布仪表盘', path: '/analysis/dashboards' },
+  { key: 'tenant.analysis.reports', title: '协作分析报告', path: '/analysis/reports' },
+]
+
+export function resolveTenantMenus(rawMenus: readonly SessionMenuItem[]): readonly SessionMenuItem[] {
+  if (!rawMenus.some((item) => item.key === 'tenant.analysis.canvas')) {
+    return rawMenus
+  }
+  const existingKeys = new Set(rawMenus.map((item) => item.key))
+  const missing = ANALYSIS_DELIVERABLE_MENUS.filter((item) => !existingKeys.has(item.key))
+  return missing.length > 0 ? [...rawMenus, ...missing] : rawMenus
 }
 
 export function isTenantPathAuthorized(
@@ -125,7 +143,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   const isAuthorized = isTenantSessionReady && isTenantPathAuthorized(pathname, permissions, { isSupportSession })
   const analysis = isTenantSessionReady && isAuthorized && normalizedPathname.startsWith('/analysis/canvas/')
 
-  const menus: readonly SessionMenuItem[] = session?.menus ?? []
+  const menus = useMemo(() => resolveTenantMenus(session?.menus ?? []), [session?.menus])
   const { navigationToggle, navigationSidebar } = useWorkspaceNavigation({
     workspace: 'tenant',
     menus,

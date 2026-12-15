@@ -10,11 +10,14 @@ import {
   Database,
   FileClock,
   FileSpreadsheet,
+  FileText,
   FolderOpen,
   GitBranch,
   Headphones,
   KeyRound,
+  LayoutDashboard,
   LayoutGrid,
+  ListChecks,
   Megaphone,
   Scale,
   SearchCheck,
@@ -52,7 +55,14 @@ export const TENANT_SIDEBAR_GROUPS: readonly SidebarGroupDefinition[] = [
     key: 'tenant.analysis',
     title: '数据分析',
     icon: BarChart3,
-    menuKeys: ['tenant.analysis.canvas', 'tenant.analysis.datasets', 'tenant.analysis.data_sources'],
+    menuKeys: [
+      'tenant.analysis.canvas',
+      'tenant.analysis.datasets',
+      'tenant.analysis.data_sources',
+      'tenant.analysis.rules',
+      'tenant.analysis.dashboards',
+      'tenant.analysis.reports',
+    ],
   },
   {
     key: 'tenant.org_people',
@@ -189,6 +199,15 @@ function renderChildMenuIcon(menuKey: string) {
   }
   if (menuKey.includes('data_source')) {
     return <Database className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey === 'tenant.analysis.rules' || menuKey.includes('analysis.rules')) {
+    return <ListChecks className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('dashboard')) {
+    return <LayoutDashboard className="size-4 shrink-0" aria-hidden="true" />
+  }
+  if (menuKey.includes('report')) {
+    return <FileText className="size-4 shrink-0" aria-hidden="true" />
   }
   if (menuKey.includes('department') || menuKey.includes('org') || menuKey === 'platform.tenants') {
     return <Building2 className="size-4 shrink-0" aria-hidden="true" />
