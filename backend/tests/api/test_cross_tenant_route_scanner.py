@@ -214,6 +214,8 @@ def _build_minimal_payload(
         },
         "grantAnalysisCanvas": {"version": 1, "grants": []},
         "executeAnalysisCanvas": {"version": 1},
+        "createAnalysisExport": {"version": 1, "node_id": "root", "port": "output", "export_format": "xlsx"},
+        "verifyAnalysisExport": {},
         "deriveAnalysisSchema": {"version": 1},
         "confirmAnalysisPython": {"version": 1, "code_sha256": "a" * 64},
         "createAnalysisNodeComment": {"node_id": "root", "body": "跨租户探测评论"},
@@ -657,6 +659,34 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert execution.status_code == 200, execution.text
                 tb_run_id = execution.json()["status"]["run_id"]
+                file_canvas = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=tb_headers,
+                    json={
+                        "name": "乙方导出画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "root",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": tb_file_ds_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert file_canvas.status_code == 200, file_canvas.text
+                tb_file_canvas_id = file_canvas.json()["id"]
+                export_resp = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{tb_file_canvas_id}/exports",
+                    headers=tb_headers,
+                    json={"version": 1, "node_id": "root", "port": "output", "export_format": "xlsx"},
+                )
+                assert export_resp.status_code == 200, export_resp.text
+                tb_export_id = export_resp.json()["id"]
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
                     "comment_id": tb_comment_id,
@@ -674,7 +704,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "delegation_id": str(uuid4()),
                     "department_id": tb_dept_id,
                     "employee_id": tb_emp_id,
-                    "export_id": str(uuid4()),
+                    "export_id": tb_export_id,
                     "file_id": str(uuid4()),
                     "grant_id": str(uuid4()),
                     "group_id": tb_group_id,
@@ -717,7 +747,9 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tb_batch_id,
                     canary_file_ds,
                     tb_run_id,
+                    tb_export_id,
                     "乙方专属画布",
+                    "乙方导出画布",
                     tb_dataset_id,
                     canary_dataset,
                     tb_dept_id,
@@ -815,6 +847,9 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "deleteAnalysisCanvas",
                             "deriveAnalysisSchema",
                             "executeAnalysisCanvas",
+                            "createAnalysisExport",
+                            "downloadAnalysisExport",
+                            "verifyAnalysisExport",
                             "getAnalysisRun",
                             "cancelAnalysisRun",
                             "confirmAnalysisPython",

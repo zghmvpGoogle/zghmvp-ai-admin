@@ -33172,6 +33172,440 @@
         "x-permission": "analysis:canvas:execute"
       }
     },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/exports": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "在服务端全量计算目标节点并生成可复核 Excel/CSV 导出",
+        "operationId": "createAnalysisExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisExportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisExportItem"
+                },
+                "example": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "canvas_id": "00000000-0000-4000-8000-000000000002",
+                  "project_id": null,
+                  "canvas_version": 1,
+                  "node_id": "agg",
+                  "port": "output",
+                  "export_format": "xlsx",
+                  "file_name": "市场价格分析_agg.xlsx",
+                  "file_size_bytes": 4096,
+                  "owner_account_id": "00000000-0000-4000-8000-000000000003",
+                  "owner_employee_id": "00000000-0000-4000-8000-000000000004",
+                  "run_id": "00000000-0000-4000-8000-000000000005",
+                  "row_count": 3,
+                  "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "evidence": {
+                    "canvas_id": "00000000-0000-4000-8000-000000000002",
+                    "canvas_name": "市场价格分析",
+                    "canvas_version": 1,
+                    "project_id": null,
+                    "node_id": "agg",
+                    "port": "output",
+                    "node_type": "aggregate",
+                    "is_recipe": false,
+                    "run_id": "00000000-0000-4000-8000-000000000005",
+                    "export_format": "xlsx",
+                    "row_count": 3,
+                    "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "order_sensitive": false,
+                    "plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "parameters": {},
+                    "auth_policy_revision": 1,
+                    "platform_config_version": 1,
+                    "tenant_config_version": 1,
+                    "min_group_size": 5,
+                    "columns": {
+                      "city": "String",
+                      "avg_price": "Float64"
+                    },
+                    "dimensions": [
+                      "city"
+                    ],
+                    "measures": [
+                      "avg_price"
+                    ],
+                    "suppressed": false,
+                    "sources": []
+                  },
+                  "created_at": "2026-12-15T00:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/exports": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "列出当前用户可见的可复核分析导出记录与证据摘要",
+        "operationId": "listAnalysisExports",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisExportList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "canvas_id": "00000000-0000-4000-8000-000000000002",
+                      "project_id": null,
+                      "canvas_version": 1,
+                      "node_id": "agg",
+                      "port": "output",
+                      "export_format": "xlsx",
+                      "file_name": "市场价格分析_agg.xlsx",
+                      "file_size_bytes": 4096,
+                      "owner_account_id": "00000000-0000-4000-8000-000000000003",
+                      "owner_employee_id": "00000000-0000-4000-8000-000000000004",
+                      "run_id": "00000000-0000-4000-8000-000000000005",
+                      "row_count": 3,
+                      "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "evidence": {
+                        "canvas_id": "00000000-0000-4000-8000-000000000002",
+                        "canvas_name": "市场价格分析",
+                        "canvas_version": 1,
+                        "project_id": null,
+                        "node_id": "agg",
+                        "port": "output",
+                        "node_type": "aggregate",
+                        "is_recipe": false,
+                        "run_id": "00000000-0000-4000-8000-000000000005",
+                        "export_format": "xlsx",
+                        "row_count": 3,
+                        "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "order_sensitive": false,
+                        "plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        "parameters": {},
+                        "auth_policy_revision": 1,
+                        "platform_config_version": 1,
+                        "tenant_config_version": 1,
+                        "min_group_size": 5,
+                        "columns": {
+                          "city": "String",
+                          "avg_price": "Float64"
+                        },
+                        "dimensions": [
+                          "city"
+                        ],
+                        "measures": [
+                          "avg_price"
+                        ],
+                        "suppressed": false,
+                        "sources": []
+                      },
+                      "created_at": "2026-12-15T00:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/exports/{export_id}/download": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "二次复核当前授权、来源与字段策略并交付可复核分析导出文件",
+        "operationId": "downloadAnalysisExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "经二次授权复核后的可复核分析导出文件流（.xlsx 或 UTF-8-SIG .csv）",
+            "headers": {
+              "Content-Disposition": {
+                "description": "RFC 5987 中文附件下载头",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "UEsDBBQAAAAI"
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "导出记录不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "EXPORT_STALE",
+                  "message": "导出依赖的数据集已变更或被删除，旧导出文件不可下载，请重新生成",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/exports/{export_id}/verify": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "按当前调用者实时权限从源数据重算复核导出结果一致性",
+        "operationId": "verifyAnalysisExport",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisExportVerifyResponse"
+                },
+                "example": {
+                  "export_id": "00000000-0000-4000-8000-000000000001",
+                  "verified": true,
+                  "status": "verified",
+                  "reason": "从当前源数据重算复核通过：行数、结果规范化哈希与核心数值指标均与导出证据完全一致",
+                  "hash_matched": true,
+                  "row_count_matched": true,
+                  "metrics_matched": true,
+                  "expected_row_count": 3,
+                  "recomputed_row_count": 3,
+                  "expected_result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "recomputed_result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "verified_at": "2026-12-15T00:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
     "/api/v1/tenant/data-sources": {
       "get": {
         "tags": [
@@ -39372,6 +39806,523 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AnalysisConversationRequest"
+      },
+      "AnalysisExportCreate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Port",
+            "default": "output"
+          },
+          "export_format": {
+            "$ref": "#/components/schemas/AnalysisExportFormat",
+            "default": "xlsx"
+          },
+          "parameters": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Scalar"
+              }
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Parameters"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "node_id"
+        ],
+        "title": "AnalysisExportCreate",
+        "description": "发起后端可复核分析结果导出请求（仅接受已保存画布与持久来源节点）。"
+      },
+      "AnalysisExportEvidenceSummary": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "canvas_name": {
+            "type": "string",
+            "title": "Canvas Name"
+          },
+          "canvas_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Canvas Version"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "title": "Port"
+          },
+          "node_type": {
+            "type": "string",
+            "title": "Node Type"
+          },
+          "is_recipe": {
+            "type": "boolean",
+            "title": "Is Recipe",
+            "default": false
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "export_format": {
+            "$ref": "#/components/schemas/AnalysisExportFormat"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count"
+          },
+          "result_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Result Sha256"
+          },
+          "order_sensitive": {
+            "type": "boolean",
+            "title": "Order Sensitive",
+            "default": false
+          },
+          "plan_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Plan Sha256"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Scalar"
+            },
+            "type": "object",
+            "title": "Parameters"
+          },
+          "auth_policy_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Auth Policy Revision"
+          },
+          "platform_config_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Platform Config Version"
+          },
+          "tenant_config_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tenant Config Version"
+          },
+          "min_group_size": {
+            "type": "integer",
+            "minimum": 5.0,
+            "title": "Min Group Size"
+          },
+          "columns": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columns"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dimensions"
+          },
+          "measures": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Measures"
+          },
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed",
+            "default": false
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisExportSourceEvidence"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_name",
+          "canvas_version",
+          "node_id",
+          "port",
+          "node_type",
+          "run_id",
+          "export_format",
+          "row_count",
+          "result_sha256",
+          "plan_sha256",
+          "auth_policy_revision",
+          "platform_config_version",
+          "tenant_config_version",
+          "min_group_size"
+        ],
+        "title": "AnalysisExportEvidenceSummary",
+        "description": "可复核分析导出证据摘要（不含原始业务行或敏感凭据）。"
+      },
+      "AnalysisExportFormat": {
+        "type": "string",
+        "enum": [
+          "xlsx",
+          "csv"
+        ],
+        "title": "AnalysisExportFormat",
+        "description": "分析结果可复核导出格式枚举（ADR 0024 第六节）。"
+      },
+      "AnalysisExportItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "canvas_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Canvas Version"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "title": "Port"
+          },
+          "export_format": {
+            "$ref": "#/components/schemas/AnalysisExportFormat"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "file_size_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "File Size Bytes"
+          },
+          "owner_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Account Id"
+          },
+          "owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Employee Id"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count"
+          },
+          "result_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Result Sha256"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/AnalysisExportEvidenceSummary"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "canvas_version",
+          "node_id",
+          "port",
+          "export_format",
+          "file_name",
+          "file_size_bytes",
+          "owner_account_id",
+          "owner_employee_id",
+          "run_id",
+          "row_count",
+          "result_sha256",
+          "evidence",
+          "created_at"
+        ],
+        "title": "AnalysisExportItem",
+        "description": "后端可复核分析导出记录。"
+      },
+      "AnalysisExportList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisExportItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AnalysisExportList",
+        "description": "当前用户可见的可复核分析导出清单。"
+      },
+      "AnalysisExportSourceEvidence": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "employees",
+              "departments",
+              "external",
+              "file"
+            ],
+            "title": "Kind"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "input_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Version"
+          },
+          "row_scope_mode": {
+            "$ref": "#/components/schemas/DatasetRowScopeMode"
+          },
+          "row_scope_signature": {
+            "type": "string",
+            "title": "Row Scope Signature"
+          },
+          "field_levels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldPolicyLevel"
+            },
+            "type": "object",
+            "title": "Field Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "name",
+          "kind",
+          "version",
+          "row_scope_mode",
+          "row_scope_signature"
+        ],
+        "title": "AnalysisExportSourceEvidence",
+        "description": "单个依赖来源数据集的导出证据快照。"
+      },
+      "AnalysisExportVerifyResponse": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "data_changed",
+              "scope_narrower",
+              "insufficient_permission",
+              "source_unavailable",
+              "canvas_unavailable"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "hash_matched": {
+            "type": "boolean",
+            "title": "Hash Matched"
+          },
+          "row_count_matched": {
+            "type": "boolean",
+            "title": "Row Count Matched"
+          },
+          "metrics_matched": {
+            "type": "boolean",
+            "title": "Metrics Matched"
+          },
+          "expected_row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Row Count"
+          },
+          "recomputed_row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recomputed Row Count"
+          },
+          "expected_result_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Result Sha256"
+          },
+          "recomputed_result_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recomputed Result Sha256"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Verified At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "export_id",
+          "verified",
+          "status",
+          "reason",
+          "hash_matched",
+          "row_count_matched",
+          "metrics_matched",
+          "verified_at"
+        ],
+        "title": "AnalysisExportVerifyResponse",
+        "description": "从源数据重算复核分析导出一致性结果（权限更窄时不泄露超范围数值）。"
       },
       "AnalysisFactCitation": {
         "properties": {

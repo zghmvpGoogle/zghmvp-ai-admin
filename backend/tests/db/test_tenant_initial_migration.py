@@ -95,6 +95,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_project_members",
         "analysis_dataset_policies",
         "analysis_file_batches",
+        "analysis_exports",
         "analysis_datasets",
         "analysis_canvases",
         "analysis_drafts",

@@ -24,6 +24,10 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AnalysisExportCreate,
+  AnalysisExportItem,
+  AnalysisExportList,
+  AnalysisExportVerifyResponse,
   AnalysisNodeCommentCreate,
   AnalysisNodeCommentDelete,
   AnalysisNodeCommentItem,
@@ -72,6 +76,7 @@ import type {
   ListAnalysisCanvasesParams,
   ListAnalysisDatasetBatchesParams,
   ListAnalysisDatasetsParams,
+  ListAnalysisExportsParams,
   ListAnalysisNodeCommentsParams,
   NodeTypes,
   ProposalRequest,
@@ -4014,4 +4019,450 @@ export const useExecuteAnalysisCanvas = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getExecuteAnalysisCanvasMutationOptions(options), queryClient);
+    }
+    export type createAnalysisExportResponse200 = {
+  data: AnalysisExportItem
+  status: 200
+}
+
+export type createAnalysisExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type createAnalysisExportResponseSuccess = (createAnalysisExportResponse200) & {
+  headers: Headers;
+};
+export type createAnalysisExportResponseError = (createAnalysisExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAnalysisExportResponse = (createAnalysisExportResponseSuccess | createAnalysisExportResponseError)
+
+export const getCreateAnalysisExportUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/exports`
+}
+
+/**
+ * @summary 在服务端全量计算目标节点并生成可复核 Excel/CSV 导出
+ */
+export const createAnalysisExport = async (canvasId: string,
+    analysisExportCreate: AnalysisExportCreate, options?: RequestInit): Promise<createAnalysisExportResponse> => {
+
+  return apiFetch<createAnalysisExportResponse>(getCreateAnalysisExportUrl(canvasId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(analysisExportCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateAnalysisExportMutationKey = () => ['createAnalysisExport'] as const;
+
+export const getCreateAnalysisExportMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisExport>>, TError,CreateAnalysisExportMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAnalysisExport>>, TError,CreateAnalysisExportMutationVariables, TContext> => {
+
+const mutationKey = getCreateAnalysisExportMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnalysisExport>>, CreateAnalysisExportMutationVariables> = (props) => {
+          const {canvasId,data} = props ?? {};
+
+          return  createAnalysisExport(canvasId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnalysisExportMutationResult = NonNullable<Awaited<ReturnType<typeof createAnalysisExport>>>
+    export type CreateAnalysisExportMutationBody = AnalysisExportCreate
+    export type CreateAnalysisExportMutationError = ErrorResponse
+    export type CreateAnalysisExportMutationVariables = {canvasId: string;data: AnalysisExportCreate}
+
+    /** @summary 在服务端全量计算目标节点并生成可复核 Excel/CSV 导出 */
+export const useCreateAnalysisExport = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisExport>>, TError,CreateAnalysisExportMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnalysisExport>>,
+        TError,
+        CreateAnalysisExportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAnalysisExportMutationOptions(options), queryClient);
+    }
+    export type listAnalysisExportsResponse200 = {
+  data: AnalysisExportList
+  status: 200
+}
+
+export type listAnalysisExportsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisExportsResponseSuccess = (listAnalysisExportsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisExportsResponseError = (listAnalysisExportsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisExportsResponse = (listAnalysisExportsResponseSuccess | listAnalysisExportsResponseError)
+
+export const getListAnalysisExportsUrl = (params?: ListAnalysisExportsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/exports?${stringifiedParams}` : `/api/v1/tenant/analysis/exports`
+}
+
+/**
+ * @summary 列出当前用户可见的可复核分析导出记录与证据摘要
+ */
+export const listAnalysisExports = async (params?: ListAnalysisExportsParams, options?: RequestInit): Promise<listAnalysisExportsResponse> => {
+
+  return apiFetch<listAnalysisExportsResponse>(getListAnalysisExportsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisExportsQueryKey = (params?: ListAnalysisExportsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/exports`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisExportsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisExports>>, TError = ErrorResponse>(params?: ListAnalysisExportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisExports>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisExportsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisExports>>> = ({ signal }) => listAnalysisExports(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisExports>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisExportsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisExports>>>
+export type ListAnalysisExportsQueryError = ErrorResponse
+
+
+/** @summary 列出当前用户可见的可复核分析导出记录与证据摘要 */
+export function useListAnalysisExports<TData = Awaited<ReturnType<typeof listAnalysisExports>>, TError = ErrorResponse>(
+ params: undefined |  ListAnalysisExportsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisExports>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisExports>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisExports>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户可见的可复核分析导出记录与证据摘要 */
+export function useListAnalysisExports<TData = Awaited<ReturnType<typeof listAnalysisExports>>, TError = ErrorResponse>(
+ params?: ListAnalysisExportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisExports>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisExports>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisExports>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户可见的可复核分析导出记录与证据摘要 */
+export function useListAnalysisExports<TData = Awaited<ReturnType<typeof listAnalysisExports>>, TError = ErrorResponse>(
+ params?: ListAnalysisExportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisExports>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户可见的可复核分析导出记录与证据摘要 */
+export function useListAnalysisExports<TData = Awaited<ReturnType<typeof listAnalysisExports>>, TError = ErrorResponse>(
+ params?: ListAnalysisExportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisExports>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisExportsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type downloadAnalysisExportResponse200 = {
+  data: Blob
+  status: 200
+}
+
+export type downloadAnalysisExportResponse401 = {
+  data: ErrorResponse
+  status: 401
+}
+
+export type downloadAnalysisExportResponse403 = {
+  data: ErrorResponse
+  status: 403
+}
+
+export type downloadAnalysisExportResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type downloadAnalysisExportResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type downloadAnalysisExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 409>
+}
+
+export type downloadAnalysisExportResponseSuccess = (downloadAnalysisExportResponse200) & {
+  headers: Headers;
+};
+export type downloadAnalysisExportResponseError = (downloadAnalysisExportResponse401 | downloadAnalysisExportResponse403 | downloadAnalysisExportResponse404 | downloadAnalysisExportResponse409 | downloadAnalysisExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type downloadAnalysisExportResponse = (downloadAnalysisExportResponseSuccess | downloadAnalysisExportResponseError)
+
+export const getDownloadAnalysisExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/exports/${exportId}/download`
+}
+
+/**
+ * @summary 二次复核当前授权、来源与字段策略并交付可复核分析导出文件
+ */
+export const downloadAnalysisExport = async (exportId: string, options?: RequestInit): Promise<downloadAnalysisExportResponse> => {
+
+  return apiFetch<downloadAnalysisExportResponse>(getDownloadAnalysisExportUrl(exportId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadAnalysisExportQueryKey = (exportId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/exports/${exportId}/download`
+    ] as const;
+    }
+
+
+export const getDownloadAnalysisExportQueryOptions = <TData = Awaited<ReturnType<typeof downloadAnalysisExport>>, TError = ErrorResponse>(exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnalysisExport>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadAnalysisExportQueryKey(exportId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadAnalysisExport>>> = ({ signal }) => downloadAnalysisExport(exportId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: exportId !== null && exportId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadAnalysisExport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadAnalysisExportQueryResult = NonNullable<Awaited<ReturnType<typeof downloadAnalysisExport>>>
+export type DownloadAnalysisExportQueryError = ErrorResponse
+
+
+/** @summary 二次复核当前授权、来源与字段策略并交付可复核分析导出文件 */
+export function useDownloadAnalysisExport<TData = Awaited<ReturnType<typeof downloadAnalysisExport>>, TError = ErrorResponse>(
+ exportId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnalysisExport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadAnalysisExport>>,
+          TError,
+          Awaited<ReturnType<typeof downloadAnalysisExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 二次复核当前授权、来源与字段策略并交付可复核分析导出文件 */
+export function useDownloadAnalysisExport<TData = Awaited<ReturnType<typeof downloadAnalysisExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnalysisExport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadAnalysisExport>>,
+          TError,
+          Awaited<ReturnType<typeof downloadAnalysisExport>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 二次复核当前授权、来源与字段策略并交付可复核分析导出文件 */
+export function useDownloadAnalysisExport<TData = Awaited<ReturnType<typeof downloadAnalysisExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnalysisExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 二次复核当前授权、来源与字段策略并交付可复核分析导出文件 */
+export function useDownloadAnalysisExport<TData = Awaited<ReturnType<typeof downloadAnalysisExport>>, TError = ErrorResponse>(
+ exportId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnalysisExport>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadAnalysisExportQueryOptions(exportId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type verifyAnalysisExportResponse200 = {
+  data: AnalysisExportVerifyResponse
+  status: 200
+}
+
+export type verifyAnalysisExportResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type verifyAnalysisExportResponseSuccess = (verifyAnalysisExportResponse200) & {
+  headers: Headers;
+};
+export type verifyAnalysisExportResponseError = (verifyAnalysisExportResponseDefault) & {
+  headers: Headers;
+};
+
+export type verifyAnalysisExportResponse = (verifyAnalysisExportResponseSuccess | verifyAnalysisExportResponseError)
+
+export const getVerifyAnalysisExportUrl = (exportId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/exports/${exportId}/verify`
+}
+
+/**
+ * @summary 按当前调用者实时权限从源数据重算复核导出结果一致性
+ */
+export const verifyAnalysisExport = async (exportId: string, options?: RequestInit): Promise<verifyAnalysisExportResponse> => {
+
+  return apiFetch<verifyAnalysisExportResponse>(getVerifyAnalysisExportUrl(exportId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getVerifyAnalysisExportMutationKey = () => ['verifyAnalysisExport'] as const;
+
+export const getVerifyAnalysisExportMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyAnalysisExport>>, TError,VerifyAnalysisExportMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof verifyAnalysisExport>>, TError,VerifyAnalysisExportMutationVariables, TContext> => {
+
+const mutationKey = getVerifyAnalysisExportMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyAnalysisExport>>, VerifyAnalysisExportMutationVariables> = (props) => {
+          const {exportId} = props ?? {};
+
+          return  verifyAnalysisExport(exportId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyAnalysisExportMutationResult = NonNullable<Awaited<ReturnType<typeof verifyAnalysisExport>>>
+
+    export type VerifyAnalysisExportMutationError = ErrorResponse
+    export type VerifyAnalysisExportMutationVariables = {exportId: string}
+
+    /** @summary 按当前调用者实时权限从源数据重算复核导出结果一致性 */
+export const useVerifyAnalysisExport = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyAnalysisExport>>, TError,VerifyAnalysisExportMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof verifyAnalysisExport>>,
+        TError,
+        VerifyAnalysisExportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getVerifyAnalysisExportMutationOptions(options), queryClient);
     }

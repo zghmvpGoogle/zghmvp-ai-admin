@@ -1,5 +1,5 @@
 import { Button, Tabs } from '@heroui/react'
-import { ChevronDown, ChevronUp, Crosshair, Eye, Maximize2, Minimize2, PanelBottom } from 'lucide-react'
+import { ChevronDown, ChevronUp, Crosshair, Download, Eye, Maximize2, Minimize2, PanelBottom } from 'lucide-react'
 import {
   createContext,
   useContext,
@@ -263,6 +263,8 @@ interface Props {
   inspectInput: (edge: string) => void
   select: (node: string, port: string) => void
   preview: (node: string, port: string) => void
+  onExport?: (node: string, port: string) => void
+  exportDisabled?: boolean
   locateNode?: (nodeId: string) => void
   progress: NodeStatus[]
   stale: Set<string>
@@ -284,6 +286,8 @@ export function ResultDock({
   inspectInput,
   select,
   preview,
+  onExport,
+  exportDisabled = false,
   locateNode,
   progress,
   stale,
@@ -582,6 +586,21 @@ export function ResultDock({
             <Eye size={13} aria-hidden />
             {edge ? '预览上游' : '预览节点'}
           </Button>
+          {onExport && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={exportDisabled}
+              aria-label={`导出节点「${sourceName}」结果表格`}
+              onPress={() => {
+                onExport(source.id, output)
+              }}
+            >
+              <Download size={13} aria-hidden />
+              导出表格
+            </Button>
+          )}
           <DockWindowActions />
         </div>
       </div>

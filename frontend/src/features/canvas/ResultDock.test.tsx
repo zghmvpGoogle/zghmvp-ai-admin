@@ -291,3 +291,26 @@ it('未选中节点时展示本次产出结果卡片，点击「回到计算步�
   expect(select).toHaveBeenCalledWith('out', 'output')
   expect(locateNode).toHaveBeenCalledWith('out')
 })
+
+it('选中节点并传入 onExport 时展示「导出表格」按钮并透传当前节点与端口', async () => {
+  const user = userEvent.setup()
+  const onExport = vi.fn()
+  render(
+    <ResultDock
+      {...context}
+      draft={draft}
+      results={{ 'out:output': result('out', '导出验证行') }}
+      inspectInput={vi.fn()}
+      select={vi.fn()}
+      preview={vi.fn()}
+      onExport={onExport}
+      progress={status.nodes}
+      stale={new Set()}
+      running={false}
+      disabled={false}
+    />,
+  )
+  const exportBtn = screen.getByRole('button', { name: /导出节点「输出 1」结果表格/ })
+  await user.click(exportBtn)
+  expect(onExport).toHaveBeenCalledWith('out', 'output')
+})

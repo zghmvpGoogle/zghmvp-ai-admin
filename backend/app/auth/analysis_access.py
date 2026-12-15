@@ -316,11 +316,15 @@ def evaluate_policies_in_memory(
 
     policy_list = list(policies)
     # 独立旧数据集（无项目归属、无显式策略行、未处于存量等效/待核对态）沿用过渡期 object_grants 判定。
+    # ADR 0024 与 ADR 0018 第 7 条：旧对象授权仅覆盖 read / run，严禁绕过导出显式授权。
     if (
         dataset_project_id is None
         and not policy_list
         and scope_migration_status == DatasetScopeMigrationStatus.NOT_APPLICABLE.value
     ):
+        legacy_ops = frozenset({"read", "run"})
+        if required_operation not in legacy_ops:
+            return _deny("legacy_grant_export_forbidden" if required_operation == "export" else "operation_not_allowed")
         return EffectiveDatasetAccess(
             allowed=True,
             denied_reason=None,
@@ -332,7 +336,7 @@ def evaluate_policies_in_memory(
             allowed_department_ids=None,
             denied_department_ids=frozenset(),
             field_levels=dict.fromkeys(columns, FieldPolicyLevel.PLAIN),
-            allowed_operations=frozenset({"read", "run"}),
+            allowed_operations=legacy_ops,
             model_access_level=DatasetModelAccessLevel.SCHEMA,
         )
 

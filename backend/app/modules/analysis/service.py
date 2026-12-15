@@ -64,6 +64,12 @@ from app.modules.analysis.comments_service import (
     list_node_comments,
     resolve_node_comment,
 )
+from app.modules.analysis.export_service import (
+    create_analysis_export,
+    download_analysis_export,
+    list_analysis_exports,
+    verify_analysis_export,
+)
 from app.modules.analysis.file_datasets_service import (
     append_dataset_batch,
     create_file_dataset,
@@ -159,6 +165,7 @@ __all__ = [
     "append_dataset_batch",
     "canvases",
     "change",
+    "create_analysis_export",
     "create_file_dataset",
     "create_node_comment",
     "create_project",
@@ -166,10 +173,12 @@ __all__ = [
     "delete_node_comment",
     "describe_analysis",
     "discard_draft",
+    "download_analysis_export",
     "ensure_model_target_authorized",
     "get_canvas",
     "get_draft",
     "get_project",
+    "list_analysis_exports",
     "list_canvas_runs",
     "list_dataset_batches",
     "list_dataset_policies",
@@ -201,6 +210,7 @@ __all__ = [
     "select_qualified_model_candidate",
     "update_project",
     "validate_draft",
+    "verify_analysis_export",
 ]
 
 
