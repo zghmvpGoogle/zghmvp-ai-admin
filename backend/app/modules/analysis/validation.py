@@ -1730,7 +1730,7 @@ def resolve_canvas_code_governance(
                 raise AppError(ErrorCode.VALIDATION_FAILED, "请保留 AI 起草的 Python 来源并另行确认")
             provenance[node.id] = (
                 existing_provenance[node.id]
-                if previous == node and node.id in existing_provenance
+                if previous == node
                 else dto.PythonProvenance(
                     version=new_version,
                     author_account_id=ctx.require_human_account_id(),

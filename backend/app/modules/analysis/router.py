@@ -1,5 +1,6 @@
 """租户数据集、画布与分析配方。"""
 
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
@@ -67,6 +68,7 @@ from app.modules.analysis.schemas import (
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 public_router = APIRouter(prefix="/public/analysis-shares", tags=["analysis"])
+logger = logging.getLogger(__name__)
 _CHANGE = DatasetChange(id=UUID(int=1))
 
 
@@ -3107,6 +3109,7 @@ async def get_public_analysis_share(
     except AppError:
         raise
     except Exception:
+        logger.exception("公开外链访问发生未预期异常")
         default_headers = service.build_public_share_security_headers(allow_embed=False)
         raise AppError(ErrorCode.NOT_FOUND, "分享链接不存在或已失效", headers=default_headers) from None
     for header_name, header_value in security_headers.items():

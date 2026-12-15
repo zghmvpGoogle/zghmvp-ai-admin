@@ -1416,9 +1416,11 @@ async def apply_canvas_three_way_merge(
             created_at=raw_updated or now,
         )
 
-    new_python_ids = {n.id for n in merged_plan.nodes if isinstance(n, PythonNode)}
+    old_python_nodes = {n.id: n for n in server_plan.nodes if isinstance(n, PythonNode)}
+    new_python_nodes = {n.id: n for n in merged_plan.nodes if isinstance(n, PythonNode)}
     python_confirmations_cleared = bool(set(existing_confirmations) - set(new_confirmations)) or any(
-        nid not in new_confirmations for nid in new_python_ids
+        nid not in new_confirmations and (nid not in old_python_nodes or old_python_nodes[nid] != node)
+        for nid, node in new_python_nodes.items()
     )
 
     merged_def_json = merged_plan.model_dump(mode="json")
