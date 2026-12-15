@@ -1,5 +1,7 @@
 # 后端按领域模块内聚并与前端镜像，开发期一步到位不留兼容层
 
+> [ADR 0024](0024-external-data-analysis-refactor.md) 明确本项目正式开发仅由 agy Neon XHigh 承担、Codex 负责监督与验收，原高风险独立审核与开发期工程铁律继续生效。
+
 > [ADR 0021](0021-analysis-canvas-dataflow.md) 在第 2 条及零兼容层豁免清单中增加分析节点配置版本、确定性迁移和弃用诊断。
 
 > [ADR 0020](0020-remove-v2-assessments.md) 取消下文的公式版本豁免。权限码授权迁移和其余豁免继续有效。
