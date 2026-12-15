@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config_registry import (
+    ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
     CONFIG_CALIBRATION_INTERVAL_SECONDS_KEY,
     RETENTION_DELETED_ATTACHMENT_DAYS_KEY,
     UNIT_LABELS_ZH,
@@ -37,6 +38,8 @@ from app.core.config_registry import (
     get_config_declaration,
     list_config_cross_rules,
     list_config_declarations,
+    parse_analysis_external_sharing_modes,
+    validate_analysis_external_sharing_modes,
     validate_declaration_value,
 )
 from app.core.errors import AppError, ErrorCode
@@ -178,13 +181,55 @@ def _parse_tier_cap_map(value: str) -> dict[str, int] | None:
     return result
 
 
+def _format_external_sharing_caps(caps: frozenset[str]) -> str:
+    """将能力集合格式化为规范配置值（none / link / link,embed），缺失 link 时不单独开放 embed。"""
+    if "link" not in caps:
+        return "none"
+    if "embed" in caps:
+        return "link,embed"
+    return "link"
+
+
+def _compute_external_sharing_effective(
+    *,
+    platform_value: str,
+    override_value: str | None,
+) -> tuple[str, bool]:
+    """计算分析外链开关租户生效值：未覆盖固定关闭（none）；越界一律向关闭方向截断，绝不 fail-open。"""
+    if override_value is None:
+        return "none", False
+    if (
+        validate_analysis_external_sharing_modes(platform_value) is not None
+        or validate_analysis_external_sharing_modes(override_value) is not None
+    ):
+        return "none", False
+    platform_caps = parse_analysis_external_sharing_modes(platform_value)
+    override_caps = parse_analysis_external_sharing_modes(override_value)
+    if override_caps <= platform_caps:
+        return _format_external_sharing_caps(override_caps), True
+    clamped = override_caps & platform_caps
+    return _format_external_sharing_caps(clamped), False
+
+
 def is_stricter_or_equal(
     direction: StricterDirection,
     *,
     platform_value: ConfigValue,
     override_value: ConfigValue,
+    key: str | None = None,
 ) -> bool:
     """按单向收紧方向判定租户覆盖值是否不比平台当前值更松。"""
+    if key == ANALYSIS_EXTERNAL_SHARING_MODES_KEY:
+        if not isinstance(platform_value, str) or not isinstance(override_value, str):
+            return False
+        if (
+            validate_analysis_external_sharing_modes(platform_value) is not None
+            or validate_analysis_external_sharing_modes(override_value) is not None
+        ):
+            return False
+        return parse_analysis_external_sharing_modes(override_value) <= parse_analysis_external_sharing_modes(
+            platform_value
+        )
     if direction is StricterDirection.NONE:
         return True
     if direction is StricterDirection.LOWER:
@@ -243,6 +288,13 @@ def compute_effective_value(
     override_value: ConfigValue | None,
 ) -> tuple[ConfigValue, bool]:
     """计算租户生效值与覆盖是否生效：(effective_value, override_effective)。"""
+    if declaration.name == ANALYSIS_EXTERNAL_SHARING_MODES_KEY:
+        assert isinstance(platform_value, str)
+        assert override_value is None or isinstance(override_value, str)
+        return _compute_external_sharing_effective(
+            platform_value=platform_value,
+            override_value=override_value,
+        )
     if override_value is None:
         return platform_value, False
 
@@ -318,7 +370,9 @@ def is_locked_for_tenant(
     *,
     platform_value: ConfigValue,
 ) -> bool:
-    """判断布尔项是否因平台已强制开启而在租户侧锁定。"""
+    """判断配置项是否因平台已强制收紧至最严值而在租户侧锁定。"""
+    if declaration.name == ANALYSIS_EXTERNAL_SHARING_MODES_KEY:
+        return isinstance(platform_value, str) and not parse_analysis_external_sharing_modes(platform_value)
     return (
         declaration.value_type is ConfigValueType.BOOL
         and declaration.stricter_direction is StricterDirection.HIGHER
@@ -560,6 +614,8 @@ class ConfigStore:
         if tenant_snap is None:
             if self._strict_tenant_loaded:
                 raise ConfigStoreNotReady(f"租户 {tenant_id} 的配置快照尚未加载")
+            if key == ANALYSIS_EXTERNAL_SHARING_MODES_KEY:
+                return "none"
             return platform_value
 
         assert platform_value is not None
@@ -1453,6 +1509,7 @@ class ConfigStore:
                     decl.stricter_direction,
                     platform_value=p_val,
                     override_value=item.value,
+                    key=decl.name,
                 ):
                     stricter_errors.append(
                         {

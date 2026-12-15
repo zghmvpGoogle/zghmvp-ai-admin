@@ -168,7 +168,7 @@ ALLOWED_ANALYSIS_MODEL_ACCESS_LEVELS_UNIVERSE: Final[frozenset[str]] = frozenset
 )
 DEFAULT_ANALYSIS_MODEL_ACCESS_LEVELS: Final[str] = "none,schema,summary,sample,detail"
 ALLOWED_ANALYSIS_EXTERNAL_SHARING_MODES_UNIVERSE: Final[frozenset[str]] = frozenset({"none", "link", "embed"})
-DEFAULT_ANALYSIS_EXTERNAL_SHARING_MODES: Final[str] = "none,link,embed"
+DEFAULT_ANALYSIS_EXTERNAL_SHARING_MODES: Final[str] = "link,embed"
 DEFAULT_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS: Final[int] = 30
 MIN_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS: Final[int] = 1
 MAX_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS: Final[int] = 365
@@ -415,8 +415,18 @@ def validate_analysis_model_access_levels(value: str) -> str | None:
     return None
 
 
+def parse_analysis_external_sharing_modes(value: object) -> frozenset[str]:
+    """解析外链与嵌入生效能力集合（唯一入口）：仅返回 link/embed 子集，none 或非法值均 fail-closed 为空集。"""
+    if not isinstance(value, str) or validate_analysis_external_sharing_modes(value) is not None:
+        return frozenset()
+    tokens = frozenset(part.strip().lower() for part in value.split(",") if part.strip())
+    if "none" in tokens:
+        return frozenset()
+    return tokens & frozenset({"link", "embed"})
+
+
 def validate_analysis_external_sharing_modes(value: str) -> str | None:
-    """校验分析外链与嵌入模式子集（none / link / embed；启用 embed 时须同时包含 link）。"""
+    """校验分析外链与嵌入模式（仅允许 none、link、link,embed；禁止 none 与开启模式混用，启用 embed 须含 link）。"""
     if not value.strip():
         return "分析外链与嵌入模式列表不能为空"
     tokens = [part.strip().lower() for part in value.split(",")]
@@ -428,6 +438,8 @@ def validate_analysis_external_sharing_modes(value: str) -> str | None:
     disallowed = sorted(token_set - ALLOWED_ANALYSIS_EXTERNAL_SHARING_MODES_UNIVERSE)
     if disallowed:
         return f"包含不支持的外部分享模式（{', '.join(disallowed)}），仅允许 none、link、embed"
+    if "none" in token_set and len(token_set) > 1:
+        return "关闭模式（none）不得与 link 或 embed 同时填写"
     if "embed" in token_set and "link" not in token_set:
         return "启用受控嵌入（embed）时须同时包含外部只读链接（link）"
     return None
@@ -1553,8 +1565,9 @@ for _default_declaration in (
         name=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
         title="分析外链与嵌入开关",
         description=(
-            "允许外部只读分享与受控嵌入的能力子集（none=关闭、link=外链、embed=受控嵌入）；"
-            "租户未显式覆盖时默认关闭，须租户管理员显式设为 link 或 link,embed 后生效，平台设为 none 时全站强制关闭"
+            "允许外部只读分享与受控嵌入的能力上限（none=关闭、link=外链、link,embed=外链与受控嵌入）；"
+            "租户未显式覆盖时生效值固定为 none（默认关闭），消费方须经 get_tenant_override_config_value "
+            "或 parse_analysis_external_sharing_modes 判定，平台收紧或设 none 时立即向关闭方向截断"
         ),
         category=ConfigCategory.ANALYSIS,
         value_type=ConfigValueType.STR,

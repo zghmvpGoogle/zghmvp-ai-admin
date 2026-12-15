@@ -17,9 +17,15 @@ from app.core.config_registry import (
     ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
     StricterDirection,
     get_config_declaration,
+    parse_analysis_external_sharing_modes,
     validate_analysis_external_sharing_modes,
 )
-from app.core.config_store import is_stricter_or_equal
+from app.core.config_store import (
+    ConfigStore,
+    compute_effective_value,
+    is_locked_for_tenant,
+    is_stricter_or_equal,
+)
 from app.db.platform.plans import (
     DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
     DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
@@ -219,6 +225,23 @@ def test_tenant_phase4_migration_roundtrip_and_db_invariants(platform_admin_url:
                 assert _constraint_name(exc_dup_rev) == "uq_analysis_deliverable_reviews_pending_target"
                 session.rollback()
 
+                # 试图指派本人为审核人 -> 数据库 CHECK 拒绝
+                bad_self_rev = AnalysisDeliverableReview(
+                    target_kind="report",
+                    target_id=uuid4(),
+                    target_version=1,
+                    title="自审指派反例",
+                    status=AnalysisDeliverableReviewStatus.PENDING.value,
+                    requester_account_id=emp_a.account_id,
+                    requester_employee_id=emp_a.id,
+                    reviewer_employee_id=emp_a.id,
+                )
+                session.add(bad_self_rev)
+                with pytest.raises(IntegrityError) as exc_self_rev:
+                    session.commit()
+                assert _constraint_name(exc_self_rev) == "ck_analysis_deliverable_reviews_no_self_reviewer"
+                session.rollback()
+
                 # 试图自审批准 -> 数据库 CHECK 拒绝
                 with pytest.raises(IntegrityError) as exc_self:
                     session.execute(
@@ -280,23 +303,90 @@ def test_tenant_phase4_migration_roundtrip_and_db_invariants(platform_admin_url:
                     session.commit()
                 assert _constraint_name(exc_log) == "ck_analysis_share_link_access_logs_denied_reason_consistent"
                 session.rollback()
+
+                # 有访问日志的外链不可被物理删除（ON DELETE RESTRICT 保护 Q47 审计台账）
+                good_log = AnalysisShareLinkAccessLog(
+                    share_link_id=valid_link.id,
+                    outcome="allowed",
+                    denied_reason=None,
+                )
+                session.add(good_log)
+                session.commit()
+                session.delete(valid_link)
+                with pytest.raises(IntegrityError):
+                    session.commit()
+                session.rollback()
         finally:
             engine.dispose()
 
 
 def test_phase4_config_registry_audit_catalog_and_notification_templates() -> None:
     decl_modes = get_config_declaration(ANALYSIS_EXTERNAL_SHARING_MODES_KEY)
-    assert decl_modes.default == "none,link,embed"
+    assert decl_modes.default == "link,embed"
     assert decl_modes.allow_tenant_override is True
     assert decl_modes.stricter_direction is StricterDirection.SUBSET
     assert validate_analysis_external_sharing_modes("none") is None
     assert validate_analysis_external_sharing_modes("link") is None
     assert validate_analysis_external_sharing_modes("link,embed") is None
+    # 禁止 none 与开启模式并存，禁止单独开启 embed
+    assert validate_analysis_external_sharing_modes("none,link") is not None
+    assert validate_analysis_external_sharing_modes("none,link,embed") is not None
     assert validate_analysis_external_sharing_modes("embed") is not None
     assert validate_analysis_external_sharing_modes("public") is not None
-    assert is_stricter_or_equal(StricterDirection.SUBSET, platform_value="none,link,embed", override_value="none")
-    assert is_stricter_or_equal(StricterDirection.SUBSET, platform_value="none,link,embed", override_value="link,embed")
-    assert not is_stricter_or_equal(StricterDirection.SUBSET, platform_value="none", override_value="link")
+    assert parse_analysis_external_sharing_modes("none") == frozenset()
+    assert parse_analysis_external_sharing_modes("link") == frozenset({"link"})
+    assert parse_analysis_external_sharing_modes("link,embed") == frozenset({"link", "embed"})
+    assert parse_analysis_external_sharing_modes("invalid") == frozenset()
+
+    # 单向收紧矩阵：租户显式关闭（none）对任意平台值均合法且永不 fail-open
+    assert is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value="link,embed",
+        override_value="none",
+        key=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
+    )
+    assert is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value="link",
+        override_value="none",
+        key=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
+    )
+    assert is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value="link,embed",
+        override_value="link,embed",
+        key=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
+    )
+    assert not is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value="none",
+        override_value="link",
+        key=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
+    )
+    assert not is_stricter_or_equal(
+        StricterDirection.SUBSET,
+        platform_value="link",
+        override_value="link,embed",
+        key=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
+    )
+
+    # 生效值严格向关闭方向截断（核心防 fail-open 回归）：
+    # 1. 租户未覆盖（None）一律默认关闭（none）
+    assert compute_effective_value(decl_modes, platform_value="link,embed", override_value=None) == ("none", False)
+    # 2. 租户显式设为 none，即使平台设为 link,embed 或 link，生效值仍保持 none
+    assert compute_effective_value(decl_modes, platform_value="link,embed", override_value="none") == ("none", True)
+    assert compute_effective_value(decl_modes, platform_value="link", override_value="none") == ("none", True)
+    # 3. 租户显式设为 link,embed，平台收紧为 link 时截断为 link；平台收紧为 none 时强制关闭
+    assert compute_effective_value(decl_modes, platform_value="link", override_value="link,embed") == ("link", False)
+    assert compute_effective_value(decl_modes, platform_value="none", override_value="link,embed") == ("none", False)
+    assert is_locked_for_tenant(decl_modes, platform_value="none") is True
+    assert is_locked_for_tenant(decl_modes, platform_value="link,embed") is False
+
+    # 未配置租户覆盖时，消费方读取 get_tenant_override_value 得 None、get_tenant_value 得 none（双路径均默认关闭）
+    store = ConfigStore.create_defaults_store()
+    tenant_id = uuid4()
+    assert store.get_tenant_override_value(ANALYSIS_EXTERNAL_SHARING_MODES_KEY, tenant_id) is None
+    assert store.get_tenant_value(ANALYSIS_EXTERNAL_SHARING_MODES_KEY, tenant_id) == "none"
 
     decl_ttl = get_config_declaration(ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS_KEY)
     assert decl_ttl.default == 30

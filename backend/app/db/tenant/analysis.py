@@ -1471,6 +1471,10 @@ class AnalysisDeliverableReview(TenantBase):
             "status NOT IN ('approved', 'changes_requested') OR decided_by_employee_id <> requester_employee_id",
             name="no_self_decision",
         ),
+        CheckConstraint(
+            "reviewer_employee_id IS NULL OR reviewer_employee_id <> requester_employee_id",
+            name="no_self_reviewer",
+        ),
         CheckConstraint("version >= 1", name="version_positive"),
         Index("ix_analysis_deliverable_reviews_target_created", "target_kind", "target_id", "created_at"),
         Index("ix_analysis_deliverable_reviews_status_created", "status", "created_at"),
@@ -1624,7 +1628,7 @@ class AnalysisShareLinkAccessLog(TenantBase):
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     share_link_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("analysis_share_links.id", ondelete="CASCADE"),
+        ForeignKey("analysis_share_links.id", ondelete="RESTRICT"),
         nullable=False,
     )
     outcome: Mapped[str] = mapped_column(String(16), nullable=False)

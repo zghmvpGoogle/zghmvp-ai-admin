@@ -124,6 +124,10 @@ def upgrade() -> None:
             "status NOT IN ('approved', 'changes_requested') OR decided_by_employee_id <> requester_employee_id",
             name=op.f("ck_analysis_deliverable_reviews_no_self_decision"),
         ),
+        sa.CheckConstraint(
+            "reviewer_employee_id IS NULL OR reviewer_employee_id <> requester_employee_id",
+            name=op.f("ck_analysis_deliverable_reviews_no_self_reviewer"),
+        ),
         sa.CheckConstraint("version >= 1", name=op.f("ck_analysis_deliverable_reviews_version_positive")),
     )
     op.create_index(
@@ -251,7 +255,7 @@ def upgrade() -> None:
         sa.Column(
             "share_link_id",
             sa.Uuid(as_uuid=True),
-            sa.ForeignKey("analysis_share_links.id", ondelete="CASCADE"),
+            sa.ForeignKey("analysis_share_links.id", ondelete="RESTRICT"),
             nullable=False,
         ),
         sa.Column("outcome", sa.String(16), nullable=False),
