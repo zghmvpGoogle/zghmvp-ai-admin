@@ -337,7 +337,11 @@ def _build_lineage_json(prepared: _PreparedDerivation, *, now: datetime) -> dict
             "name": src.dataset_name,
             "kind": src.definition.kind,
             "dataset_version": src.dataset_version,
-            "input_version": src.definition.file.input_version if src.definition.file else None,
+            "input_version": (
+                src.definition.file.input_version
+                if src.definition.file
+                else (src.definition.derived.snapshot_version if src.definition.derived else None)
+            ),
             "active_batch_sha256s": list(src.active_batch_sha256s),
             "required_operations": upstream_required_operations[str(src.dataset_id)],
             "row_scope_mode": src.policy_access.row_scope_mode.value,

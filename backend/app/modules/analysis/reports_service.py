@@ -1565,12 +1565,22 @@ async def _load_and_verify_snapshot_live_access(
                 detail={"reason": "source_unavailable", "dataset_id": str(ds_id)},
             )
 
+        pinned_derived_ver = export_service._parse_positive_int(snap_src.get("input_version"))
+        if snap_src.get("kind") == "derived" and pinned_derived_ver is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "静态报告快照缺少派生数据集历史快照版本依据，已拒绝访问",
+                detail={"reason": "missing_derived_snapshot_version", "dataset_id": str(ds_id)},
+            )
+
         evaluated, denied_reason = await export_service._evaluate_source_for_export(
             ctx,
             db,
             ds,
             project_id=src_project_id,
             require_export_operation=require_export,
+            derived_snapshot_version=pinned_derived_ver,
+            require_pinned_derived_snapshot=True,
         )
         if evaluated is None:
             raise AppError(
@@ -1642,6 +1652,40 @@ async def _load_and_verify_snapshot_live_access(
     return ctx, snapshot
 
 
+async def _commit_report_snapshot_read_denial(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    report_id: UUID,
+    publish_version: int,
+    reason: str,
+    denied_message: str,
+) -> None:
+    """静态报告快照查看拒绝时强制写入租户访问拒绝审计并在只读事务外独立提交。"""
+    actor_account_id = ctx.account_id
+    if ctx.is_support_session or actor_account_id is None:
+        return
+    await db.rollback()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=ctx.employee_id,
+        outcome=TenantAuditOutcome.DENIED,
+        denied_reason=denied_message,
+        target_type="analysis_report_snapshot",
+        target_id=report_id,
+        detail={
+            "report_id": str(report_id),
+            "publish_version": publish_version,
+            "snapshot_sha256": None,
+            "reason": reason,
+        },
+    )
+    await db.commit()
+
+
 async def get_report_snapshot(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1650,17 +1694,30 @@ async def get_report_snapshot(
     report_id: UUID,
     publish_version: int,
 ) -> dto.ReportSnapshotDetail:
-    """按发布版本读取不可变静态报告快照（零漂移 + 强制逐来源实时权限复核，撤权即返回 403）。"""
-    _ctx, snapshot = await _load_and_verify_snapshot_live_access(
-        ctx,
-        db,
-        platform,
-        report_id=report_id,
-        publish_version=publish_version,
-        require_export=False,
-    )
+    """按发布版本读取不可变静态报告快照（零漂移 + 强制逐来源历史快照血缘实时复核 + 放行与拒绝必审）。"""
+    try:
+        fresh_ctx, snapshot = await _load_and_verify_snapshot_live_access(
+            ctx,
+            db,
+            platform,
+            report_id=report_id,
+            publish_version=publish_version,
+            require_export=False,
+        )
+    except AppError as exc:
+        if exc.code is ErrorCode.PERMISSION_DENIED:
+            await _commit_report_snapshot_read_denial(
+                ctx,
+                db,
+                report_id=report_id,
+                publish_version=publish_version,
+                reason=str((exc.detail or {}).get("reason") or "permission_denied"),
+                denied_message=exc.message,
+            )
+        raise
+
     frozen_blocks = [dto.RenderedReportBlock.model_validate(b) for b in (snapshot.frozen_blocks_json or [])]
-    return dto.ReportSnapshotDetail(
+    detail = dto.ReportSnapshotDetail(
         id=snapshot.id,
         report_id=snapshot.report_id,
         publish_version=snapshot.publish_version,
@@ -1673,6 +1730,27 @@ async def get_report_snapshot(
         frozen_blocks=frozen_blocks,
         evidence=dict(snapshot.evidence_json or {}),
     )
+
+    actor_account_id = fresh_ctx.require_human_account_id("分析报告仅限本租户员工查看")
+    await db.rollback()
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=actor_account_id,
+        actor_employee_id=fresh_ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report_snapshot",
+        target_id=detail.report_id,
+        detail={
+            "report_id": str(detail.report_id),
+            "publish_version": detail.publish_version,
+            "snapshot_sha256": detail.snapshot_sha256,
+            "reason": None,
+        },
+    )
+    await db.commit()
+    return detail
 
 
 async def _commit_report_export_denial(
@@ -1687,7 +1765,7 @@ async def _commit_report_export_denial(
 ) -> None:
     """静态报告快照导出拒绝时强制写入租户访问拒绝审计并独立提交。"""
     actor_account_id = ctx.account_id
-    if actor_account_id is None:
+    if ctx.is_support_session or actor_account_id is None:
         return
     await db.rollback()
     await write_tenant_audit(
@@ -1754,7 +1832,6 @@ async def export_report_snapshot(
     now = read_clock(clock)
     watermark_text = await export_service._load_watermark_text(fresh_ctx, db, platform, exported_at=now)
 
-    snapshot_id = snapshot.id
     snap_report_id = snapshot.report_id
     snap_version = snapshot.publish_version
     snap_title = snapshot.title
@@ -1784,7 +1861,7 @@ async def export_report_snapshot(
         actor_employee_id=fresh_ctx.employee_id,
         outcome=TenantAuditOutcome.ALLOWED,
         target_type="analysis_report_snapshot",
-        target_id=snapshot_id,
+        target_id=snap_report_id,
         detail={
             "report_id": str(snap_report_id),
             "publish_version": snap_version,

@@ -301,6 +301,13 @@ async def _effective_department_ids_for_dataset(
     return visible
 
 
+def _parse_positive_int(raw: object) -> int | None:
+    """严格解析正整数版本号（拒绝 bool、字符串或非正整数，供历史快照版本固定校验使用）。"""
+    if type(raw) is int and raw >= 1:
+        return raw
+    return None
+
+
 async def _evaluate_derived_upstream_access(
     ctx: TenantContext,
     db: AsyncSession,
@@ -308,8 +315,10 @@ async def _evaluate_derived_upstream_access(
     *,
     binding: dto.DerivedBinding,
     project_id: UUID | None,
+    require_export_operation: bool = False,
+    extra_columns: Sequence[str] = (),
 ) -> tuple[EffectiveDatasetAccess | None, dict[str, Any] | None, dict[str, FieldPolicyLevel], str | None]:
-    all_cols = list(binding.columns)
+    all_cols = sorted(set(binding.columns) | {str(col) for col in extra_columns})
     run_access = await evaluate_dataset_access(
         db,
         ctx=ctx,
@@ -320,9 +329,31 @@ async def _evaluate_derived_upstream_access(
     )
     if not run_access.allowed or run_access.uses_legacy_object_grants:
         return None, None, {}, run_access.denied_reason or "upstream_run_denied"
-    scope_detail = _serialize_row_scope_detail(run_access, None)
-    field_levels = {col: run_access.field_levels.get(col, FieldPolicyLevel.PLAIN) for col in all_cols}
-    return run_access, scope_detail, field_levels, None
+
+    if require_export_operation:
+        export_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=project_id,
+            required_operation="export",
+            all_columns=all_cols,
+        )
+        if not export_access.allowed:
+            return None, None, {}, export_access.denied_reason or "upstream_export_denied"
+        effective_access = intersect_dataset_access(
+            run_access,
+            export_access,
+            satisfied_operations=frozenset({"run", "export"}),
+        )
+        if not effective_access.allowed:
+            return None, None, {}, effective_access.denied_reason or "upstream_export_run_scope_disjoint"
+    else:
+        effective_access = run_access
+
+    scope_detail = _serialize_row_scope_detail(effective_access, None)
+    field_levels = {col: effective_access.field_levels.get(col, FieldPolicyLevel.PLAIN) for col in all_cols}
+    return effective_access, scope_detail, field_levels, None
 
 
 async def _verify_upstream_lineage_access(
@@ -333,8 +364,11 @@ async def _verify_upstream_lineage_access(
     snapshot: AnalysisDerivedSnapshot,
     visited: set[UUID],
     depth: int = 0,
+    require_export_operation: bool = False,
 ) -> None:
-    """强制重验派生快照血缘中全部上游来源的实时 run、行/列范围、combine/code 与组织匹配权限（fail-closed）。"""
+    """强制重验派生快照血缘中全部上游来源的实时 run（导出含 run ∩ export）、历史快照版本、
+    行/列范围、combine/code 与组织匹配权限（fail-closed）。
+    """
     if depth > MAX_DERIVED_LINEAGE_DEPTH:
         raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集血缘链超过最大复核深度，拒绝读取")
 
@@ -428,17 +462,48 @@ async def _verify_upstream_lineage_access(
 
         up_derived_binding = _parse_derived_binding(up_ds)
         if up_derived_binding is not None:
+            up_snap_ver = _parse_positive_int(snap.get("input_version"))
+            if up_snap_ver is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "嵌套派生血缘缺少历史快照版本依据，拒绝读取",
+                    detail={"dataset_id": str(up_ds_id), "reason": "missing_upstream_derived_snapshot_version"},
+                )
+            up_snap = await db.scalar(
+                sa.select(AnalysisDerivedSnapshot)
+                .where(
+                    AnalysisDerivedSnapshot.dataset_id == up_ds.id,
+                    AnalysisDerivedSnapshot.snapshot_version == up_snap_ver,
+                )
+                .limit(1)
+            )
+            if up_snap is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "上游派生数据集缺少当时消费版本的历史快照血缘，拒绝读取",
+                    detail={"dataset_id": str(up_ds_id), "reason": "upstream_derived_snapshot_missing"},
+                )
+            extra_cols = tuple(
+                sorted(
+                    {
+                        *(str(col) for col in (up_snap.column_schema or {})),
+                        *(str(col) for col in snap_field_levels),
+                    }
+                )
+            )
             up_access, cur_scope_detail, cur_field_levels, denied_reason = await _evaluate_derived_upstream_access(
                 ctx,
                 db,
                 up_ds,
                 binding=up_derived_binding,
                 project_id=upstream_project_id,
+                require_export_operation=require_export_operation,
+                extra_columns=extra_cols,
             )
             if up_access is None or cur_scope_detail is None:
                 raise AppError(
                     ErrorCode.PERMISSION_DENIED,
-                    "上游派生数据集权限已撤销，拒绝读取派生数据集",
+                    "上游派生数据集权限已撤销或不足，拒绝读取派生数据集",
                     detail={"dataset_id": str(up_ds_id), "reason": denied_reason or "upstream_run_denied"},
                 )
             for col, raw_lvl in snap_field_levels.items():
@@ -458,7 +523,7 @@ async def _verify_upstream_lineage_access(
                     "上游派生数据集行级范围已收窄，拒绝读取派生数据集",
                     detail={"dataset_id": str(up_ds_id), "reason": "upstream_row_scope_narrowed"},
                 )
-            all_up_cols = list(up_derived_binding.columns)
+            all_up_cols = sorted(set(up_derived_binding.columns) | set(extra_cols))
             for op in extra_ops:
                 op_access = await evaluate_dataset_access(
                     db,
@@ -481,20 +546,6 @@ async def _verify_upstream_lineage_access(
                         "上游派生数据集所需组合或代码范围已收窄，拒绝读取派生数据集",
                         detail={"dataset_id": str(up_ds_id), "reason": f"{op}_scope_narrowed"},
                     )
-            up_snap = await db.scalar(
-                sa.select(AnalysisDerivedSnapshot)
-                .where(
-                    AnalysisDerivedSnapshot.dataset_id == up_ds.id,
-                    AnalysisDerivedSnapshot.snapshot_version == up_derived_binding.snapshot_version,
-                )
-                .limit(1)
-            )
-            if up_snap is None:
-                raise AppError(
-                    ErrorCode.PERMISSION_DENIED,
-                    "上游派生数据集缺少绑定版本快照血缘，拒绝读取",
-                    detail={"dataset_id": str(up_ds_id), "reason": "upstream_derived_snapshot_missing"},
-                )
             await _verify_upstream_lineage_access(
                 ctx,
                 db,
@@ -502,6 +553,7 @@ async def _verify_upstream_lineage_access(
                 snapshot=up_snap,
                 visited=visited | {up_ds.id},
                 depth=depth + 1,
+                require_export_operation=require_export_operation,
             )
         else:
             evaluated, denied_reason = await _evaluate_source_for_export(
@@ -509,7 +561,7 @@ async def _verify_upstream_lineage_access(
                 db,
                 up_ds,
                 project_id=upstream_project_id,
-                require_export_operation=False,
+                require_export_operation=require_export_operation,
             )
             if evaluated is None:
                 raise AppError(
@@ -590,12 +642,39 @@ async def _evaluate_source_for_export(
     *,
     project_id: UUID | None,
     require_export_operation: bool,
+    derived_snapshot_version: int | None = None,
+    require_pinned_derived_snapshot: bool = False,
 ) -> tuple[_EvaluatedSource | None, str | None]:
-    """统一评估单个依赖来源数据集的实时权限、派生上游血缘、字段级别与行级范围快照。"""
+    """统一评估单个依赖来源数据集的实时权限、派生上游历史快照血缘、字段级别与行级范围快照。"""
     if not has_permission(ctx, ANALYSIS_DATASET_READ):
         return None, "missing_dataset_read_permission"
     definition = dto.DatasetDefinition.model_validate(dataset.definition)
-    all_cols = all_columns_for_definition(definition)
+
+    bound_snap: AnalysisDerivedSnapshot | None = None
+    extra_snap_cols: tuple[str, ...] = ()
+    if definition.derived is not None:
+        if derived_snapshot_version is not None:
+            target_snap_ver = _parse_positive_int(derived_snapshot_version)
+            if target_snap_ver is None:
+                return None, "missing_derived_snapshot_version"
+        elif require_pinned_derived_snapshot:
+            return None, "missing_derived_snapshot_version"
+        else:
+            target_snap_ver = definition.derived.snapshot_version
+
+        bound_snap = await db.scalar(
+            sa.select(AnalysisDerivedSnapshot)
+            .where(
+                AnalysisDerivedSnapshot.dataset_id == dataset.id,
+                AnalysisDerivedSnapshot.snapshot_version == target_snap_ver,
+            )
+            .limit(1)
+        )
+        if bound_snap is None:
+            return None, "derived_snapshot_missing"
+        extra_snap_cols = tuple(str(col) for col in (bound_snap.column_schema or {}))
+
+    all_cols = sorted(set(all_columns_for_definition(definition)) | set(extra_snap_cols))
 
     run_access = await evaluate_dataset_access(
         db,
@@ -650,18 +729,9 @@ async def _evaluate_source_for_export(
     if not visible_fields:
         return None, "no_visible_fields"
 
-    # 派生数据集在导出、重算校验、静态报告读取与导出等全部回读通道必须强制递归复核上游血缘撤权（fail-closed）
-    if definition.derived is not None:
-        bound_snap = await db.scalar(
-            sa.select(AnalysisDerivedSnapshot)
-            .where(
-                AnalysisDerivedSnapshot.dataset_id == dataset.id,
-                AnalysisDerivedSnapshot.snapshot_version == definition.derived.snapshot_version,
-            )
-            .limit(1)
-        )
-        if bound_snap is None:
-            return None, "derived_snapshot_missing"
+    # 派生数据集在导出、重算校验、静态报告读取与导出等全部回读通道
+    # 必须按消费时的历史快照版本递归复核上游血缘与导出权（fail-closed）
+    if bound_snap is not None:
         try:
             await _verify_upstream_lineage_access(
                 ctx,
@@ -669,6 +739,7 @@ async def _evaluate_source_for_export(
                 dataset=dataset,
                 snapshot=bound_snap,
                 visited={dataset.id},
+                require_export_operation=require_export_operation,
             )
         except AppError as exc:
             if exc.code is ErrorCode.PERMISSION_DENIED:

@@ -244,6 +244,7 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_DASHBOARD_WRITE: "维护多画布分析仪表盘",
         TenantAuditAction.ANALYSIS_REPORT_WRITE: "维护动态/静态分析报告",
         TenantAuditAction.ANALYSIS_REPORT_PUBLISH: "发布不可变静态分析报告快照",
+        TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ: "复核并查看不可变静态分析报告快照",
         TenantAuditAction.ANALYSIS_REPORT_EXPORT: "复核并导出不可变静态分析报告快照",
     }
 )

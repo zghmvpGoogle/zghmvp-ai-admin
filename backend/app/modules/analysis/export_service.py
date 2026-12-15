@@ -96,6 +96,7 @@ from app.modules.analysis.scope_verify import (
     _EvaluatedSource,
     _is_row_scope_at_least,
     _org_match_scope_status,
+    _parse_positive_int,
     _verify_extra_operations_cover_scope,
 )
 from app.modules.analysis.validation import (
@@ -301,7 +302,7 @@ async def _caller_covers_export_baseline(
     *,
     record: AnalysisExport,
     project_id: UUID | None,
-    source_cache: dict[tuple[UUID, UUID | None], _EvaluatedSource | None],
+    source_cache: dict[tuple[UUID, UUID | None, int | None], _EvaluatedSource | None],
     org_cache: dict[tuple[bool, bool], dict[str, Any]],
 ) -> bool:
     """判定非发起人当前实时数据权限（读/执行、code/combine、行范围、字段级别与 Q56 组织范围）是否覆盖导出基线。"""
@@ -317,7 +318,10 @@ async def _caller_covers_export_baseline(
         if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
             return False
         ds_id = UUID(str(snap["dataset_id"]))
-        cache_key = (ds_id, project_id)
+        pinned_derived_ver = _parse_positive_int(snap.get("input_version"))
+        if snap.get("kind") == "derived" and pinned_derived_ver is None:
+            return False
+        cache_key = (ds_id, project_id, pinned_derived_ver)
         if cache_key in source_cache:
             evaluated = source_cache[cache_key]
         else:
@@ -331,6 +335,8 @@ async def _caller_covers_export_baseline(
                     ds,
                     project_id=project_id,
                     require_export_operation=False,
+                    derived_snapshot_version=pinned_derived_ver,
+                    require_pinned_derived_snapshot=True,
                 )
             source_cache[cache_key] = evaluated
         if evaluated is None:
@@ -1158,7 +1164,7 @@ async def list_analysis_exports(
     rows = (await db.scalars(stmt.limit(scan_limit))).all()
 
     canvas_cache: dict[UUID, tuple[bool, UUID | None]] = {}
-    source_cache: dict[tuple[UUID, UUID | None], _EvaluatedSource | None] = {}
+    source_cache: dict[tuple[UUID, UUID | None, int | None], _EvaluatedSource | None] = {}
     org_cache: dict[tuple[bool, bool], dict[str, Any]] = {}
     items: list[dto.AnalysisExportItem] = []
     for row in rows:
@@ -1355,12 +1361,25 @@ async def download_analysis_export(
                 message="导出依赖的数据集已被删除，旧导出文件不可下载，请重新生成",
             )
         assert ds is not None
+        pinned_derived_ver = _parse_positive_int(snap.get("input_version"))
+        if snap.get("kind") == "derived" and pinned_derived_ver is None:
+            await _commit_download_denial(
+                fresh_ctx,
+                db,
+                platform,
+                record=record,
+                reason="missing_derived_snapshot_version",
+                error_code=ErrorCode.PERMISSION_DENIED,
+                message="导出记录缺少派生数据集历史快照版本依据，禁止继续下载",
+            )
         evaluated, denied_reason = await _evaluate_source_for_export(
             fresh_ctx,
             db,
             ds,
             project_id=canvas.project_id,
             require_export_operation=True,
+            derived_snapshot_version=pinned_derived_ver,
+            require_pinned_derived_snapshot=True,
         )
         if evaluated is None:
             await _commit_download_denial(
@@ -1654,12 +1673,21 @@ async def verify_analysis_export(
                 status="source_unavailable",
                 reason="导出依赖的来源数据集已被删除，无法从源数据重算复核",
             )
+        pinned_derived_ver = _parse_positive_int(snap.get("input_version"))
+        if snap.get("kind") == "derived" and pinned_derived_ver is None:
+            return await _finish_verify(
+                verified=False,
+                status="insufficient_permission",
+                reason="导出记录缺少派生数据集历史快照版本依据，无法复核完整导出结果",
+            )
         evaluated, _denied = await _evaluate_source_for_export(
             fresh_ctx,
             db,
             ds,
             project_id=canvas_project_id,
             require_export_operation=False,
+            derived_snapshot_version=pinned_derived_ver,
+            require_pinned_derived_snapshot=True,
         )
         if evaluated is None:
             return await _finish_verify(

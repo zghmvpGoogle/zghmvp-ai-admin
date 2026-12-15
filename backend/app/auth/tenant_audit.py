@@ -208,6 +208,7 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_DASHBOARD_WRITE = "analysis_dashboard.write"
     ANALYSIS_REPORT_WRITE = "analysis_report.write"
     ANALYSIS_REPORT_PUBLISH = "analysis_report.publish"
+    ANALYSIS_REPORT_SNAPSHOT_READ = "analysis_report.snapshot_read"
     ANALYSIS_REPORT_EXPORT = "analysis_report.export"
 
 
@@ -1983,6 +1984,18 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "publish_version": int,
                     "snapshot_sha256": str,
                     "title": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_REPORT_SNAPSHOT_READ: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "report_id": str,
+                    "publish_version": int,
+                    "snapshot_sha256": (str, type(None)),
+                    "reason": (str, type(None)),
                 }
             ),
         ),
