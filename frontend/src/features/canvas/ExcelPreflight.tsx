@@ -1,12 +1,12 @@
-import { Button, Chip } from '@heroui/react'
+import { Button, Chip, Input } from '@heroui/react'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileTrigger } from 'react-aria-components'
 import type {
-  DatasetItem,
   ExcelGridRow,
   ExcelMergedSpan,
   ExcelPreview,
+  ExcelSuggestedColumn,
   InspectAnalysisExcelBody,
   Plan,
 } from '@/api/generated/model'
@@ -18,13 +18,17 @@ import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { sessionStore } from '@/stores/session-store'
 import { Dialog } from './Dialogs'
-import { nodeDisplayName, safeAncestors } from './model'
+import { excelColumnsOf, nodeDisplayName, safeAncestors } from './model'
 import { formatDataType, type Catalogue } from './schema'
+
+export interface SelectedExcelColumn {
+  readonly index: number
+  readonly name: string
+  readonly kind: 'dimension' | 'measure'
+}
 
 export interface CachedExcelBinding {
   readonly nodeId: string
-  readonly datasetId: string
-  readonly datasetVersion: number
   readonly file: File
   readonly sheet: string
   readonly header: number
@@ -35,11 +39,7 @@ export interface CachedExcelBinding {
   readonly fillMergedCells: boolean
   readonly ignoreHidden: boolean
   readonly formulaErrorsAsNull: boolean
-  readonly columns: string[]
-  readonly headers: string[]
-  readonly department: number
-  readonly departmentMode: NonNullable<InspectAnalysisExcelBody['department_mode']>
-  readonly mapping: Record<string, number>
+  readonly selectedColumns: readonly SelectedExcelColumn[]
 }
 
 interface Prepared {
@@ -62,7 +62,7 @@ interface Prompt {
   run: string
   node: string
   nodeLabel: string
-  dataset: DatasetItem
+  expectedColumns?: Record<string, 'dimension' | 'measure'>
   index: number
   total: number
   deadline?: number
@@ -72,17 +72,45 @@ interface Prompt {
   finish: (result: TicketResult | null) => void
 }
 
+interface EditableColumn {
+  index: number
+  letter: string
+  header: string
+  included: boolean
+  name: string
+  kind: 'dimension' | 'measure'
+  dataType: '数值' | '文本'
+}
+
 class PreflightError extends Error {}
 
 const TICKET_TTL_MS = 240_000
 const ACCEPTED_FILE_TYPES = ['.xlsx', '.csv', '.tsv']
 const ACCEPTED_NAME_PATTERN = /\.(xlsx|csv|tsv)$/i
+const FIELD_NAME_RE = /^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$/
+
+const nowMs = () => Date.now()
 
 function savedIdOf(saved: unknown): string | undefined {
   if (saved && typeof saved === 'object' && 'id' in saved && typeof saved.id === 'string') {
     return saved.id
   }
   return undefined
+}
+
+function columnsFromBinding(binding: CachedExcelBinding): Record<string, 'dimension' | 'measure'> {
+  return Object.fromEntries(binding.selectedColumns.map((col) => [col.name, col.kind]))
+}
+
+function columnsMatch(
+  binding: CachedExcelBinding,
+  expected: Record<string, 'dimension' | 'measure'> | undefined,
+): boolean {
+  if (!expected || Object.keys(expected).length === 0) return true
+  const actual = columnsFromBinding(binding)
+  const expectedKeys = Object.keys(expected)
+  if (Object.keys(actual).length !== expectedKeys.length) return false
+  return expectedKeys.every((key) => actual[key] === expected[key])
 }
 
 function buildStructurePayload(binding: {
@@ -109,8 +137,27 @@ function buildStructurePayload(binding: {
   }
 }
 
+function suggestionsToEditable(
+  suggestions: ExcelSuggestedColumn[],
+  expected?: Record<string, 'dimension' | 'measure'>,
+): EditableColumn[] {
+  const hasExpected = Boolean(expected && Object.keys(expected).length > 0)
+  return suggestions.map((s) => {
+    const matchedKind = hasExpected ? expected?.[s.name] : undefined
+    return {
+      index: s.index,
+      letter: s.letter,
+      header: s.header,
+      included: hasExpected ? matchedKind !== undefined : true,
+      name: s.name,
+      kind: matchedKind ?? s.kind,
+      dataType: s.data_type,
+    }
+  })
+}
+
 // 文件、预览和凭据都不进入工作副本、查询缓存或对话。多入口按本次祖先闭包逐个确认。
-// 设计期本页内存仅暂存同画布、同模板版本的 File 与映射配置，切换画布/会话/刷新立即清空。
+// 设计期本页内存仅暂存同画布的 File 与列结构配置，切换画布/会话/刷新立即清空。
 export function useExcelPreflight(store?: RevisionStore) {
   const [prompt, show] = useState<Prompt>()
   const [cachedFiles, setCachedFiles] = useState<Record<string, CachedExcelBinding>>({})
@@ -170,24 +217,20 @@ export function useExcelPreflight(store?: RevisionStore) {
     }
   }, [store, clearAll])
 
-  async function inspectCachedSilently(
-    run: string,
-    dataset: DatasetItem,
-    cached: CachedExcelBinding,
-  ): Promise<TicketResult> {
+  async function inspectCachedSilently(run: string, cached: CachedExcelBinding): Promise<TicketResult> {
     const controller = new AbortController()
     const xlsx = await encode(cached.file, controller.signal)
     const response = await inspectAnalysisExcel(
       {
         run_id: run,
         node_id: cached.nodeId,
-        dataset_id: dataset.id,
-        version: dataset.version,
         xlsx,
         ...buildStructurePayload(cached),
-        department: cached.department,
-        department_mode: cached.departmentMode,
-        mapping: cached.mapping,
+        selected_columns: cached.selectedColumns.map((col) => ({
+          index: col.index,
+          name: col.name,
+          kind: col.kind,
+        })),
       },
       { signal: controller.signal, cache: 'no-store' },
     )
@@ -201,13 +244,13 @@ export function useExcelPreflight(store?: RevisionStore) {
     }
   }
 
-  async function configureNode(plan: Plan, nodeId: string, dataset: DatasetItem, specs?: Catalogue): Promise<boolean> {
+  async function configureNode(
+    plan: Plan,
+    nodeId: string,
+    specs?: Catalogue,
+  ): Promise<Record<string, 'dimension' | 'measure'> | null> {
     if (pending.current) throw new Error('请先完成或取消当前文件选择')
     const existing = cacheRef.current[nodeId]
-    const reusableBinding =
-      existing && existing.datasetId === dataset.id && existing.datasetVersion === dataset.version
-        ? existing
-        : undefined
     const run = crypto.randomUUID()
     const result = await new Promise<TicketResult | null>((resolve) => {
       const next: Prompt = {
@@ -215,10 +258,9 @@ export function useExcelPreflight(store?: RevisionStore) {
         run,
         node: nodeId,
         nodeLabel: nodeDisplayName(plan, nodeId, specs),
-        dataset,
         index: 0,
         total: 1,
-        reusableBinding,
+        reusableBinding: existing,
         finish(value) {
           if (pending.current !== next) return
           pending.current = null
@@ -229,15 +271,15 @@ export function useExcelPreflight(store?: RevisionStore) {
       pending.current = next
       show(next)
     })
-    if (!result) return false
+    if (!result) return null
     setNodeCache(nodeId, result.binding)
-    return true
+    return columnsFromBinding(result.binding)
   }
 
   async function prepare(
     plan: Plan,
     target: string | undefined,
-    datasets: DatasetItem[],
+    _datasets?: unknown,
     specs?: Catalogue,
     options?: { reuseCached?: boolean },
   ): Promise<Prepared | null> {
@@ -251,28 +293,27 @@ export function useExcelPreflight(store?: RevisionStore) {
     let deadline: number | undefined
     const reuseCached = Boolean(options?.reuseCached)
     for (const [index, node] of nodes.entries()) {
-      const dataset = datasets.find((d) => d.id === node.config.dataset_id && !d.person_related)
-      if (!dataset) throw new Error('请重新选择已获授权的非涉人数据集模板')
+      const expectedColumns = excelColumnsOf(node)
+      if (!expectedColumns || Object.keys(expectedColumns).length === 0) {
+        throw new Error('请先为表格输入节点选择本地 .xlsx / .csv 文件')
+      }
       if (deadline !== undefined && Date.now() >= deadline) {
-        throw new PreflightError('首个 Excel 凭据已过期，请重新发起运行。')
+        throw new PreflightError('首个表格凭据已过期，请重新发起运行。')
       }
       const existing = cacheRef.current[node.id]
-      const validCached =
-        existing && existing.datasetId === dataset.id && existing.datasetVersion === dataset.version
-          ? existing
-          : undefined
+      const validCached = existing && columnsMatch(existing, expectedColumns) ? existing : undefined
       if (existing && !validCached) clearNode(node.id)
 
       let result: TicketResult | null = null
       let fallbackError: string | undefined
       if (reuseCached && validCached) {
         try {
-          result = await inspectCachedSilently(run, dataset, validCached)
+          result = await inspectCachedSilently(run, validCached)
         } catch (cause) {
           fallbackError =
             cause instanceof ApiError || cause instanceof PreflightError
               ? cause.message
-              : '无法核对缓存的 Excel 文件，请重新确认或更换文件。'
+              : '无法核对缓存的表格文件，请重新确认或更换文件。'
         }
       }
 
@@ -283,7 +324,7 @@ export function useExcelPreflight(store?: RevisionStore) {
             run,
             node: node.id,
             nodeLabel: nodeDisplayName(plan, node.id, specs),
-            dataset,
+            expectedColumns,
             index,
             total: nodes.length,
             deadline,
@@ -309,12 +350,13 @@ export function useExcelPreflight(store?: RevisionStore) {
       )
         return null
       if (deadline === undefined) deadline = result.issuedAt + TICKET_TTL_MS
-      else if (Date.now() >= deadline) throw new PreflightError('首个 Excel 凭据已过期，请重新发起运行。')
+      else if (Date.now() >= deadline) throw new PreflightError('首个表格凭据已过期，请重新发起运行。')
       setNodeCache(node.id, result.binding)
       inputs[node.id] = result.ticket
     }
     return { run_id: run, excel_inputs: inputs }
   }
+
   return {
     prepare,
     configureNode,
@@ -352,7 +394,7 @@ function WorkbookDialog({
   run,
   node,
   nodeLabel,
-  dataset,
+  expectedColumns,
   index,
   total,
   deadline,
@@ -366,7 +408,7 @@ function WorkbookDialog({
   const [sheet, setSheet] = useState(initialBinding?.sheet ?? '')
   const [header, setHeader] = useState<number | null>(initialBinding?.header ?? 1)
   const [headerEnd, setHeaderEnd] = useState<number | null>(initialBinding?.headerEnd ?? initialBinding?.header ?? 1)
-  const [headerSeparator, setHeaderSeparator] = useState(initialBinding?.headerSeparator ?? ' / ')
+  const [headerSeparator, setHeaderSeparator] = useState(initialBinding?.headerSeparator ?? '_')
   const [dataStart, setDataStart] = useState<number | null>(initialBinding?.dataStart ?? null)
   const [skipTailRows, setSkipTailRows] = useState<number | null>(initialBinding?.skipTailRows ?? 0)
   const [fillMergedCells, setFillMergedCells] = useState(initialBinding?.fillMergedCells ?? true)
@@ -384,8 +426,21 @@ function WorkbookDialog({
     ),
   )
 
-  const [columns, setColumns] = useState<string[]>(initialBinding?.columns ?? [])
-  const [headers, setHeaders] = useState<string[]>(initialBinding?.headers ?? [])
+  const [columns, setColumns] = useState<string[]>([])
+  const [headers, setHeaders] = useState<string[]>([])
+  const [editableColumns, setEditableColumns] = useState<EditableColumn[]>(() =>
+    initialBinding
+      ? initialBinding.selectedColumns.map((col) => ({
+          index: col.index,
+          letter: String(col.index),
+          header: col.name,
+          included: true,
+          name: col.name,
+          kind: col.kind,
+          dataType: col.kind === 'measure' ? '数值' : '文本',
+        }))
+      : [],
+  )
   const [grid, setGrid] = useState<ExcelGridRow[]>([])
   const [mergedSpans, setMergedSpans] = useState<ExcelMergedSpan[]>([])
   const [detectedFormat, setDetectedFormat] = useState<'xlsx' | 'csv'>('xlsx')
@@ -393,9 +448,6 @@ function WorkbookDialog({
   const [headerWarning, setHeaderWarning] = useState<string | null>(null)
   const [structureDirty, setStructureDirty] = useState(false)
 
-  const [department, setDepartment] = useState<number | undefined>(initialBinding?.department)
-  const [mode, setMode] = useState<InspectAnalysisExcelBody['department_mode']>(initialBinding?.departmentMode)
-  const [mapping, setMapping] = useState<Record<string, number>>(initialBinding?.mapping ?? {})
   const [preview, setPreview] = useState<{ data: ExcelPreview; issuedAt: number }>()
   const [deadlineExpired, setDeadlineExpired] = useState(false)
   const [nowTs, setNowTs] = useState(() => Date.now())
@@ -426,8 +478,8 @@ function WorkbookDialog({
       ? null
       : `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`
 
-  const currentStep = preview ? 4 : columns.length ? (department !== undefined && mode ? 3 : 2) : file ? 2 : 1
-  const steps = ['选择文件', '表头与结构', '字段映射', '核对预览'] as const
+  const currentStep = preview ? 3 : editableColumns.length > 0 ? 2 : 1
+  const steps = ['选择文件与表头', '确认列结构', '核对预览'] as const
 
   useEffect(() => {
     if (deadline === undefined) return
@@ -435,7 +487,7 @@ function WorkbookDialog({
     const timer = window.setTimeout(() => {
       setDeadlineExpired(true)
       setPreview(undefined)
-      fail('首个 Excel 凭据已过期，请取消后重新发起运行。')
+      fail('首个表格凭据已过期，请取消后重新发起运行。')
     }, remaining)
     return () => {
       window.clearTimeout(timer)
@@ -454,40 +506,44 @@ function WorkbookDialog({
     }
   }, [preview, deadline])
 
-  const fields = Object.keys(dataset.columns)
-  const ready = department && mode && fields.every((field) => mapping[field]) && !headerWarning && !structureDirty
-  const duplicate = Boolean(
-    department &&
-    fields.every((field) => mapping[field]) &&
-    new Set([department, ...Object.values(mapping)]).size !== fields.length + 1,
-  )
-  const options = columns.map((colLetter, i) => {
-    const label = headers[i]?.trim()
-    return {
-      value: String(i + 1),
-      label: label ? `${colLetter} · ${label}` : `${colLetter} 列`,
-    }
-  })
+  const chosenColumns = editableColumns.filter((c) => c.included)
+  const invalidNameCol = chosenColumns.find((c) => !FIELD_NAME_RE.test(c.name.trim()))
+  const duplicateNames = new Set(chosenColumns.map((c) => c.name.trim())).size !== chosenColumns.length
+  const missingExpected =
+    dialogMode === 'run' && expectedColumns
+      ? Object.entries(expectedColumns).filter(
+          ([name, kind]) => !chosenColumns.some((c) => c.name.trim() === name && c.kind === kind),
+        )
+      : []
+  const extraExpected =
+    dialogMode === 'run' && expectedColumns ? chosenColumns.filter((c) => !(c.name.trim() in expectedColumns)) : []
 
-  const clearMapping = () => {
+  const columnsReady =
+    chosenColumns.length > 0 &&
+    !invalidNameCol &&
+    !duplicateNames &&
+    !headerWarning &&
+    !structureDirty &&
+    missingExpected.length === 0 &&
+    extraExpected.length === 0
+
+  const clearStructure = () => {
     fail('')
     setPreview(undefined)
     setColumns([])
     setHeaders([])
+    setEditableColumns([])
     setGrid([])
     setMergedSpans([])
     setHeaderWarning(null)
     setTotalRows(0)
     setStructureDirty(false)
-    setMapping({})
-    setDepartment(undefined)
-    setMode(undefined)
   }
 
   const markStructureChanged = () => {
     fail('')
     setPreview(undefined)
-    if (columns.length > 0) setStructureDirty(true)
+    if (editableColumns.length > 0 || grid.length > 0) setStructureDirty(true)
   }
 
   const currentStructure = (overrides?: Partial<Parameters<typeof buildStructurePayload>[0]>) =>
@@ -516,15 +572,13 @@ function WorkbookDialog({
         {
           run_id: run,
           node_id: node,
-          dataset_id: dataset.id,
-          version: dataset.version,
           xlsx,
           ...params,
         },
         { signal, cache: 'no-store' },
       )
       if (signal.aborted) return
-      if (response.status !== 200) throw new Error('无法核对工作簿')
+      if (response.status !== 200) throw new Error('无法解析表格文件')
       const data = response.data
       if (data.detected_format === 'csv' || data.detected_format === 'xlsx') {
         setDetectedFormat(data.detected_format)
@@ -534,26 +588,53 @@ function WorkbookDialog({
         if (!first) throw new PreflightError('没有可见的工作表')
         setSheets(data.sheets)
         setSheet(first)
-      } else if (!params.mapping) {
+        // 选中文件后自动立即读取首张工作表的表头与前 15 行预览网格，省去一次多余点击
+        const detail = await inspectAnalysisExcel(
+          {
+            run_id: run,
+            node_id: node,
+            xlsx,
+            ...currentStructure({ sheet: first, header: 1, headerEnd: 1, dataStart: undefined }),
+          },
+          { signal, cache: 'no-store' },
+        )
+        if (controller.current.signal !== signal || controller.current.signal.aborted) return
+        if (detail.status !== 200) throw new Error('无法读取表格结构')
+        const d = detail.data
+        if (d.detected_format === 'csv' || d.detected_format === 'xlsx') {
+          setDetectedFormat(d.detected_format)
+        }
+        setColumns(d.columns)
+        setHeaders(d.headers ?? [])
+        setEditableColumns(
+          suggestionsToEditable(d.suggested_columns ?? [], dialogMode === 'run' ? expectedColumns : undefined),
+        )
+        setGrid(d.grid ?? [])
+        setMergedSpans(d.merged_spans ?? [])
+        setTotalRows(d.total_rows ?? 0)
+        setHeaderWarning(d.header_warning ?? null)
+        setStructureDirty(false)
+      } else if (!params.selected_columns?.length) {
         if (!data.columns.length) {
           throw new PreflightError('当前表头行未读取到有效列，请调整表头行号后重试。')
         }
         setColumns(data.columns)
         setHeaders(data.headers ?? [])
+        setEditableColumns(
+          suggestionsToEditable(data.suggested_columns ?? [], dialogMode === 'run' ? expectedColumns : undefined),
+        )
         setGrid(data.grid ?? [])
         setMergedSpans(data.merged_spans ?? [])
         setTotalRows(data.total_rows ?? 0)
         setHeaderWarning(data.header_warning ?? null)
         setStructureDirty(false)
-        setDepartment(data.department ?? undefined)
-        setMapping(data.suggested)
       } else if (data.ticket) {
         if (data.columns.length) setColumns(data.columns)
         if (data.headers?.length) setHeaders(data.headers)
         setTotalRows(data.total_rows ?? data.count ?? 0)
         setHeaderWarning(null)
         setStructureDirty(false)
-        setPreview({ data, issuedAt: Date.now() })
+        setPreview({ data, issuedAt: nowMs() })
       } else {
         throw new PreflightError('缺少本次运行凭据')
       }
@@ -572,7 +653,7 @@ function WorkbookDialog({
   function pick(files: FileList | null) {
     const selected = files?.[0]
     if (!selected) return
-    clearMapping()
+    clearStructure()
     setSheets([])
     setSheet('')
     setHeader(1)
@@ -603,18 +684,26 @@ function WorkbookDialog({
     setFillMergedCells(reusableBinding.fillMergedCells)
     setIgnoreHidden(reusableBinding.ignoreHidden)
     setFormulaErrorsAsNull(reusableBinding.formulaErrorsAsNull)
-    setColumns(reusableBinding.columns)
-    setHeaders(reusableBinding.headers)
-    setDepartment(reusableBinding.department)
-    setMode(reusableBinding.departmentMode)
-    setMapping(reusableBinding.mapping)
+    setEditableColumns(
+      reusableBinding.selectedColumns.map((col) => ({
+        index: col.index,
+        letter: String(col.index),
+        header: col.name,
+        included: true,
+        name: col.name,
+        kind: col.kind,
+        dataType: col.kind === 'measure' ? '数值' : '文本',
+      })),
+    )
     setStructureDirty(false)
     setHeaderWarning(null)
     void inspect(reusableBinding.file, {
       ...buildStructurePayload(reusableBinding),
-      department: reusableBinding.department,
-      department_mode: reusableBinding.departmentMode,
-      mapping: reusableBinding.mapping,
+      selected_columns: reusableBinding.selectedColumns.map((col) => ({
+        index: col.index,
+        name: col.name,
+        kind: col.kind,
+      })),
     })
   }
 
@@ -626,14 +715,12 @@ function WorkbookDialog({
 
   const submit = () => {
     if (busy || deadlineExpired || !file || !header || !sheet) return
-    if (preview?.data.ticket && department !== undefined && mode && !structureDirty) {
+    if (preview?.data.ticket && !structureDirty) {
       finish({
         ticket: preview.data.ticket,
         issuedAt: preview.issuedAt,
         binding: {
           nodeId: node,
-          datasetId: dataset.id,
-          datasetVersion: dataset.version,
           file,
           sheet,
           header: effectiveHeader,
@@ -644,31 +731,34 @@ function WorkbookDialog({
           fillMergedCells,
           ignoreHidden,
           formulaErrorsAsNull,
-          columns,
-          headers,
-          department,
-          departmentMode: mode,
-          mapping,
+          selectedColumns: chosenColumns.map((col) => ({
+            index: col.index,
+            name: col.name.trim(),
+            kind: col.kind,
+          })),
         },
       })
-    } else if (!columns.length || structureDirty) {
+    } else if (!editableColumns.length || structureDirty) {
       void inspect(file, currentStructure())
     } else {
       void inspect(file, {
         ...currentStructure(),
-        mapping,
-        department,
-        department_mode: mode,
+        selected_columns: chosenColumns.map((col) => ({
+          index: col.index,
+          name: col.name.trim(),
+          kind: col.kind,
+        })),
       })
     }
   }
 
   const hasMultiRowHeader = effectiveHeaderEnd > effectiveHeader
+  const previewFieldNames = chosenColumns.map((c) => c.name.trim())
 
   return (
     <Dialog
       large
-      title={`表格文件输入 · ${dataset.name}`}
+      title={`本地表格输入 · ${nodeLabel}`}
       close={() => {
         controller.current?.abort()
         finish(null)
@@ -680,21 +770,21 @@ function WorkbookDialog({
             : index + 1 === total
               ? '确认并运行'
               : '确认并选择下一份'
-          : !columns.length || structureDirty
+          : !editableColumns.length || structureDirty
             ? '读取表头'
             : '核对并预览'
       }
       disabled={
-        busy || deadlineExpired || !sheet || !header || (!!columns.length && !structureDirty && (!ready || duplicate))
+        busy || deadlineExpired || !sheet || !header || (editableColumns.length > 0 && !structureDirty && !columnsReady)
       }
       submit={submit}
       error={error}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary/50 px-3 py-2">
-        <ol aria-label="Excel 预检进度" className="flex flex-wrap items-center gap-2 text-xs">
+        <ol aria-label="表格预检进度" className="flex flex-wrap items-center gap-2 text-xs">
           {steps.map((stepLabel, stepIdx) => {
             const stepNo = stepIdx + 1
-            const done = stepNo < currentStep || (stepNo === 4 && Boolean(preview))
+            const done = stepNo < currentStep || (stepNo === 3 && Boolean(preview))
             const active = stepNo === currentStep
             return (
               <li key={stepLabel} className="flex items-center gap-1.5">
@@ -732,10 +822,9 @@ function WorkbookDialog({
           节点 {nodeLabel} · 第 {formatNumber(index + 1)} 份，共 {formatNumber(total)} 份
         </p>
         <p>
-          仅限非涉人数据，文件仅用于本次运行。支持不超过 2 MiB 的 .xlsx、.csv 或
-          .tsv（兼容超链接文本、公式静态值、多行合并表头与合并单元格，不支持宏或加密文件）。
+          直接读取本地 .xlsx、.csv 或 .tsv（不超过 2
+          MiB，自动识别中英文字段名、超链接纯文本、公式静态值、多行合并表头与合并单元格）。文件仅暂存于浏览器内存，服务端零落盘。
         </p>
-        <p>每行须填写部门编号、授权范围内唯一名称或完整路径，整列使用同一种格式（自动去除首尾空白）。</p>
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -766,8 +855,10 @@ function WorkbookDialog({
               options={sheets.map((label) => ({ label, value: label }))}
               disabled={busy}
               onChange={(value) => {
-                clearMapping()
+                clearStructure()
                 setSheet(value)
+                if (file)
+                  void inspect(file, currentStructure({ sheet: value, header: 1, headerEnd: 1, dataStart: undefined }))
               }}
             />
             <ProNumberInput
@@ -808,7 +899,7 @@ function WorkbookDialog({
               {advancedOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
               高级表结构设置（数据起始行、跳过末尾合计行、合并单元格与隐藏行列）
             </button>
-            {columns.length > 0 && structureDirty && (
+            {structureDirty && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -853,10 +944,9 @@ function WorkbookDialog({
                     label="多行表头拼接符"
                     value={headerSeparator}
                     options={[
-                      { value: ' / ', label: '斜杠（ / ）' },
                       { value: '_', label: '下划线（_）' },
+                      { value: ' / ', label: '斜杠（ / ）' },
                       { value: '-', label: '短横线（-）' },
-                      { value: ' ', label: '空格' },
                     ]}
                     disabled={busy}
                     onChange={(value) => {
@@ -919,7 +1009,7 @@ function WorkbookDialog({
             </span>
             <span>点击行号可快速设为表头起始行</span>
           </div>
-          <div className="max-h-52 overflow-auto rounded-md border border-separator bg-surface">
+          <div className="max-h-48 overflow-auto rounded-md border border-separator bg-surface">
             <table className="w-full border-collapse text-start text-xs tabular-nums" aria-label="原始表结构预览">
               <thead className="sticky top-0 z-10 bg-surface-secondary">
                 <tr>
@@ -1001,65 +1091,122 @@ function WorkbookDialog({
         </div>
       )}
 
-      {!!columns.length && (
-        <>
-          <p className="text-xs text-muted">
-            已识别表头名称与列字母。只精确匹配你有权限的部门，名称须在授权范围内唯一；未映射列不参与运行。
-          </p>
-          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-            <ProSelect
-              label="部门列"
-              value={String(department ?? '')}
-              options={options}
-              disabled={busy}
-              onChange={(value) => {
-                fail('')
-                setPreview(undefined)
-                setDepartment(Number(value))
-              }}
-            />
-            <ProSelect
-              label="部门匹配方式"
-              value={mode ?? ''}
-              options={[
-                { value: 'uuid', label: '部门编号（UUID）' },
-                { value: 'name', label: '唯一部门名称' },
-                { value: 'path', label: '完整部门路径' },
-              ]}
-              disabled={busy}
-              onChange={(value) => {
-                if (value !== 'uuid' && value !== 'name' && value !== 'path') return
-                fail('')
-                setPreview(undefined)
-                setMode(value)
-              }}
-            />
-            {fields.map((field) => (
-              <ProSelect
-                key={field}
-                label={`${field} · ${dataset.columns[field] === 'measure' ? '度量' : '维度'}`}
-                value={String(mapping[field] ?? '')}
-                options={options}
-                disabled={busy}
-                onChange={(value) => {
-                  fail('')
-                  setPreview(undefined)
-                  setMapping({ ...mapping, [field]: Number(value) })
-                }}
-              />
-            ))}
+      {editableColumns.length > 0 && !preview && (
+        <div className="grid gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-foreground">
+              确认保留列与字段类型（已选 {formatNumber(chosenColumns.length)} / {formatNumber(editableColumns.length)}{' '}
+              列）
+            </span>
+            <span className="text-muted">直接支持中英文字段名，可按需取消勾选或调整维度/度量</span>
           </div>
-          {mode === 'path' && (
-            <p className="text-xs text-muted">
-              从根部门开始，用 / 分隔各级，如「总部/华东区/销售部」。各级都须有权限，名称含 / 时请改用部门编号。
-            </p>
-          )}
-          {duplicate && (
+          <div className="max-h-56 overflow-auto rounded-md border border-separator bg-surface">
+            <table className="w-full border-collapse text-start text-xs" aria-label="列结构配置">
+              <thead className="sticky top-0 z-10 bg-surface-secondary text-muted">
+                <tr>
+                  <th scope="col" className="w-12 border-b border-separator px-2 py-1.5 text-start">
+                    保留
+                  </th>
+                  <th scope="col" className="border-b border-separator px-2 py-1.5 text-start">
+                    原表列
+                  </th>
+                  <th scope="col" className="border-b border-separator px-2 py-1.5 text-start">
+                    输出字段名（中英文）
+                  </th>
+                  <th scope="col" className="w-32 border-b border-separator px-2 py-1.5 text-start">
+                    字段分类
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {editableColumns.map((col) => (
+                  <tr key={col.index} className="border-t border-separator">
+                    <td className="px-2 py-1.5">
+                      <ProCheckbox
+                        aria-label={`保留列 ${col.header || col.letter}`}
+                        checked={col.included}
+                        disabled={busy}
+                        onChange={(checked) => {
+                          fail('')
+                          setPreview(undefined)
+                          setEditableColumns((prev) =>
+                            prev.map((item) => (item.index === col.index ? { ...item, included: checked } : item)),
+                          )
+                        }}
+                      />
+                    </td>
+                    <td className="max-w-40 truncate px-2 py-1.5 text-muted" title={`${col.letter} · ${col.header}`}>
+                      <span className="me-1 font-mono">{col.letter}</span>
+                      <span>{col.header || '（空表头）'}</span>
+                    </td>
+                    <td className="px-2 py-1">
+                      <Input
+                        aria-label={`第 ${formatNumber(col.index)} 列字段名`}
+                        value={col.name}
+                        disabled={busy || !col.included}
+                        maxLength={63}
+                        className="h-7 text-xs"
+                        onChange={(e) => {
+                          const nextName = e.target.value
+                          fail('')
+                          setPreview(undefined)
+                          setEditableColumns((prev) =>
+                            prev.map((item) => (item.index === col.index ? { ...item, name: nextName } : item)),
+                          )
+                        }}
+                      />
+                    </td>
+                    <td className="px-2 py-1">
+                      <ProSelect
+                        aria-label={`第 ${formatNumber(col.index)} 列分类`}
+                        value={col.kind}
+                        disabled={busy || !col.included}
+                        options={[
+                          { value: 'dimension', label: '维度（文本）' },
+                          { value: 'measure', label: '度量（数值）' },
+                        ]}
+                        onChange={(value) => {
+                          if (value !== 'dimension' && value !== 'measure') return
+                          fail('')
+                          setPreview(undefined)
+                          setEditableColumns((prev) =>
+                            prev.map((item) => (item.index === col.index ? { ...item, kind: value } : item)),
+                          )
+                        }}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {chosenColumns.length === 0 && (
             <p role="alert" className="text-xs text-danger">
-              部门和各字段需要使用不同的列。
+              请至少保留一列。
             </p>
           )}
-        </>
+          {invalidNameCol && (
+            <p role="alert" className="text-xs text-danger">
+              字段名「{invalidNameCol.name}」无效：须以中文字或英文字母开头，仅可包含中英文、数字和下划线。
+            </p>
+          )}
+          {duplicateNames && (
+            <p role="alert" className="text-xs text-danger">
+              保留列的输出字段名不能重复，请修改重名列。
+            </p>
+          )}
+          {missingExpected.length > 0 && (
+            <p role="alert" className="text-xs text-danger">
+              当前画布需要以下字段及类型：
+              {missingExpected.map(([k, t]) => `${k}（${t === 'measure' ? '度量' : '维度'}）`).join('、')}。
+            </p>
+          )}
+          {extraExpected.length > 0 && (
+            <p role="alert" className="text-xs text-danger">
+              正式运行需与画布已保存列结构一致，请取消勾选多余列：{extraExpected.map((c) => c.name).join('、')}。
+            </p>
+          )}
+        </div>
       )}
 
       {busy && <p role="status">正在核对表格文件…</p>}
@@ -1074,7 +1221,7 @@ function WorkbookDialog({
             <table className="w-full text-start text-sm tabular-nums" aria-label="授权数据预览">
               <thead className="bg-surface-secondary">
                 <tr>
-                  {fields.map((field) => (
+                  {previewFieldNames.map((field) => (
                     <th scope="col" key={field} className="p-2 text-start whitespace-nowrap">
                       {field}
                       {preview.data.types?.[field] ? ` · ${formatDataType(preview.data.types[field])}` : ''}
@@ -1085,7 +1232,7 @@ function WorkbookDialog({
               <tbody>
                 {preview.data.rows?.map((row, i) => (
                   <tr key={i} className="border-t border-separator">
-                    {fields.map((field) => {
+                    {previewFieldNames.map((field) => {
                       const value = row[field]
                       return (
                         <td className="max-w-60 truncate p-2" key={field}>

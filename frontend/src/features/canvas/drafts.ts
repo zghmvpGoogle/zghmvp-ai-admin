@@ -16,7 +16,6 @@ import {
   canonical,
   inspectPlanIntegrity,
   isDatabaseInput,
-  isSource,
   issueList,
   type createWorkspace,
   type Draft,
@@ -42,7 +41,7 @@ export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem
   const { plan, parameters } = current
   const selected: Versions = {}
   for (const node of plan.nodes) {
-    if (!isSource(node) || !node.config.dataset_id) continue
+    if (node.type !== 'dataset' || !node.config.dataset_id) continue
     const id = node.config.dataset_id
     const version = versions[id]
     if (version === undefined) throw new Error('草稿依赖的数据集不可用，请重新打开')

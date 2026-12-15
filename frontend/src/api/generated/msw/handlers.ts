@@ -3477,10 +3477,10 @@ export const responseExamples = {
           {
             "config_version": 1,
             "id": "root",
+            "type": "dataset",
             "config": {
               "dataset_id": "00000000-0000-4000-8000-000000000002"
-            },
-            "type": "dataset"
+            }
           }
         ]
       },
@@ -5203,17 +5203,16 @@ export const responseExamples = {
   "inspectAnalysisExcel": {
     "200": {
       "sheets": [
-        "部门"
+        "Sheet1"
       ],
       "columns": [],
       "headers": [],
+      "suggested_columns": [],
       "total_rows": 0,
       "detected_format": "xlsx",
       "header_warning": null,
       "grid": [],
       "merged_spans": [],
-      "suggested": {},
-      "department": null,
       "types": {},
       "rows": [],
       "count": 0,
@@ -5430,7 +5429,7 @@ export const responseExamples = {
         {
           "label": "Excel 输入",
           "category": "数据来源",
-          "description": "选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+          "description": "直接选择本地 .xlsx / .csv / .tsv 文件，自动识别中英文字段名与多行表头",
           "icon": "database",
           "privacy": "source",
           "transform": "identity",
@@ -5455,17 +5454,27 @@ export const responseExamples = {
           "config_schema": {
             "additionalProperties": false,
             "properties": {
-              "dataset_id": {
-                "format": "uuid",
-                "title": "数据集",
-                "type": "string",
-                "x-widget": "dataset"
+              "columns": {
+                "maxProperties": 64,
+                "minProperties": 1,
+                "patternProperties": {
+                  "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                    "enum": [
+                      "dimension",
+                      "measure"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "title": "表格列结构",
+                "type": "object",
+                "x-widget": "excel_columns"
               }
             },
             "required": [
-              "dataset_id"
+              "columns"
             ],
-            "title": "DatasetConfig",
+            "title": "ExcelConfig",
             "type": "object"
           },
           "can_add": true
@@ -5525,7 +5534,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "column": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "筛选列",
                 "type": "string",
                 "x-port": "main",
@@ -5660,7 +5669,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "column": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "筛选列",
                 "type": "string",
                 "x-port": "main",
@@ -5777,7 +5786,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "left_key": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "左表匹配列",
                 "type": "string",
                 "x-port": "left",
@@ -5785,7 +5794,7 @@ export const responseExamples = {
                 "x-widget": "column"
               },
               "right_key": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "右表唯一键",
                 "type": "string",
                 "x-port": "right",
@@ -5901,7 +5910,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "left_key": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "左表匹配列",
                 "type": "string",
                 "x-port": "left",
@@ -5909,7 +5918,7 @@ export const responseExamples = {
                 "x-widget": "column"
               },
               "right_key": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "右表唯一键",
                 "type": "string",
                 "x-port": "right",
@@ -5988,7 +5997,7 @@ export const responseExamples = {
                   "column": {
                     "anyOf": [
                       {
-                        "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                        "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                         "type": "string"
                       },
                       {
@@ -6012,7 +6021,7 @@ export const responseExamples = {
                     "x-widget": "column"
                   },
                   "alias": {
-                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                     "title": "输出列名",
                     "type": "string",
                     "x-initial": "total"
@@ -6030,7 +6039,7 @@ export const responseExamples = {
             "properties": {
               "groups": {
                 "items": {
-                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                   "type": "string"
                 },
                 "maxItems": 8,
@@ -6115,7 +6124,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "numerator": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "分子",
                 "type": "string",
                 "x-port": "main",
@@ -6123,7 +6132,7 @@ export const responseExamples = {
                 "x-widget": "column"
               },
               "denominator": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "分母",
                 "type": "string",
                 "x-index": 1,
@@ -6132,7 +6141,7 @@ export const responseExamples = {
                 "x-widget": "column"
               },
               "alias": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "比值列名",
                 "type": "string",
                 "x-initial": "ratio"
@@ -6188,8 +6197,8 @@ export const responseExamples = {
                 "maxProperties": 64,
                 "minProperties": 1,
                 "patternProperties": {
-                  "^[a-z][a-z0-9_]{0,62}$": {
-                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                     "type": "string"
                   }
                 },
@@ -6244,7 +6253,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "column": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "排序列",
                 "type": "string",
                 "x-port": "main",
@@ -6302,7 +6311,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "column": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "处理列",
                 "type": "string",
                 "x-port": "main",
@@ -6369,7 +6378,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "column": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "处理列",
                 "type": "string",
                 "x-port": "main",
@@ -6456,7 +6465,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "column": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "处理列",
                 "type": "string",
                 "x-port": "main",
@@ -6526,7 +6535,7 @@ export const responseExamples = {
             "properties": {
               "keys": {
                 "items": {
-                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                   "type": "string"
                 },
                 "maxItems": 64,
@@ -6583,7 +6592,7 @@ export const responseExamples = {
             "properties": {
               "keys": {
                 "items": {
-                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                   "type": "string"
                 },
                 "maxItems": 64,
@@ -6594,7 +6603,7 @@ export const responseExamples = {
                 "x-widget": "columns"
               },
               "order_by": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "优先排序列",
                 "type": "string",
                 "x-port": "main",
@@ -6652,7 +6661,7 @@ export const responseExamples = {
             "additionalProperties": false,
             "properties": {
               "alias": {
-                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                 "title": "新列名称",
                 "type": "string",
                 "x-initial": "calculated"
@@ -6727,7 +6736,7 @@ export const responseExamples = {
                 "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
                 "maxLength": 8192,
                 "minLength": 1,
-                "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
+                "pattern": "^[a-zA-Z0-9_\\u4e00-\\u9fff\"(),* \\t\\r\\n]+$",
                 "title": "SQL 查询",
                 "type": "string",
                 "x-initial": "SELECT count(*) FROM dataset",
@@ -6806,7 +6815,7 @@ export const responseExamples = {
               },
               "groups": {
                 "items": {
-                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                   "type": "string"
                 },
                 "maxItems": 8,
@@ -6944,7 +6953,7 @@ export const responseExamples = {
               "axis": {
                 "anyOf": [
                   {
-                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                     "type": "string"
                   },
                   {
@@ -6959,7 +6968,7 @@ export const responseExamples = {
               },
               "measures": {
                 "items": {
-                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                   "type": "string"
                 },
                 "maxItems": 32,

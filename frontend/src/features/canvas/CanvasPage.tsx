@@ -47,6 +47,7 @@ import {
   describeIssue,
   draftIssues,
   duplicateNodes,
+  excelColumnsOf,
   formatAnalysisActionError,
   inspectPlanIntegrity,
   isDatabaseInput,
@@ -61,8 +62,10 @@ import {
   runPorts,
   safeAncestors,
   savedPythonPending,
+  sourceConfigured,
   structure,
   unconfigured,
+  updateNode,
   validateDraft,
   type Step,
 } from './model'
@@ -297,8 +300,13 @@ export function CanvasPage({
   const roots = plan.nodes.filter(isSource)
   const connectedRoot = safeAncestors(plan, selected).find(isSource)
   const root = connectedRoot ?? roots[0]
-  const dataset = datasets.find((d) => d.id === root?.config.dataset_id)
-  const hasPerson = roots.some((n) => datasets.some((d) => d.id === n.config.dataset_id && d.person_related))
+  const dataset = root?.type === 'dataset' ? datasets.find((d) => d.id === root.config.dataset_id) : undefined
+  const hasReadySource = roots.some((n) =>
+    n.type === 'excel' ? sourceConfigured(n) : datasets.some((d) => d.id === n.config.dataset_id),
+  )
+  const hasPerson = roots.some(
+    (n) => n.type === 'dataset' && datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+  )
   const hasDatabaseInput = plan.nodes.some(isDatabaseInput)
   const dirty = isDraftDirty(current, saved)
   const editable =
@@ -315,7 +323,9 @@ export function CanvasPage({
       query.data?.status === 200 ? Object.fromEntries(query.data.data.items.map((d) => [d.id, d.version])) : undefined,
     [query.data],
   )
-  const versions = roots.every((n) => !n.config.dataset_id || catalogueVersions?.[n.config.dataset_id] !== undefined)
+  const versions = roots.every(
+    (n) => n.type !== 'dataset' || !n.config.dataset_id || catalogueVersions?.[n.config.dataset_id] !== undefined,
+  )
     ? catalogueVersions
     : undefined
 
@@ -702,7 +712,7 @@ export function CanvasPage({
   const blocked =
     !!hint ||
     !versions ||
-    !dataset ||
+    !hasReadySource ||
     !!pending.length ||
     busy ||
     execution.cancelling ||
@@ -751,8 +761,8 @@ export function CanvasPage({
                       ? describeIssue(plan, specs, problems[0])
                       : anyChangedCode
                         ? '代码或上游已变更，请先保存并确认'
-                        : !versions || !dataset
-                          ? '依赖的数据集尚未就绪'
+                        : !versions || !hasReadySource
+                          ? '请先选择数据集或挂载本地表格文件'
                           : validationError
                             ? '列结构校验未通过，请先检查节点配置'
                             : busy
@@ -1121,14 +1131,22 @@ export function CanvasPage({
       {roots.length > 0 && (
         <div className="grid gap-0.5">
           {roots.map((entry) => {
-            const item = datasets.find((d) => d.id === entry.config.dataset_id)
+            const item = entry.type === 'dataset' ? datasets.find((d) => d.id === entry.config.dataset_id) : undefined
+            const excelCached = entry.type === 'excel' ? excel.cachedFiles[entry.id] : undefined
+            const excelCols = entry.type === 'excel' ? Object.keys(excelColumnsOf(entry) ?? {}).length : 0
             const entryLabel = isDatabaseInput(entry)
               ? '数据库外表 · 待选表'
-              : item?.name
-                ? `${entry.type === 'excel' ? 'Excel · ' : ''}${item.name}`
-                : unconfigured(entry)
-                  ? `${nodeDisplayName(plan, entry.id, specs)}（待选）`
-                  : '数据集不可用'
+              : entry.type === 'excel'
+                ? excelCached
+                  ? `Excel · ${excelCached.file.name}`
+                  : excelCols > 0
+                    ? `本地表格 · ${formatNumber(excelCols)} 列`
+                    : `${nodeDisplayName(plan, entry.id, specs)}（待选文件）`
+                : item?.name
+                  ? item.name
+                  : unconfigured(entry)
+                    ? `${nodeDisplayName(plan, entry.id, specs)}（待选）`
+                    : '数据集不可用'
             return (
               <Button
                 key={entry.id}
@@ -1627,25 +1645,30 @@ export function CanvasPage({
                   execute
                     ? {
                         cachedFiles: excel.cachedFiles,
-                        onConfigure: async (nodeId, targetDataset) => {
+                        onConfigure: async (nodeId) => {
                           try {
-                            const ok = await excel.configureNode(plan, nodeId, targetDataset, catalog)
-                            if (ok) {
+                            const columns = await excel.configureNode(plan, nodeId, catalog)
+                            if (columns) {
+                              const latestDraft = store.getState().current
+                              const currentNode = latestDraft.plan.nodes.find((n) => n.id === nodeId)
+                              if (currentNode && currentNode.type === 'excel' && editable) {
+                                edit(updateNode(latestDraft, { ...currentNode, config: { columns } }))
+                              }
                               const label = nodeDisplayName(plan, nodeId, specs)
-                              const notice = `已挂载测试文件到「${label}」，修改下游后点预览可自动实时查看`
+                              const notice = `已挂载本地表格到「${label}」（${formatNumber(Object.keys(columns).length)} 列），可直接连接下游节点并实时预览`
                               showToast(notice)
                               announce(notice)
                             }
                           } catch (err) {
-                            const message = err instanceof Error ? err.message : '无法打开 Excel 文件选择弹窗'
+                            const message = err instanceof Error ? err.message : '无法打开表格文件选择弹窗'
                             showToast(message)
                             announce(message)
                           }
                         },
                         onClear: (nodeId) => {
                           excel.clearNode(nodeId)
-                          showToast('已清除本页测试文件引用')
-                          announce('已清除本页测试文件引用')
+                          showToast('已清除本页表格文件引用')
+                          announce('已清除本页表格文件引用')
                         },
                         onPreview: blocked
                           ? undefined

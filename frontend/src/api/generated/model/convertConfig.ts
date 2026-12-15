@@ -8,7 +8,7 @@ import type { ConvertConfigDateFormat } from './convertConfigDateFormat';
 import type { ConvertConfigTarget } from './convertConfigTarget';
 
 export interface ConvertConfig {
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
+  /** @pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$ */
   column: string;
   target?: ConvertConfigTarget;
   date_format?: ConvertConfigDateFormat;

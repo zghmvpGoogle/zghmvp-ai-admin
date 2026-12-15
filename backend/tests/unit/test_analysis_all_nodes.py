@@ -22,11 +22,17 @@ from app.engine.analytics.execution import Execution
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.isolated_plan import run as run_isolated
 from app.engine.analytics.isolation import Job
-from app.engine.analytics.nodes import ExcelNode, Scalar, registry
+from app.engine.analytics.nodes import (
+    LOCAL_EXCEL_DEPARTMENT,
+    LOCAL_EXCEL_DOMAIN,
+    ExcelNode,
+    Scalar,
+    registry,
+)
 from app.engine.analytics.plan import Parameter, Plan, State
 from app.engine.analytics.sandbox import DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, View
-from app.modules.analysis.excel import Binding, Departments, consume, preview
-from app.modules.analysis.schemas import Classification, ExcelInspection
+from app.modules.analysis.excel import Binding, consume, preview, schema_digest
+from app.modules.analysis.schemas import Classification, ExcelInspection, ExcelSelectedColumn
 
 DOMAIN = uuid4()
 LIMITS = Limits(timeout_seconds=10, memory_mb=256, threads=1, threshold=5, max_rows=500)
@@ -110,18 +116,18 @@ def _rows(outputs: dict[Address, State], node_id: str, port: str = "output") -> 
     return outputs[node_id, port].visible(False).to_dicts()
 
 
-def _build_excel_view(template_id: UUID, node_id: str) -> View:
-    """用真实 Excel/WPS ZIP 目录项构建工作簿，走完 parse -> preview -> consume 全链路。"""
+def _build_excel_view(node_id: str) -> tuple[dict[str, Classification], View]:
+    """用真实 ZIP 目录项构建纯自由本地工作簿（原生中文字段，无部门列），走完 parse/preview/consume。"""
     book = Workbook()
     sheet = book.worksheets[0]
     sheet.title = "台账"
     # 包含尾部空列、文本首尾空白、日期字符串、待去重行和可填零数值
-    sheet.append(["部门名称", "project", "region", "biz_date", "amount", "bonus", None])
-    sheet.append(["销售一部", "  项目A ", "华东", "2026-01-15", 100, 10, None])
-    sheet.append(["销售一部", "项目A", "华东", "2026-01-15", 250, 20, None])  # 同键较高值，去重后应保留
-    sheet.append(["销售一部", " 项目B  ", "华东", "2026-02-20", 150, None, None])
-    sheet.append(["销售二部", "项目C", "华南", "2026-03-10", 300, 30, None])
-    sheet.append(["销售二部", "项目D", "华南", "2026-03-18", 80, 5, None])
+    sheet.append(["项目", "区域", "业务日期", "金额", "奖金", None])
+    sheet.append(["  项目A ", "华东", "2026-01-15", 100, 10, None])
+    sheet.append(["项目A", "华东", "2026-01-15", 250, 20, None])  # 同键较高值，去重后应保留
+    sheet.append([" 项目B  ", "华东", "2026-02-20", 150, None, None])
+    sheet.append(["项目C", "华南", "2026-03-10", 300, 30, None])
+    sheet.append(["项目D", "华南", "2026-03-18", 80, 5, None])
     raw = io.BytesIO()
     book.save(raw)
 
@@ -142,52 +148,48 @@ def _build_excel_view(template_id: UUID, node_id: str) -> View:
             dst.writestr(info, src.read(info))
 
     layout, raw_frame = parse(repacked.getvalue(), Selection(sheet="台账", header=1, rows=100))
-    assert layout.headers == ["部门名称", "project", "region", "biz_date", "amount", "bonus"]
+    assert layout.headers == ["项目", "区域", "业务日期", "金额", "奖金"]
 
     ctx = Mock(spec=TenantContext, tenant_id=uuid4(), employee_id=uuid4(), session_id=uuid4(), session_version=1)
     ctx.require_human_account_id.return_value = uuid4()
-    binding = Binding(uuid4(), node_id, template_id, 1)
     fields: dict[str, Classification] = {
-        "project": "dimension",
-        "region": "dimension",
-        "biz_date": "dimension",
-        "amount": "measure",
-        "bonus": "measure",
+        "项目": "dimension",
+        "区域": "dimension",
+        "业务日期": "dimension",
+        "金额": "measure",
+        "奖金": "measure",
     }
-    allowed = Departments(
-        pl.DataFrame(
-            [("dept_a", "销售一部", "总部/销售一部"), ("dept_b", "销售二部", "总部/销售二部")],
-            schema=["uuid", "name", "path"],
-            orient="row",
-        )
-    )
+    binding = Binding(uuid4(), node_id, schema_digest(fields))
     box = SecretBox(generate_encryption_key())
     now = datetime.now(UTC)
     payload = ExcelInspection(
         run_id=binding.run,
         node_id=node_id,
-        dataset_id=template_id,
-        version=1,
         xlsx="unused",
         sheet="台账",
-        department=1,
-        department_mode="name",
-        mapping={"project": 2, "region": 3, "biz_date": 4, "amount": 5, "bonus": 6},
+        selected_columns=[
+            ExcelSelectedColumn(index=1, name="项目", kind="dimension"),
+            ExcelSelectedColumn(index=2, name="区域", kind="dimension"),
+            ExcelSelectedColumn(index=3, name="业务日期", kind="dimension"),
+            ExcelSelectedColumn(index=4, name="金额", kind="measure"),
+            ExcelSelectedColumn(index=5, name="奖金", kind="measure"),
+        ],
     )
-    checked = preview(ctx, payload, fields, layout, raw_frame, allowed, box, lambda: now)
+    checked = preview(ctx, payload, layout, raw_frame, box, lambda: now)
     assert checked.ticket
     assert checked.count == 5
-    consumed = consume(ctx, binding, checked.ticket, fields, allowed, LIMITS, box, lambda: now)
-    return View(
+    consumed = consume(ctx, binding, checked.ticket, fields, LIMITS, box, lambda: now)
+    view = View(
         name="dataset",
         frame=consumed,
-        measures=frozenset({"amount", "bonus"}),
-        dimensions=("project", "region", "biz_date"),
+        measures=frozenset({"金额", "奖金"}),
+        dimensions=("项目", "区域", "业务日期"),
         person_key=None,
-        department_domain=DOMAIN,
+        department_domain=LOCAL_EXCEL_DOMAIN,
         department_identity=ROW_DEPARTMENT,
-        authorized_departments=SCOPE,
+        authorized_departments=frozenset({LOCAL_EXCEL_DEPARTMENT}),
     )
+    return fields, view
 
 
 def test_registry_coverage_is_complete() -> None:
@@ -198,178 +200,182 @@ def test_registry_coverage_is_complete() -> None:
 
 
 def test_non_personal_pipeline_covers_excel_processing_combine_calc_code_and_display() -> None:
-    """单张真实 DAG 端到端验证全部 20 种非涉人可用节点。"""
-    template_id = uuid4()
-    budget_id = uuid4()
-    excel_node = ExcelNode(type="excel", id="src_excel", config_version=1, config={"dataset_id": template_id})
-    excel_view = _build_excel_view(template_id, "src_excel")
+    """单张真实 DAG 端到端验证全部 20 种非涉人可用节点（含原生中文字段名全链路验证）。"""
+    excel_cols, excel_view = _build_excel_view("src_excel")
+    excel_node = ExcelNode(type="excel", id="src_excel", config_version=1, config={"columns": excel_cols})
+    budget_excel = ExcelNode(
+        type="excel",
+        id="src_budget",
+        config_version=1,
+        config={"columns": {"项目": "dimension", "预算": "measure"}},
+    )
 
     budget_view = View(
         name="dataset",
         frame=pl.DataFrame(
             {
-                "project": ["项目A", "项目B", "项目C", "项目D"],
-                "budget": [500.0, 200.0, 400.0, 100.0],
-                ROW_DEPARTMENT: ["dept_a", "dept_a", "dept_b", "dept_b"],
+                "项目": ["项目A", "项目B", "项目C", "项目D"],
+                "预算": [500.0, 200.0, 400.0, 100.0],
+                ROW_DEPARTMENT: [LOCAL_EXCEL_DEPARTMENT] * 4,
             }
         ),
-        measures=frozenset({"budget"}),
-        dimensions=("project",),
+        measures=frozenset({"预算"}),
+        dimensions=("项目",),
         person_key=None,
-        department_domain=DOMAIN,
+        department_domain=LOCAL_EXCEL_DOMAIN,
         department_identity=ROW_DEPARTMENT,
-        authorized_departments=SCOPE,
+        authorized_departments=frozenset({LOCAL_EXCEL_DEPARTMENT}),
     )
 
     nodes: list[dict[str, object]] = [
-        # 1. excel & 2. dataset
+        # 1. excel（双本地表格源，原生中文字段）
         excel_node.model_dump(mode="python"),
-        {"type": "dataset", "id": "src_budget", "config_version": 1, "config": {"dataset_id": budget_id}},
-        # 3. trim
-        {"type": "trim", "id": "n_trim", "config_version": 1, "config": {"column": "project", "side": "both"}},
-        # 4. convert_type
+        budget_excel.model_dump(mode="python"),
+        # 2. trim
+        {"type": "trim", "id": "n_trim", "config_version": 1, "config": {"column": "项目", "side": "both"}},
+        # 3. convert_type
         {
             "type": "convert_type",
             "id": "n_convert",
             "config_version": 1,
-            "config": {"column": "biz_date", "target": "date", "date_format": "iso"},
+            "config": {"column": "业务日期", "target": "date", "date_format": "iso"},
         },
-        # 5. missing_values
+        # 4. missing_values
         {
             "type": "missing_values",
             "id": "n_missing",
             "config_version": 1,
-            "config": {"column": "bonus", "action": "zero"},
+            "config": {"column": "奖金", "action": "zero"},
         },
-        # 6. deduplicate
+        # 5. deduplicate
         {
             "type": "deduplicate",
             "id": "n_dedup",
             "config_version": 1,
-            "config": {"keys": ["project"], "order_by": "amount", "descending": True},
+            "config": {"keys": ["项目"], "order_by": "金额", "descending": True},
         },
-        # 7. validate_unique
+        # 6. validate_unique
         {
             "type": "validate_unique",
             "id": "n_unique",
             "config_version": 1,
-            "config": {"keys": ["project"]},
+            "config": {"keys": ["项目"]},
         },
-        # 8. filter (数值字面量筛选：保留 amount >= 100，去掉 项目D=80)
+        # 7. filter (数值字面量筛选：保留 金额 >= 100，去掉 项目D=80)
         {
             "type": "filter",
             "id": "n_filter",
             "config_version": 1,
-            "config": {"column": "amount", "op": "ge", "value": 100},
+            "config": {"column": "金额", "op": "ge", "value": 100},
         },
-        # 9. split (按 amount >= 200 分流到 matched / unmatched)
+        # 8. split (按 金额 >= 200 分流到 matched / unmatched)
         {
             "type": "split",
             "id": "n_split",
             "config_version": 1,
-            "config": {"column": "amount", "op": "ge", "value": 200},
+            "config": {"column": "金额", "op": "ge", "value": 200},
         },
-        # 10. union (把 matched 与 unmatched 严格追加回全量)
+        # 9. union (把 matched 与 unmatched 严格追加回全量)
         {"type": "union", "id": "n_union", "config_version": 1, "config": {}},
-        # 11. join (同部门关联预算表)
+        # 10. join (两份本地表格关联预算表)
         {
             "type": "join",
             "id": "n_join",
             "config_version": 1,
-            "config": {"left_key": "project", "right_key": "project", "how": "inner"},
+            "config": {"left_key": "项目", "right_key": "项目", "how": "inner"},
         },
-        # 12. formula (计算实付总额)
+        # 11. formula (原生中文字段公式计算)
         {
             "type": "formula",
             "id": "n_formula",
             "config_version": 1,
-            "config": {"alias": "net_amount", "expression": "amount + bonus"},
+            "config": {"alias": "实付总额", "expression": "金额 + 奖金"},
         },
-        # 13. aggregate (按区域汇总)
+        # 12. aggregate (按中文区域汇总)
         {
             "type": "aggregate",
             "id": "n_agg",
             "config_version": 1,
             "config": {
-                "groups": ["region"],
+                "groups": ["区域"],
                 "measures": [
-                    {"op": "sum", "column": "net_amount", "alias": "total_net"},
-                    {"op": "sum", "column": "budget", "alias": "total_budget"},
-                    {"op": "count", "column": None, "alias": "item_count"},
-                    {"op": "avg", "column": "amount", "alias": "avg_amount"},
+                    {"op": "sum", "column": "实付总额", "alias": "实付合计"},
+                    {"op": "sum", "column": "预算", "alias": "预算合计"},
+                    {"op": "count", "column": None, "alias": "项目数"},
+                    {"op": "avg", "column": "金额", "alias": "平均金额"},
                 ],
                 "display": "table",
             },
         },
-        # 14. post_calc (计算执行比值)
+        # 13. post_calc (计算执行比值)
         {
             "type": "post_calc",
             "id": "n_ratio",
             "config_version": 1,
-            "config": {"numerator": "total_net", "denominator": "total_budget", "alias": "exec_ratio"},
+            "config": {"numerator": "实付合计", "denominator": "预算合计", "alias": "执行率"},
         },
-        # 15. select_rename (选列与改名)
+        # 14. select_rename (选列与改名)
         {
             "type": "select_rename",
             "id": "n_select",
             "config_version": 1,
             "config": {
                 "columns": {
-                    "region": "area",
-                    "total_net": "net_sum",
-                    "exec_ratio": "ratio",
-                    "item_count": "cnt",
+                    "区域": "大区",
+                    "实付合计": "实付汇总",
+                    "执行率": "达成比",
+                    "项目数": "条目数",
                 }
             },
         },
-        # 16. sort (按 net_sum 降序)
+        # 15. sort (按 实付汇总 降序)
         {
             "type": "sort",
             "id": "n_sort",
             "config_version": 1,
-            "config": {"column": "net_sum", "descending": True},
+            "config": {"column": "实付汇总", "descending": True},
         },
-        # 17. output (表格 / 透视表 / 图表展示)
+        # 16. output (表格 / 透视表 / 图表展示)
         {"type": "output", "id": "n_output_table", "config_version": 1, "config": {"display": "table"}},
         {"type": "output", "id": "n_output_pivot", "config_version": 1, "config": {"display": "pivot"}},
         {"type": "output", "id": "n_output_chart", "config_version": 1, "config": {"display": "chart"}},
-        # 18. chart (柱状图 / 折线图 / 饼图 / 表格四种模式)
+        # 17. chart (柱状图 / 饼图 / 表格)
         {
             "type": "chart",
             "id": "n_chart_bar",
             "config_version": 1,
-            "config": {"chart_type": "bar", "axis": "area", "measures": ["net_sum", "ratio"]},
+            "config": {"chart_type": "bar", "axis": "大区", "measures": ["实付汇总", "达成比"]},
         },
         {
             "type": "chart",
             "id": "n_chart_pie",
             "config_version": 1,
-            "config": {"chart_type": "pie", "axis": "area", "measures": ["net_sum"]},
+            "config": {"chart_type": "pie", "axis": "大区", "measures": ["实付汇总"]},
         },
         {
             "type": "chart",
             "id": "n_chart_table",
             "config_version": 1,
-            "config": {"chart_type": "table", "axis": "area", "measures": ["net_sum", "ratio"]},
+            "config": {"chart_type": "table", "axis": "大区", "measures": ["实付汇总", "达成比"]},
         },
-        # 19. sql (受限聚合 SQL)
+        # 18. sql (原生中文字段受限聚合 SQL)
         {
             "type": "sql",
             "id": "n_sql",
             "config_version": 1,
             "config": {
                 "code_source": "user",
-                "sql": "SELECT region, sum(amount), count(*) FROM dataset GROUP BY region",
+                "sql": 'SELECT "区域", sum("金额"), count(*) FROM dataset GROUP BY "区域"',
             },
         },
-        # 20. python (非涉人逐行计算)
+        # 19. python (原生中文字段非涉人逐行计算)
         {
             "type": "python",
             "id": "n_python",
             "config_version": 1,
             "config": {
                 "code_source": "user",
-                "code": 'def compute(df):\n    return df.with_columns((pl.col("amount") * 2).alias("double_amount"))',
+                "code": 'def compute(df):\n    return df.with_columns((pl.col("金额") * 2).alias("双倍金额"))',
             },
         },
     ]
@@ -402,47 +408,40 @@ def test_non_personal_pipeline_covers_excel_processing_combine_calc_code_and_dis
     ]
 
     plan = Plan.model_validate({"schema_version": 2, "nodes": nodes, "edges": edges})
-    views = {excel_node.source_id: excel_view, budget_id: budget_view}
+    views = {excel_node.source_id: excel_view, budget_excel.source_id: budget_view}
     _, cache = _run_graph(plan, views)
 
     # 校验每个关键节点输出
-    # deduplicate 后：项目A保留250、项目B=150(bonus填零0.0)、项目C=300、项目D=80，共4行
-    dedup_rows = {r["project"]: r for r in _rows(cache, "n_dedup")}
+    dedup_rows = {r["项目"]: r for r in _rows(cache, "n_dedup")}
     assert len(dedup_rows) == 4
-    assert dedup_rows["项目A"]["amount"] == 250.0
-    assert dedup_rows["项目B"]["bonus"] == 0.0
-    assert dedup_rows["项目A"]["biz_date"] == date(2026, 1, 15)
+    assert dedup_rows["项目A"]["金额"] == 250.0
+    assert dedup_rows["项目B"]["奖金"] == 0.0
+    assert dedup_rows["项目A"]["业务日期"] == date(2026, 1, 15)
 
-    # filter (amount >= 100)：过滤掉 项目D(80)，剩3行
     assert len(_rows(cache, "n_filter")) == 3
 
-    # split (amount >= 200)：matched={项目A(250), 项目C(300)}, unmatched={项目B(150)}
-    matched_projects = {r["project"] for r in _rows(cache, "n_split", "matched")}
-    unmatched_projects = {r["project"] for r in _rows(cache, "n_split", "unmatched")}
+    matched_projects = {r["项目"] for r in _rows(cache, "n_split", "matched")}
+    unmatched_projects = {r["项目"] for r in _rows(cache, "n_split", "unmatched")}
     assert matched_projects == {"项目A", "项目C"}
     assert unmatched_projects == {"项目B"}
 
-    # union：合并回3行，且 matched 在前、unmatched 在后
     union_rows = _rows(cache, "n_union")
     assert len(union_rows) == 3
-    assert union_rows[-1]["project"] == "项目B"
+    assert union_rows[-1]["项目"] == "项目B"
 
-    # formula：net_amount = amount + bonus -> 项目A=270, 项目B=150, 项目C=330
-    formula_by_project = {r["project"]: r for r in _rows(cache, "n_formula")}
-    assert formula_by_project["项目A"]["net_amount"] == 270.0
-    assert formula_by_project["项目B"]["net_amount"] == 150.0
-    assert formula_by_project["项目C"]["net_amount"] == 330.0
+    formula_by_project = {r["项目"]: r for r in _rows(cache, "n_formula")}
+    assert formula_by_project["项目A"]["实付总额"] == 270.0
+    assert formula_by_project["项目B"]["实付总额"] == 150.0
+    assert formula_by_project["项目C"]["实付总额"] == 330.0
 
-    # sort -> output / chart：华东 total_net=420 (budget=700, ratio=0.6), 华南 total_net=330 (budget=400, ratio=0.825)
     sorted_rows = _rows(cache, "n_sort")
-    assert [r["area"] for r in sorted_rows] == ["华东", "华南"]
-    assert sorted_rows[0]["net_sum"] == pytest.approx(420.0)
-    assert sorted_rows[0]["ratio"] == pytest.approx(420.0 / 700.0)
-    assert sorted_rows[0]["cnt"] == 2
-    assert sorted_rows[1]["net_sum"] == pytest.approx(330.0)
-    assert sorted_rows[1]["ratio"] == pytest.approx(330.0 / 400.0)
+    assert [r["大区"] for r in sorted_rows] == ["华东", "华南"]
+    assert sorted_rows[0]["实付汇总"] == pytest.approx(420.0)
+    assert sorted_rows[0]["达成比"] == pytest.approx(420.0 / 700.0)
+    assert sorted_rows[0]["条目数"] == 2
+    assert sorted_rows[1]["实付汇总"] == pytest.approx(330.0)
+    assert sorted_rows[1]["达成比"] == pytest.approx(330.0 / 400.0)
 
-    # output 和 chart 透传最终汇总结果
     assert _rows(cache, "n_output_table") == sorted_rows
     assert _rows(cache, "n_output_pivot") == sorted_rows
     assert _rows(cache, "n_output_chart") == sorted_rows
@@ -450,14 +449,12 @@ def test_non_personal_pipeline_covers_excel_processing_combine_calc_code_and_dis
     assert _rows(cache, "n_chart_pie") == sorted_rows
     assert _rows(cache, "n_chart_table") == sorted_rows
 
-    # sql 节点校验：华东 sum=400 count=2, 华南 sum=300 count=1
-    sql_rows = {r["region"]: r for r in _rows(cache, "n_sql")}
+    sql_rows = {r["区域"]: r for r in _rows(cache, "n_sql")}
     assert len(sql_rows) == 2
     assert list(sql_rows["华东"].values())[1:] == [400.0, 2]
     assert list(sql_rows["华南"].values())[1:] == [300.0, 1]
 
-    # python 节点校验：新增 double_amount = amount * 2
-    py_by_project = {r["project"]: r["double_amount"] for r in _rows(cache, "n_python")}
+    py_by_project = {r["项目"]: r["双倍金额"] for r in _rows(cache, "n_python")}
     assert py_by_project == {"项目A": 500.0, "项目B": 300.0, "项目C": 600.0}
 
 

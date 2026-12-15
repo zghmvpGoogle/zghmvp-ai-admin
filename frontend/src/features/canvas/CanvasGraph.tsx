@@ -47,6 +47,7 @@ import {
   disconnect,
   distributeNodes,
   duplicateNodes,
+  excelColumnsOf,
   insertNodeOnEdge,
   isDatabaseInput,
   isSource,
@@ -1050,12 +1051,15 @@ const Flow = lazy(async () => {
         statusTone = 'success'
       }
 
-      const source = isSource(node) ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
+      const source = node.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : undefined
+      const excelColCount = node.type === 'excel' ? Object.keys(excelColumnsOf(node) ?? {}).length : 0
       const title = isDatabaseInput(node)
         ? '尚未绑定数据库外表'
         : unconfigured(node)
           ? spec.description
-          : summary(node, source?.name ?? '数据集不可用', spec)
+          : node.type === 'excel'
+            ? `本地表格 · ${formatNumber(excelColCount)} 列`
+            : summary(node, source?.name ?? '数据集不可用', spec)
       const size = nodeDimensions(node, spec)
 
       return {

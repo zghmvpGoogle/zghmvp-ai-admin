@@ -21,9 +21,9 @@ from app.core.errors import AppError, ErrorCode
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.analytics.facts import RunFacts, Sentence
 from app.engine.analytics.graph import Issue, PortState
-from app.engine.analytics.nodes import DatasetConfig, Scalar
+from app.engine.analytics.nodes import ExcelConfig, Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
-from app.engine.analytics.registry import NodeLabel, NodeSpec, Strict
+from app.engine.analytics.registry import FieldName, NodeLabel, NodeSpec, Strict
 
 
 class NodeTypes(Strict):
@@ -238,9 +238,9 @@ class DraftNode(Strict):
         return value
 
     @model_validator(mode="after")
-    def excel_template_only(self) -> Self:
-        if self.type == "excel" and self.config:
-            DatasetConfig.model_validate(self.config)
+    def excel_columns_only(self) -> Self:
+        if self.type == "excel" and self.config and self.config != {"columns": {}}:
+            ExcelConfig.model_validate(self.config)
         return self
 
 
@@ -262,7 +262,7 @@ class DraftContent(Strict):
         roots = {
             UUID(str(node.config["dataset_id"]))
             for node in self.definition.nodes
-            if node.type in {"dataset", "excel"} and node.config.get("dataset_id") not in (None, "")
+            if node.type == "dataset" and node.config.get("dataset_id") not in (None, "")
         }
         if roots != self.dataset_versions.keys():
             raise ValueError("草稿数据集版本必须与全部已选入口一致")
@@ -349,9 +349,6 @@ class RunStatus(Strict):
     error_code: ErrorCode | None = None
 
 
-DepartmentMode = Literal["uuid", "name", "path"]
-
-
 class ExcelGridRow(Strict):
     row_number: int
     cells: list[str]
@@ -364,27 +361,40 @@ class ExcelMergedSpan(Strict):
     end_col: int
 
 
+class ExcelSelectedColumn(Strict):
+    index: int = Field(ge=1, le=65, description="原始表格中的 1-based 有效列序号")
+    name: FieldName = Field(description="输出字段名（支持中文与英文）")
+    kind: Classification = Field(description="字段分类：dimension（维度）或 measure（度量）")
+
+
+class ExcelSuggestedColumn(Strict):
+    index: int
+    letter: str
+    header: str
+    name: FieldName
+    kind: Classification
+    data_type: Literal["数值", "文本"]
+
+
 class ExcelInspection(Strict):
     run_id: UUID
     node_id: Identifier
-    dataset_id: UUID
-    version: int = Field(ge=1)
     xlsx: str = Field(min_length=1, max_length=2796204, repr=False, description="仅本次预检使用的 Base64 表格文件")
     sheet: str | None = Field(None, min_length=1, max_length=31)
     header: int = Field(1, ge=1, le=100)
     header_end: int | None = Field(None, ge=1, le=100, description="多行表头结束行，留空表示单行表头")
-    header_separator: str = Field(" / ", min_length=1, max_length=8, description="多行表头层级拼接分隔符")
+    header_separator: str = Field("_", min_length=1, max_length=8, description="多行表头层级拼接分隔符")
     data_start: int | None = Field(None, ge=2, le=200, description="数据起始行，留空默认紧跟表头末行下一行")
     skip_tail_rows: int = Field(0, ge=0, le=50, description="跳过数据区末尾行数（如合计/签字行）")
     fill_merged_cells: bool = Field(True, description="是否对数据区合并单元格向下/向右填充主单元格值")
     ignore_hidden: bool = Field(False, description="是否忽略工作表中隐藏的行与列")
     formula_errors_as_null: bool = Field(True, description="是否将公式错误值（如 #DIV/0!）视为空值")
     file_format: Literal["auto", "xlsx", "csv"] = Field("auto", description="文件格式，默认自动识别 .xlsx / .csv")
-    department: int | None = Field(None, ge=1, le=65)
-    department_mode: DepartmentMode | None = Field(
-        None, description="预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
+    selected_columns: list[ExcelSelectedColumn] = Field(
+        default_factory=list,
+        max_length=64,
+        description="核对预览并签发凭据时提交的保留列、字段名与维度/度量分类；留空表示结构探测",
     )
-    mapping: dict[Identifier, Annotated[int, Field(ge=1, le=65)]] = Field(default_factory=dict, max_length=64)
 
     @model_validator(mode="after")
     def _validate_header_bounds(self) -> ExcelInspection:
@@ -400,13 +410,12 @@ class ExcelPreview(Strict):
     sheets: list[str]
     columns: list[str]
     headers: list[str] = Field(default_factory=list)
+    suggested_columns: list[ExcelSuggestedColumn] = Field(default_factory=list)
     total_rows: int = 0
     detected_format: Literal["xlsx", "csv"] = "xlsx"
     header_warning: str | None = None
     grid: list[ExcelGridRow] = Field(default_factory=list, repr=False)
     merged_spans: list[ExcelMergedSpan] = Field(default_factory=list)
-    suggested: dict[str, int]
-    department: int | None = None
     types: dict[str, str] = Field(default_factory=dict)
     rows: list[dict[str, Scalar | None]] = Field(default_factory=list, repr=False)
     count: int = 0

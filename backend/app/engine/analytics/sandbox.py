@@ -141,7 +141,7 @@ def _require(valid: object) -> None:
 
 
 def _quote(name: str) -> str:
-    _require(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,62}", name))
+    _require(re.fullmatch(r"[A-Za-z_\u4e00-\u9fff][A-Za-z_0-9\u4e00-\u9fff]{0,62}", name))
     return f'"{name}"'
 
 

@@ -44,7 +44,7 @@ import { sessionManager } from '@/lib/session-manager'
 import { CanvasThumbnail } from './CanvasThumbnail'
 import { Dialog } from './Dialogs'
 import { ShareDialog } from './Library'
-import { isSource, savedPythonPending } from './model'
+import { savedPythonPending } from './model'
 
 type ScopeFilter = 'all' | 'mine' | 'shared' | 'recipes'
 type SortOrder = 'updated_desc' | 'name_asc'
@@ -80,7 +80,7 @@ function summarizeCanvas(item: CanvasItem, datasetById: ReadonlyMap<string, Data
 
   for (const node of nodes) {
     if (node.type === 'python') hasPython = true
-    if (isSource(node) && node.config.dataset_id) {
+    if (node.type === 'dataset' && node.config.dataset_id) {
       const ds = datasetById.get(node.config.dataset_id)
       if (ds) {
         if (ds.person_related) hasPerson = true
@@ -89,6 +89,9 @@ function summarizeCanvas(item: CanvasItem, datasetById: ReadonlyMap<string, Data
           datasetNames.push(ds.name)
         }
       }
+    } else if (node.type === 'excel' && !seenDatasets.has('__local_excel__')) {
+      seenDatasets.add('__local_excel__')
+      datasetNames.push('本地表格')
     }
   }
 

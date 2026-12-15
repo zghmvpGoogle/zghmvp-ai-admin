@@ -234,7 +234,7 @@ describe('NodeInspector 非模态右侧属性面板', () => {
       parameters: [],
       plan: {
         schema_version: 2,
-        nodes: [{ id: 'excel_1', type: 'excel', config_version: 1, config: { dataset_id: wideDataset.id } }],
+        nodes: [{ id: 'excel_1', type: 'excel', config_version: 1, config: { columns: { 区域: 'dimension' } } }],
         edges: [],
       },
     }
@@ -257,10 +257,10 @@ describe('NodeInspector 非模态右侧属性面板', () => {
       />,
     )
 
-    // 未挂载时显示引导与「选择测试文件 (.xlsx)」按钮
+    // 未挂载时直接显示引导与「选择表格文件 (.xlsx / .csv)」按钮
     expect(screen.getByText(/仅暂存于浏览器内存/)).toBeVisible()
-    await user.click(screen.getByRole('button', { name: /选择测试文件/ }))
-    expect(onConfigure).toHaveBeenCalledWith('excel_1', wideDataset)
+    await user.click(screen.getByRole('button', { name: /选择表格文件/ }))
+    expect(onConfigure).toHaveBeenCalledWith('excel_1')
 
     // 挂载后展示文件名、工作表信息及预览/更换/清除操作
     const sampleFile = new File(['xlsx'], '2026Q4销售.xlsx')
@@ -278,22 +278,16 @@ describe('NodeInspector 非模态右侧属性面板', () => {
           cachedFiles: {
             excel_1: {
               nodeId: 'excel_1',
-              datasetId: wideDataset.id,
-              datasetVersion: wideDataset.version,
               file: sampleFile,
               sheet: '明细',
               header: 2,
-              headerEnd: 2,
-              headerSeparator: ' / ',
+              headerEnd: 3,
+              headerSeparator: '_',
               skipTailRows: 0,
               fillMergedCells: true,
               ignoreHidden: false,
               formulaErrorsAsNull: true,
-              columns: ['A', 'B'],
-              headers: ['部门名称', 'col_1'],
-              department: 1,
-              departmentMode: 'name',
-              mapping: { col_1: 2 },
+              selectedColumns: [{ index: 1, name: '区域', kind: 'dimension' }],
             },
           },
           onConfigure,

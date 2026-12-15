@@ -91,11 +91,33 @@ class ExcelParseError(ValueError):
         self.code: ErrorReason = code
 
 
+_UNSAFE_FIELD_CHARS = re.compile(r"[^a-zA-Z0-9_\u4e00-\u9fff]+")
+
+
+def sanitize_field_name(raw_header: str, used: set[str]) -> str:
+    """将任意原始表头规范为安全中英文字段名，保留汉字与英文，剔除特殊字符并保证唯一。"""
+    cleaned = _UNSAFE_FIELD_CHARS.sub("_", raw_header.strip()).strip("_")
+    if not cleaned:
+        cleaned = "col"
+    elif cleaned[0].isdigit():
+        cleaned = f"c_{cleaned}"
+    if cleaned == "suppressed":
+        cleaned = "suppressed_col"
+    base = cleaned[:58]
+    candidate = base
+    suffix = 2
+    while candidate in used:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    used.add(candidate)
+    return candidate
+
+
 class Selection(Strict):
     sheet: str | None = None
     header: int = Field(1, ge=1, le=100)
     header_end: int | None = Field(None, ge=1, le=100)
-    header_separator: str = Field(" / ", min_length=1, max_length=8)
+    header_separator: str = Field("_", min_length=1, max_length=8)
     data_start: int | None = Field(None, ge=2, le=200)
     skip_tail_rows: int = Field(0, ge=0, le=50)
     fill_merged_cells: bool = True

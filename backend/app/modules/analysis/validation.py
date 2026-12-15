@@ -50,7 +50,16 @@ from app.engine.analytics.execution import Execution
 from app.engine.analytics.graph import Issue, PlanGraph
 from app.engine.analytics.isolated_plan import Progress, run
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
-from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SourceNode, registry
+from app.engine.analytics.nodes import (
+    LOCAL_EXCEL_DEPARTMENT,
+    LOCAL_EXCEL_DOMAIN,
+    DatasetNode,
+    ExcelNode,
+    Node,
+    PythonNode,
+    SourceNode,
+    registry,
+)
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.python_sandbox import PersonReductionError
@@ -414,8 +423,10 @@ async def canvas_access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanva
 
 async def authorized_dependencies(
     ctx: TenantContext, db: AsyncSession, ids: set[UUID], *, lock: bool = False
-) -> dict[UUID, bool]:
-    """全部授权后返回逐源涉人标记。读依赖共享锁，数据集改删仍取排他锁。"""
+) -> dict[UUID, bool] | None:
+    """全部授权后返回逐源涉人标记（空集合返回空字典，任一未授权返回 None）。读依赖共享锁，数据集改删仍取排他锁。"""
+    if not ids:
+        return {}
     if lock:
         await db.execute(
             sa.select(AnalysisDataset.id)
@@ -427,27 +438,11 @@ async def authorized_dependencies(
     for identifier in sorted(ids):
         definition = await authorized_dependency(ctx, db, identifier)
         if definition is None:
-            return {}
+            return None
         personal[identifier] = (
             definition.external.person_related if definition.external else definition.kind == "employees"
         )
     return personal
-
-
-async def excel_template(
-    ctx: TenantContext, db: AsyncSession, identifier: UUID
-) -> tuple[dict[str, Classification], int]:
-    definition = await authorized_dependency(ctx, db, identifier)
-    row = await db.get(AnalysisDataset, identifier)
-    if (
-        not definition
-        or not row
-        or definition.kind == "employees"
-        or (definition.external and definition.external.person_related)
-    ):
-        raise AppError(ErrorCode.PERMISSION_DENIED, "Excel 仅可使用已获授权的非涉人数据集模板")
-    fields = definition.external.columns if definition.external else BUILTIN_FIELDS[definition.kind]
-    return fields, row.version
 
 
 async def authorized_sources(
@@ -460,29 +455,39 @@ async def authorized_sources(
     request: dto.Run | None = None,
     clock: UtcClock = utc_now,
 ) -> dict[UUID, View]:
-    # 授权始终核对全图，实际读取按执行范围去重。Excel 模板不触发真实外表取数。
+    # 授权始终核对全图，实际读取按执行范围去重。自由本地表格走独立本地域，不触发真实外表取数。
     permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if request else (ANALYSIS_CANVAS_READ,)
     required = {node.id for node in graph.order if isinstance(node, ExcelNode)}
     if request and request.excel_inputs.keys() != required:
         raise AppError(ErrorCode.VALIDATION_FAILED, "请仅为本次运行所需的 Excel 节点选择文件")
     if request and sum(map(len, request.excel_inputs.values())) > 16 * 1024**2:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "本次 Excel 输入总量过大，请减少文件或行数")
-    views = {}
-    allowed = await excel.departments(ctx, db) if request and required else excel.EMPTY
+    views: dict[UUID, View] = {}
     for node in graph.order:
         if isinstance(node, DatasetNode) and node.source_id not in views:
             views[node.source_id], _ = await _load(
                 ctx, db, node.source_id, box, settings, permissions, structure_only=request is None
             )
         elif isinstance(node, ExcelNode):
-            fields, version = await excel_template(ctx, db, node.config.dataset_id)
+            fields: dict[str, Classification] = dict(node.config.columns)
             frame = excel.structure(fields)
             if request:
-                binding = excel.Binding(request.run_id, node.id, node.config.dataset_id, version)
+                binding = excel.Binding(request.run_id, node.id, excel.schema_digest(fields))
                 frame = excel.consume(
-                    ctx, binding, request.excel_inputs[node.id], fields, allowed, analysis_limits(ctx), box, clock
+                    ctx, binding, request.excel_inputs[node.id], fields, analysis_limits(ctx), box, clock
                 )
-            views[node.source_id], _ = _input(ctx, frame, fields, None, allowed.ids)
+            measures = frozenset(k for k, kind in fields.items() if kind == "measure")
+            dimensions = tuple(k for k, kind in fields.items() if kind == "dimension")
+            views[node.source_id] = View(
+                "dataset",
+                frame,
+                measures,
+                dimensions,
+                None,
+                LOCAL_EXCEL_DOMAIN,
+                ROW_DEPARTMENT,
+                frozenset({LOCAL_EXCEL_DEPARTMENT}),
+            )
     return views
 
 
@@ -554,7 +559,7 @@ def invalid_plan(issues: list[Issue]) -> AppError:
 def stored_plan(row: AnalysisCanvas) -> Plan:
     try:
         plan = Plan.model_validate(row.definition)
-        if not plan.dataset_ids or plan.dataset_ids != row.dataset_ids:
+        if not plan.sources or plan.dataset_ids != row.dataset_ids:
             raise ValueError("数据集依赖不一致")
         return plan
     except ValueError as exc:
@@ -584,8 +589,9 @@ async def draft_base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftCon
         return None
     # 草稿按自身修订号并发写入。正式版在核对后变化时，恢复和提交会重新检查基准版本。
     row = await load_canvas(ctx, db, payload.canvas_id, payload.version)
-    if not (await canvas_access(ctx, db, row)).can_edit or not await authorized_dependencies(
-        ctx, db, stored_plan(row).dataset_ids
+    if (
+        not (await canvas_access(ctx, db, row)).can_edit
+        or await authorized_dependencies(ctx, db, stored_plan(row).dataset_ids) is None
     ):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑这份画布")
     if not has_permission(ctx, ANALYSIS_PYTHON_AUTHOR) and any(
@@ -596,6 +602,8 @@ async def draft_base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftCon
 
 
 async def dataset_versions(db: AsyncSession, ids: set[UUID]) -> dict[UUID, int]:
+    if not ids:
+        return {}
     rows = await db.execute(sa.select(AnalysisDataset.id, AnalysisDataset.version).where(AnalysisDataset.id.in_(ids)))
     return dict(rows.all())
 
@@ -606,7 +614,7 @@ async def check_draft_sources(
     ids = set(versions)
     if not ids:
         return
-    if not await authorized_dependencies(ctx, db, ids, lock=lock):
+    if await authorized_dependencies(ctx, db, ids, lock=lock) is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "草稿数据集不可用")
     if await dataset_versions(db, ids) != versions:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "草稿依赖的数据集已变更，请重新打开")

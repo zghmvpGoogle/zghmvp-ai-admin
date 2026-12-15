@@ -6,7 +6,7 @@
  */
 
 export interface FormulaConfig {
-  /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
+  /** @pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$ */
   alias: string;
   /**
      * 支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。

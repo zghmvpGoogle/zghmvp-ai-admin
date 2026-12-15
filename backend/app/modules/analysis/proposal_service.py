@@ -22,7 +22,7 @@ from app.db.ai_enums import AiKeySource, AiScene
 from app.db.platform.ai import AiQuotaMonth
 from app.db.tenant.ai import AiConversation, AnalysisProposal
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft
-from app.engine.analytics.nodes import PythonNode, SourceNode, SqlNode
+from app.engine.analytics.nodes import DatasetNode, PythonNode, SqlNode
 from app.engine.analytics.plan import Plan
 from app.modules.analysis import proposal, runs, validation
 from app.modules.analysis import schemas as dto
@@ -103,7 +103,7 @@ async def proposal_input(
         ):
             raise _conflict()
         for node in plan.nodes:
-            if isinstance(node, SourceNode):
+            if isinstance(node, DatasetNode):
                 roots[node.config.dataset_id].append(refs[node.id])
     for index, key in enumerate([base.dataset_id, *sorted(versions.keys() - {base.dataset_id})], 1):
         row = await db.get(AnalysisDataset, key)

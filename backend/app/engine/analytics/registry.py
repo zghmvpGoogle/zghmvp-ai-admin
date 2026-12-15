@@ -6,7 +6,9 @@ from typing import Annotated, Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+FIELD_NAME_PATTERN = r"^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$"
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
+FieldName = Annotated[str, Field(pattern=FIELD_NAME_PATTERN)]
 NodeLabel = Annotated[str, Field(min_length=1, max_length=40)]
 type Privacy = Literal["source", "row_filter", "protect", "post", "display", "combine", "lookup"]
 

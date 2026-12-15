@@ -88,7 +88,6 @@ from app.modules.analysis.validation import (
     draft_base,
     draft_owner,
     evaluate,
-    excel_template,
     external_fields_for_binding,
     external_view,
     has_permission,
@@ -373,21 +372,17 @@ async def inspect_excel(
     clock: UtcClock,
     disconnected: Callable[[], Awaitable[bool]],
 ) -> dto.ExcelPreview:
-    for permission in (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE, ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ):
+    ctx.require_human_account_id("画布仅供员工使用")
+    for permission in (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE):
         require_permission(ctx, permission)
-    await excel_template(ctx, db, payload.dataset_id)
     await db.rollback()
     layout, frame = await excel.inspect(ctx, db, analysis_limits(ctx), payload, disconnected)
     ctx = await _snapshot(ctx, db, platform)
     require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     require_permission(ctx, ANALYSIS_CANVAS_READ)
-    fields, version = await excel_template(ctx, db, payload.dataset_id)
-    if version != payload.version:
-        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请重新打开画布")
-    allowed = await excel.departments(ctx, db) if payload.mapping else excel.EMPTY
-    result = excel.preview(ctx, payload, fields, layout, frame, allowed, box, clock)
+    result = excel.preview(ctx, payload, layout, frame, box, clock)
     await db.rollback()
-    await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_READ, payload.dataset_id)
+    await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_READ, None)
     return result
 
 
@@ -413,7 +408,7 @@ async def analysis_snapshot(
         if (
             not canvas
             or not (await canvas_access(ctx, db, canvas)).can_read
-            or not await authorized_dependencies(ctx, db, canvas.dataset_ids)
+            or await authorized_dependencies(ctx, db, canvas.dataset_ids) is None
         ):
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         plan = stored_plan(canvas)
@@ -488,7 +483,7 @@ async def canvases(
     items = []
     for row in await db.scalars(stmt):
         access = await canvas_access(ctx, db, row)
-        if not access.can_read or not await authorized_dependencies(ctx, db, row.dataset_ids):
+        if not access.can_read or await authorized_dependencies(ctx, db, row.dataset_ids) is None:
             continue
         items.append(
             dto.CanvasItem.model_validate(
@@ -534,7 +529,7 @@ async def list_canvas_runs(
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, row)
-    if not access.can_read or not await authorized_dependencies(ctx, db, row.dataset_ids):
+    if not access.can_read or await authorized_dependencies(ctx, db, row.dataset_ids) is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     events = await audit_service.list_actor_target_tenant_audit_events(
         db,
@@ -675,7 +670,7 @@ async def save_canvas(
         if payload.version is not None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "新画布不应指定版本")
         row = AnalysisCanvas(id=uuid4(), version=1, created_by=ctx.employee_id, confirmations={}, dependencies=[])
-    if not await authorized_dependencies(ctx, db, row.dataset_ids | plan.dataset_ids, lock=True):
+    if await authorized_dependencies(ctx, db, row.dataset_ids | plan.dataset_ids, lock=True) is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
     confirmations = {}
     provenance = {}
@@ -759,7 +754,7 @@ async def modify_canvas(
         ctx, db, identifier, payload.version, write=True, owner=not isinstance(payload, dto.Confirmation)
     )
     plan = stored_plan(row)
-    if not await authorized_dependencies(ctx, db, row.dataset_ids, lock=True):
+    if await authorized_dependencies(ctx, db, row.dataset_ids, lock=True) is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
     row.version += 1
     if isinstance(payload, dto.Confirmation):
@@ -810,7 +805,7 @@ async def get_draft(
         if (
             row is None
             or not (await canvas_access(ctx, db, row)).can_edit
-            or not await authorized_dependencies(ctx, db, stored_plan(row).dataset_ids)
+            or await authorized_dependencies(ctx, db, stored_plan(row).dataset_ids) is None
         ):
             return unavailable
         if not has_permission(ctx, ANALYSIS_PYTHON_AUTHOR) and any(
@@ -823,7 +818,7 @@ async def get_draft(
     ):
         return unavailable
     ids = set(payload.dataset_versions)
-    if ids and not await authorized_dependencies(ctx, db, ids):
+    if ids and await authorized_dependencies(ctx, db, ids) is None:
         return unavailable
     conflict |= await dataset_versions(db, ids) != payload.dataset_versions
     return dto.DraftResponse(draft=payload, revision=draft.revision, conflict=conflict, unavailable=False)
@@ -1102,7 +1097,7 @@ async def _run(
     ):
         raise invalid_plan([Issue(code="unknown_output", node_id=request.node_id, port=request.port)])
     dependencies = await authorized_dependencies(ctx, db, plan.dataset_ids)
-    if not dependencies:
+    if dependencies is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
     if sample_size is not None:
         if not candidate or len(plan.nodes) != 1 or not isinstance(plan.nodes[0], DatasetNode):
@@ -1115,7 +1110,9 @@ async def _run(
     views = await authorized_sources(
         ctx, db, graph, box, settings, request=None if schema_only else request, clock=clock
     )
-    other_sources = {k: dependencies[d] for k, d in plan.sources.items() if k not in views}
+    other_sources = {
+        k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
+    }
     limits = analysis_limits(ctx)
     if sample_size is not None:
         ((key, source),) = views.items()
@@ -1132,7 +1129,7 @@ async def _run(
             employee=ctx.employee_id,
             policy=ctx.grants.policy_version,
             config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-            dataset_versions={k: versions[d] for k, d in plan.sources.items()},
+            dataset_versions={k: (versions[d] if d is not None else 1) for k, d in plan.sources.items()},
             other_sources=other_sources,
             views=views,
             values=request.parameters,

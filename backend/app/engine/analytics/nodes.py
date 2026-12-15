@@ -8,11 +8,25 @@ from uuid import UUID, uuid5
 from pydantic import Field
 
 from app.engine.analytics.processing import PROCESSING_MODELS, ProcessingNode
-from app.engine.analytics.registry import PAIR_INPUTS, UNION_INPUTS, BaseNode, Key, NodeInfo, NodeRegistry, Port, Strict
+from app.engine.analytics.registry import (
+    PAIR_INPUTS,
+    UNION_INPUTS,
+    BaseNode,
+    FieldName,
+    Key,
+    NodeInfo,
+    NodeRegistry,
+    Port,
+    Strict,
+)
 from app.engine.analytics.sandbox import DEPARTMENT_NAME
 
 type Scalar = str | float | int | bool
 registry = NodeRegistry()
+
+LOCAL_EXCEL_NAMESPACE = UUID("8b7d4c2a-5f91-4d3e-9a12-6e4c8b10a5e3")
+LOCAL_EXCEL_DOMAIN = UUID("3c91f4d0-72b8-4e6a-b51e-0f82d9a4c711")
+LOCAL_EXCEL_DEPARTMENT = "__local_excel__"
 
 
 def column(role: str = "columns", **options: object) -> dict[str, Any]:
@@ -20,7 +34,7 @@ def column(role: str = "columns", **options: object) -> dict[str, Any]:
 
 
 Groups = Annotated[
-    list[Key],
+    list[FieldName],
     Field(
         default_factory=list,
         max_length=8,
@@ -46,13 +60,22 @@ class DatasetConfig(Strict):
     dataset_id: UUID = Field(title="数据集", json_schema_extra={"x-widget": "dataset"})
 
 
+class ExcelConfig(Strict):
+    columns: dict[FieldName, Literal["dimension", "measure"]] = Field(
+        min_length=1,
+        max_length=64,
+        title="表格列结构",
+        json_schema_extra={"x-widget": "excel_columns"},
+    )
+
+
 class LookupConfig(Strict):
-    left_key: Key = Field(title="左表匹配列", json_schema_extra=column("dimensions", **{"x-port": "left"}))
-    right_key: Key = Field(title="右表唯一键", json_schema_extra=column(**{"x-port": "right"}))
+    left_key: FieldName = Field(title="左表匹配列", json_schema_extra=column("dimensions", **{"x-port": "left"}))
+    right_key: FieldName = Field(title="右表唯一键", json_schema_extra=column(**{"x-port": "right"}))
 
 
 class JoinConfig(LookupConfig):
-    left_key: Key = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
+    left_key: FieldName = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
     how: Literal["inner", "left"] = Field(
         "inner", title="关联方式", json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接"}}
     )
@@ -63,7 +86,7 @@ class UnionConfig(Strict):
 
 
 class ConditionConfig(Strict):
-    column: Key = Field(title="筛选列", json_schema_extra=column())
+    column: FieldName = Field(title="筛选列", json_schema_extra=column())
     op: Literal["eq", "ne", "gt", "ge", "lt", "le"] = Field(
         "eq",
         title="比较方式",
@@ -97,14 +120,14 @@ class Measure(Strict):
             "x-labels": {"count": "计数", "distinct_person": "去重人数", "sum": "求和", "avg": "平均值"},
         },
     )
-    column: Key | None = Field(
+    column: FieldName | None = Field(
         None,
         title="度量列",
         json_schema_extra=column(
             "measures", **{"x-visible-if": {"op": ["count", "sum", "avg"]}, "x-all-rows-if": {"op": "count"}}
         ),
     )
-    alias: Key = Field(title="输出列名", json_schema_extra={"x-initial": "total"})
+    alias: FieldName = Field(title="输出列名", json_schema_extra={"x-initial": "total"})
 
 
 class AggregateConfig(Strict):
@@ -114,24 +137,24 @@ class AggregateConfig(Strict):
 
 
 class RatioConfig(Strict):
-    numerator: Key = Field(title="分子", json_schema_extra=column("measures"))
-    denominator: Key = Field(title="分母", json_schema_extra=column("measures", **{"x-index": 1}))
-    alias: Key = Field(title="比值列名", json_schema_extra={"x-initial": "ratio"})
+    numerator: FieldName = Field(title="分子", json_schema_extra=column("measures"))
+    denominator: FieldName = Field(title="分母", json_schema_extra=column("measures", **{"x-index": 1}))
+    alias: FieldName = Field(title="比值列名", json_schema_extra={"x-initial": "ratio"})
 
 
 class SelectConfig(Strict):
-    columns: dict[Key, Key] = Field(
+    columns: dict[FieldName, FieldName] = Field(
         min_length=1, max_length=64, title="选择列", json_schema_extra={"x-widget": "mapping", "x-port": "main"}
     )
 
 
 class SortConfig(Strict):
-    column: Key = Field(title="排序列", json_schema_extra=column())
+    column: FieldName = Field(title="排序列", json_schema_extra=column())
     descending: bool = Field(False, title="降序")
 
 
 class FormulaConfig(Strict):
-    alias: Key = Field(title="新列名称", json_schema_extra={"x-initial": "calculated"})
+    alias: FieldName = Field(title="新列名称", json_schema_extra={"x-initial": "calculated"})
     expression: str = Field(
         min_length=1,
         max_length=1024,
@@ -148,7 +171,7 @@ class SqlConfig(Strict):
     sql: str = Field(
         min_length=1,
         max_length=8192,
-        pattern=r'^[a-zA-Z0-9_"(),* \t\r\n]+$',
+        pattern=r'^[a-zA-Z0-9_\u4e00-\u9fff"(),* \t\r\n]+$',
         title="SQL 查询",
         description="从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
         json_schema_extra={
@@ -188,8 +211,8 @@ class ChartConfig(Strict):
         title="图表类型",
         json_schema_extra={"x-labels": {"bar": "柱状图", "line": "折线图", "pie": "饼图", "table": "表格"}},
     )
-    axis: Key | None = Field(None, title="横轴或分类维度", json_schema_extra=column("dimensions"))
-    measures: list[Key] = Field(
+    axis: FieldName | None = Field(None, title="横轴或分类维度", json_schema_extra=column("dimensions"))
+    measures: list[FieldName] = Field(
         min_length=1,
         max_length=32,
         title="数值度量（饼图只选一项）",
@@ -202,11 +225,9 @@ class OutputConfig(Strict):
 
 
 class SourceNode(BaseNode):
-    config: DatasetConfig
-
     @property
     def source_id(self) -> UUID:
-        return self.config.dataset_id
+        raise NotImplementedError
 
 
 @registry.register
@@ -220,6 +241,11 @@ class DatasetNode(SourceNode):
         inputs=(),
     )
     type: Literal["dataset"]
+    config: DatasetConfig
+
+    @property
+    def source_id(self) -> UUID:
+        return self.config.dataset_id
 
 
 @registry.register
@@ -227,17 +253,17 @@ class ExcelNode(SourceNode):
     info = NodeInfo(
         label="Excel 输入",
         category="数据来源",
-        description="选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+        description="直接选择本地 .xlsx / .csv / .tsv 文件，自动识别中英文字段名与多行表头",
         icon="database",
         privacy="source",
         inputs=(),
     )
     type: Literal["excel"]
+    config: ExcelConfig
 
     @property
     def source_id(self) -> UUID:
-        # 同一授权模板可以对应多份文件，不能复用另一入口或真实数据集的行。
-        return uuid5(self.config.dataset_id, f"excel:{self.id}")
+        return uuid5(LOCAL_EXCEL_NAMESPACE, f"excel:{self.id}")
 
 
 @registry.register

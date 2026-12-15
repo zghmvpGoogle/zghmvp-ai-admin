@@ -12,7 +12,7 @@ export interface SqlConfig {
      * 从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。
      * @minLength 1
      * @maxLength 8192
-     * @pattern ^[a-zA-Z0-9_"(),* \t\r\n]+$
+     * @pattern ^[a-zA-Z0-9_\u4e00-\u9fff"(),* \t\r\n]+$
      */
   sql: string;
 }

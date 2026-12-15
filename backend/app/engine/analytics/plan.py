@@ -16,6 +16,7 @@ from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
     ChartNode,
+    DatasetNode,
     FilterNode,
     FormulaNode,
     Key,
@@ -107,11 +108,15 @@ class Plan(GraphFields):
 
     @property
     def dataset_ids(self) -> set[UUID]:
-        return {n.config.dataset_id for n in self.nodes if isinstance(n, SourceNode)}
+        return {n.config.dataset_id for n in self.nodes if isinstance(n, DatasetNode)}
 
     @property
-    def sources(self) -> dict[UUID, UUID]:
-        return {n.source_id: n.config.dataset_id for n in self.nodes if isinstance(n, SourceNode)}
+    def sources(self) -> dict[UUID, UUID | None]:
+        return {
+            n.source_id: (n.config.dataset_id if isinstance(n, DatasetNode) else None)
+            for n in self.nodes
+            if isinstance(n, SourceNode)
+        }
 
 
 def digest(code: str) -> str:

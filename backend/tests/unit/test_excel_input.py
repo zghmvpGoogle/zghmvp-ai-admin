@@ -15,11 +15,12 @@ from openpyxl import Workbook
 from app.auth import TenantContext
 from app.core.errors import AppError
 from app.core.secret_box import SecretBox, generate_encryption_key
-from app.engine.analytics.excel import SHEET_ROW, ExcelParseError, Layout, Selection, parse
+from app.engine.analytics.excel import SHEET_ROW, ExcelParseError, Layout, Selection, parse, sanitize_field_name
 from app.engine.analytics.isolation import Job, LimitExceeded
+from app.engine.analytics.nodes import LOCAL_EXCEL_DEPARTMENT
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, Limits
-from app.modules.analysis.excel import EMPTY, Binding, Departments, consume, inspect, preview
-from app.modules.analysis.schemas import Classification, DepartmentMode, ExcelInspection
+from app.modules.analysis.excel import Binding, consume, inspect, preview, schema_digest
+from app.modules.analysis.schemas import Classification, ExcelInspection, ExcelSelectedColumn
 
 SELECT = Selection(sheet="Sheet", header=1, rows=100)
 
@@ -183,7 +184,7 @@ def test_multi_row_headers_merged_cells_skip_tail_and_hidden() -> None:
             rows=100,
         ),
     )
-    assert layout.headers == ["部门名称", "2026Q1 / 预算", "2026Q1 / 实际"]
+    assert layout.headers == ["部门名称", "2026Q1_预算", "2026Q1_实际"]
     assert layout.column_letters == ["B", "C", "D"]
     assert layout.total_rows == 2
     assert len(layout.grid) > 0
@@ -266,72 +267,82 @@ def test_disconnect_cancels_and_joins_parser() -> None:
     asyncio.run(exercise())
 
 
-def directory(*records: tuple[str, str, str]) -> Departments:
-    return Departments(pl.DataFrame(records, schema=["uuid", "name", "path"], orient="row"))
+def test_sanitize_chinese_and_special_field_names() -> None:
+    used: set[str] = set()
+    assert sanitize_field_name("销售区域", used) == "销售区域"
+    assert sanitize_field_name("2026Q1 / 预算(万元)", used) == "c_2026Q1_预算_万元"
+    assert sanitize_field_name("销售区域", used) == "销售区域_2"
+    assert sanitize_field_name("   ", used) == "col"
+    assert sanitize_field_name("suppressed", used) == "suppressed_col"
 
 
-@pytest.mark.parametrize(("mode", "cell"), [("uuid", "a"), ("name", " 运营 "), ("path", "总部/运营")])
-def test_expiry_scope_binding_and_types(mode: DepartmentMode, cell: str) -> None:
+def test_expiry_schema_binding_and_types() -> None:
     ctx = Mock(spec=TenantContext, tenant_id=uuid4(), employee_id=uuid4(), session_id=uuid4(), session_version=1)
     ctx.require_human_account_id.return_value = uuid4()
-    binding = Binding(uuid4(), "file", uuid4(), 1)
+    fields: dict[str, Classification] = {"区域": "dimension", "金额": "measure", "达成率": "measure"}
+    binding = Binding(uuid4(), "file", schema_digest(fields))
     payload = ExcelInspection(
         run_id=binding.run,
         node_id=binding.node,
-        dataset_id=binding.dataset,
-        version=1,
         xlsx="unused",
         sheet="Sheet",
-        department=1,
-        department_mode=mode,
-        mapping={"amount": 2, "rate": 3},
+        selected_columns=[
+            ExcelSelectedColumn(index=1, name="区域", kind="dimension"),
+            ExcelSelectedColumn(index=2, name="金额", kind="measure"),
+            ExcelSelectedColumn(index=3, name="达成率", kind="measure"),
+        ],
     )
-    fields: dict[str, Classification] = {"amount": "measure", "rate": "measure"}
-    allowed = directory(("a", "运营", "总部/运营"))
     box = SecretBox(generate_encryption_key())
     now = datetime.now(UTC)
-    layout = Layout(sheets=["Sheet"], headers=["部门编号", "2026Q1 / amount", "rate"])
-    data = pl.DataFrame({"1": [cell], "2": ["¥1,234.50"], "3": ["85.5%"], SHEET_ROW: [7]})
-    result = preview(ctx, payload, fields, layout, data, allowed, box, lambda: now)
-    assert result.types == {"amount": "数值", "rate": "数值"}
-    assert result.rows == [{"amount": 1234.5, "rate": pytest.approx(0.855)}]
+    layout = Layout(sheets=["Sheet"], headers=["区域", "2026Q1_金额", "达成率"])
+    data = pl.DataFrame({"1": ["华东"], "2": ["¥1,234.50"], "3": ["85.5%"], SHEET_ROW: [7]})
+
+    # 1. 结构探测阶段返回自动识别的中文字段名与维度/度量建议
+    probe = preview(
+        ctx,
+        ExcelInspection(run_id=binding.run, node_id=binding.node, xlsx="unused", sheet="Sheet"),
+        layout,
+        data,
+        box,
+        lambda: now,
+    )
+    assert [(s.name, s.kind) for s in probe.suggested_columns] == [
+        ("区域", "dimension"),
+        ("c_2026Q1_金额", "measure"),
+        ("达成率", "measure"),
+    ]
+    assert probe.ticket is None
+
+    # 2. 确认列配置后签发短期凭据并规范化数值格式
+    result = preview(ctx, payload, layout, data, box, lambda: now)
+    assert result.types == {"区域": "文本", "金额": "数值", "达成率": "数值"}
+    assert result.rows == [{"区域": "华东", "金额": 1234.5, "达成率": pytest.approx(0.855)}]
     assert result.grid == []
     ticket = result.ticket
     assert ticket
     limits = Limits(5, 64, 1, 2, 100)
 
-    def read(key: Binding = binding, scope: Departments = allowed, time: datetime = now) -> pl.DataFrame:
-        return consume(ctx, key, ticket, fields, scope, limits, box, lambda: time)
+    def read(key: Binding = binding, time: datetime = now) -> pl.DataFrame:
+        return consume(ctx, key, ticket, fields, limits, box, lambda: time)
 
     consumed = read().to_dicts()
-    assert consumed[0]["amount"] == 1234.5
-    assert consumed[0]["rate"] == pytest.approx(0.855)
-    assert consumed[0][ROW_DEPARTMENT] == "a"
-    if mode == "name":
-        with pytest.raises(AppError, match=r"第 7 行.*重名"):
-            read(scope=directory(("a", "运营", "总部/运营"), ("b", "运营", "总部/分部/运营")))
-    if mode != "uuid":
-        with pytest.raises(AppError, match=r"第 7 行.*已变化"):
-            read(scope=directory(("b", "运营", "总部/运营")))
-        with pytest.raises(AppError, match=r"第 7 行.*无法匹配"):
-            read(scope=directory(("a", "业务", "总部/业务")))
+    assert consumed[0]["区域"] == "华东"
+    assert consumed[0]["金额"] == 1234.5
+    assert consumed[0]["达成率"] == pytest.approx(0.855)
+    assert consumed[0][ROW_DEPARTMENT] == LOCAL_EXCEL_DEPARTMENT
+
     for key in (
         replace(binding, run=uuid4()),
         replace(binding, node="other"),
-        replace(binding, version=2),
-        replace(binding, dataset=uuid4()),
+        replace(binding, digest="different"),
     ):
         with pytest.raises(AppError):
             read(key)
     with pytest.raises(AppError):
         read(time=now + timedelta(minutes=4))
-    with pytest.raises(AppError, match=r"第 7 行.*无法匹配"):
-        read(scope=EMPTY)
     ctx.tenant_id = uuid4()
     with pytest.raises(AppError):
         read()
     for value in ("NaN", "inf", "非数值"):
         with pytest.raises(AppError, match=r"第 7 行"):
-            preview(
-                ctx, payload, fields, layout, data.with_columns(pl.lit(value).alias("2")), allowed, box, lambda: now
-            )
+            preview(ctx, payload, layout, data.with_columns(pl.lit(value).alias("2")), box, lambda: now)

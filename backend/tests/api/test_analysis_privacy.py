@@ -204,7 +204,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         "source_node_id": "root",
                     }
                 ]
-                invalid = {"id": "sort", "type": "sort", "config_version": 1, "config": {"column": "原始字段秘密"}}
+                invalid = {"id": "sort", "type": "sort", "config_version": 1, "config": {"column": "原始字段;秘密"}}
                 malformed = client.post(
                     API + "/canvases",
                     headers=owner,
@@ -218,7 +218,7 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     },
                 )
                 assert malformed.status_code == 422
-                assert "原始字段秘密" not in malformed.text
+                assert "原始字段;秘密" not in malformed.text
                 assert malformed.json()["detail"]["issues"][0]["field"] == "column"
                 created = client.post(
                     API + "/canvases",

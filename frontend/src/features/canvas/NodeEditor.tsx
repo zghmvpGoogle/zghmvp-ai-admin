@@ -107,9 +107,7 @@ function NodeForm({
     ready && !isSource(initial) && unconfigured(field.value)
       ? createNode(spec, initial.id, dataset, inputs)
       : field.value
-  const selectedDataset = isSource(n)
-    ? datasets.find((d) => d.id === n.config.dataset_id && (n.type !== 'excel' || !d.person_related))
-    : dataset
+  const selectedDataset = n.type === 'dataset' ? datasets.find((d) => d.id === n.config.dataset_id) : dataset
   const hasOtherPerson = plan.nodes.some(
     (step) =>
       step.id !== n.id &&
@@ -246,7 +244,14 @@ function NodeForm({
   return (
     <Dialog
       title={`${readOnly ? '查看' : '配置'} ${displayName}`}
-      disabled={confirmingReceipt || (isSource(n) ? !selectedDataset : !ready && unconfigured(initial))}
+      disabled={
+        confirmingReceipt ||
+        (n.type === 'dataset'
+          ? !selectedDataset
+          : n.type === 'excel'
+            ? unconfigured(n)
+            : !ready && unconfigured(initial))
+      }
       busy={confirmingReceipt}
       close={handleClose}
       submit={submit}
@@ -278,8 +283,8 @@ function NodeForm({
       </label>
       {n.type === 'excel' && (
         <p className="text-xs text-muted">
-          选择非涉人数据集作为字段模板。应用后可在右侧属性面板选择本地 .xlsx
-          测试文件（仅暂存于当前页内存）实现实时预览，或运行正式画布时选择文件。
+          请在右侧属性面板点击「选择表格文件 (.xlsx /
+          .csv)」挂载本地文件并确认列结构；文件仅暂存于当前页内存，服务端零落盘。
         </p>
       )}
       {missing.length > 0 && (
@@ -310,12 +315,16 @@ function NodeForm({
           const options = draft.plan.nodes.flatMap((step) => {
             const from = specFor(specs, step.type)
             const stepName = nodeDisplayName(draft.plan, step.id, specs)
-            const datasetName = isSource(step) ? datasets.find((d) => d.id === step.config.dataset_id)?.name : undefined
-            const displayTitle = isSource(step)
-              ? datasetName
-                ? `${datasetName}（${stepName}）`
-                : `${stepName}（未选数据集）`
-              : stepName
+            const datasetName =
+              step.type === 'dataset' ? datasets.find((d) => d.id === step.config.dataset_id)?.name : undefined
+            const displayTitle =
+              step.type === 'excel'
+                ? stepName
+                : isSource(step)
+                  ? datasetName
+                    ? `${datasetName}（${stepName}）`
+                    : `${stepName}（未选数据集）`
+                  : stepName
             return from.outputs
               .filter(
                 (p) =>

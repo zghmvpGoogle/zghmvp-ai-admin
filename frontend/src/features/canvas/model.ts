@@ -23,6 +23,20 @@ export type Step = Plan['nodes'][number]
 export function isDatabaseInput(node: Step): boolean {
   return (node as { type: string }).type === databaseInput
 }
+export function excelColumnsOf(node: Step): Record<string, 'dimension' | 'measure'> | undefined {
+  if (node.type !== 'excel') return undefined
+  const raw = (node.config as { columns?: unknown }).columns
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const entries = Object.entries(raw).filter(
+    (entry): entry is [string, 'dimension' | 'measure'] => entry[1] === 'dimension' || entry[1] === 'measure',
+  )
+  return Object.fromEntries(entries)
+}
+export function sourceConfigured(node: Step): boolean {
+  if (node.type === 'dataset') return Boolean(node.config.dataset_id)
+  if (node.type === 'excel') return Object.keys(excelColumnsOf(node) ?? {}).length > 0
+  return false
+}
 export function isSource(node: Step): node is Extract<Step, { type: 'dataset' | 'excel' }> {
   return node.type === 'dataset' || node.type === 'excel' || isDatabaseInput(node)
 }
@@ -342,7 +356,7 @@ export function canConnectReason(plan: Plan, link: Link, ctx: Context, replacing
   }
   const path = ancestors({ ...plan, edges }, source)
   if (path.some((n) => n.id === target)) return '画布不允许循环连线'
-  if (!path.some((n) => isSource(n) && n.config.dataset_id)) return '请先为上游数据来源选择数据集后再连线'
+  if (!path.some((n) => sourceConfigured(n))) return '请先为上游数据来源选择数据集或本地表格后再连线'
   const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
   if (!allowed(spec, upstream, targetHandle)) {
     if (upstream.lookupPending && spec.privacy !== 'protect') {
@@ -477,7 +491,8 @@ export function placeNode(draft: Draft, spec: Spec, point?: Position, dataset?: 
   return next
 }
 export function unconfigured(node: Step) {
-  // 追加合并没有配置项，输出默认展示表格。
+  // 追加合并没有配置项，输出默认展示表格；Excel 节点以是否已挂载列结构为准。
+  if (node.type === 'excel') return Object.keys(excelColumnsOf(node) ?? {}).length === 0
   return node.type !== 'union' && node.type !== 'output' && !Object.keys(node.config).length
 }
 export function affectedByRemoveBranch(plan: Plan, selected: string): Step[] {
@@ -626,10 +641,10 @@ export function duplicateNodes(
   }
 
   const existingPersonCount = draft.plan.nodes.filter(
-    (n) => isSource(n) && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+    (n) => n.type === 'dataset' && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
   ).length
   const copiedPersonCount = sources.filter(
-    (n) => isSource(n) && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+    (n) => n.type === 'dataset' && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
   ).length
   if (existingPersonCount + copiedPersonCount > 1) {
     return { error: '全图最多只能包含一个涉人数据入口，无法复制涉人来源节点' }
@@ -970,20 +985,36 @@ export function structure(
   const visiting = new Set<string>()
   function infer(key: string, channel?: string): Structure {
     const node = plan.nodes.find((n) => n.id === key)
+    const excelColumns = node?.type === 'excel' ? excelColumnsOf(node) : undefined
     const dataset =
-      node && isSource(node) ? datasets.find((d) => d.id === node.config.dataset_id) : !key ? datasets[0] : undefined
+      node?.type === 'dataset' ? datasets.find((d) => d.id === node.config.dataset_id) : !key ? datasets[0] : undefined
     const person = !!dataset?.person_related
-    const empty: Structure = {
-      columns: Object.keys(dataset?.columns ?? {}),
-      dimensions: dataset?.group_by ?? [],
-      measures: [],
-      personal: person,
-      personRelated: person,
-      grouped: false,
-      lookupPending: false,
-      owned: !!dataset,
-    }
-    empty.measures = empty.columns.filter((k) => !empty.dimensions.includes(k))
+    const empty: Structure = excelColumns
+      ? {
+          columns: Object.keys(excelColumns),
+          dimensions: Object.entries(excelColumns)
+            .filter(([, kind]) => kind === 'dimension')
+            .map(([col]) => col),
+          measures: Object.entries(excelColumns)
+            .filter(([, kind]) => kind === 'measure')
+            .map(([col]) => col),
+          personal: false,
+          personRelated: false,
+          grouped: false,
+          lookupPending: false,
+          owned: true,
+        }
+      : {
+          columns: Object.keys(dataset?.columns ?? {}),
+          dimensions: dataset?.group_by ?? [],
+          measures: [],
+          personal: person,
+          personRelated: person,
+          grouped: false,
+          lookupPending: false,
+          owned: !!dataset,
+        }
+    if (!excelColumns) empty.measures = empty.columns.filter((k) => !empty.dimensions.includes(k))
     if (!node) return empty
     const spec = specs[node.type]
     if (!spec) return empty

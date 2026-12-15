@@ -8,20 +8,19 @@ import type { ExcelGridRow } from './excelGridRow';
 import type { ExcelMergedSpan } from './excelMergedSpan';
 import type { ExcelPreviewDetectedFormat } from './excelPreviewDetectedFormat';
 import type { ExcelPreviewRowsItem } from './excelPreviewRowsItem';
-import type { ExcelPreviewSuggested } from './excelPreviewSuggested';
 import type { ExcelPreviewTypes } from './excelPreviewTypes';
+import type { ExcelSuggestedColumn } from './excelSuggestedColumn';
 
 export interface ExcelPreview {
   sheets: string[];
   columns: string[];
   headers?: string[];
+  suggested_columns?: ExcelSuggestedColumn[];
   total_rows?: number;
   detected_format?: ExcelPreviewDetectedFormat;
   header_warning?: string | null;
   grid?: ExcelGridRow[];
   merged_spans?: ExcelMergedSpan[];
-  suggested: ExcelPreviewSuggested;
-  department?: number | null;
   types?: ExcelPreviewTypes;
   rows?: ExcelPreviewRowsItem[];
   count?: number;

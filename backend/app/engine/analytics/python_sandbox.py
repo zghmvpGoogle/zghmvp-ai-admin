@@ -3,6 +3,7 @@
 import ast
 import operator
 import re
+import unicodedata  # noqa: F401  隔离前预载，供 ast.parse 解析中文标识符
 from collections.abc import Callable
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
@@ -34,7 +35,11 @@ class PersonReductionError(ValueError):
 
 
 def _identifier(value: object) -> str:
-    if not isinstance(value, str) or not re.fullmatch("[a-z][a-z0-9_]{0,62}", value) or value == "suppressed":
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}", value)
+        or value == "suppressed"
+    ):
         raise ValueError(_ERROR)
     return value
 
@@ -78,7 +83,7 @@ def _column(node: ast.expr, arg: str, measures: set[str]) -> pl.Expr:
 
 def expressions(code: str, measures: set[str], person: bool) -> dict[str, pl.Expr]:
     """校验和子进程共用同一语法。字符串常量只能是列引用或输出列名。"""
-    if not code.isascii() or len(code) > 4096 or "#" in code or "\\" in code:
+    if not re.fullmatch(r"[ -~\n\r\t\u4e00-\u9fff]{1,4096}", code) or "#" in code or "\\" in code:
         raise ValueError(_ERROR)
     try:
         tree = ast.parse(code)
