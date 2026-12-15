@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -100,6 +101,8 @@ from app.modules.analysis.versions_service import (
     extract_rule_versions_from_definition,
 )
 from app.modules.files import service as files_service
+
+logger = logging.getLogger(__name__)
 
 
 def _all_columns_for_any_dataset(dataset: AnalysisDataset) -> list[str]:
@@ -519,6 +522,7 @@ async def create_derived_dataset(
     derived_definition = p2.DerivedDatasetDefinition(derived=derived_binding)
 
     final_path: Path | None = None
+    commit_attempted = False
     try:
         stored_file, final_path = await files_service.store_generated(
             db,
@@ -609,11 +613,17 @@ async def create_derived_dataset(
                 "source_sha256": prepared.source_sha256,
             },
         )
+        commit_attempted = True
         await db.commit()
     except BaseException:
-        if final_path is not None:
+        if not commit_attempted and final_path is not None:
             with contextlib.suppress(OSError):
                 final_path.unlink()
+        elif commit_attempted and final_path is not None:
+            logger.warning(
+                "创建派生数据集提交结果不确定，已保守保留物理快照文件以防在途提交后悬空引用",
+                extra={"dataset_id": str(dataset_id), "snapshot_id": str(snapshot_id)},
+            )
         raise
 
     return p2.DerivedDatasetChange(
@@ -871,18 +881,39 @@ async def refresh_derived_dataset(
     except BaseException:
         should_unlink = True
         if commit_attempted:
-            # 提交结果不确定（例如提交后网络闪断）：先强制重查数据库确认快照是否已持久化，
-            # 若已持久化或无法核实，绝不误删已被数据库快照引用的物理 Parquet 文件。
+            # 提交已发出但结果不确定（含在途 COMMIT 尚未完成时客户端断线）：
+            # 不可直接用未加锁查询判定回滚（可能早于原事务提交完成而误删物理文件）；
+            # 必须先在新事务中对原事务持锁的既有 AnalysisDataset 行加 FOR UPDATE（短超时），
+            # 等待原事务彻底结束（提交或回滚）后再以新语句快照查验 snapshot_id；
+            # 仅在明确拿到行锁且快照确未落库时才清理，任何超时/不确定/异常均保守保留物理文件。
             should_unlink = False
-            with contextlib.suppress(Exception):
+            try:
                 if db.in_transaction():
                     await db.rollback()
-                persisted_snapshot_id = await db.scalar(
-                    sa.select(AnalysisDerivedSnapshot.id)
-                    .where(AnalysisDerivedSnapshot.id == snapshot_id)
+                await db.execute(sa.text("SET LOCAL lock_timeout = '5000ms'"))
+                locked_ds_id = await db.scalar(
+                    sa.select(AnalysisDataset.id)
+                    .where(AnalysisDataset.id == dataset_id)
+                    .with_for_update()
                     .execution_options(populate_existing=True)
                 )
-                should_unlink = persisted_snapshot_id is None
+                if locked_ds_id is not None:
+                    persisted_snapshot_id = await db.scalar(
+                        sa.select(AnalysisDerivedSnapshot.id)
+                        .where(AnalysisDerivedSnapshot.id == snapshot_id)
+                        .execution_options(populate_existing=True)
+                    )
+                    should_unlink = persisted_snapshot_id is None
+                await db.rollback()
+            except Exception:
+                logger.warning(
+                    "派生快照提交结果不确定，核实原事务终态失败，已保守保留物理快照文件",
+                    extra={"dataset_id": str(dataset_id), "snapshot_id": str(snapshot_id)},
+                )
+                with contextlib.suppress(Exception):
+                    if db.in_transaction():
+                        await db.rollback()
+                should_unlink = False
         if should_unlink and final_path is not None:
             with contextlib.suppress(OSError):
                 final_path.unlink()
