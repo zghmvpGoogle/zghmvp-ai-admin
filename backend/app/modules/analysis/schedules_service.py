@@ -2193,7 +2193,9 @@ async def _write_schedule_run_audit(
         actor_account_id=actor_account_id,
         actor_employee_id=actor_employee_id,
         outcome=outcome,
-        denied_reason=denied_reason if outcome is TenantAuditOutcome.DENIED else None,
+        denied_reason=(denied_reason[:128] if denied_reason else None)
+        if outcome is TenantAuditOutcome.DENIED
+        else None,
         target_type="analysis_schedule_run",
         target_id=run_id,
         detail={

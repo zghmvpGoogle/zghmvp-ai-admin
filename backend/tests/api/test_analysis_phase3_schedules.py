@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
+import polars as pl
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
@@ -3708,7 +3709,220 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                 uncertain_keys = uncertain_state["storage_keys"]
                 assert isinstance(uncertain_keys, list)
                 assert len(uncertain_keys) == 2
-                # v2 已持久化至数据库，对应 Parquet 文件必须完整保留在磁盘上
-                assert (settings.file_storage_root / str(uncertain_keys[1])).is_file()
+                # v2 已持久化至数据库，对应 Parquet 文件必须完整保留在磁盘上且可读
+                v2_path = settings.file_storage_root / str(uncertain_keys[1])
+                assert v2_path.is_file()
+                assert pl.read_parquet(v2_path).height == 2
+
+                # === 边界 5（Astra R3 精确复现）：真实 PG18 在途延迟 COMMIT 断线 ===
+                # （DEFERRABLE 延迟触发器 + send_query COMMIT + invalidate）
+                # 验证在 COMMIT 尚未完成时断线重查必须等待既有 AnalysisDataset 行锁释放，绝不提前误删 v2 文件！
+                ds4_id, sched4_id, dn4_sched_id = _create_derived_and_schedules("inflight_commit")
+                eng_trig = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng_trig.begin() as conn:
+                        conn.execute(
+                            sa.text(
+                                "CREATE OR REPLACE FUNCTION _test_delay_derived_snapshot_commit() "
+                                "RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NEW; END; $$ "
+                                "LANGUAGE plpgsql"
+                            )
+                        )
+                        conn.execute(
+                            sa.text(
+                                "CREATE CONSTRAINT TRIGGER _trg_test_delay_derived_snapshot "
+                                "AFTER INSERT ON analysis_derived_snapshots "
+                                "DEFERRABLE INITIALLY DEFERRED "
+                                "FOR EACH ROW EXECUTE FUNCTION _test_delay_derived_snapshot_commit()"
+                            )
+                        )
+                finally:
+                    eng_trig.dispose()
+
+                async def _run_inflight_commit_disconnect() -> dto.ScheduleRunItem:
+                    async def _wrapped(ctx: TenantContext, db: AsyncSession, p: AsyncSession) -> dto.ScheduleRunItem:
+                        orig_commit = db.commit
+                        armed = False
+                        fired = False
+
+                        async def _arm_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
+                            nonlocal armed
+                            armed = True
+
+                        async def _send_commit_then_disconnect() -> None:
+                            nonlocal fired
+                            if armed and not fired:
+                                fired = True
+                                await db.flush()
+                                conn = await db.connection()
+                                raw_conn = await conn.get_raw_connection()
+                                drv_conn = raw_conn.driver_connection
+                                assert drv_conn is not None
+                                pgconn = drv_conn.pgconn
+                                pgconn.send_query(b"COMMIT")
+                                while pgconn.flush() != 0:
+                                    await asyncio.sleep(0.01)
+                                # 在 PG 仍在执行 1.5s 延迟约束触发器期间主动断线抛错
+                                await asyncio.sleep(0.2)
+                                await db.invalidate()
+                                raise RuntimeError("模拟在途 COMMIT 尚未完成时客户端连接中断")
+                            await orig_commit()
+
+                        with patch.object(db, "commit", side_effect=_send_commit_then_disconnect):
+                            res = await schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=sched4_id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="r3-inflight-commit-001"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                                on_deliver=_arm_on_deliver,
+                            )
+                        assert fired is True
+                        return res
+
+                    return await _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=_wrapped,
+                    )
+
+                try:
+                    inflight_res = asyncio.run(_run_inflight_commit_disconnect())
+                finally:
+                    eng_drop = create_engine(tenant_a_db_url, poolclass=NullPool)
+                    try:
+                        with eng_drop.begin() as conn:
+                            conn.execute(
+                                sa.text(
+                                    "DROP TRIGGER IF EXISTS _trg_test_delay_derived_snapshot "
+                                    "ON analysis_derived_snapshots"
+                                )
+                            )
+                            conn.execute(sa.text("DROP FUNCTION IF EXISTS _test_delay_derived_snapshot_commit()"))
+                    finally:
+                        eng_drop.dispose()
+
+                assert inflight_res.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert inflight_res.delivered_at is not None
+                assert inflight_res.attempt_count == 1
+                assert inflight_res.result_summary["snapshot_version"] == 2
+
+                inflight_state = _query_db_state(ds4_id, inflight_res.id, dn4_sched_id)
+                assert inflight_state["versions"] == [1, 2]
+                assert inflight_state["status"] == "succeeded"
+                assert inflight_state["outbox_count"] == 1
+                assert inflight_state["succeeded_audits"] == 1
+                assert inflight_state["failed_audits"] == 0
+                inflight_keys = inflight_state["storage_keys"]
+                assert isinstance(inflight_keys, list)
+                assert len(inflight_keys) == 2
+                # v2 在途提交最终落库后，物理 Parquet 文件必须完好保留在磁盘上且可读、行数与数值精确一致
+                inflight_v2_path = settings.file_storage_root / str(inflight_keys[1])
+                assert inflight_v2_path.is_file()
+                v2_df = pl.read_parquet(inflight_v2_path).sort("brand")
+                assert v2_df["brand"].to_list() == ["BrandA", "BrandB"]
+                assert v2_df["total_rev"].to_list() == [150, 350]
+
+                # 同键重放：严格去重返回 v2，且物理文件仍完好可读
+                inflight_replay = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=sched4_id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="r3-inflight-commit-001"),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                assert inflight_replay.deduplicated is True
+                assert inflight_replay.result_summary["snapshot_version"] == 2
+                assert inflight_v2_path.is_file()
+
+                # === 边界 6：真实 COMMIT 延迟约束抛错回滚时，确认未落库后自动清理孤儿 Parquet 文件 ===
+                ds5_id, sched5_id, _ = _create_derived_and_schedules("inflight_rollback")
+                eng_fail_trig = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng_fail_trig.begin() as conn:
+                        conn.execute(
+                            sa.text(
+                                "CREATE OR REPLACE FUNCTION _test_abort_derived_snapshot_commit() "
+                                "RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'simulated_deferred_abort'; END; $$ "
+                                "LANGUAGE plpgsql"
+                            )
+                        )
+                        conn.execute(
+                            sa.text(
+                                "CREATE CONSTRAINT TRIGGER _trg_test_abort_derived_snapshot "
+                                "AFTER INSERT ON analysis_derived_snapshots "
+                                "DEFERRABLE INITIALLY DEFERRED "
+                                "FOR EACH ROW EXECUTE FUNCTION _test_abort_derived_snapshot_commit()"
+                            )
+                        )
+                finally:
+                    eng_fail_trig.dispose()
+
+                parquet_files_before = set(settings.file_storage_root.rglob(f"*{ds5_id.hex[:8]}*"))
+                try:
+                    aborted_res = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=sched5_id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="r3-deferred-abort-001"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                            ),
+                        )
+                    )
+                finally:
+                    eng_drop2 = create_engine(tenant_a_db_url, poolclass=NullPool)
+                    try:
+                        with eng_drop2.begin() as conn:
+                            conn.execute(
+                                sa.text(
+                                    "DROP TRIGGER IF EXISTS _trg_test_abort_derived_snapshot "
+                                    "ON analysis_derived_snapshots"
+                                )
+                            )
+                            conn.execute(sa.text("DROP FUNCTION IF EXISTS _test_abort_derived_snapshot_commit()"))
+                    finally:
+                        eng_drop2.dispose()
+
+                assert aborted_res.status is AnalysisScheduleRunStatus.FAILED
+                assert aborted_res.delivered_at is None
+                # 确认数据库未新增 v2，且未能提交的孤儿 Parquet 文件已被清理
+                aborted_state = _query_db_state(ds5_id, aborted_res.id)
+                assert aborted_state["versions"] == [1]
+                parquet_files_after = set(settings.file_storage_root.rglob(f"*{ds5_id.hex[:8]}*"))
+                assert parquet_files_after == parquet_files_before
         finally:
             asyncio.run(cleanup_golden_sample(sample))
