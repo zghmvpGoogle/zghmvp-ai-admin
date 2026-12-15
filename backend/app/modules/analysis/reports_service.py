@@ -1,0 +1,1744 @@
+"""动态分析报告与不可变静态发布快照服务（Q42 / Q43 / Q48 / #339，ADR 0004 / ADR 0024）。
+
+不注册为 AI 工具：报告持久化写入、静态发布冻结与可复核快照导出涉及批量数据交付与实时权限复核，仅由显式接口调用。
+核心安全与业务不变量：
+1. 项目内报告按项目角色隔离（非成员 404，编辑/发布需 can_edit_assets 且未归档）；独立报告仅创建者或
+   ANALYSIS_CANVAS_MANAGE 可读写/编辑；排障会话与服务账号一律拒绝访问；
+2. 动态模式（render_dynamic_report）逐块按查看者实时权限执行画布节点，返回最新数值、口径与来源版本，无权块
+   仅返回 status='denied' 且绝不泄露数值或内部细节；
+3. 静态发布（publish_static_report）严格禁止含未持久化临时 ExcelNode（422 temp_excel_not_publishable）或未保护
+   涉人明细（403）的画布发布；按 run ∩ export 与子图 code/combine 实时权限计算，冻结内容、指标口径、画布版本、
+   数据集/输入批次版本、规则版本与权限范围证据写入不可变 AnalysisReportSnapshot 并记审计；
+4. 零漂移：静态快照发布后，源数据追加批次、改值、规则升级或画布变更，读取该 publish_version 始终原样不变；
+5. 撤权即阻断：读取或导出（HTML/Markdown/JSON）任何静态快照前，强制逐来源复核当前查看者的报告读权、项目读权、
+   来源 run（导出为 run ∩ export）+ code/combine 授权、字段策略未降权、行级范围未收窄与组织匹配范围未收窄；
+   任一项撤权/降权/收窄立即返回 403 PERMISSION_DENIED，绝不交付旧快照内容。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+import polars as pl
+import sqlalchemy as sa
+from fastapi.responses import Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
+from app.auth.analysis_access import (
+    EffectiveDatasetAccess,
+    evaluate_project_access,
+    list_accessible_project_ids,
+)
+from app.auth.authorization import align_read_grants_to_snapshot
+from app.auth.field_policy import FieldPolicyLevel, is_field_level_at_least
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
+from app.auth.permissions import (
+    ANALYSIS_CANVAS_EXECUTE,
+    ANALYSIS_CANVAS_MANAGE,
+    ANALYSIS_CANVAS_READ,
+    ANALYSIS_DATASET_READ,
+)
+from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
+from app.core.config_store import get_active_config_store
+from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox
+from app.core.settings import Settings
+from app.db.tenant.analysis import (
+    AnalysisCanvas,
+    AnalysisCanvasVersion,
+    AnalysisDataset,
+    AnalysisReport,
+    AnalysisReportMode,
+    AnalysisReportSnapshot,
+    AnalysisRuleSet,
+    AnalysisRuleVersion,
+)
+from app.db.tenant.employees import Employee, EmployeeType
+from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode, Scalar, SortNode, SplitNode
+from app.engine.analytics.plan import Parameter, Plan, digest
+from app.modules.analysis import export_formats, export_service
+from app.modules.analysis import phase2_deliverables_schemas as dto
+from app.modules.analysis.org_match_service import capture_org_match_scope
+from app.modules.analysis.validation import (
+    all_columns_for_definition,
+    analysis_limits,
+    canvas_access,
+    has_permission,
+    require_permission,
+    stored_plan,
+)
+from app.modules.files import service as files_service
+
+_DENIED_BLOCK_MESSAGE = "当前账号无权查看该报告块引用的数据或结果未完成涉人保护"
+_ERROR_BLOCK_MESSAGE = "该报告块实时计算未能完成，请检查参数或关联画布配置"
+
+
+def _require_report_employee(ctx: TenantContext) -> tuple[UUID, UUID]:
+    """确保分析报告仅由本租户人类员工访问，阻断排障会话与服务账号。"""
+    if ctx.is_support_session or ctx.is_service_account or ctx.employee_id is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "分析报告仅供本租户员工使用")
+    account_id = ctx.require_human_account_id("分析报告仅供员工使用")
+    return account_id, ctx.employee_id
+
+
+async def _verify_employee_account_binding(
+    db: AsyncSession,
+    *,
+    account_id: UUID,
+    employee_id: UUID,
+) -> None:
+    """核验发布人平台账号与本租户有效员工档案绑定一致，杜绝身份错配。"""
+    matched = await db.scalar(
+        sa.select(Employee.id).where(
+            Employee.id == employee_id,
+            Employee.account_id == account_id,
+            Employee.employee_type == EmployeeType.MEMBER.value,
+        )
+    )
+    if matched is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号与发布员工身份不一致，禁止发布静态报告")
+
+
+def _extract_report_canvas_ids(blocks: list[dto.ReportBlock]) -> list[str]:
+    seen: dict[str, None] = {}
+    for block in blocks:
+        if block.canvas_id is not None:
+            seen.setdefault(str(block.canvas_id), None)
+    return list(seen.keys())
+
+
+async def _evaluate_report_access(
+    ctx: TenantContext,
+    db: AsyncSession,
+    row: AnalysisReport,
+) -> tuple[bool, bool]:
+    """返回当前用户对单份报告的 (can_read, can_edit)。"""
+    if row.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+        if not proj.can_read:
+            return False, False
+        return True, proj.can_edit_assets and has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+
+    is_owner = row.owner_employee_id == ctx.employee_id
+    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    if is_owner or has_manage:
+        return True, True
+    return False, False
+
+
+def _to_report_item(row: AnalysisReport, *, can_edit: bool) -> dto.ReportItem:
+    blocks = [dto.ReportBlock.model_validate(item) for item in (row.blocks_json or [])]
+    canvas_uuids: list[UUID] = []
+    for raw_cid in row.canvas_ids or []:
+        try:
+            canvas_uuids.append(UUID(str(raw_cid)))
+        except ValueError:
+            continue
+    return dto.ReportItem(
+        id=row.id,
+        project_id=row.project_id,
+        title=row.title,
+        description=row.description,
+        mode=AnalysisReportMode(row.mode),
+        blocks=blocks,
+        canvas_ids=canvas_uuids,
+        latest_published_version=row.latest_published_version,
+        version=row.version,
+        owner_employee_id=row.owner_employee_id,
+        can_edit=can_edit,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _validate_report_block_references(
+    ctx: TenantContext,
+    db: AsyncSession,
+    blocks: list[dto.ReportBlock],
+) -> None:
+    """校验报告块引用的画布存在、当前编辑者可读且目标节点端口合法。"""
+    canvas_cache: dict[UUID, Plan] = {}
+    for block in blocks:
+        if block.canvas_id is None:
+            continue
+        plan = canvas_cache.get(block.canvas_id)
+        if plan is None:
+            canvas = await db.get(AnalysisCanvas, block.canvas_id)
+            if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "分析报告引用了不存在或当前无权访问的画布",
+                    detail={"block_id": block.block_id, "canvas_id": str(block.canvas_id)},
+                )
+            plan = stored_plan(canvas)
+            canvas_cache[block.canvas_id] = plan
+
+        if block.node_id is not None:
+            target_node = next((node for node in plan.nodes if node.id == block.node_id), None)
+            if target_node is None or block.port not in {p.name for p in target_node.info.outputs}:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "分析报告块引用的节点或输出端口不存在于目标画布中",
+                    detail={
+                        "block_id": block.block_id,
+                        "canvas_id": str(block.canvas_id),
+                        "node_id": block.node_id,
+                        "port": block.port,
+                    },
+                )
+
+
+def _select_block_parameters(
+    sub_plan: Plan,
+    parameters_declared: list[Parameter],
+    block_defaults: Mapping[str, Scalar],
+    runtime_values: Mapping[str, Scalar],
+) -> dict[str, Scalar]:
+    declared_names = {p.name for p in parameters_declared}
+    used_names = {
+        node.config.parameter
+        for node in sub_plan.nodes
+        if isinstance(node, FilterNode | SplitNode) and node.config.parameter
+    }
+    target_names = declared_names & used_names
+    if not target_names:
+        return {}
+    merged: dict[str, Scalar] = {}
+    for name in target_names:
+        if name in runtime_values:
+            merged[name] = runtime_values[name]
+        elif name in block_defaults:
+            merged[name] = block_defaults[name]
+    return merged
+
+
+def _safe_scalar(value: object) -> Scalar | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return None if (math.isnan(value) or math.isinf(value)) else value
+    return str(value)
+
+
+def _frame_to_rows(frame: pl.DataFrame) -> list[dict[str, Scalar | None]]:
+    if frame.is_empty():
+        return []
+    cols = list(frame.columns)
+    text_dates = frame.with_columns(pl.col(pl.Date, pl.Datetime).cast(pl.String))
+    return [{col: _safe_scalar(row.get(col)) for col in cols} for row in text_dates.to_dicts()]
+
+
+def _trace_link(canvas_id: UUID, node_id: str, port: str) -> str:
+    return f"/analysis/canvases/{canvas_id}?node={node_id}&port={port}"
+
+
+def _denied_block(block: dto.ReportBlock) -> dto.RenderedReportBlock:
+    """无权块返回安全占位，不泄露数值、行数、列名、画布版本或结论正文。"""
+    return dto.RenderedReportBlock(
+        block_id=block.block_id,
+        block_type=block.block_type,
+        title=block.title,
+        status="denied",
+        content=None,
+        conclusion_category=block.conclusion_category if block.block_type == "ai_conclusion" else None,
+        evidence_note=None,
+        canvas_id=block.canvas_id,
+        canvas_version=None,
+        node_id=block.node_id,
+        port=block.port if block.canvas_id is not None else None,
+        trace_link=None,
+        columns={},
+        rows=[],
+        row_count=0,
+        suppressed=False,
+        result_sha256=None,
+        metric_definition={},
+        source_versions=[],
+        chart_config={},
+        message=_DENIED_BLOCK_MESSAGE,
+    )
+
+
+def _error_block(block: dto.ReportBlock) -> dto.RenderedReportBlock:
+    return dto.RenderedReportBlock(
+        block_id=block.block_id,
+        block_type=block.block_type,
+        title=block.title,
+        status="error",
+        content=None,
+        conclusion_category=block.conclusion_category if block.block_type == "ai_conclusion" else None,
+        evidence_note=None,
+        canvas_id=block.canvas_id,
+        canvas_version=None,
+        node_id=block.node_id,
+        port=block.port if block.canvas_id is not None else None,
+        trace_link=None,
+        columns={},
+        rows=[],
+        row_count=0,
+        suppressed=False,
+        result_sha256=None,
+        metric_definition={},
+        source_versions=[],
+        chart_config={},
+        message=_ERROR_BLOCK_MESSAGE,
+    )
+
+
+async def list_reports(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> dto.ReportList:
+    """列出当前用户有权查看的动态与静态分析报告。"""
+    _require_report_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    if project_id is not None and standalone_only:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "不能同时按项目与独立分析筛选分析报告")
+    if project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
+
+    accessible_projects = await list_accessible_project_ids(db, ctx=ctx)
+    stmt = sa.select(AnalysisReport).order_by(AnalysisReport.updated_at.desc(), AnalysisReport.id.asc())
+    if project_id is not None:
+        stmt = stmt.where(AnalysisReport.project_id == project_id)
+    elif standalone_only:
+        stmt = stmt.where(AnalysisReport.project_id.is_(None))
+
+    rows = (await db.scalars(stmt)).all()
+    items: list[dto.ReportItem] = []
+    for row in rows:
+        if row.project_id is not None and row.project_id not in accessible_projects:
+            continue
+        can_read, can_edit = await _evaluate_report_access(ctx, db, row)
+        if not can_read:
+            continue
+        items.append(_to_report_item(row, can_edit=can_edit))
+
+    return dto.ReportList(items=items, can_create=has_permission(ctx, ANALYSIS_CANVAS_MANAGE))
+
+
+async def get_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+) -> dto.ReportItem:
+    """获取单份分析报告定义详情（非授权成员返回 404）。"""
+    _require_report_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    row = await db.get(AnalysisReport, report_id)
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    can_read, can_edit = await _evaluate_report_access(ctx, db, row)
+    if not can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    return _to_report_item(row, can_edit=can_edit)
+
+
+async def create_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    payload: dto.ReportCreate,
+    clock: UtcClock,
+) -> dto.ReportChange:
+    """创建动态或静态分析报告，提取去重 canvas_ids 并写入审计。"""
+    ctx = (
+        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
+    ).ctx
+    account_id, employee_id = _require_report_employee(ctx)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    if payload.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
+        if not proj.can_edit_assets:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许创建分析报告")
+
+    await _validate_report_block_references(ctx, db, payload.blocks)
+
+    now = read_clock(clock)
+    clean_desc = payload.description.strip() if payload.description else None
+    row = AnalysisReport(
+        id=uuid4(),
+        project_id=payload.project_id,
+        title=payload.title.strip(),
+        description=clean_desc or None,
+        mode=payload.mode.value,
+        blocks_json=[block.model_dump(mode="json") for block in payload.blocks],
+        canvas_ids=_extract_report_canvas_ids(payload.blocks),
+        latest_published_version=0,
+        version=1,
+        owner_employee_id=employee_id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    await db.flush()
+
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_WRITE,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=account_id,
+        actor_employee_id=employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report",
+        target_id=row.id,
+        detail={
+            "report_id": str(row.id),
+            "version": row.version,
+            "mode": row.mode,
+            "operation": "create",
+            "title": row.title,
+        },
+    )
+    await db.commit()
+    return dto.ReportChange(id=row.id, version=row.version)
+
+
+async def update_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    payload: dto.ReportUpdate,
+    clock: UtcClock,
+) -> dto.ReportChange:
+    """更新分析报告定义（带乐观锁、项目归档保护与审计；不影响已发布的不可变静态快照）。"""
+    ctx = (
+        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
+    ).ctx
+    account_id, employee_id = _require_report_employee(ctx)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    row = await db.get(AnalysisReport, report_id, with_for_update=True)
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    can_read, can_edit = await _evaluate_report_access(ctx, db, row)
+    if not can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    if not can_edit:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许修改该分析报告")
+    if row.version != payload.version:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
+
+    if payload.blocks is not None:
+        await _validate_report_block_references(ctx, db, payload.blocks)
+        row.blocks_json = [block.model_dump(mode="json") for block in payload.blocks]
+        row.canvas_ids = _extract_report_canvas_ids(payload.blocks)
+    if payload.title is not None:
+        row.title = payload.title.strip()
+    if payload.description is not None:
+        row.description = payload.description.strip() or None
+    if payload.mode is not None:
+        row.mode = payload.mode.value
+
+    row.version += 1
+    row.updated_at = read_clock(clock)
+    await db.flush()
+
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_WRITE,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=account_id,
+        actor_employee_id=employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report",
+        target_id=row.id,
+        detail={
+            "report_id": str(row.id),
+            "version": row.version,
+            "mode": row.mode,
+            "operation": "update",
+            "title": row.title,
+        },
+    )
+    await db.commit()
+    return dto.ReportChange(id=row.id, version=row.version)
+
+
+async def delete_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    clock: UtcClock,
+    version: int | None = None,
+) -> dto.ReportDeleteResponse:
+    """删除分析报告及其关联快照（带权限与可选乐观锁核验并记录审计）。"""
+    ctx = (
+        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
+    ).ctx
+    account_id, employee_id = _require_report_employee(ctx)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    row = await db.get(AnalysisReport, report_id, with_for_update=True)
+    if row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    can_read, can_edit = await _evaluate_report_access(ctx, db, row)
+    if not can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    if not can_edit:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许删除该分析报告")
+    if version is not None and row.version != version:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
+
+    snap_title = row.title
+    snap_version = row.version
+    snap_mode = row.mode
+    await db.delete(row)
+    await db.flush()
+
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_WRITE,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=account_id,
+        actor_employee_id=employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report",
+        target_id=report_id,
+        detail={
+            "report_id": str(report_id),
+            "version": snap_version,
+            "mode": snap_mode,
+            "operation": "delete",
+            "title": snap_title,
+        },
+    )
+    await db.commit()
+    return dto.ReportDeleteResponse(id=report_id)
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedReportBlockTask:
+    """只读快照预检后物化到内存的单个报告块执行任务（脱离数据库会话状态）。"""
+
+    block: dto.ReportBlock
+    canvas_id: UUID
+    canvas_name: str
+    canvas_version: int
+    canvas_project_id: UUID | None
+    canvas_is_recipe: bool
+    sub_plan: Plan
+    plan_sha256: str
+    order_sensitive: bool
+    parameters_declared: list[Parameter]
+    parameter_values: dict[str, Scalar]
+    policy_overrides: dict[UUID, EffectiveDatasetAccess]
+    source_versions: list[dict[str, Any]]
+    evaluated_sources: list[export_service._EvaluatedSource]
+    extra_ops_by_source: dict[UUID, tuple[str, ...]]
+    org_match_scope: dict[str, Any]
+
+
+async def render_dynamic_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    parameter_values: Mapping[str, Scalar] | None,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock,
+) -> dto.DynamicReportRenderResponse:
+    """动态报告实时渲染：逐块按查看者实时权限执行画布节点，返回最新数值与来源版本，无权块静默返回 denied。"""
+    _require_report_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    report = await db.get(AnalysisReport, report_id)
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    can_read, _can_edit = await _evaluate_report_access(ctx, db, report)
+    if not can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+
+    report_id_val = report.id
+    report_version_val = report.version
+    report_title = report.title
+    report_mode = AnalysisReportMode(report.mode)
+    blocks = [dto.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
+    rendered_at = read_clock(clock)
+    runtime_params = dict(parameter_values or {})
+    can_execute_any = has_permission(ctx, ANALYSIS_CANVAS_EXECUTE) and has_permission(ctx, ANALYSIS_DATASET_READ)
+
+    immediate_blocks: dict[str, dto.RenderedReportBlock] = {}
+    prepared_tasks: dict[str, _PreparedReportBlockTask] = {}
+
+    # 1. 只读快照预检每个数据块权限与依赖来源元数据
+    for block in blocks:
+        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+            immediate_blocks[block.block_id] = dto.RenderedReportBlock(
+                block_id=block.block_id,
+                block_type=block.block_type,
+                title=block.title,
+                status="ok",
+                content=block.content,
+                conclusion_category=block.conclusion_category,
+                evidence_note=block.evidence_note,
+            )
+            continue
+
+        if not can_execute_any or block.canvas_id is None or block.node_id is None:
+            immediate_blocks[block.block_id] = _denied_block(block)
+            continue
+
+        canvas = await db.get(AnalysisCanvas, block.canvas_id)
+        if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+            immediate_blocks[block.block_id] = _denied_block(block)
+            continue
+
+        if canvas.project_id is not None:
+            proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
+            if not proj.can_read or not proj.can_run:
+                immediate_blocks[block.block_id] = _denied_block(block)
+                continue
+
+        try:
+            plan = stored_plan(canvas)
+            sub_plan, graph = export_service._extract_target_subplan(plan, block.node_id)
+            target_node = next((n for n in graph.order if n.id == block.node_id), None)
+            if target_node is None or block.port not in {p.name for p in target_node.info.outputs}:
+                immediate_blocks[block.block_id] = _error_block(block)
+                continue
+            export_service._check_python_confirmed(canvas, sub_plan)
+        except AppError as exc:
+            immediate_blocks[block.block_id] = (
+                _denied_block(block) if exc.code is ErrorCode.PERMISSION_DENIED else _error_block(block)
+            )
+            continue
+
+        if any(isinstance(node, ExcelNode) for node in graph.order):
+            immediate_blocks[block.block_id] = _denied_block(block)
+            continue
+
+        dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
+        extra_ops_by_source = export_service._required_extra_operations_by_source(graph)
+        evaluated_sources: list[export_service._EvaluatedSource] = []
+        policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
+        source_versions: list[dict[str, Any]] = []
+        denied_any = False
+
+        for ds_id in dep_ids:
+            ds = await db.get(AnalysisDataset, ds_id)
+            if ds is None:
+                denied_any = True
+                break
+            evaluated, _reason = await export_service._evaluate_source_for_export(
+                ctx,
+                db,
+                ds,
+                project_id=canvas.project_id,
+                require_export_operation=False,
+            )
+            if evaluated is None:
+                denied_any = True
+                break
+            op_ok, _op_reason = await export_service._verify_extra_operations_cover_scope(
+                ctx,
+                db,
+                ds,
+                definition=evaluated.definition,
+                project_id=canvas.project_id,
+                extra_operations=extra_ops_by_source.get(ds_id, ()),
+                baseline_scope_detail=evaluated.row_scope_detail,
+                uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+            )
+            if not op_ok:
+                denied_any = True
+                break
+            evaluated_sources.append(evaluated)
+            policy_overrides[ds_id] = evaluated.policy_access
+            source_versions.append(
+                {
+                    "dataset_id": str(evaluated.dataset_id),
+                    "name": evaluated.dataset_name,
+                    "kind": evaluated.definition.kind,
+                    "version": evaluated.dataset_version,
+                    "input_version": evaluated.definition.file.input_version if evaluated.definition.file else None,
+                }
+            )
+
+        if denied_any:
+            immediate_blocks[block.block_id] = _denied_block(block)
+            continue
+
+        parameters_declared = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+        merged_params = _select_block_parameters(sub_plan, parameters_declared, block.parameters, runtime_params)
+        prepared_tasks[block.block_id] = _PreparedReportBlockTask(
+            block=block,
+            canvas_id=canvas.id,
+            canvas_name=canvas.name,
+            canvas_version=canvas.version,
+            canvas_project_id=canvas.project_id,
+            canvas_is_recipe=canvas.is_recipe,
+            sub_plan=sub_plan,
+            plan_sha256=digest(sub_plan.model_dump_json()),
+            order_sensitive=isinstance(target_node, SortNode),
+            parameters_declared=parameters_declared,
+            parameter_values=merged_params,
+            policy_overrides=policy_overrides,
+            source_versions=source_versions,
+            evaluated_sources=evaluated_sources,
+            extra_ops_by_source=extra_ops_by_source,
+            org_match_scope={},
+        )
+
+    # 2. 逐块执行实时计算
+    executed_blocks: dict[str, dto.RenderedReportBlock] = {}
+    for block_id, task in prepared_tasks.items():
+        block = task.block
+        assert block.node_id is not None
+        try:
+            target_state, visible_frame = await export_service._execute_target_node_full(
+                ctx,
+                db,
+                platform,
+                plan=task.sub_plan,
+                parameters=task.parameters_declared,
+                parameter_values=task.parameter_values,
+                node_id=block.node_id,
+                port=block.port,
+                run_id=uuid4(),
+                canvas_id=task.canvas_id,
+                canvas_version=task.canvas_version,
+                project_id=task.canvas_project_id,
+                recipe=task.canvas_is_recipe,
+                box=box,
+                settings=settings,
+                clock=clock,
+                policy_overrides=task.policy_overrides,
+            )
+        except AppError as exc:
+            executed_blocks[block_id] = (
+                _denied_block(block) if exc.code is ErrorCode.PERMISSION_DENIED else _error_block(block)
+            )
+            continue
+
+        suppressed = target_state.hidden
+        columns_map = {col: str(dtype) for col, dtype in visible_frame.schema.items()}
+        result_sha256, metric_summary = export_service.compute_canonical_result_digest(
+            visible_frame,
+            suppressed=suppressed,
+            order_sensitive=task.order_sensitive,
+        )
+        metric_definition: dict[str, Any] = {
+            "columns": columns_map,
+            "dimensions": list(target_state.view.dimensions),
+            "measures": sorted(target_state.view.measures),
+            "suppressed": suppressed,
+            "metric_column": block.metric_column,
+            "metric_summary": {} if suppressed else metric_summary,
+        }
+        if suppressed:
+            executed_blocks[block_id] = dto.RenderedReportBlock(
+                block_id=block.block_id,
+                block_type=block.block_type,
+                title=block.title,
+                status="suppressed",
+                content=block.content,
+                conclusion_category=block.conclusion_category,
+                evidence_note=block.evidence_note,
+                canvas_id=task.canvas_id,
+                canvas_version=task.canvas_version,
+                node_id=block.node_id,
+                port=block.port,
+                trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
+                columns=columns_map,
+                rows=[],
+                row_count=0,
+                suppressed=True,
+                result_sha256=result_sha256,
+                metric_definition=metric_definition,
+                source_versions=task.source_versions,
+                chart_config=dict(block.chart_config),
+                message="触发小样本保护，结果已按规范隐藏",
+            )
+            continue
+
+        executed_blocks[block_id] = dto.RenderedReportBlock(
+            block_id=block.block_id,
+            block_type=block.block_type,
+            title=block.title,
+            status="ok",
+            content=block.content,
+            conclusion_category=block.conclusion_category,
+            evidence_note=block.evidence_note,
+            canvas_id=task.canvas_id,
+            canvas_version=task.canvas_version,
+            node_id=block.node_id,
+            port=block.port,
+            trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
+            columns=columns_map,
+            rows=_frame_to_rows(visible_frame),
+            row_count=visible_frame.height,
+            suppressed=False,
+            result_sha256=result_sha256,
+            metric_definition=metric_definition,
+            source_versions=task.source_versions,
+            chart_config=dict(block.chart_config),
+        )
+
+    if db.in_transaction():
+        await db.rollback()
+
+    ordered_blocks = [
+        immediate_blocks[b.block_id] if b.block_id in immediate_blocks else executed_blocks[b.block_id] for b in blocks
+    ]
+    return dto.DynamicReportRenderResponse(
+        report_id=report_id_val,
+        report_version=report_version_val,
+        title=report_title,
+        mode=report_mode,
+        rendered_at=rendered_at,
+        blocks=ordered_blocks,
+    )
+
+
+async def _collect_business_rule_versions(
+    db: AsyncSession,
+    *,
+    canvas_versions_map: Mapping[UUID, int],
+    plans: list[Plan],
+) -> dict[str, Any]:
+    """收集关联画布历史版本及节点中引用的业务标准化规则集版本快照（用于冻结复核依据）。"""
+    canvas_rule_versions: dict[str, dict[str, int]] = {}
+    referenced_rule_set_ids: dict[UUID, int | None] = {}
+
+    if canvas_versions_map:
+        for cid, cver in canvas_versions_map.items():
+            cv_row = await db.scalar(
+                sa.select(AnalysisCanvasVersion).where(
+                    AnalysisCanvasVersion.canvas_id == cid,
+                    AnalysisCanvasVersion.version == cver,
+                )
+            )
+            if cv_row is not None and cv_row.rule_versions:
+                canvas_rule_versions[str(cid)] = {str(k): int(v) for k, v in cv_row.rule_versions.items()}
+                for raw_rs_id, ver_no in cv_row.rule_versions.items():
+                    try:
+                        referenced_rule_set_ids[UUID(str(raw_rs_id))] = int(ver_no)
+                    except ValueError:
+                        continue
+
+    # 兼容后续阶段节点配置中的 rule_set_id / rule_version 引用
+    for plan in plans:
+        for node in plan.nodes:
+            cfg = node.model_dump(mode="json").get("config")
+            if isinstance(cfg, Mapping) and cfg.get("rule_set_id"):
+                try:
+                    rs_id = UUID(str(cfg["rule_set_id"]))
+                except ValueError:
+                    continue
+                raw_ver = cfg.get("rule_version")
+                referenced_rule_set_ids.setdefault(rs_id, int(raw_ver) if isinstance(raw_ver, int) else None)
+
+    business_rule_sets: dict[str, dict[str, Any]] = {}
+    for rs_id, pinned_ver in sorted(referenced_rule_set_ids.items(), key=lambda item: str(item[0])):
+        rs = await db.get(AnalysisRuleSet, rs_id)
+        if rs is None:
+            continue
+        target_ver = pinned_ver if pinned_ver is not None else rs.latest_version
+        rv = await db.scalar(
+            sa.select(AnalysisRuleVersion).where(
+                AnalysisRuleVersion.rule_set_id == rs.id,
+                AnalysisRuleVersion.version_no == target_ver,
+            )
+        )
+        business_rule_sets[str(rs.id)] = {
+            "rule_set_id": str(rs.id),
+            "name": rs.name,
+            "rule_kind": rs.rule_kind,
+            "version_no": target_ver,
+            "rules_sha256": rv.rules_sha256 if rv is not None else None,
+        }
+
+    return {
+        "canvas_rule_versions": canvas_rule_versions,
+        "business_rule_sets": business_rule_sets,
+    }
+
+
+def _compute_snapshot_sha256(
+    *,
+    report_id: UUID,
+    publish_version: int,
+    title: str,
+    publish_note: str | None,
+    frozen_blocks_json: list[dict[str, Any]],
+    evidence_json: dict[str, Any],
+) -> str:
+    payload = {
+        "schema_version": 1,
+        "report_id": str(report_id),
+        "publish_version": publish_version,
+        "title": title,
+        "publish_note": publish_note,
+        "frozen_blocks": frozen_blocks_json,
+        "evidence": evidence_json,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+async def publish_static_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    payload: dto.ReportPublishRequest,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock,
+) -> dto.ReportSnapshotDetail:
+    """发布不可变静态报告快照：禁临时 Excel 与未保护涉人明细，按 run ∩ export + code/combine 实时计算并冻结证据。"""
+    actor_account_id, actor_employee_id = _require_report_employee(ctx)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+    require_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+
+    # 1. 一致性只读快照：核验报告编辑权、乐观锁、项目未归档、临时 Excel 红线与全部来源 run ∩ export + code/combine 权限
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+    require_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    await _verify_employee_account_binding(db, account_id=actor_account_id, employee_id=actor_employee_id)
+
+    report = await db.get(AnalysisReport, report_id)
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    can_read, can_edit = await _evaluate_report_access(ctx, db, report)
+    if not can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    if not can_edit:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许发布该分析报告")
+    if report.version != payload.version:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
+
+    report_id_val = report.id
+    report_project_id = report.project_id
+    report_title = report.title
+    report_version_val = report.version
+    blocks = [dto.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
+
+    prepared_tasks: dict[str, _PreparedReportBlockTask] = {}
+    canvas_meta: dict[str, dict[str, Any]] = {}
+    canvas_versions_map: dict[UUID, int] = {}
+    all_sub_plans: list[Plan] = []
+    source_evidence_entries: list[dict[str, Any]] = []
+    seen_source_keys: set[tuple[UUID, UUID]] = set()
+    baseline_sources_by_key: dict[
+        tuple[UUID, UUID], tuple[UUID | None, export_service._EvaluatedSource, tuple[str, ...]]
+    ] = {}
+    org_match_scopes: list[dict[str, Any]] = []
+
+    for block in blocks:
+        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+            continue
+        if block.canvas_id is None or block.node_id is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "数据报告块缺少关联画布或目标节点")
+
+        canvas = await db.get(AnalysisCanvas, block.canvas_id)
+        if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "报告引用了不存在或无权访问的画布，无法发布静态快照",
+                detail={"block_id": block.block_id, "canvas_id": str(block.canvas_id)},
+            )
+        if canvas.project_id is not None:
+            proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
+            if not proj.can_read or not proj.can_run:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前项目角色无权执行报告引用的画布，无法发布静态快照",
+                    detail={"block_id": block.block_id, "canvas_id": str(canvas.id)},
+                )
+
+        plan = stored_plan(canvas)
+        sub_plan, graph = export_service._extract_target_subplan(plan, block.node_id)
+        export_service._check_python_confirmed(canvas, sub_plan)
+        target_node = next((n for n in graph.order if n.id == block.node_id), None)
+        if target_node is None or block.port not in {p.name for p in target_node.info.outputs}:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "报告块引用的节点或输出端口无效",
+                detail={"block_id": block.block_id, "node_id": block.node_id, "port": block.port},
+            )
+
+        # Phase 2 必检红线：严禁含未持久化零落盘临时 ExcelNode 的画布发布为静态报告
+        if any(isinstance(node, ExcelNode) for node in graph.order):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "报告引用的画布包含未持久化临时表格，禁止发布为静态报告，请先显式保存为持久文件数据集",
+                detail={
+                    "reason": "temp_excel_not_publishable",
+                    "block_id": block.block_id,
+                    "canvas_id": str(canvas.id),
+                },
+            )
+
+        dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
+        extra_ops_by_source = export_service._required_extra_operations_by_source(graph)
+        evaluated_sources: list[export_service._EvaluatedSource] = []
+        policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
+        block_source_versions: list[dict[str, Any]] = []
+
+        for ds_id in dep_ids:
+            ds = await db.get(AnalysisDataset, ds_id)
+            if ds is None:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不存在或不可用，无法发布静态快照")
+            evaluated, denied_reason = await export_service._evaluate_source_for_export(
+                ctx,
+                db,
+                ds,
+                project_id=canvas.project_id,
+                require_export_operation=True,
+            )
+            if evaluated is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "缺少依赖来源数据集的导出权限，无法发布静态报告快照",
+                    detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
+                )
+            extra_ops = extra_ops_by_source.get(ds_id, ())
+            op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
+                ctx,
+                db,
+                ds,
+                definition=evaluated.definition,
+                project_id=canvas.project_id,
+                extra_operations=extra_ops,
+                baseline_scope_detail=evaluated.row_scope_detail,
+                uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+            )
+            if not op_ok:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "依赖来源数据集缺少目标子图所需的组合或代码授权，无法发布静态报告快照",
+                    detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_denied"},
+                )
+
+            evaluated_sources.append(evaluated)
+            policy_overrides[ds_id] = evaluated.policy_access
+            input_ver = evaluated.definition.file.input_version if evaluated.definition.file else None
+            block_source_versions.append(
+                {
+                    "dataset_id": str(evaluated.dataset_id),
+                    "name": evaluated.dataset_name,
+                    "kind": evaluated.definition.kind,
+                    "version": evaluated.dataset_version,
+                    "input_version": input_ver,
+                }
+            )
+
+            source_key = (canvas.id, ds_id)
+            req_ops = sorted({"run", "export", *extra_ops})
+            if source_key not in seen_source_keys:
+                seen_source_keys.add(source_key)
+                baseline_sources_by_key[source_key] = (canvas.project_id, evaluated, extra_ops)
+                source_evidence_entries.append(
+                    {
+                        "canvas_id": str(canvas.id),
+                        "canvas_version": canvas.version,
+                        "canvas_project_id": str(canvas.project_id) if canvas.project_id else None,
+                        "dataset_id": str(evaluated.dataset_id),
+                        "dataset_name": evaluated.dataset_name,
+                        "kind": evaluated.definition.kind,
+                        "dataset_version": evaluated.dataset_version,
+                        "input_version": input_ver,
+                        "active_batch_sha256s": list(evaluated.active_batch_sha256s),
+                        "declared_columns": sorted(all_columns_for_definition(evaluated.definition)),
+                        "row_scope_mode": evaluated.policy_access.row_scope_mode.value,
+                        "row_scope_signature": evaluated.row_scope_signature,
+                        "row_scope_detail": evaluated.row_scope_detail,
+                        "required_operations": req_ops,
+                        "field_levels": {col: lvl.value for col, lvl in evaluated.field_levels.items()},
+                    }
+                )
+            else:
+                # 同一 (canvas_id, dataset_id) 被多个不同节点块引用时，合并更严格的额外操作集合
+                prev_proj, prev_eval, prev_ops = baseline_sources_by_key[source_key]
+                merged_extra = tuple(sorted(set(prev_ops) | set(extra_ops)))
+                baseline_sources_by_key[source_key] = (prev_proj, prev_eval, merged_extra)
+                for entry in source_evidence_entries:
+                    if entry["canvas_id"] == str(canvas.id) and entry["dataset_id"] == str(ds_id):
+                        entry["required_operations"] = sorted(set(entry["required_operations"]) | set(req_ops))
+                        break
+
+        org_scope = await capture_org_match_scope(
+            ctx,
+            db,
+            graph,
+            execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+        )
+        if org_scope.get("has_org_match"):
+            org_match_scopes.append({"block_id": block.block_id, "canvas_id": str(canvas.id), **org_scope})
+
+        full_plan_sha = digest(plan.model_dump_json())
+        sub_plan_sha = digest(sub_plan.model_dump_json())
+        canvas_versions_map[canvas.id] = canvas.version
+        canvas_meta[str(canvas.id)] = {
+            "canvas_id": str(canvas.id),
+            "name": canvas.name,
+            "version": canvas.version,
+            "project_id": str(canvas.project_id) if canvas.project_id else None,
+            "is_recipe": canvas.is_recipe,
+            "plan_sha256": full_plan_sha,
+        }
+        all_sub_plans.append(sub_plan)
+
+        parameters_declared = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+        merged_params = _select_block_parameters(
+            sub_plan, parameters_declared, block.parameters, payload.parameter_values
+        )
+        prepared_tasks[block.block_id] = _PreparedReportBlockTask(
+            block=block,
+            canvas_id=canvas.id,
+            canvas_name=canvas.name,
+            canvas_version=canvas.version,
+            canvas_project_id=canvas.project_id,
+            canvas_is_recipe=canvas.is_recipe,
+            sub_plan=sub_plan,
+            plan_sha256=sub_plan_sha,
+            order_sensitive=isinstance(target_node, SortNode),
+            parameters_declared=parameters_declared,
+            parameter_values=merged_params,
+            policy_overrides=policy_overrides,
+            source_versions=block_source_versions,
+            evaluated_sources=evaluated_sources,
+            extra_ops_by_source=extra_ops_by_source,
+            org_match_scope=org_scope,
+        )
+
+    config = get_active_config_store()
+    business_rules = await _collect_business_rule_versions(
+        db,
+        canvas_versions_map=canvas_versions_map,
+        plans=all_sub_plans,
+    )
+    rule_versions_snapshot: dict[str, Any] = {
+        "auth_policy_revision": ctx.grants.policy_version,
+        "platform_config_version": config.platform_version,
+        "tenant_config_version": config.tenant_version(ctx.tenant_id),
+        "min_group_size": analysis_limits(ctx).threshold,
+        **business_rules,
+    }
+
+    # 2. 按 run ∩ export 精确交集执行所有数据块计算（未保护涉人明细会在此处抛 403 阻断发布）
+    frozen_blocks: list[dto.RenderedReportBlock] = []
+    for block in blocks:
+        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+            frozen_blocks.append(
+                dto.RenderedReportBlock(
+                    block_id=block.block_id,
+                    block_type=block.block_type,
+                    title=block.title,
+                    status="ok",
+                    content=block.content,
+                    conclusion_category=block.conclusion_category,
+                    evidence_note=block.evidence_note,
+                )
+            )
+            continue
+
+        task = prepared_tasks[block.block_id]
+        assert block.node_id is not None
+        target_state, visible_frame = await export_service._execute_target_node_full(
+            ctx,
+            db,
+            platform,
+            plan=task.sub_plan,
+            parameters=task.parameters_declared,
+            parameter_values=task.parameter_values,
+            node_id=block.node_id,
+            port=block.port,
+            run_id=uuid4(),
+            canvas_id=task.canvas_id,
+            canvas_version=task.canvas_version,
+            project_id=task.canvas_project_id,
+            recipe=task.canvas_is_recipe,
+            box=box,
+            settings=settings,
+            clock=clock,
+            policy_overrides=task.policy_overrides,
+        )
+
+        suppressed = target_state.hidden
+        columns_map = {col: str(dtype) for col, dtype in visible_frame.schema.items()}
+        result_sha256, metric_summary = export_service.compute_canonical_result_digest(
+            visible_frame,
+            suppressed=suppressed,
+            order_sensitive=task.order_sensitive,
+        )
+        metric_definition: dict[str, Any] = {
+            "columns": columns_map,
+            "dimensions": list(target_state.view.dimensions),
+            "measures": sorted(target_state.view.measures),
+            "suppressed": suppressed,
+            "metric_column": block.metric_column,
+            "metric_summary": {} if suppressed else metric_summary,
+        }
+        frozen_blocks.append(
+            dto.RenderedReportBlock(
+                block_id=block.block_id,
+                block_type=block.block_type,
+                title=block.title,
+                status="suppressed" if suppressed else "ok",
+                content=block.content,
+                conclusion_category=block.conclusion_category,
+                evidence_note=block.evidence_note,
+                canvas_id=task.canvas_id,
+                canvas_version=task.canvas_version,
+                node_id=block.node_id,
+                port=block.port,
+                trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
+                columns=columns_map,
+                rows=[] if suppressed else _frame_to_rows(visible_frame),
+                row_count=0 if suppressed else visible_frame.height,
+                suppressed=suppressed,
+                result_sha256=result_sha256,
+                metric_definition=metric_definition,
+                source_versions=task.source_versions,
+                chart_config=dict(block.chart_config),
+                message="触发小样本保护，结果已按规范隐藏" if suppressed else None,
+            )
+        )
+
+    # 3. 结束任何只读会话残余，进入 P->T 写守卫二次核验编辑权、乐观锁与来源授权未漂移，原子落盘不可变快照
+    if db.in_transaction():
+        await db.rollback()
+    if platform.in_transaction():
+        await platform.rollback()
+
+    ctx = (
+        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
+    ).ctx
+    live_account_id, live_employee_id = _require_report_employee(ctx)
+    if live_account_id != actor_account_id or live_employee_id != actor_employee_id:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "发布账号与当前员工身份不一致")
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+    await _verify_employee_account_binding(db, account_id=live_account_id, employee_id=live_employee_id)
+
+    live_report = await db.get(AnalysisReport, report_id_val, with_for_update=True)
+    if live_report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    live_can_read, live_can_edit = await _evaluate_report_access(ctx, db, live_report)
+    if not live_can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    if not live_can_edit:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许发布该分析报告")
+    if live_report.version != report_version_val:
+        raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
+
+    # 防 TOCTOU 二次复核：确认所有画布版本与来源 run ∩ export / code / combine / org_match 权限均未收窄或撤销
+    for cid, expected_cver in canvas_versions_map.items():
+        live_canvas = await db.get(AnalysisCanvas, cid)
+        if live_canvas is None or not (await canvas_access(ctx, db, live_canvas)).can_read:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "关联画布访问权限已变更，请重试")
+        if live_canvas.version != expected_cver:
+            raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "关联画布已更新，请重新发布静态快照")
+
+    for (_cid, ds_id), (src_project_id, orig_eval, extra_ops) in baseline_sources_by_key.items():
+        ds = await db.get(AnalysisDataset, ds_id)
+        if ds is None:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效，请重试")
+        rechecked, denied_reason = await export_service._evaluate_source_for_export(
+            ctx,
+            db,
+            ds,
+            project_id=src_project_id,
+            require_export_operation=True,
+        )
+        if rechecked is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集导出权限已变更，请重试",
+                detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
+            )
+        if not export_service._is_row_scope_at_least(rechecked.row_scope_detail, orig_eval.row_scope_detail):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集访问范围或字段策略已收窄，请重试",
+                detail={"dataset_id": str(ds_id), "reason": "export_scope_narrowed"},
+            )
+        op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
+            ctx,
+            db,
+            ds,
+            definition=rechecked.definition,
+            project_id=src_project_id,
+            extra_operations=extra_ops,
+            baseline_scope_detail=orig_eval.row_scope_detail,
+            uses_legacy_object_grants=rechecked.policy_access.uses_legacy_object_grants,
+        )
+        if not op_ok:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "依赖来源数据集所需代码或组合授权已撤销或收窄，请重试",
+                detail={"dataset_id": str(ds_id), "reason": op_reason or "operation_revoked"},
+            )
+
+    for org_scope in org_match_scopes:
+        covers_org, _ = await export_service._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+        if not covers_org:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "组织匹配可见范围已收窄，请重试")
+
+    publish_version = live_report.latest_published_version + 1
+    published_at = read_clock(clock)
+    frozen_blocks_json = [blk.model_dump(mode="json") for blk in frozen_blocks]
+    evidence_json: dict[str, Any] = {
+        "schema_version": 1,
+        "report_id": str(live_report.id),
+        "report_version": live_report.version,
+        "publish_version": publish_version,
+        "project_id": str(report_project_id) if report_project_id else None,
+        "parameter_values": dict(payload.parameter_values),
+        "canvases": canvas_meta,
+        "sources": source_evidence_entries,
+        "rule_versions": rule_versions_snapshot,
+        "org_match_scopes": org_match_scopes,
+        "published_at": published_at.isoformat(),
+    }
+    snapshot_sha256 = _compute_snapshot_sha256(
+        report_id=live_report.id,
+        publish_version=publish_version,
+        title=report_title,
+        publish_note=payload.publish_note,
+        frozen_blocks_json=frozen_blocks_json,
+        evidence_json=evidence_json,
+    )
+
+    snapshot = AnalysisReportSnapshot(
+        id=uuid4(),
+        report_id=live_report.id,
+        publish_version=publish_version,
+        publish_note=payload.publish_note,
+        title=report_title,
+        frozen_blocks_json=frozen_blocks_json,
+        evidence_json=evidence_json,
+        snapshot_sha256=snapshot_sha256,
+        published_by_account_id=live_account_id,
+        published_by_employee_id=live_employee_id,
+        published_at=published_at,
+    )
+    db.add(snapshot)
+    live_report.latest_published_version = publish_version
+    live_report.updated_at = published_at
+    await db.flush()
+
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_PUBLISH,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=live_account_id,
+        actor_employee_id=live_employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report_snapshot",
+        target_id=snapshot.id,
+        detail={
+            "report_id": str(live_report.id),
+            "publish_version": publish_version,
+            "snapshot_sha256": snapshot_sha256,
+            "title": report_title,
+        },
+    )
+    await db.commit()
+
+    return dto.ReportSnapshotDetail(
+        id=snapshot.id,
+        report_id=snapshot.report_id,
+        publish_version=snapshot.publish_version,
+        publish_note=snapshot.publish_note,
+        title=snapshot.title,
+        snapshot_sha256=snapshot.snapshot_sha256,
+        published_by_account_id=snapshot.published_by_account_id,
+        published_by_employee_id=snapshot.published_by_employee_id,
+        published_at=snapshot.published_at,
+        frozen_blocks=frozen_blocks,
+        evidence=evidence_json,
+    )
+
+
+async def list_report_snapshots(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+) -> dto.ReportSnapshotList:
+    """列出某分析报告的全部历史静态发布快照摘要（不含业务行数值）。"""
+    _require_report_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    report = await db.get(AnalysisReport, report_id)
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    can_read, _can_edit = await _evaluate_report_access(ctx, db, report)
+    if not can_read:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+
+    rows = (
+        await db.scalars(
+            sa.select(AnalysisReportSnapshot)
+            .where(AnalysisReportSnapshot.report_id == report_id)
+            .order_by(AnalysisReportSnapshot.publish_version.desc())
+        )
+    ).all()
+    items = [
+        dto.ReportSnapshotSummary(
+            id=row.id,
+            report_id=row.report_id,
+            publish_version=row.publish_version,
+            publish_note=row.publish_note,
+            title=row.title,
+            snapshot_sha256=row.snapshot_sha256,
+            published_by_account_id=row.published_by_account_id,
+            published_by_employee_id=row.published_by_employee_id,
+            published_at=row.published_at,
+        )
+        for row in rows
+    ]
+    return dto.ReportSnapshotList(report_id=report_id, items=items)
+
+
+async def _load_and_verify_snapshot_live_access(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    publish_version: int,
+    require_export: bool,
+) -> tuple[TenantContext, AnalysisReportSnapshot]:
+    """加载静态报告快照并按当前查看者实时权限逐来源复核（任一撤权/降权/范围收窄立即抛 403）。"""
+    _require_report_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+
+    if not has_permission(ctx, ANALYSIS_CANVAS_READ):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前账号缺少分析查看权限，禁止访问静态报告快照",
+            detail={"reason": "canvas_read_revoked"},
+        )
+
+    report = await db.get(AnalysisReport, report_id)
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+
+    snapshot = await db.scalar(
+        sa.select(AnalysisReportSnapshot).where(
+            AnalysisReportSnapshot.report_id == report_id,
+            AnalysisReportSnapshot.publish_version == publish_version,
+        )
+    )
+    if snapshot is None:
+        raise AppError(ErrorCode.NOT_FOUND, "指定版本的静态报告快照不存在")
+
+    # 1. 复核报告读权与所属项目实时读权
+    if report.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=report.project_id)
+        if not proj.can_read:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "您已失去该分析项目的访问权限，禁止访问静态报告快照",
+                detail={"reason": "project_access_revoked"},
+            )
+    elif report.owner_employee_id != ctx.employee_id and not has_permission(ctx, ANALYSIS_CANVAS_MANAGE):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "您无权访问该独立分析报告的静态快照",
+            detail={"reason": "report_access_revoked"},
+        )
+
+    # 2. 复核冻结证据完整性与逐来源实时数据权限（run / run ∩ export + code/combine + 字段级别 + 行级范围）
+    ev = snapshot.evidence_json or {}
+    snap_sources = ev.get("sources")
+    if not isinstance(snap_sources, list):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "静态报告快照缺少完整来源权限依据，已拒绝访问",
+            detail={"reason": "missing_source_evidence"},
+        )
+
+    frozen_blocks = snapshot.frozen_blocks_json or []
+    has_canvas_blocks = any(isinstance(b, Mapping) and b.get("canvas_id") is not None for b in frozen_blocks)
+    if has_canvas_blocks and not snap_sources:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "静态报告快照包含画布数据块但缺少来源证据，已拒绝访问",
+            detail={"reason": "missing_source_evidence"},
+        )
+
+    checked_canvas_ids: set[UUID] = set()
+    checked_project_ids: set[UUID] = set()
+    if report.project_id is not None:
+        checked_project_ids.add(report.project_id)
+
+    for snap_src in snap_sources:
+        if not isinstance(snap_src, Mapping) or not snap_src.get("dataset_id"):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "静态报告快照来源依据损坏，已拒绝访问",
+                detail={"reason": "invalid_source_evidence"},
+            )
+        try:
+            ds_id = UUID(str(snap_src["dataset_id"]))
+            src_canvas_id = UUID(str(snap_src["canvas_id"])) if snap_src.get("canvas_id") else None
+            src_project_id = UUID(str(snap_src["canvas_project_id"])) if snap_src.get("canvas_project_id") else None
+        except ValueError:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "静态报告快照来源标识无效，已拒绝访问",
+                detail={"reason": "invalid_source_evidence"},
+            ) from None
+
+        if src_project_id is not None and src_project_id not in checked_project_ids:
+            src_proj = await evaluate_project_access(db, ctx=ctx, project_id=src_project_id)
+            if not src_proj.can_read:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "您已失去静态快照引用来源所属项目的访问权限，禁止访问",
+                    detail={"reason": "source_project_access_revoked"},
+                )
+            checked_project_ids.add(src_project_id)
+
+        if src_canvas_id is not None and src_canvas_id not in checked_canvas_ids:
+            cv = await db.get(AnalysisCanvas, src_canvas_id)
+            if cv is not None and not (await canvas_access(ctx, db, cv)).can_read:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "您对静态快照关联画布的访问权限已撤销，禁止访问",
+                    detail={"reason": "canvas_access_revoked"},
+                )
+            checked_canvas_ids.add(src_canvas_id)
+
+        ds = await db.get(AnalysisDataset, ds_id)
+        if ds is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "静态快照依赖的来源数据集已失效，无法完成权限复核",
+                detail={"reason": "source_unavailable", "dataset_id": str(ds_id)},
+            )
+
+        evaluated, denied_reason = await export_service._evaluate_source_for_export(
+            ctx,
+            db,
+            ds,
+            project_id=src_project_id,
+            require_export_operation=require_export,
+        )
+        if evaluated is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "您对静态快照依赖来源数据集的权限已撤销或不足，禁止访问",
+                detail={"reason": denied_reason or "source_permission_revoked", "dataset_id": str(ds_id)},
+            )
+
+        # 字段级别防降权校验（plain -> mask/hide 或 mask -> hide 一律拒绝）
+        snap_field_levels = snap_src.get("field_levels") or {}
+        if isinstance(snap_field_levels, Mapping):
+            for col, raw_snap_lvl in snap_field_levels.items():
+                snap_lvl = FieldPolicyLevel(str(raw_snap_lvl))
+                if snap_lvl is FieldPolicyLevel.HIDE:
+                    continue
+                cur_lvl = evaluated.field_levels.get(str(col), FieldPolicyLevel.HIDE)
+                if not is_field_level_at_least(cur_lvl, snap_lvl):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "静态快照包含的字段权限已降级或隐藏，禁止继续访问",
+                        detail={"reason": "field_policy_degraded", "dataset_id": str(ds_id)},
+                    )
+
+        # 行级范围与逐行字段绑定防收窄校验
+        snap_scope_detail = snap_src.get("row_scope_detail")
+        if not isinstance(snap_scope_detail, Mapping) or not export_service._is_row_scope_at_least(
+            evaluated.row_scope_detail, snap_scope_detail
+        ):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "您的数据访问范围已收窄，无权访问该静态报告快照",
+                detail={"reason": "row_scope_narrowed", "dataset_id": str(ds_id)},
+            )
+
+        # 额外操作授权（code / combine）及覆盖范围校验
+        raw_req_ops = snap_src.get("required_operations") or []
+        extra_ops = tuple(sorted(str(op) for op in raw_req_ops if str(op) in {"code", "combine"}))
+        if extra_ops:
+            op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
+                ctx,
+                db,
+                ds,
+                definition=evaluated.definition,
+                project_id=src_project_id,
+                extra_operations=extra_ops,
+                baseline_scope_detail=snap_scope_detail,
+                uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
+            )
+            if not op_ok:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "来源数据集所需的代码或组合授权已撤销或收窄，禁止访问该静态报告快照",
+                    detail={"reason": op_reason or "operation_revoked", "dataset_id": str(ds_id)},
+                )
+
+    # 3. 复核 Q56 组织匹配范围未收窄
+    org_scopes = ev.get("org_match_scopes") or []
+    if isinstance(org_scopes, list):
+        for org_scope in org_scopes:
+            if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
+                covers_org, _ = await export_service._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+                if not covers_org:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "您的组织匹配可见范围已收窄，禁止访问该静态报告快照",
+                        detail={"reason": "org_match_scope_narrowed"},
+                    )
+
+    return ctx, snapshot
+
+
+async def get_report_snapshot(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    publish_version: int,
+) -> dto.ReportSnapshotDetail:
+    """按发布版本读取不可变静态报告快照（零漂移 + 强制逐来源实时权限复核，撤权即返回 403）。"""
+    _ctx, snapshot = await _load_and_verify_snapshot_live_access(
+        ctx,
+        db,
+        platform,
+        report_id=report_id,
+        publish_version=publish_version,
+        require_export=False,
+    )
+    frozen_blocks = [dto.RenderedReportBlock.model_validate(b) for b in (snapshot.frozen_blocks_json or [])]
+    return dto.ReportSnapshotDetail(
+        id=snapshot.id,
+        report_id=snapshot.report_id,
+        publish_version=snapshot.publish_version,
+        publish_note=snapshot.publish_note,
+        title=snapshot.title,
+        snapshot_sha256=snapshot.snapshot_sha256,
+        published_by_account_id=snapshot.published_by_account_id,
+        published_by_employee_id=snapshot.published_by_employee_id,
+        published_at=snapshot.published_at,
+        frozen_blocks=frozen_blocks,
+        evidence=dict(snapshot.evidence_json or {}),
+    )
+
+
+async def export_report_snapshot(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    publish_version: int,
+    export_format: str | dto.ReportExportFormat,
+    clock: UtcClock,
+) -> Response:
+    """导出不可变静态报告快照（HTML/Markdown/JSON）：导出前强制核验 run ∩ export + code/combine，撤权即 403。"""
+    fmt_str = export_format.value if isinstance(export_format, dto.ReportExportFormat) else str(export_format).lower()
+    try:
+        resolved_fmt = dto.ReportExportFormat(fmt_str)
+    except ValueError:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的静态报告导出格式：{export_format}") from None
+
+    fresh_ctx, snapshot = await _load_and_verify_snapshot_live_access(
+        ctx,
+        db,
+        platform,
+        report_id=report_id,
+        publish_version=publish_version,
+        require_export=True,
+    )
+    now = read_clock(clock)
+    watermark_text = await export_service._load_watermark_text(fresh_ctx, db, platform, exported_at=now)
+
+    content_bytes, media_type = export_formats.render_report_snapshot_export(
+        resolved_fmt,
+        report_id=snapshot.report_id,
+        title=snapshot.title,
+        publish_version=snapshot.publish_version,
+        publish_note=snapshot.publish_note,
+        snapshot_sha256=snapshot.snapshot_sha256,
+        published_at=snapshot.published_at,
+        watermark_text=watermark_text,
+        frozen_blocks=snapshot.frozen_blocks_json or [],
+        evidence_payload=snapshot.evidence_json or {},
+        exported_at=now,
+    )
+
+    ext = export_formats.file_extension_for_export_format(resolved_fmt)
+    raw_name = f"{snapshot.title}_v{snapshot.publish_version}.{ext}"
+    clean_name, _ = files_service.sanitize_attachment_filename(raw_name)
+    ascii_fallback = f"report_{snapshot.report_id.hex[:8]}_v{snapshot.publish_version}.{ext}"
+
+    return Response(
+        content=content_bytes,
+        status_code=200,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": export_service._build_content_disposition(clean_name, ascii_fallback=ascii_fallback),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+__all__ = [
+    "create_report",
+    "delete_report",
+    "export_report_snapshot",
+    "get_report",
+    "get_report_snapshot",
+    "list_report_snapshots",
+    "list_reports",
+    "publish_static_report",
+    "render_dynamic_report",
+    "update_report",
+]
