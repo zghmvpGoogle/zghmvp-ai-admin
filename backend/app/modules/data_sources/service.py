@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, NoReturn
 from uuid import UUID, uuid4
 
@@ -39,7 +40,9 @@ from app.db.tenant.data_sources import (
     DataSourceSslMode,
     DataSourceStatus,
     TenantDataSource,
+    TenantDataSourceConnector,
 )
+from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 from app.engine.analytics.readonly_pg import (
     DuckDBSourceError,
     PgTableExtractSpec,
@@ -52,6 +55,14 @@ from app.modules.data_sources.connector import (
     inspect_allowlisted_tables_sync,
     open_verified_readonly_pg_connection,
     probe_readonly_connection_sync,
+)
+from app.modules.data_sources.extended_connectors import (
+    ExtendedConnectorTarget,
+    assert_safe_extended_host_static,
+    extract_extended_table_sync,
+    inspect_extended_tables_sync,
+    probe_extended_connection_sync,
+    validate_connector_config,
 )
 from app.modules.data_sources.schemas import (
     CreateDataSourceRequest,
@@ -71,15 +82,35 @@ from app.tenancy import parse_platform_database_url
 _DATA_SOURCE_NOT_FOUND_MESSAGE: Final[str] = "业务数据源不存在"
 _VERSION_CONFLICT_MESSAGE: Final[str] = "业务数据源已被他人修改，请刷新后重试"
 _SERVICE_ACCOUNT_FORBIDDEN_MESSAGE: Final[str] = "服务账号禁止管理或探测业务数据源凭据"
-_UNSUPPORTED_DB_KIND_MESSAGE: Final[str] = "当前仅支持 PostgreSQL 只读数据源，该扩展连接器类型暂未开放"
 _PASSWORD_REQUIRED_ON_TARGET_CHANGE_MESSAGE: Final[str] = (
-    "修改连接主机、端口、数据库名、账号或降低 SSL 模式时，必须重新输入数据库密码"
+    "修改连接主机、端口、数据库名、账号、接口路径、认证模式或降低 SSL 模式时，必须重新输入数据库密码"
 )
 _SSL_MODE_STRENGTH: Final[dict[str, int]] = {
     DataSourceSslMode.DISABLE.value: 0,
     DataSourceSslMode.PREFER.value: 1,
     DataSourceSslMode.REQUIRE.value: 2,
 }
+
+
+def _normalize_connector_config(db_kind: DataSourceDbKind, raw_config: dict[str, Any] | None) -> dict[str, Any]:
+    validated = validate_connector_config(db_kind, raw_config)
+    if isinstance(validated, dict):
+        return dict(validated)
+    return validated.model_dump(mode="json")
+
+
+def _assert_kind_allowed_tables(db_kind: DataSourceDbKind, tables: Sequence[str]) -> None:
+    if db_kind in {DataSourceDbKind.POSTGRESQL, DataSourceDbKind.CLICKHOUSE_HTTP}:
+        import re
+
+        pattern = re.compile(IDENTIFIER_PATTERN)
+        for name in tables:
+            if pattern.fullmatch(name) is None:
+                _raise_field_validation_error(
+                    loc=("body", "allowed_tables"),
+                    code="invalid_table_identifier",
+                    message=f"白名单表名格式无效（须为合法 SQL 标识符）：{name}",
+                )
 
 
 def _assert_password_reuse_allowed(
@@ -90,12 +121,25 @@ def _assert_password_reuse_allowed(
     database_name: str,
     username: str,
     ssl_mode: str,
+    db_kind: str | None = None,
+    existing_connector_config: dict[str, Any] | None = None,
+    next_connector_config: dict[str, Any] | None = None,
 ) -> None:
-    """防凭据重定向外泄：留空复用原加密密码时，禁止改动连接目标或降低 SSL 强度。"""
+    """防凭据重定向外泄：留空复用原加密密码时，禁止改动连接目标、接口路径、认证模式或降低 SSL 强度。"""
     existing_ssl_rank = _SSL_MODE_STRENGTH.get(existing.ssl_mode, 0)
     next_ssl_rank = _SSL_MODE_STRENGTH.get(ssl_mode, 0)
+    kind_changed = db_kind is not None and db_kind != existing.db_kind
+    endpoint_or_auth_changed = False
+    if existing.db_kind != DataSourceDbKind.POSTGRESQL.value and next_connector_config is not None:
+        old_cfg = existing_connector_config or {}
+        if old_cfg.get("endpoint_path", "/") != next_connector_config.get("endpoint_path", "/") or old_cfg.get(
+            "auth_header_mode"
+        ) != next_connector_config.get("auth_header_mode"):
+            endpoint_or_auth_changed = True
     if (
-        host != existing.host
+        kind_changed
+        or endpoint_or_auth_changed
+        or host != existing.host
         or int(port) != int(existing.port)
         or database_name != existing.database_name
         or username != existing.username
@@ -121,24 +165,56 @@ def _raise_field_validation_error(
     )
 
 
-def _assert_supported_db_kind(db_kind: str) -> None:
-    """扩展连接器落地前，严禁将非 PostgreSQL 数据源静默按 psycopg 路径落库或探测（Fail-Fast）。"""
-    if db_kind != DataSourceDbKind.POSTGRESQL.value:
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            _UNSUPPORTED_DB_KIND_MESSAGE,
-            detail={
-                "reason": "data_source_kind_not_supported",
-                "db_kind": db_kind,
-                "fields": [
-                    {
-                        "loc": ["body", "db_kind"],
-                        "code": "data_source_kind_not_supported",
-                        "message": _UNSUPPORTED_DB_KIND_MESSAGE,
-                    }
-                ],
-            },
+async def _load_connector_config(tenant_session: AsyncSession, data_source_id: UUID) -> dict[str, Any]:
+    cfg_row = (
+        await tenant_session.execute(
+            select(TenantDataSourceConnector).where(TenantDataSourceConnector.data_source_id == data_source_id)
         )
+    ).scalar_one_or_none()
+    return dict(cfg_row.connector_config) if cfg_row is not None and isinstance(cfg_row.connector_config, dict) else {}
+
+
+async def _load_connector_configs(
+    tenant_session: AsyncSession,
+    data_source_ids: Sequence[UUID],
+) -> dict[UUID, dict[str, Any]]:
+    if not data_source_ids:
+        return {}
+    rows = (
+        (
+            await tenant_session.execute(
+                select(TenantDataSourceConnector).where(TenantDataSourceConnector.data_source_id.in_(data_source_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {r.data_source_id: (dict(r.connector_config) if isinstance(r.connector_config, dict) else {}) for r in rows}
+
+
+async def _upsert_connector_config(
+    tenant_session: AsyncSession,
+    *,
+    data_source_id: UUID,
+    connector_config: dict[str, Any],
+    now: datetime,
+) -> None:
+    existing = (
+        await tenant_session.execute(
+            select(TenantDataSourceConnector).where(TenantDataSourceConnector.data_source_id == data_source_id)
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        tenant_session.add(
+            TenantDataSourceConnector(
+                data_source_id=data_source_id,
+                connector_config=dict(connector_config),
+                updated_at=now,
+            )
+        )
+    else:
+        existing.connector_config = dict(connector_config)
+        existing.updated_at = now
 
 
 async def _rollback_sessions(*sessions: AsyncSession) -> None:
@@ -191,7 +267,11 @@ def _mask_password(last4: str | None) -> str:
     return f"••••••••{last4}" if last4 else "••••••••"
 
 
-def _serialize_data_source(row: TenantDataSource) -> DataSourceItem:
+def _serialize_data_source(
+    row: TenantDataSource,
+    *,
+    connector_config: dict[str, Any] | None = None,
+) -> DataSourceItem:
     return DataSourceItem(
         id=row.id,
         code=row.code,
@@ -207,6 +287,7 @@ def _serialize_data_source(row: TenantDataSource) -> DataSourceItem:
         password_last4=row.password_last4,
         ssl_mode=DataSourceSslMode(row.ssl_mode),
         allowed_tables=list(row.allowed_tables or []),
+        connector_config=dict(connector_config or {}),
         status=DataSourceStatus(row.status),
         last_tested_at=row.last_tested_at,
         last_test_ok=row.last_test_ok,
@@ -261,8 +342,9 @@ async def list_data_sources(
         .scalars()
         .all()
     )
+    connector_configs = await _load_connector_configs(tenant_session, [row.id for row in rows])
     return DataSourceListResponse(
-        items=[_serialize_data_source(row) for row in rows],
+        items=[_serialize_data_source(row, connector_config=connector_configs.get(row.id)) for row in rows],
         total=total,
         page=query.page,
         page_size=effective_page_size,
@@ -283,7 +365,8 @@ async def get_data_source(
     ).scalar_one_or_none()
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
-    return _serialize_data_source(row)
+    cfg = await _load_connector_config(tenant_session, row.id)
+    return _serialize_data_source(row, connector_config=cfg)
 
 
 # 不注册为 AI 工具：创建业务数据源涉及连接凭据加密与内网库边界，禁止开放给 AI 智能体。
@@ -311,12 +394,16 @@ async def create_data_source(
         actor_account_id = fresh_ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
         now = read_clock(clock)
 
-        _assert_supported_db_kind(payload.db_kind.value)
-        assert_safe_target_static(
-            host=payload.host,
-            database_name=payload.database_name,
-            platform_database_name=_resolve_platform_database_name(settings),
-        )
+        normalized_cfg = _normalize_connector_config(payload.db_kind, payload.connector_config)
+        _assert_kind_allowed_tables(payload.db_kind, payload.allowed_tables)
+        if payload.db_kind is DataSourceDbKind.POSTGRESQL:
+            assert_safe_target_static(
+                host=payload.host,
+                database_name=payload.database_name,
+                platform_database_name=_resolve_platform_database_name(settings),
+            )
+        else:
+            assert_safe_extended_host_static(payload.host)
 
         existing = (
             await tenant_session.execute(select(TenantDataSource.id).where(TenantDataSource.code == payload.code))
@@ -358,6 +445,14 @@ async def create_data_source(
         )
         tenant_session.add(new_row)
         await tenant_session.flush()
+        if payload.db_kind is not DataSourceDbKind.POSTGRESQL:
+            await _upsert_connector_config(
+                tenant_session,
+                data_source_id=ds_id,
+                connector_config=normalized_cfg,
+                now=now,
+            )
+            await tenant_session.flush()
         await tenant_session.refresh(new_row)
 
         await write_tenant_audit(
@@ -381,7 +476,7 @@ async def create_data_source(
                 "allowed_tables_count": len(new_row.allowed_tables),
             },
         )
-        item = _serialize_data_source(new_row)
+        item = _serialize_data_source(new_row, connector_config=normalized_cfg)
         await tenant_session.commit()
         await platform_session.rollback()
         return item
@@ -425,12 +520,6 @@ async def update_data_source(
         actor_account_id = fresh_ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
         now = read_clock(clock)
 
-        assert_safe_target_static(
-            host=payload.host,
-            database_name=payload.database_name,
-            platform_database_name=_resolve_platform_database_name(settings),
-        )
-
         row = (
             await tenant_session.execute(
                 select(TenantDataSource)
@@ -441,7 +530,23 @@ async def update_data_source(
         ).scalar_one_or_none()
         if row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
-        _assert_supported_db_kind(row.db_kind)
+
+        row_kind = DataSourceDbKind(row.db_kind)
+        existing_cfg = await _load_connector_config(tenant_session, row.id)
+        next_cfg = (
+            _normalize_connector_config(row_kind, payload.connector_config)
+            if payload.connector_config is not None
+            else existing_cfg
+        )
+        _assert_kind_allowed_tables(row_kind, payload.allowed_tables)
+        if row_kind is DataSourceDbKind.POSTGRESQL:
+            assert_safe_target_static(
+                host=payload.host,
+                database_name=payload.database_name,
+                platform_database_name=_resolve_platform_database_name(settings),
+            )
+        else:
+            assert_safe_extended_host_static(payload.host)
 
         if int(row.version) != payload.expected_version:
             raise AppError(
@@ -458,6 +563,8 @@ async def update_data_source(
                 database_name=payload.database_name,
                 username=payload.username,
                 ssl_mode=payload.ssl_mode.value,
+                existing_connector_config=existing_cfg,
+                next_connector_config=next_cfg,
             )
 
         row.name = payload.name
@@ -484,6 +591,13 @@ async def update_data_source(
 
         row.version = int(row.version) + 1
         row.updated_at = now
+        if row_kind is not DataSourceDbKind.POSTGRESQL and payload.connector_config is not None:
+            await _upsert_connector_config(
+                tenant_session,
+                data_source_id=row.id,
+                connector_config=next_cfg,
+                now=now,
+            )
         await tenant_session.flush()
         await tenant_session.refresh(row)
 
@@ -508,7 +622,7 @@ async def update_data_source(
                 "allowed_tables_count": len(row.allowed_tables),
             },
         )
-        item = _serialize_data_source(row)
+        item = _serialize_data_source(row, connector_config=next_cfg)
         await tenant_session.commit()
         await platform_session.rollback()
         return item
@@ -559,8 +673,9 @@ async def _change_data_source_status(
             )
 
         from_status = row.status
+        existing_cfg = await _load_connector_config(tenant_session, row.id)
         if from_status == target_status.value:
-            item = _serialize_data_source(row)
+            item = _serialize_data_source(row, connector_config=existing_cfg)
             await tenant_session.rollback()
             await platform_session.rollback()
             return item
@@ -586,7 +701,7 @@ async def _change_data_source_status(
                 "to_status": target_status.value,
             },
         )
-        item = _serialize_data_source(row)
+        item = _serialize_data_source(row, connector_config=existing_cfg)
         await tenant_session.commit()
         await platform_session.rollback()
         return item
@@ -673,23 +788,38 @@ async def run_data_source_connection_test(
         ).scalar_one_or_none()
         if row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
-        _assert_supported_db_kind(row.db_kind)
 
         plaintext_password = _decrypt_password(secret_box, tenant_id=fresh_ctx.tenant_id, row=row)
-        target = BusinessPgTarget(
-            host=row.host,
-            port=int(row.port),
-            database_name=row.database_name,
-            schema_name=row.schema_name,
-            username=row.username,
-            password=plaintext_password,
-            ssl_mode=row.ssl_mode,
-        )
-        probe = await asyncio.to_thread(
-            probe_readonly_connection_sync,
-            target,
-            platform_database_name=_resolve_platform_database_name(settings),
-        )
+        row_kind = DataSourceDbKind(row.db_kind)
+        if row_kind is DataSourceDbKind.POSTGRESQL:
+            target = BusinessPgTarget(
+                host=row.host,
+                port=int(row.port),
+                database_name=row.database_name,
+                schema_name=row.schema_name,
+                username=row.username,
+                password=plaintext_password,
+                ssl_mode=row.ssl_mode,
+            )
+            probe = await asyncio.to_thread(
+                probe_readonly_connection_sync,
+                target,
+                platform_database_name=_resolve_platform_database_name(settings),
+            )
+        else:
+            cfg = await _load_connector_config(tenant_session, row.id)
+            ext_target = ExtendedConnectorTarget(
+                db_kind=row_kind,
+                host=row.host,
+                port=int(row.port),
+                database_name=row.database_name,
+                schema_name=row.schema_name,
+                username=row.username,
+                password=plaintext_password,
+                allowed_tables=tuple(row.allowed_tables or []),
+                connector_config=cfg,
+            )
+            probe = await asyncio.to_thread(probe_extended_connection_sync, ext_target)
         tested_at = read_clock(clock)
         row.last_tested_at = tested_at
         row.last_test_ok = probe.ok
@@ -740,6 +870,7 @@ async def preview_data_source_connection(
     """在不持久化任何凭据的前提下测试表单中的只读数据库连接（执行完整反内部库与链路本地防护）。"""
     ctx.require_human_account_id(_SERVICE_ACCOUNT_FORBIDDEN_MESSAGE)
 
+    normalized_cfg = _normalize_connector_config(payload.db_kind, payload.connector_config)
     effective_password = payload.password
     if effective_password is None:
         if payload.data_source_id is None:
@@ -753,7 +884,7 @@ async def preview_data_source_connection(
         ).scalar_one_or_none()
         if existing_row is None:
             raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
-        _assert_supported_db_kind(existing_row.db_kind)
+        existing_cfg = await _load_connector_config(tenant_session, existing_row.id)
         _assert_password_reuse_allowed(
             existing=existing_row,
             host=payload.host,
@@ -761,23 +892,40 @@ async def preview_data_source_connection(
             database_name=payload.database_name,
             username=payload.username,
             ssl_mode=payload.ssl_mode.value,
+            db_kind=payload.db_kind.value,
+            existing_connector_config=existing_cfg,
+            next_connector_config=normalized_cfg,
         )
         effective_password = _decrypt_password(secret_box, tenant_id=ctx.tenant_id, row=existing_row)
 
-    target = BusinessPgTarget(
-        host=payload.host,
-        port=payload.port,
-        database_name=payload.database_name,
-        schema_name=payload.schema_name,
-        username=payload.username,
-        password=effective_password,
-        ssl_mode=payload.ssl_mode.value,
-    )
-    probe = await asyncio.to_thread(
-        probe_readonly_connection_sync,
-        target,
-        platform_database_name=_resolve_platform_database_name(settings),
-    )
+    if payload.db_kind is DataSourceDbKind.POSTGRESQL:
+        target = BusinessPgTarget(
+            host=payload.host,
+            port=payload.port,
+            database_name=payload.database_name,
+            schema_name=payload.schema_name,
+            username=payload.username,
+            password=effective_password,
+            ssl_mode=payload.ssl_mode.value,
+        )
+        probe = await asyncio.to_thread(
+            probe_readonly_connection_sync,
+            target,
+            platform_database_name=_resolve_platform_database_name(settings),
+        )
+    else:
+        ext_target = ExtendedConnectorTarget(
+            db_kind=payload.db_kind,
+            host=payload.host,
+            port=payload.port,
+            database_name=payload.database_name,
+            schema_name=payload.schema_name,
+            username=payload.username,
+            password=effective_password,
+            allowed_tables=tuple(payload.allowed_tables or []),
+            connector_config=normalized_cfg,
+        )
+        probe = await asyncio.to_thread(probe_extended_connection_sync, ext_target)
     return DataSourceConnectionTestResponse(
         ok=probe.ok,
         latency_ms=probe.latency_ms,
@@ -804,7 +952,6 @@ async def inspect_data_source_tables(
     ).scalar_one_or_none()
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, _DATA_SOURCE_NOT_FOUND_MESSAGE)
-    _assert_supported_db_kind(row.db_kind)
 
     allowed_tables = list(row.allowed_tables or [])
     if not allowed_tables:
@@ -816,21 +963,41 @@ async def inspect_data_source_tables(
         )
 
     plaintext_password = _decrypt_password(secret_box, tenant_id=tenant_id, row=row)
-    target = BusinessPgTarget(
-        host=row.host,
-        port=int(row.port),
-        database_name=row.database_name,
-        schema_name=row.schema_name,
-        username=row.username,
-        password=plaintext_password,
-        ssl_mode=row.ssl_mode,
-    )
-    inspected = await asyncio.to_thread(
-        inspect_allowlisted_tables_sync,
-        target,
-        allowed_tables=allowed_tables,
-        platform_database_name=_resolve_platform_database_name(settings),
-    )
+    row_kind = DataSourceDbKind(row.db_kind)
+    if row_kind is DataSourceDbKind.POSTGRESQL:
+        target = BusinessPgTarget(
+            host=row.host,
+            port=int(row.port),
+            database_name=row.database_name,
+            schema_name=row.schema_name,
+            username=row.username,
+            password=plaintext_password,
+            ssl_mode=row.ssl_mode,
+        )
+        inspected = await asyncio.to_thread(
+            inspect_allowlisted_tables_sync,
+            target,
+            allowed_tables=allowed_tables,
+            platform_database_name=_resolve_platform_database_name(settings),
+        )
+    else:
+        cfg = await _load_connector_config(tenant_session, row.id)
+        ext_target = ExtendedConnectorTarget(
+            db_kind=row_kind,
+            host=row.host,
+            port=int(row.port),
+            database_name=row.database_name,
+            schema_name=row.schema_name,
+            username=row.username,
+            password=plaintext_password,
+            allowed_tables=tuple(allowed_tables),
+            connector_config=cfg,
+        )
+        inspected = await asyncio.to_thread(
+            inspect_extended_tables_sync,
+            ext_target,
+            allowed_tables=allowed_tables,
+        )
     return DataSourceTablesResponse(
         data_source_id=row.id,
         schema_name=row.schema_name,
@@ -857,7 +1024,9 @@ async def inspect_data_source_tables(
 
 @dataclass(frozen=True, slots=True)
 class _PreparedReadonlyFetchContext:
-    target: BusinessPgTarget
+    db_kind: DataSourceDbKind
+    target: BusinessPgTarget | None
+    extended_target: ExtendedConnectorTarget | None
     allowed_tables: list[str]
     platform_db_name: str | None
 
@@ -885,7 +1054,6 @@ async def _prepare_readonly_fetch_context(
             "数据源已停用",
             detail={"reason": "data_source_disabled"},
         )
-    _assert_supported_db_kind(row.db_kind)
 
     allowed_tables = list(row.allowed_tables or [])
     if not allowed_tables:
@@ -896,17 +1064,40 @@ async def _prepare_readonly_fetch_context(
         )
 
     plaintext_password = _decrypt_password(secret_box, tenant_id=tenant_id, row=row)
-    target = BusinessPgTarget(
+    row_kind = DataSourceDbKind(row.db_kind)
+    if row_kind is DataSourceDbKind.POSTGRESQL:
+        target = BusinessPgTarget(
+            host=row.host,
+            port=int(row.port),
+            database_name=row.database_name,
+            schema_name=row.schema_name,
+            username=row.username,
+            password=plaintext_password,
+            ssl_mode=row.ssl_mode,
+        )
+        return _PreparedReadonlyFetchContext(
+            db_kind=row_kind,
+            target=target,
+            extended_target=None,
+            allowed_tables=allowed_tables,
+            platform_db_name=_resolve_platform_database_name(settings),
+        )
+    cfg = await _load_connector_config(tenant_session, row.id)
+    ext_target = ExtendedConnectorTarget(
+        db_kind=row_kind,
         host=row.host,
         port=int(row.port),
         database_name=row.database_name,
         schema_name=row.schema_name,
         username=row.username,
         password=plaintext_password,
-        ssl_mode=row.ssl_mode,
+        allowed_tables=tuple(allowed_tables),
+        connector_config=cfg,
     )
     return _PreparedReadonlyFetchContext(
-        target=target,
+        db_kind=row_kind,
+        target=None,
+        extended_target=ext_target,
         allowed_tables=allowed_tables,
         platform_db_name=_resolve_platform_database_name(settings),
     )
@@ -918,6 +1109,7 @@ def _execute_readonly_fetch_sync[FetchResultT](
     timeout_seconds: float,
     runner: Callable[[psycopg.Connection[Any]], FetchResultT],
 ) -> FetchResultT:
+    assert fetch_ctx.target is not None
     timeout_ms = max(500, int(timeout_seconds * 1000))
     try:
         with open_verified_readonly_pg_connection(
@@ -972,6 +1164,18 @@ async def extract_analysis_columns(
         secret_box=secret_box,
         settings=settings,
     )
+    if isinstance(ctx.extended_target, ExtendedConnectorTarget):
+        ext_fetch = asyncio.to_thread(
+            extract_extended_table_sync,
+            ctx.extended_target,
+            table_name=table,
+            columns=columns,
+            max_rows=max_rows,
+            schema_only=schema_only,
+        )
+        return await await_completion(ext_fetch)
+    pg_target = ctx.target
+    assert pg_target is not None
     spec = PgTableExtractSpec(table_name=table, columns=columns)
     # 同步查询不随外层协程一起取消，连接关闭后再让 RunTracker 释放运行名额。
     fetch = asyncio.to_thread(
@@ -980,7 +1184,7 @@ async def extract_analysis_columns(
         timeout_seconds=timeout,
         runner=lambda conn: extract_tables_from_readonly_pg(
             conn,
-            schema_name=ctx.target.schema_name,
+            schema_name=pg_target.schema_name,
             allowed_tables=ctx.allowed_tables,
             table_specs=[spec],
             max_rows=max_rows,

@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { CreateDataSourceRequestConnectorConfig } from './createDataSourceRequestConnectorConfig';
 import type { DataSourceDbKind } from './dataSourceDbKind';
 import type { DataSourceSslMode } from './dataSourceSslMode';
 
@@ -63,6 +64,8 @@ export interface CreateDataSourceRequest {
   password: string;
   /** SSL 连接模式 */
   ssl_mode?: DataSourceSslMode;
-  /** 允许访问的业务表名白名单 */
+  /** 允许访问的业务表名或资源路径白名单 */
   allowed_tables?: string[];
+  /** 扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经 password 字段加密落库） */
+  connector_config?: CreateDataSourceRequestConnectorConfig;
 }

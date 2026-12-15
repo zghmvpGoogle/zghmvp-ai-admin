@@ -9,6 +9,14 @@ from uuid import UUID
 import polars as pl
 
 from app.engine.analytics.combine import CombinationError, check_lookup_key, combine
+from app.engine.analytics.ml_ops import (
+    AnomalyDetectNode,
+    AssociationRulesNode,
+    MlClusterNode,
+    MlNode,
+    MlSupervisedNode,
+    TsForecastNode,
+)
 from app.engine.analytics.nodes import (
     AggregateNode,
     ChartNode,
@@ -182,6 +190,8 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
                 return "regroup_forbidden", None
             if isinstance(node, WindowStatsNode) and node.config.metric in PERSON_AGGREGATE_FORBIDDEN_METRICS:
                 return "regroup_forbidden", "metric"
+            if isinstance(node, MlNode):
+                return "regroup_forbidden", None
         elif privacy not in {"protect", "display"}:
             return "person_needs_aggregate", None
         elif isinstance(node, AggregateNode | PythonNode):
@@ -740,7 +750,15 @@ class PlanGraph:
                         else "column"
                         if isinstance(node, StandardizeNode)
                         else "value_column"
-                        if isinstance(node, WindowStatsNode)
+                        if isinstance(node, WindowStatsNode | AnomalyDetectNode)
+                        else "feature_columns"
+                        if isinstance(node, MlClusterNode)
+                        else "target_column"
+                        if isinstance(node, MlSupervisedNode)
+                        else "time_column"
+                        if isinstance(node, TsForecastNode)
+                        else "transaction_column"
+                        if isinstance(node, AssociationRulesNode)
                         else {"rename": "columns", "ratio": "numerator", "formula": "expression"}.get(
                             node.info.transform, "column"
                         )

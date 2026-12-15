@@ -175,6 +175,49 @@ export const responseExamples = {
       "total_rows": 5
     }
   },
+  "applyAnalysisAutonomousDraft": {
+    "200": {
+      "task_id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "draft_revision": "00000000-0000-0000-0000-00000000004e",
+      "applied_to_draft": true,
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "task": {
+        "id": "00000000-0000-0000-0000-00000000004d",
+        "canvas_id": "00000000-0000-0000-0000-000000000047",
+        "project_id": "00000000-0000-0000-0000-000000000049",
+        "goal": "排查近三月各品牌销售额异常波动",
+        "mode": "autonomous",
+        "status": "running",
+        "max_steps": 6,
+        "used_steps": 0,
+        "remaining_steps": 6,
+        "token_budget": 20000,
+        "used_tokens": 0,
+        "remaining_tokens": 20000,
+        "estimated_cost_micro_usd": 0,
+        "model_access_level_ceiling": "summary",
+        "working_plan_json": {
+          "schema_version": 2,
+          "nodes": [],
+          "edges": []
+        },
+        "base_canvas_version": 1,
+        "findings": [],
+        "applied_to_draft": false,
+        "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+        "version": 1,
+        "steps": [],
+        "created_at": "2026-12-16T09:00:00Z",
+        "updated_at": "2026-12-16T09:00:00Z",
+        "finished_at": null
+      }
+    }
+  },
   "applyPermissionTemplate": {
     "200": {
       "created": {
@@ -551,6 +594,12 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "cleanupExpiredAnalysisCache": {
+    "200": {
+      "purged_count": 2,
+      "released_file_count": 2
     }
   },
   "completeMultipartUpload": {
@@ -948,6 +997,33 @@ export const responseExamples = {
       "rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   },
+  "createAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000048",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "name": "每日销售画布自动刷新",
+      "description": "每天早 9 点自动运行销售指标画布",
+      "target_kind": "canvas_run",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "derived_dataset_id": null,
+      "report_id": null,
+      "trigger_kind": "cron",
+      "cron_expr": "0 9 * * *",
+      "timezone": "Asia/Shanghai",
+      "status": "active",
+      "parameters": {},
+      "delivery_config": {},
+      "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "next_run_at": "2026-12-16T09:00:00Z",
+      "last_run_at": null,
+      "last_run_status": null,
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z"
+    }
+  },
   "createAnalysisSubflow": {
     "200": {
       "id": "00000000-0000-0000-0000-00000000001f",
@@ -1040,6 +1116,7 @@ export const responseExamples = {
         "monthly_sales_metrics",
         "employee_targets"
       ],
+      "connector_config": {},
       "status": "enabled",
       "last_tested_at": "2026-12-10T10:00:00Z",
       "last_test_ok": true,
@@ -2447,6 +2524,11 @@ export const responseExamples = {
       "rules_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   },
+  "deleteAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000048"
+    }
+  },
   "deleteAnalysisSubflow": {
     "200": {
       "id": "00000000-0000-0000-0000-00000000001f",
@@ -2858,6 +2940,7 @@ export const responseExamples = {
         "monthly_sales_metrics",
         "employee_targets"
       ],
+      "connector_config": {},
       "status": "enabled",
       "last_tested_at": "2026-12-10T10:00:00Z",
       "last_test_ok": true,
@@ -3262,6 +3345,7 @@ export const responseExamples = {
         "monthly_sales_metrics",
         "employee_targets"
       ],
+      "connector_config": {},
       "status": "enabled",
       "last_tested_at": "2026-12-10T10:00:00Z",
       "last_test_ok": true,
@@ -3690,6 +3774,14 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "generateAnalysisProactiveInsights": {
+    "200": {
+      "disabled": false,
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "findings": [],
+      "task_id": null
+    }
+  },
   "getAccessReviewCampaign": {
     "200": {
       "campaign_id": "00000000-0000-4000-8000-000000000901",
@@ -3742,6 +3834,62 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "资源不存在",
       "detail": null
+    }
+  },
+  "getAnalysisAutonomousBudget": {
+    "200": {
+      "max_steps_limit": 6,
+      "token_budget_limit": 20000,
+      "proactive_insights_disabled": false,
+      "project_id": null,
+      "canvas_id": null,
+      "total_tasks": 1,
+      "running_tasks": 1,
+      "paused_tasks": 0,
+      "completed_tasks": 0,
+      "stopped_tasks": 0,
+      "budget_exhausted_tasks": 0,
+      "failed_tasks": 0,
+      "total_used_steps": 2,
+      "total_used_tokens": 2400,
+      "total_estimated_cost_micro_usd": 1200,
+      "personal_used_steps": 2,
+      "personal_used_tokens": 2400,
+      "personal_estimated_cost_micro_usd": 1200,
+      "personal_running_tasks": 1,
+      "personal_completed_tasks": 0
+    }
+  },
+  "getAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
     }
   },
   "getAnalysisCanvas": {
@@ -3846,6 +3994,14 @@ export const responseExamples = {
       "unavailable": false
     }
   },
+  "getAnalysisProactiveInsights": {
+    "200": {
+      "disabled": false,
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "findings": [],
+      "task_id": null
+    }
+  },
   "getAnalysisProject": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -3946,6 +4102,49 @@ export const responseExamples = {
       "state": "queued",
       "nodes": [],
       "error_code": null
+    }
+  },
+  "getAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000048",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "name": "每日销售画布自动刷新",
+      "description": "每天早 9 点自动运行销售指标画布",
+      "target_kind": "canvas_run",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "derived_dataset_id": null,
+      "report_id": null,
+      "trigger_kind": "cron",
+      "cron_expr": "0 9 * * *",
+      "timezone": "Asia/Shanghai",
+      "status": "active",
+      "parameters": {},
+      "delivery_config": {},
+      "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "next_run_at": "2026-12-16T09:00:00Z",
+      "last_run_at": null,
+      "last_run_status": null,
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z"
+    }
+  },
+  "getAnalysisScheduleRunDraft": {
+    "200": {
+      "schedule_id": "00000000-0000-0000-0000-000000000048",
+      "run_id": "00000000-0000-0000-0000-00000000004a",
+      "status": "pending_review",
+      "draft_report_snapshot": {
+        "schema_version": 1,
+        "report_id": "00000000-0000-0000-0000-00000000004c",
+        "report_version": 1,
+        "title": "每周经营报告草稿",
+        "frozen_blocks": [],
+        "block_summaries": [],
+        "source_versions": []
+      }
     }
   },
   "getAnalysisSubflow": {
@@ -4179,6 +4378,7 @@ export const responseExamples = {
         "monthly_sales_metrics",
         "employee_targets"
       ],
+      "connector_config": {},
       "status": "enabled",
       "last_tested_at": "2026-12-10T10:00:00Z",
       "last_test_ok": true,
@@ -5823,6 +6023,50 @@ export const responseExamples = {
       "total": 1,
       "page": 1,
       "page_size": 20
+    }
+  },
+  "listAnalysisAutonomousTasks": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-00000000004d",
+          "canvas_id": "00000000-0000-0000-0000-000000000047",
+          "project_id": "00000000-0000-0000-0000-000000000049",
+          "goal": "排查近三月各品牌销售额异常波动",
+          "mode": "autonomous",
+          "status": "running",
+          "max_steps": 6,
+          "used_steps": 0,
+          "remaining_steps": 6,
+          "token_budget": 20000,
+          "used_tokens": 0,
+          "remaining_tokens": 20000,
+          "estimated_cost_micro_usd": 0,
+          "model_access_level_ceiling": "summary",
+          "working_plan_json": {
+            "schema_version": 2,
+            "nodes": [],
+            "edges": []
+          },
+          "base_canvas_version": 1,
+          "findings": [],
+          "applied_to_draft": false,
+          "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+          "version": 1,
+          "steps": [],
+          "created_at": "2026-12-16T09:00:00Z",
+          "updated_at": "2026-12-16T09:00:00Z",
+          "finished_at": null
+        }
+      ],
+      "total": 1
+    }
+  },
+  "listAnalysisCanvasCache": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "total": 0,
+      "items": []
     }
   },
   "listAnalysisCanvases": {
@@ -7529,6 +7773,533 @@ export const responseExamples = {
           "can_add": true
         },
         {
+          "label": "聚类分析",
+          "category": "高级分析",
+          "description": "确定性 K-Means++ 数值特征聚类，输出聚类编号、到质心特征偏差及轮廓系数评估摘要",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "ml_cluster",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "确定性 K-Means++ 数值特征聚类节点配置。",
+            "properties": {
+              "feature_columns": {
+                "description": "用于聚类的数值度量列，建议选择量纲可比或启用标准化。",
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "title": "聚类特征列",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "columns"
+              },
+              "k": {
+                "default": 3,
+                "description": "预设聚类数量，范围 2 至 12。",
+                "maximum": 12,
+                "minimum": 2,
+                "title": "聚类簇数（k）",
+                "type": "integer"
+              },
+              "standardize": {
+                "default": true,
+                "description": "按特征均值与标准差归一化，避免大数值量纲主导聚类结果。",
+                "title": "Z-Score 特征标准化",
+                "type": "boolean"
+              },
+              "max_iter": {
+                "default": 50,
+                "maximum": 200,
+                "minimum": 1,
+                "title": "最大迭代轮数",
+                "type": "integer"
+              },
+              "seed": {
+                "default": 42,
+                "maximum": 2147483647,
+                "minimum": 0,
+                "title": "确定性随机种子",
+                "type": "integer"
+              },
+              "output_column": {
+                "default": "cluster_id",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "聚类编号输出列",
+                "type": "string"
+              }
+            },
+            "required": [
+              "feature_columns"
+            ],
+            "title": "MlClusterConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "回归与分类",
+          "category": "高级分析",
+          "description": "受控 Ridge/OLS 回归与 L2 逻辑回归二分类，输出预测值、留出集指标与置换特征重要性",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "ml_supervised",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。",
+            "properties": {
+              "task_kind": {
+                "enum": [
+                  "regression",
+                  "binary_classification"
+                ],
+                "title": "建模任务类型",
+                "type": "string",
+                "x-labels": {
+                  "binary_classification": "L2 逻辑回归二分类",
+                  "regression": "线性 / 岭回归（Ridge / OLS）"
+                }
+              },
+              "feature_columns": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "特征列（自变量）",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "columns"
+              },
+              "target_column": {
+                "description": "回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "目标列（因变量）",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "regularization": {
+                "default": 0.0001,
+                "maximum": 10000,
+                "minimum": 0,
+                "title": "L2 正则化系数",
+                "type": "number"
+              },
+              "test_ratio": {
+                "default": 0.2,
+                "maximum": 0.5,
+                "minimum": 0.05,
+                "title": "留出测试集比例",
+                "type": "number"
+              },
+              "seed": {
+                "default": 42,
+                "maximum": 2147483647,
+                "minimum": 0,
+                "title": "确定性随机种子",
+                "type": "integer"
+              },
+              "prediction_column": {
+                "default": "predicted_value",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "预测值输出列",
+                "type": "string"
+              }
+            },
+            "required": [
+              "task_kind",
+              "feature_columns",
+              "target_column"
+            ],
+            "title": "MlSupervisedConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "异常检测",
+          "category": "高级分析",
+          "description": "按全局或分组执行 MAD Z-Score、Z-Score 或 IQR 异常检测，输出异常分值、标记与占比摘要",
+          "icon": "funnel",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "anomaly_detect",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。",
+            "properties": {
+              "value_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "检测数值列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "group_by": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "title": "可选分组维度",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              },
+              "method": {
+                "default": "mad_z",
+                "enum": [
+                  "iqr",
+                  "zscore",
+                  "mad_z"
+                ],
+                "title": "异常检测算法",
+                "type": "string",
+                "x-labels": {
+                  "iqr": "四分位距（IQR）",
+                  "mad_z": "稳健中位数绝对偏差（MAD Z-Score）",
+                  "zscore": "均值标准差（Z-Score）"
+                }
+              },
+              "threshold": {
+                "default": 3,
+                "description": "高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。",
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "title": "异常判定阈值",
+                "type": "number"
+              },
+              "output_score_column": {
+                "default": "anomaly_score",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "异常分值输出列",
+                "type": "string"
+              },
+              "output_flag_column": {
+                "default": "is_anomaly",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "异常标记输出列",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value_column"
+            ],
+            "title": "AnomalyDetectConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "时间序列预测",
+          "category": "高级分析",
+          "description": "支持移动平均与 Holt 线性平滑预测，输出历史与预测行、置信区间、回测误差与预测局限提示",
+          "icon": "chart",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "ts_forecast",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。",
+            "properties": {
+              "time_column": {
+                "description": "支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "时间周期列",
+                "type": "string",
+                "x-port": "main",
+                "x-widget": "column"
+              },
+              "value_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "预测数值列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "group_by": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 6,
+                "title": "可选分组维度",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              },
+              "method": {
+                "default": "holt_linear",
+                "enum": [
+                  "moving_avg",
+                  "holt_linear"
+                ],
+                "title": "预测方法",
+                "type": "string",
+                "x-labels": {
+                  "holt_linear": "Holt 线性趋势指数平滑",
+                  "moving_avg": "移动平均外推"
+                }
+              },
+              "horizon": {
+                "default": 3,
+                "maximum": 36,
+                "minimum": 1,
+                "title": "预测步长（期数）",
+                "type": "integer"
+              },
+              "window": {
+                "default": 3,
+                "maximum": 60,
+                "minimum": 2,
+                "title": "移动平均窗口",
+                "type": "integer",
+                "x-visible-if": {
+                  "method": "moving_avg"
+                }
+              },
+              "alpha": {
+                "default": 0.4,
+                "exclusiveMaximum": 1,
+                "exclusiveMinimum": 0,
+                "title": "水平平滑系数（alpha）",
+                "type": "number",
+                "x-visible-if": {
+                  "method": "holt_linear"
+                }
+              },
+              "beta": {
+                "default": 0.2,
+                "exclusiveMaximum": 1,
+                "minimum": 0,
+                "title": "趋势平滑系数（beta）",
+                "type": "number",
+                "x-visible-if": {
+                  "method": "holt_linear"
+                }
+              },
+              "confidence_level": {
+                "default": 0.95,
+                "maximum": 0.999,
+                "minimum": 0.5,
+                "title": "预测区间置信水平",
+                "type": "number"
+              }
+            },
+            "required": [
+              "time_column",
+              "value_column"
+            ],
+            "title": "TsForecastConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
+          "label": "关联规则",
+          "category": "高级分析",
+          "description": "基于 Apriori 挖掘事务共现关联规则，输出支持度、置信度、提升度与非因果局限提示",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "association_rules",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。",
+            "properties": {
+              "transaction_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "事务/订单标识列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "item_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "商品/项标识列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "min_support": {
+                "default": 0.05,
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "title": "最小支持度",
+                "type": "number"
+              },
+              "min_confidence": {
+                "default": 0.3,
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "title": "最小置信度",
+                "type": "number"
+              },
+              "min_lift": {
+                "default": 1,
+                "maximum": 1000,
+                "minimum": 0,
+                "title": "最小提升度",
+                "type": "number"
+              },
+              "max_rules": {
+                "default": 50,
+                "maximum": 500,
+                "minimum": 1,
+                "title": "最大输出规则数",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "transaction_column",
+              "item_column"
+            ],
+            "title": "AssociationRulesConfig",
+            "type": "object"
+          },
+          "can_add": true
+        },
+        {
           "label": "业务标准化",
           "category": "整理数据",
           "description": "按版本化映射字典、文本归一化、正则替换或模糊同义词规则统一业务口径",
@@ -8656,6 +9427,68 @@ export const responseExamples = {
       "can_create": true
     }
   },
+  "listAnalysisScheduleRuns": {
+    "200": {
+      "schedule_id": "00000000-0000-0000-0000-000000000048",
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-00000000004c",
+          "schedule_id": "00000000-0000-0000-0000-000000000048",
+          "idempotency_key": "sched:sample:manual:202612160900",
+          "trigger_source": "manual",
+          "status": "succeeded",
+          "attempt_count": 1,
+          "outbox_id": null,
+          "result_summary": {
+            "node_count": 2
+          },
+          "draft_report_snapshot": null,
+          "reviewed_by_employee_id": null,
+          "reviewed_at": null,
+          "published_snapshot_version": null,
+          "delivered_at": "2026-12-16T09:00:00Z",
+          "error_code": null,
+          "error_message": null,
+          "started_at": "2026-12-16T09:00:00Z",
+          "finished_at": "2026-12-16T09:00:00Z",
+          "created_at": "2026-12-16T09:00:00Z",
+          "deduplicated": false
+        }
+      ]
+    }
+  },
+  "listAnalysisSchedules": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-000000000048",
+          "project_id": "00000000-0000-0000-0000-000000000049",
+          "name": "每日销售画布自动刷新",
+          "description": "每天早 9 点自动运行销售指标画布",
+          "target_kind": "canvas_run",
+          "canvas_id": "00000000-0000-0000-0000-000000000047",
+          "derived_dataset_id": null,
+          "report_id": null,
+          "trigger_kind": "cron",
+          "cron_expr": "0 9 * * *",
+          "timezone": "Asia/Shanghai",
+          "status": "active",
+          "parameters": {},
+          "delivery_config": {},
+          "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+          "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+          "next_run_at": "2026-12-16T09:00:00Z",
+          "last_run_at": null,
+          "last_run_status": null,
+          "version": 1,
+          "can_edit": true,
+          "created_at": "2026-12-16T09:00:00Z",
+          "updated_at": "2026-12-16T09:00:00Z"
+        }
+      ],
+      "can_create": true
+    }
+  },
   "listAnalysisSubflows": {
     "200": {
       "items": [
@@ -8857,6 +9690,7 @@ export const responseExamples = {
             "monthly_sales_metrics",
             "employee_targets"
           ],
+          "connector_config": {},
           "status": "enabled",
           "last_tested_at": "2026-12-10T10:00:00Z",
           "last_test_ok": true,
@@ -11224,6 +12058,65 @@ export const responseExamples = {
       }
     }
   },
+  "pauseAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
+  "pauseAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000048",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "name": "每日销售画布自动刷新",
+      "description": "每天早 9 点自动运行销售指标画布",
+      "target_kind": "canvas_run",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "derived_dataset_id": null,
+      "report_id": null,
+      "trigger_kind": "cron",
+      "cron_expr": "0 9 * * *",
+      "timezone": "Asia/Shanghai",
+      "status": "active",
+      "parameters": {},
+      "delivery_config": {},
+      "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "next_run_at": "2026-12-16T09:00:00Z",
+      "last_run_at": null,
+      "last_run_status": null,
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z"
+    }
+  },
   "previewAnalysisDraft": {
     "200": {
       "nodes": [],
@@ -11419,6 +12312,13 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "purgeAnalysisCanvasCache": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "purged_count": 1,
+      "released_file_count": 1
     }
   },
   "queryAnalysisDashboardData": {
@@ -11795,6 +12695,65 @@ export const responseExamples = {
     }
   },
   "resetTenantAiSceneRoute": {},
+  "resumeAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
+  "resumeAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000048",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "name": "每日销售画布自动刷新",
+      "description": "每天早 9 点自动运行销售指标画布",
+      "target_kind": "canvas_run",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "derived_dataset_id": null,
+      "report_id": null,
+      "trigger_kind": "cron",
+      "cron_expr": "0 9 * * *",
+      "timezone": "Asia/Shanghai",
+      "status": "active",
+      "parameters": {},
+      "delivery_config": {},
+      "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "next_run_at": "2026-12-16T09:00:00Z",
+      "last_run_at": null,
+      "last_run_status": null,
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z"
+    }
+  },
   "retryEmployeeExport": {
     "202": {
       "export_id": "00000000-0000-4000-8000-000000000601",
@@ -11937,6 +12896,31 @@ export const responseExamples = {
       "used_model_id": null,
       "field_bindings": [],
       "fact_citations": []
+    }
+  },
+  "reviewAnalysisScheduleRun": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004c",
+      "schedule_id": "00000000-0000-0000-0000-000000000048",
+      "idempotency_key": "sched:sample:manual:202612160900",
+      "trigger_source": "manual",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "outbox_id": null,
+      "result_summary": {
+        "node_count": 2
+      },
+      "draft_report_snapshot": null,
+      "reviewed_by_employee_id": null,
+      "reviewed_at": null,
+      "published_snapshot_version": null,
+      "delivered_at": "2026-12-16T09:00:00Z",
+      "error_code": null,
+      "error_message": null,
+      "started_at": "2026-12-16T09:00:00Z",
+      "finished_at": "2026-12-16T09:00:00Z",
+      "created_at": "2026-12-16T09:00:00Z",
+      "deduplicated": false
     }
   },
   "revokeAnnouncement": {
@@ -12581,6 +13565,102 @@ export const responseExamples = {
       "unavailable": false
     }
   },
+  "startAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
+  "stepAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
+  "stopAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
   "streamAiChat": {
     "200": "data: {\"type\":\"start\",\"messageId\":\"00000000-0000-4000-8000-000000000601\"}\n\ndata: {\"type\":\"data-ai-context\",\"data\":{\"route_name\":\"tenant.users\",\"route_label\":\"用户管理\",\"selected_count\":0,\"redacted\":true}}\n\ndata: {\"type\":\"text-start\",\"id\":\"text-1\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"text-1\",\"delta\":\"已为您查询到 2 名在职员工。\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"text-1\"}\n\ndata: {\"type\":\"finish\",\"finishReason\":\"stop\"}\n\ndata: [DONE]\n\n",
     "403": {
@@ -12838,6 +13918,31 @@ export const responseExamples = {
       }
     }
   },
+  "triggerAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004c",
+      "schedule_id": "00000000-0000-0000-0000-000000000048",
+      "idempotency_key": "sched:sample:manual:202612160900",
+      "trigger_source": "manual",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "outbox_id": null,
+      "result_summary": {
+        "node_count": 2
+      },
+      "draft_report_snapshot": null,
+      "reviewed_by_employee_id": null,
+      "reviewed_at": null,
+      "published_snapshot_version": null,
+      "delivered_at": "2026-12-16T09:00:00Z",
+      "error_code": null,
+      "error_message": null,
+      "started_at": "2026-12-16T09:00:00Z",
+      "finished_at": "2026-12-16T09:00:00Z",
+      "created_at": "2026-12-16T09:00:00Z",
+      "deduplicated": false
+    }
+  },
   "unbanPlatformAccount": {
     "200": {
       "account_id": "00000000-0000-4000-8000-000000000001",
@@ -12882,6 +13987,38 @@ export const responseExamples = {
       }
     }
   },
+  "undoAnalysisAutonomousStep": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 0,
+      "remaining_steps": 6,
+      "token_budget": 20000,
+      "used_tokens": 0,
+      "remaining_tokens": 20000,
+      "estimated_cost_micro_usd": 0,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 1,
+      "steps": [],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
   "updateAnalysisDashboard": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000033",
@@ -12916,6 +14053,33 @@ export const responseExamples = {
     "200": {
       "id": "00000000-0000-0000-0000-00000000003d",
       "version": 1
+    }
+  },
+  "updateAnalysisSchedule": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000048",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "name": "每日销售画布自动刷新",
+      "description": "每天早 9 点自动运行销售指标画布",
+      "target_kind": "canvas_run",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "derived_dataset_id": null,
+      "report_id": null,
+      "trigger_kind": "cron",
+      "cron_expr": "0 9 * * *",
+      "timezone": "Asia/Shanghai",
+      "status": "active",
+      "parameters": {},
+      "delivery_config": {},
+      "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "next_run_at": "2026-12-16T09:00:00Z",
+      "last_run_at": null,
+      "last_run_status": null,
+      "version": 1,
+      "can_edit": true,
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z"
     }
   },
   "updateAnalysisSubflow": {
@@ -13059,6 +14223,7 @@ export const responseExamples = {
         "monthly_sales_metrics",
         "employee_targets"
       ],
+      "connector_config": {},
       "status": "enabled",
       "last_tested_at": "2026-12-10T10:00:00Z",
       "last_test_ok": true,
@@ -15838,10 +17003,21 @@ export const errorHandlers = {
 
 export const handlers = [
   http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAnalysisChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/apply-draft", () => HttpResponse.json(responseExamples["applyAnalysisAutonomousDraft"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/pause", () => HttpResponse.json(responseExamples["pauseAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/resume", () => HttpResponse.json(responseExamples["resumeAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/step", () => HttpResponse.json(responseExamples["stepAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/stop", () => HttpResponse.json(responseExamples["stopAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/undo", () => HttpResponse.json(responseExamples["undoAnalysisAutonomousStep"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAnalysisConversation"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/autonomous/tasks/:task_id", () => HttpResponse.json(responseExamples["getAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["listAnalysisConversations"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["createAnalysisConversation"]["201"], { status: 201 })),
+  http.get("*/api/v1/tenant/analysis/autonomous/budget", () => HttpResponse.json(responseExamples["getAnalysisAutonomousBudget"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/autonomous/tasks", () => HttpResponse.json(responseExamples["listAnalysisAutonomousTasks"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks", () => HttpResponse.json(responseExamples["startAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/cache/cleanup", () => HttpResponse.json(responseExamples["cleanupExpiredAnalysisCache"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets/file", () => HttpResponse.json(responseExamples["createAnalysisFileDataset"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
@@ -15854,6 +17030,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/items/:item_id/decide", () => HttpResponse.json(responseExamples["decideAccessReviewItem"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/python-nodes/:node_id/confirm", () => HttpResponse.json(responseExamples["confirmAnalysisPython"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version/export", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportAnalysisReportSnapshot"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/analysis/schedules/:schedule_id/runs/:run_id/draft", () => HttpResponse.json(responseExamples["getAnalysisScheduleRunDraft"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/runs/:run_id/review", () => HttpResponse.json(responseExamples["reviewAnalysisScheduleRun"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["deleteAnalysisNodeComment"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["updateAnalysisNodeComment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id/batches/:batch_id", () => HttpResponse.json(responseExamples["deleteAnalysisDatasetBatch"]["200"], { status: 200 })),
@@ -15866,11 +17044,15 @@ export const handlers = [
   http.post("*/api/v1/tenant/ai/confirmations/:confirmation_id/decision", () => HttpResponse.json(responseExamples["saveAiConfirmationDecision"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAiChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/ai/keys/:provider_code/test", () => HttpResponse.json(responseExamples["testTenantAiKey"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id/cache", () => HttpResponse.json(responseExamples["purgeAnalysisCanvasCache"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/cache", () => HttpResponse.json(responseExamples["listAnalysisCanvasCache"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["listAnalysisNodeComments"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["createAnalysisNodeComment"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/exports", () => HttpResponse.json(responseExamples["createAnalysisExport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/proactive-insights", () => HttpResponse.json(responseExamples["getAnalysisProactiveInsights"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/proactive-insights", () => HttpResponse.json(responseExamples["generateAnalysisProactiveInsights"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/runs", () => HttpResponse.json(responseExamples["listAnalysisCanvasRuns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/schema", () => HttpResponse.json(responseExamples["deriveAnalysisSchema"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/versions", () => HttpResponse.json(responseExamples["listCanvasVersions"]["200"], { status: 200 })),
@@ -15891,6 +17073,10 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/rules/:rule_set_id/impact", () => HttpResponse.json(responseExamples["explainAnalysisRuleImpact"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/rules/:rule_set_id/versions", () => HttpResponse.json(responseExamples["publishAnalysisRuleVersion"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/runs/:run_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisRun"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/pause", () => HttpResponse.json(responseExamples["pauseAnalysisSchedule"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/resume", () => HttpResponse.json(responseExamples["resumeAnalysisSchedule"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/schedules/:schedule_id/runs", () => HttpResponse.json(responseExamples["listAnalysisScheduleRuns"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/trigger", () => HttpResponse.json(responseExamples["triggerAnalysisSchedule"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["200"], { status: 200 })),
@@ -15932,6 +17118,9 @@ export const handlers = [
   http.delete("*/api/v1/tenant/analysis/rules/:rule_set_id", () => HttpResponse.json(responseExamples["deleteAnalysisRuleSet"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/rules/:rule_set_id", () => HttpResponse.json(responseExamples["getAnalysisRuleSet"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/runs/:run_id", () => HttpResponse.json(responseExamples["getAnalysisRun"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/schedules/:schedule_id", () => HttpResponse.json(responseExamples["deleteAnalysisSchedule"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/schedules/:schedule_id", () => HttpResponse.json(responseExamples["getAnalysisSchedule"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/analysis/schedules/:schedule_id", () => HttpResponse.json(responseExamples["updateAnalysisSchedule"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/subflows/:subflow_id", () => HttpResponse.json(responseExamples["deleteAnalysisSubflow"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/subflows/:subflow_id", () => HttpResponse.json(responseExamples["getAnalysisSubflow"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/subflows/:subflow_id", () => HttpResponse.json(responseExamples["updateAnalysisSubflow"]["200"], { status: 200 })),
@@ -15997,6 +17186,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["createAnalysisReport"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/rules", () => HttpResponse.json(responseExamples["listAnalysisRuleSets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/rules", () => HttpResponse.json(responseExamples["createAnalysisRuleSet"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/schedules", () => HttpResponse.json(responseExamples["listAnalysisSchedules"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/schedules", () => HttpResponse.json(responseExamples["createAnalysisSchedule"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/subflows", () => HttpResponse.json(responseExamples["listAnalysisSubflows"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/subflows", () => HttpResponse.json(responseExamples["createAnalysisSubflow"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),

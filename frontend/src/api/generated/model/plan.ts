@@ -5,6 +5,8 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AggregateNode } from './aggregateNode';
+import type { AnomalyDetectNode } from './anomalyDetectNode';
+import type { AssociationRulesNode } from './associationRulesNode';
 import type { ChartNode } from './chartNode';
 import type { CleanNode } from './cleanNode';
 import type { ConvertNode } from './convertNode';
@@ -17,6 +19,8 @@ import type { FormulaNode } from './formulaNode';
 import type { JoinNode } from './joinNode';
 import type { LookupNode } from './lookupNode';
 import type { MissingNode } from './missingNode';
+import type { MlClusterNode } from './mlClusterNode';
+import type { MlSupervisedNode } from './mlSupervisedNode';
 import type { NodeGroup } from './nodeGroup';
 import type { OrgMatchNode } from './orgMatchNode';
 import type { OutputNode } from './outputNode';
@@ -30,6 +34,7 @@ import type { SqlNode } from './sqlNode';
 import type { StandardizeNode } from './standardizeNode';
 import type { SubflowNode } from './subflowNode';
 import type { TrimNode } from './trimNode';
+import type { TsForecastNode } from './tsForecastNode';
 import type { UnionNode } from './unionNode';
 import type { UniqueNode } from './uniqueNode';
 import type { WindowStatsNode } from './windowStatsNode';
@@ -45,5 +50,5 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | CleanNode | StandardizeNode | WindowStatsNode | SubflowNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
+  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | CleanNode | MlClusterNode | MlSupervisedNode | AnomalyDetectNode | TsForecastNode | AssociationRulesNode | StandardizeNode | WindowStatsNode | SubflowNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

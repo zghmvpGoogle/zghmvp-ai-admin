@@ -7,6 +7,40 @@ from uuid import UUID, uuid5
 
 from pydantic import Field, model_validator
 
+from app.engine.analytics.ml_ops import (
+    ML_NODE_MODELS,
+    MlNode,
+)
+from app.engine.analytics.ml_ops import (
+    AnomalyDetectConfig as AnomalyDetectConfig,
+)
+from app.engine.analytics.ml_ops import (
+    AnomalyDetectNode as AnomalyDetectNode,
+)
+from app.engine.analytics.ml_ops import (
+    AssociationRulesConfig as AssociationRulesConfig,
+)
+from app.engine.analytics.ml_ops import (
+    AssociationRulesNode as AssociationRulesNode,
+)
+from app.engine.analytics.ml_ops import (
+    MlClusterConfig as MlClusterConfig,
+)
+from app.engine.analytics.ml_ops import (
+    MlClusterNode as MlClusterNode,
+)
+from app.engine.analytics.ml_ops import (
+    MlSupervisedConfig as MlSupervisedConfig,
+)
+from app.engine.analytics.ml_ops import (
+    MlSupervisedNode as MlSupervisedNode,
+)
+from app.engine.analytics.ml_ops import (
+    TsForecastConfig as TsForecastConfig,
+)
+from app.engine.analytics.ml_ops import (
+    TsForecastNode as TsForecastNode,
+)
 from app.engine.analytics.processing import PROCESSING_MODELS, ProcessingNode
 from app.engine.analytics.registry import (
     PAIR_INPUTS,
@@ -555,6 +589,9 @@ class SortNode(BaseNode):
 for processing_model in PROCESSING_MODELS:
     registry.register(processing_model)
 
+for ml_model in ML_NODE_MODELS:
+    registry.register(ml_model)
+
 
 @registry.register
 class StandardizeNode(BaseNode):
@@ -677,6 +714,7 @@ if TYPE_CHECKING:
         | ProcessingNode
         | StandardizeNode
         | WindowStatsNode
+        | MlNode
         | SubflowNode
         | FormulaNode
         | SqlNode

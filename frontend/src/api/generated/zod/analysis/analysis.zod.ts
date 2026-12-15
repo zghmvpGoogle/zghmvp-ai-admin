@@ -322,104 +322,100 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineIdRegE
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRuleVersionOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigFeatureColumnsMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigFeatureColumnsMax = 16;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRuleSetNameOneMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRuleSetNameOneMax = 80;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigKDefault = 3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigKMin = 2;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigKMax = 12;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemRuleIdOneMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemRuleIdOneMax = 64;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigStandardizeDefault = true;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigMaxIterDefault = 50;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigMaxIterMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigMaxIterMax = 200;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemCaseSensitiveDefault = true;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemOperationsMax = 8;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigSeedDefault = 42;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigSeedMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigSeedMax = 2147483647;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemPatternOneMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemPatternOneMax = 256;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemReplacementDefault = ``;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemReplacementMax = 256;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemCanonicalValuesMax = 1000;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemThresholdDefault = 0.8;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemThresholdMin = 0;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemThresholdMax = 1;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemMaxCandidatesDefault = 3;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemMaxCandidatesMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemMaxCandidatesMax = 5;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemDescriptionOneMax = 200;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesMax = 64;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigIncludeConfidenceDefault = false;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigOutputColumnDefault = `cluster_id`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigOutputColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPartitionByMax = 8;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigFeatureColumnsMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigFeatureColumnsMax = 32;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigDescendingDefault = false;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPeriodLagOneMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPeriodLagOneMax = 366;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTargetColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigRegularizationDefault = 0.0001;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigRegularizationMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigRegularizationMax = 10000;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigWindowSizeDefault = 3;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigWindowSizeMin = 2;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigWindowSizeMax = 365;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTestRatioDefault = 0.2;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTestRatioMin = 0.05;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTestRatioMax = 0.5;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigMinSamplesDefault = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigMinSamplesMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigMinSamplesMax = 365;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSeedDefault = 42;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSeedMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSeedMax = 2147483647;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcAThresholdDefault = 0.8;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcAThresholdExclusiveMin = 0;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcAThresholdExclusiveMax = 1;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcBThresholdDefault = 0.95;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcBThresholdExclusiveMin = 0;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcBThresholdMax = 1;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigConfidenceLevelDefault = 0.95;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigConfidenceLevelMin = 0.5;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigConfidenceLevelMax = 0.999;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPredictionColumnDefault = `predicted_value`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPredictionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigSubflowVersionMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigGroupByMax = 8;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigSubflowNameMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigSubflowNameMax = 80;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigMethodDefault = `mad_z`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigThresholdDefault = 3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigThresholdExclusiveMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigThresholdMax = 100;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigStepsMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigStepsMax = 32;
-
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigEdgesMax = 64;
-
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputScoreColumnDefault = `anomaly_score`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputScoreColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputFlagColumnDefault = `is_anomaly`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputFlagColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigExpressionMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigExpressionMax = 1024;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigTimeColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigGroupByMax = 6;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigMethodDefault = `holt_linear`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigHorizonDefault = 3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigHorizonMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigHorizonMax = 36;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigWindowDefault = 3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigWindowMin = 2;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigWindowMax = 60;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAlphaDefault = 0.4;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAlphaExclusiveMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAlphaExclusiveMax = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigBetaDefault = 0.2;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigBetaMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigBetaExclusiveMax = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigConfidenceLevelDefault = 0.95;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigConfidenceLevelMin = 0.5;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigConfidenceLevelMax = 0.999;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigVersionMin = 1;
 
@@ -427,43 +423,172 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeIdReg
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigCodeSourceDefault = `user`;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigSqlMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigSqlMax = 8192;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigTransactionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigItemColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinSupportDefault = 0.05;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinSupportExclusiveMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinSupportMax = 1;
 
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinConfidenceDefault = 0.3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinConfidenceExclusiveMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinConfidenceMax = 1;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinLiftDefault = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinLiftMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinLiftMax = 1000;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMaxRulesDefault = 50;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMaxRulesMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMaxRulesMax = 500;
+
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigCodeMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigCodeMax = 4096;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRuleVersionOneMin = 1;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigGroupsMax = 8;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRuleSetNameOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRuleSetNameOneMax = 80;
 
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemRuleIdOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemRuleIdOneMax = 64;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemCaseSensitiveDefault = true;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemOperationsMax = 8;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemPatternOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemPatternOneMax = 256;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemReplacementDefault = ``;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemReplacementMax = 256;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemCanonicalValuesMax = 1000;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemThresholdDefault = 0.8;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemThresholdMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemThresholdMax = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemMaxCandidatesDefault = 3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemMaxCandidatesMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemMaxCandidatesMax = 5;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemDescriptionOneMax = 200;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesMax = 64;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigIncludeConfidenceDefault = false;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigDisplayDefault = `table`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPartitionByMax = 8;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigDescendingDefault = false;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPeriodLagOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPeriodLagOneMax = 366;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigWindowSizeDefault = 3;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigWindowSizeMin = 2;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigWindowSizeMax = 365;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigMinSamplesDefault = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigMinSamplesMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigMinSamplesMax = 365;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcAThresholdDefault = 0.8;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcAThresholdExclusiveMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcAThresholdExclusiveMax = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcBThresholdDefault = 0.95;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcBThresholdExclusiveMin = 0;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcBThresholdMax = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigConfidenceLevelDefault = 0.95;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigConfidenceLevelMin = 0.5;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigConfidenceLevelMax = 0.999;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigChartTypeDefault = `bar`;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigMeasuresMin = 1;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigMeasuresMax = 32;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSubflowVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSubflowNameMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSubflowNameMax = 80;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigStepsMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigStepsMax = 32;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigEdgesMax = 64;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenLabelOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenLabelOneMax = 40;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigExpressionMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigExpressionMax = 1024;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightLabelOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightLabelOneMax = 40;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigCodeSourceDefault = `user`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigSqlMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigSqlMax = 8192;
+
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineLabelOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineLabelOneMax = 40;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigCodeMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigCodeMax = 4096;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigGroupsMax = 8;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroConfigVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroLabelOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroLabelOneMax = 40;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroConfigDisplayDefault = `table`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigVersionMin = 1;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneLabelOneMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneLabelOneMax = 40;
+
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigChartTypeDefault = `bar`;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigMeasuresMin = 1;
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigMeasuresMax = 32;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesMax = 64;
@@ -691,114 +816,183 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineIdRegExp),
   "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "type": zod.literal("ml_cluster").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigColumnRegExp),
-  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
-  "rule_version": zod.union([zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRuleVersionOneMin),zod.null()]).optional(),
-  "rule_set_name": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRuleSetNameOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRuleSetNameOneMax),zod.null()]).optional(),
-  "rules": zod.array(zod.object({
-  "rule_id": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemRuleIdOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
-  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
-  "mapping": zod.record(zod.string(), zod.string()).optional(),
-  "case_sensitive": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemCaseSensitiveDefault),
-  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemOperationsMax).optional(),
-  "pattern": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemPatternOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemPatternOneMax),zod.null()]).optional(),
-  "replacement": zod.string().max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemReplacementMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemReplacementDefault),
-  "canonical_values": zod.array(zod.string()).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemCanonicalValuesMax).optional(),
-  "threshold": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemThresholdMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemThresholdMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemThresholdDefault),
-  "max_candidates": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemMaxCandidatesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemMaxCandidatesMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemMaxCandidatesDefault),
-  "description": zod.union([zod.string().max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesItemDescriptionOneMax),zod.null()]).optional()
-}).describe('单条版本化业务标准化规则条目。')).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigRulesMax),
-  "output_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigOutputColumnOneRegExp),zod.null()]).optional(),
-  "include_confidence": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigIncludeConfidenceDefault)
-}).describe('版本化业务标准化规则节点配置（Q28）。')
+  "feature_columns": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigFeatureColumnsItemRegExp)).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigFeatureColumnsMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigFeatureColumnsMax).describe('用于聚类的数值度量列，建议选择量纲可比或启用标准化。'),
+  "k": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigKMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigKMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigKDefault).describe('预设聚类数量，范围 2 至 12。'),
+  "standardize": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigStandardizeDefault).describe('按特征均值与标准差归一化，避免大数值量纲主导聚类结果。'),
+  "max_iter": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigMaxIterMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigMaxIterMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigMaxIterDefault),
+  "seed": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigSeedMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigSeedMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigSeedDefault),
+  "output_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigOutputColumnRegExp).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigOutputColumnDefault)
+}).describe('确定性 K-Means++ 数值特征聚类节点配置。')
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroIdRegExp),
   "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "type": zod.literal("ml_supervised").meta({ title: 'Type' }),
   "config": zod.object({
-  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
-  "value_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
-  "secondary_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
-  "partition_by": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPartitionByItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPartitionByMax).optional(),
-  "order_by": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
-  "descending": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigDescendingDefault),
-  "period_lag": zod.union([zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPeriodLagOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
-  "window_size": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigWindowSizeMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigWindowSizeMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigWindowSizeDefault),
-  "min_samples": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigMinSamplesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigMinSamplesMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigMinSamplesDefault),
-  "abc_a_threshold": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcAThresholdExclusiveMin).lt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcAThresholdExclusiveMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcAThresholdDefault),
-  "abc_b_threshold": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcBThresholdExclusiveMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcBThresholdMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigAbcBThresholdDefault),
-  "denominator_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
-  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
-  "confidence_level": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigConfidenceLevelMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigConfidenceLevelMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigConfidenceLevelDefault),
-  "output_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigOutputColumnOneRegExp),zod.null()]).optional()
-}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+  "task_kind": zod.enum(['regression', 'binary_classification']),
+  "feature_columns": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigFeatureColumnsItemRegExp)).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigFeatureColumnsMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigFeatureColumnsMax),
+  "target_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTargetColumnRegExp).describe('回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。'),
+  "regularization": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigRegularizationMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigRegularizationMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigRegularizationDefault),
+  "test_ratio": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTestRatioMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTestRatioMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigTestRatioDefault),
+  "seed": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSeedMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSeedMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigSeedDefault),
+  "prediction_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPredictionColumnRegExp).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigPredictionColumnDefault)
+}).describe('受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。')
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneIdRegExp),
   "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("anomaly_detect").meta({ title: 'Type' }),
+  "config": zod.object({
+  "value_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigGroupByItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigGroupByMax).optional(),
+  "method": zod.enum(['iqr', 'zscore', 'mad_z']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigMethodDefault),
+  "threshold": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigThresholdExclusiveMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigThresholdMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigThresholdDefault).describe('高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。'),
+  "output_score_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputScoreColumnRegExp).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputScoreColumnDefault),
+  "output_flag_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputFlagColumnRegExp).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigOutputFlagColumnDefault)
+}).describe('纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。')
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("ts_forecast").meta({ title: 'Type' }),
+  "config": zod.object({
+  "time_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigTimeColumnRegExp).describe('支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。'),
+  "value_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigGroupByItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigGroupByMax).optional(),
+  "method": zod.enum(['moving_avg', 'holt_linear']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigMethodDefault),
+  "horizon": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigHorizonMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigHorizonMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigHorizonDefault),
+  "window": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigWindowMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigWindowMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigWindowDefault),
+  "alpha": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAlphaExclusiveMin).lt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAlphaExclusiveMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAlphaDefault),
+  "beta": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigBetaMin).lt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigBetaExclusiveMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigBetaDefault),
+  "confidence_level": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigConfidenceLevelMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigConfidenceLevelMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigConfidenceLevelDefault)
+}).describe('确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。')
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("association_rules").meta({ title: 'Type' }),
+  "config": zod.object({
+  "transaction_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigTransactionColumnRegExp),
+  "item_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigItemColumnRegExp),
+  "min_support": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinSupportExclusiveMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinSupportMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinSupportDefault),
+  "min_confidence": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinConfidenceExclusiveMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinConfidenceMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinConfidenceDefault),
+  "min_lift": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinLiftMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinLiftMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMinLiftDefault),
+  "max_rules": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMaxRulesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMaxRulesMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigMaxRulesDefault)
+}).describe('Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。')
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "config": zod.object({
+  "column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigColumnRegExp),
+  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "rule_version": zod.union([zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRuleVersionOneMin),zod.null()]).optional(),
+  "rule_set_name": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRuleSetNameOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRuleSetNameOneMax),zod.null()]).optional(),
+  "rules": zod.array(zod.object({
+  "rule_id": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemRuleIdOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
+  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
+  "mapping": zod.record(zod.string(), zod.string()).optional(),
+  "case_sensitive": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemCaseSensitiveDefault),
+  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemOperationsMax).optional(),
+  "pattern": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemPatternOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemPatternOneMax),zod.null()]).optional(),
+  "replacement": zod.string().max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemReplacementMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemReplacementDefault),
+  "canonical_values": zod.array(zod.string()).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemCanonicalValuesMax).optional(),
+  "threshold": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemThresholdMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemThresholdMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemThresholdDefault),
+  "max_candidates": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemMaxCandidatesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemMaxCandidatesMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemMaxCandidatesDefault),
+  "description": zod.union([zod.string().max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesItemDescriptionOneMax),zod.null()]).optional()
+}).describe('单条版本化业务标准化规则条目。')).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigRulesMax),
+  "output_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigOutputColumnOneRegExp),zod.null()]).optional(),
+  "include_confidence": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigIncludeConfidenceDefault)
+}).describe('版本化业务标准化规则节点配置（Q28）。')
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "config": zod.object({
+  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
+  "value_column": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
+  "secondary_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
+  "partition_by": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPartitionByItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPartitionByMax).optional(),
+  "order_by": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
+  "descending": zod.boolean().default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigDescendingDefault),
+  "period_lag": zod.union([zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPeriodLagOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
+  "window_size": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigWindowSizeMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigWindowSizeMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigWindowSizeDefault),
+  "min_samples": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigMinSamplesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigMinSamplesMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigMinSamplesDefault),
+  "abc_a_threshold": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcAThresholdExclusiveMin).lt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcAThresholdExclusiveMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcAThresholdDefault),
+  "abc_b_threshold": zod.number().gt(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcBThresholdExclusiveMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcBThresholdMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigAbcBThresholdDefault),
+  "denominator_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
+  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
+  "confidence_level": zod.number().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigConfidenceLevelMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigConfidenceLevelMax).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigConfidenceLevelDefault),
+  "output_column": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigOutputColumnOneRegExp),zod.null()]).optional()
+}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+}),zod.object({
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("subflow").meta({ title: 'Type' }),
   "config": zod.object({
   "subflow_id": zod.uuid(),
-  "subflow_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigSubflowVersionMin),
-  "subflow_name": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigSubflowNameMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigSubflowNameMax),
+  "subflow_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSubflowVersionMin),
+  "subflow_name": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSubflowNameMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSubflowNameMax),
   "input_column_map": zod.looseObject({
 
 }).optional().describe('将上游实际列名映射为子流程内部期望列名（键为上游列名，值为子流程内部列名）。'),
   "parameter_values": zod.looseObject({
 
 }).optional(),
-  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigStepsMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigStepsMax),
-  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigEdgesMax).optional()
+  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigStepsMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigStepsMax),
+  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigEdgesMax).optional()
 }).describe('可复用参数化分析子流程节点配置（Q23）。')
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoIdRegExp),
-  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigAliasRegExp),
-  "expression": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigExpressionMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwotwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "alias": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigAliasRegExp),
+  "expression": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigExpressionMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosevenConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeIdRegExp),
-  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigCodeSourceDefault),
-  "sql": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigSqlMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigSqlMax).regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwothreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "code_source": zod.enum(['user', 'ai_draft']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigCodeSourceDefault),
+  "sql": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigSqlMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigSqlMax).regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoeightConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourIdRegExp),
-  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigCodeMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code": zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigCodeMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigGroupsItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofourConfigGroupsMax).optional()
+  "groups": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigGroupsItemRegExp)).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwonineConfigGroupsMax).optional()
 })
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveIdRegExp),
-  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("output").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwofiveConfigDisplayDefault)
+  "display": zod.enum(['table', 'chart', 'pivot']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreezeroConfigDisplayDefault)
 })
 }),zod.object({
-  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigVersionMin),
-  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixIdRegExp),
-  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigVersionMin),
+  "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneIdRegExp),
+  "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigAxisOneRegExp),zod.null()]).optional(),
-  "secondary_axis": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigMeasuresItemRegExp)).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigMeasuresMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwosixConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "secondary_axis": zod.union([zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigMeasuresItemRegExp)).min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigMeasuresMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeoneConfigMeasuresMax)
 })
 })])).min(reviewAnalysisProposal200ResponseCandidateOneNodesMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesMax)
 }),zod.null()]).optional(),
@@ -2052,104 +2246,100 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineI
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRuleVersionOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigFeatureColumnsMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigFeatureColumnsMax = 16;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRuleSetNameOneMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRuleSetNameOneMax = 80;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigKDefault = 3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigKMin = 2;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigKMax = 12;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMax = 64;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigStandardizeDefault = true;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigMaxIterDefault = 50;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigMaxIterMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigMaxIterMax = 200;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemCaseSensitiveDefault = true;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemOperationsMax = 8;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigSeedDefault = 42;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigSeedMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigSeedMax = 2147483647;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemPatternOneMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemPatternOneMax = 256;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemReplacementDefault = ``;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemReplacementMax = 256;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemCanonicalValuesMax = 1000;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemThresholdDefault = 0.8;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemThresholdMin = 0;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemThresholdMax = 1;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesDefault = 3;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMax = 5;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemDescriptionOneMax = 200;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesMax = 64;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigIncludeConfidenceDefault = false;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigOutputColumnDefault = `cluster_id`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigOutputColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPartitionByMax = 8;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigFeatureColumnsMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigFeatureColumnsMax = 32;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigDescendingDefault = false;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPeriodLagOneMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPeriodLagOneMax = 366;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTargetColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigRegularizationDefault = 0.0001;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigRegularizationMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigRegularizationMax = 10000;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigWindowSizeDefault = 3;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigWindowSizeMin = 2;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigWindowSizeMax = 365;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTestRatioDefault = 0.2;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTestRatioMin = 0.05;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTestRatioMax = 0.5;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigMinSamplesDefault = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigMinSamplesMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigMinSamplesMax = 365;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSeedDefault = 42;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSeedMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSeedMax = 2147483647;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcAThresholdDefault = 0.8;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMin = 0;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMax = 1;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcBThresholdDefault = 0.95;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcBThresholdExclusiveMin = 0;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcBThresholdMax = 1;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigConfidenceLevelDefault = 0.95;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigConfidenceLevelMin = 0.5;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigConfidenceLevelMax = 0.999;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPredictionColumnDefault = `predicted_value`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPredictionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigSubflowVersionMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigGroupByMax = 8;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigSubflowNameMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigSubflowNameMax = 80;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigMethodDefault = `mad_z`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigThresholdDefault = 3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigThresholdExclusiveMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigThresholdMax = 100;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigStepsMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigStepsMax = 32;
-
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigEdgesMax = 64;
-
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputScoreColumnDefault = `anomaly_score`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputScoreColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputFlagColumnDefault = `is_anomaly`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputFlagColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigExpressionMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigExpressionMax = 1024;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigTimeColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigGroupByMax = 6;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigMethodDefault = `holt_linear`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigHorizonDefault = 3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigHorizonMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigHorizonMax = 36;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigWindowDefault = 3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigWindowMin = 2;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigWindowMax = 60;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAlphaDefault = 0.4;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAlphaExclusiveMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAlphaExclusiveMax = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigBetaDefault = 0.2;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigBetaMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigBetaExclusiveMax = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigConfidenceLevelDefault = 0.95;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigConfidenceLevelMin = 0.5;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigConfidenceLevelMax = 0.999;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigVersionMin = 1;
 
@@ -2157,43 +2347,172 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothree
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigCodeSourceDefault = `user`;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigSqlMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigSqlMax = 8192;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigTransactionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigItemColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinSupportDefault = 0.05;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinSupportExclusiveMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinSupportMax = 1;
 
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinConfidenceDefault = 0.3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinConfidenceExclusiveMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinConfidenceMax = 1;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinLiftDefault = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinLiftMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinLiftMax = 1000;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMaxRulesDefault = 50;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMaxRulesMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMaxRulesMax = 500;
+
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigCodeMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigCodeMax = 4096;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRuleVersionOneMin = 1;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigGroupsMax = 8;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRuleSetNameOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRuleSetNameOneMax = 80;
 
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMax = 64;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemCaseSensitiveDefault = true;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemOperationsMax = 8;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemPatternOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemPatternOneMax = 256;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemReplacementDefault = ``;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemReplacementMax = 256;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemCanonicalValuesMax = 1000;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemThresholdDefault = 0.8;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemThresholdMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemThresholdMax = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesDefault = 3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMax = 5;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemDescriptionOneMax = 200;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesMax = 64;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigIncludeConfidenceDefault = false;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigDisplayDefault = `table`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPartitionByMax = 8;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigDescendingDefault = false;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPeriodLagOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPeriodLagOneMax = 366;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigWindowSizeDefault = 3;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigWindowSizeMin = 2;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigWindowSizeMax = 365;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigMinSamplesDefault = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigMinSamplesMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigMinSamplesMax = 365;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcAThresholdDefault = 0.8;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMax = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcBThresholdDefault = 0.95;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcBThresholdExclusiveMin = 0;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcBThresholdMax = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigConfidenceLevelDefault = 0.95;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigConfidenceLevelMin = 0.5;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigConfidenceLevelMax = 0.999;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigChartTypeDefault = `bar`;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigMeasuresMin = 1;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigMeasuresMax = 32;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSubflowVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSubflowNameMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSubflowNameMax = 80;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigStepsMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigStepsMax = 32;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigEdgesMax = 64;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenLabelOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenLabelOneMax = 40;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigExpressionMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigExpressionMax = 1024;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightLabelOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightLabelOneMax = 40;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigCodeSourceDefault = `user`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigSqlMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigSqlMax = 8192;
+
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineLabelOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineLabelOneMax = 40;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigCodeMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigCodeMax = 4096;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigGroupsMax = 8;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroLabelOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroLabelOneMax = 40;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroConfigDisplayDefault = `table`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigVersionMin = 1;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneLabelOneMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneLabelOneMax = 40;
+
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigChartTypeDefault = `bar`;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigMeasuresMin = 1;
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigMeasuresMax = 32;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax = 64;
@@ -2427,114 +2746,183 @@ export const ListAnalysisCanvases200Response = zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineIdRegExp),
   "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "type": zod.literal("ml_cluster").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigColumnRegExp),
-  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
-  "rule_version": zod.union([zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRuleVersionOneMin),zod.null()]).optional(),
-  "rule_set_name": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRuleSetNameOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRuleSetNameOneMax),zod.null()]).optional(),
-  "rules": zod.array(zod.object({
-  "rule_id": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
-  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
-  "mapping": zod.record(zod.string(), zod.string()).optional(),
-  "case_sensitive": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemCaseSensitiveDefault),
-  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemOperationsMax).optional(),
-  "pattern": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemPatternOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemPatternOneMax),zod.null()]).optional(),
-  "replacement": zod.string().max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemReplacementMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemReplacementDefault),
-  "canonical_values": zod.array(zod.string()).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemCanonicalValuesMax).optional(),
-  "threshold": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemThresholdMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemThresholdMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemThresholdDefault),
-  "max_candidates": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesDefault),
-  "description": zod.union([zod.string().max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesItemDescriptionOneMax),zod.null()]).optional()
-}).describe('单条版本化业务标准化规则条目。')).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigRulesMax),
-  "output_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigOutputColumnOneRegExp),zod.null()]).optional(),
-  "include_confidence": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigIncludeConfidenceDefault)
-}).describe('版本化业务标准化规则节点配置（Q28）。')
+  "feature_columns": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigFeatureColumnsItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigFeatureColumnsMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigFeatureColumnsMax).describe('用于聚类的数值度量列，建议选择量纲可比或启用标准化。'),
+  "k": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigKMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigKMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigKDefault).describe('预设聚类数量，范围 2 至 12。'),
+  "standardize": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigStandardizeDefault).describe('按特征均值与标准差归一化，避免大数值量纲主导聚类结果。'),
+  "max_iter": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigMaxIterMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigMaxIterMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigMaxIterDefault),
+  "seed": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigSeedMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigSeedMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigSeedDefault),
+  "output_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigOutputColumnRegExp).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigOutputColumnDefault)
+}).describe('确定性 K-Means++ 数值特征聚类节点配置。')
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroIdRegExp),
   "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "type": zod.literal("ml_supervised").meta({ title: 'Type' }),
   "config": zod.object({
-  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
-  "value_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
-  "secondary_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
-  "partition_by": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPartitionByItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPartitionByMax).optional(),
-  "order_by": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
-  "descending": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigDescendingDefault),
-  "period_lag": zod.union([zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPeriodLagOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
-  "window_size": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigWindowSizeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigWindowSizeMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigWindowSizeDefault),
-  "min_samples": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigMinSamplesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigMinSamplesMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigMinSamplesDefault),
-  "abc_a_threshold": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMin).lt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcAThresholdDefault),
-  "abc_b_threshold": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcBThresholdExclusiveMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcBThresholdMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigAbcBThresholdDefault),
-  "denominator_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
-  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
-  "confidence_level": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigConfidenceLevelMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigConfidenceLevelMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigConfidenceLevelDefault),
-  "output_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigOutputColumnOneRegExp),zod.null()]).optional()
-}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+  "task_kind": zod.enum(['regression', 'binary_classification']),
+  "feature_columns": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigFeatureColumnsItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigFeatureColumnsMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigFeatureColumnsMax),
+  "target_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTargetColumnRegExp).describe('回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。'),
+  "regularization": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigRegularizationMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigRegularizationMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigRegularizationDefault),
+  "test_ratio": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTestRatioMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTestRatioMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigTestRatioDefault),
+  "seed": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSeedMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSeedMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigSeedDefault),
+  "prediction_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPredictionColumnRegExp).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigPredictionColumnDefault)
+}).describe('受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。')
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneIdRegExp),
   "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("anomaly_detect").meta({ title: 'Type' }),
+  "config": zod.object({
+  "value_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigGroupByItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigGroupByMax).optional(),
+  "method": zod.enum(['iqr', 'zscore', 'mad_z']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigMethodDefault),
+  "threshold": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigThresholdExclusiveMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigThresholdMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigThresholdDefault).describe('高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。'),
+  "output_score_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputScoreColumnRegExp).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputScoreColumnDefault),
+  "output_flag_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputFlagColumnRegExp).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigOutputFlagColumnDefault)
+}).describe('纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。')
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("ts_forecast").meta({ title: 'Type' }),
+  "config": zod.object({
+  "time_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigTimeColumnRegExp).describe('支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。'),
+  "value_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigGroupByItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigGroupByMax).optional(),
+  "method": zod.enum(['moving_avg', 'holt_linear']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigMethodDefault),
+  "horizon": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigHorizonMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigHorizonMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigHorizonDefault),
+  "window": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigWindowMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigWindowMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigWindowDefault),
+  "alpha": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAlphaExclusiveMin).lt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAlphaExclusiveMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAlphaDefault),
+  "beta": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigBetaMin).lt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigBetaExclusiveMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigBetaDefault),
+  "confidence_level": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigConfidenceLevelMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigConfidenceLevelMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigConfidenceLevelDefault)
+}).describe('确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。')
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("association_rules").meta({ title: 'Type' }),
+  "config": zod.object({
+  "transaction_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigTransactionColumnRegExp),
+  "item_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigItemColumnRegExp),
+  "min_support": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinSupportExclusiveMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinSupportMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinSupportDefault),
+  "min_confidence": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinConfidenceExclusiveMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinConfidenceMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinConfidenceDefault),
+  "min_lift": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinLiftMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinLiftMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMinLiftDefault),
+  "max_rules": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMaxRulesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMaxRulesMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigMaxRulesDefault)
+}).describe('Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。')
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "config": zod.object({
+  "column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigColumnRegExp),
+  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "rule_version": zod.union([zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRuleVersionOneMin),zod.null()]).optional(),
+  "rule_set_name": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRuleSetNameOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRuleSetNameOneMax),zod.null()]).optional(),
+  "rules": zod.array(zod.object({
+  "rule_id": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
+  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
+  "mapping": zod.record(zod.string(), zod.string()).optional(),
+  "case_sensitive": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemCaseSensitiveDefault),
+  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemOperationsMax).optional(),
+  "pattern": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemPatternOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemPatternOneMax),zod.null()]).optional(),
+  "replacement": zod.string().max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemReplacementMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemReplacementDefault),
+  "canonical_values": zod.array(zod.string()).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemCanonicalValuesMax).optional(),
+  "threshold": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemThresholdMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemThresholdMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemThresholdDefault),
+  "max_candidates": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesDefault),
+  "description": zod.union([zod.string().max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesItemDescriptionOneMax),zod.null()]).optional()
+}).describe('单条版本化业务标准化规则条目。')).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigRulesMax),
+  "output_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigOutputColumnOneRegExp),zod.null()]).optional(),
+  "include_confidence": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigIncludeConfidenceDefault)
+}).describe('版本化业务标准化规则节点配置（Q28）。')
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "config": zod.object({
+  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
+  "value_column": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
+  "secondary_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
+  "partition_by": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPartitionByItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPartitionByMax).optional(),
+  "order_by": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
+  "descending": zod.boolean().default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigDescendingDefault),
+  "period_lag": zod.union([zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPeriodLagOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
+  "window_size": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigWindowSizeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigWindowSizeMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigWindowSizeDefault),
+  "min_samples": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigMinSamplesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigMinSamplesMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigMinSamplesDefault),
+  "abc_a_threshold": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMin).lt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcAThresholdDefault),
+  "abc_b_threshold": zod.number().gt(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcBThresholdExclusiveMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcBThresholdMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigAbcBThresholdDefault),
+  "denominator_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
+  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
+  "confidence_level": zod.number().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigConfidenceLevelMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigConfidenceLevelMax).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigConfidenceLevelDefault),
+  "output_column": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigOutputColumnOneRegExp),zod.null()]).optional()
+}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+}),zod.object({
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("subflow").meta({ title: 'Type' }),
   "config": zod.object({
   "subflow_id": zod.uuid(),
-  "subflow_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigSubflowVersionMin),
-  "subflow_name": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigSubflowNameMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigSubflowNameMax),
+  "subflow_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSubflowVersionMin),
+  "subflow_name": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSubflowNameMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSubflowNameMax),
   "input_column_map": zod.looseObject({
 
 }).optional().describe('将上游实际列名映射为子流程内部期望列名（键为上游列名，值为子流程内部列名）。'),
   "parameter_values": zod.looseObject({
 
 }).optional(),
-  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigStepsMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigStepsMax),
-  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigEdgesMax).optional()
+  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigStepsMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigStepsMax),
+  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigEdgesMax).optional()
 }).describe('可复用参数化分析子流程节点配置（Q23）。')
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoIdRegExp),
-  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigAliasRegExp),
-  "expression": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigExpressionMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwotwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "alias": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigAliasRegExp),
+  "expression": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigExpressionMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosevenConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeIdRegExp),
-  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigCodeSourceDefault),
-  "sql": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigSqlMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigSqlMax).regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwothreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "code_source": zod.enum(['user', 'ai_draft']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigCodeSourceDefault),
+  "sql": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigSqlMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigSqlMax).regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoeightConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourIdRegExp),
-  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigCodeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code": zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigCodeMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofourConfigGroupsMax).optional()
+  "groups": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigGroupsItemRegExp)).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwonineConfigGroupsMax).optional()
 })
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveIdRegExp),
-  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("output").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwofiveConfigDisplayDefault)
+  "display": zod.enum(['table', 'chart', 'pivot']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreezeroConfigDisplayDefault)
 })
 }),zod.object({
-  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigVersionMin),
-  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixIdRegExp),
-  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigVersionMin),
+  "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneIdRegExp),
+  "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigAxisOneRegExp),zod.null()]).optional(),
-  "secondary_axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigMeasuresItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwosixConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "secondary_axis": zod.union([zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigMeasuresItemRegExp)).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigMeasuresMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeoneConfigMeasuresMax)
 })
 })])).min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesMax)
 }),
@@ -2794,104 +3182,100 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineIdRegExp = new RegE
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRuleVersionOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigFeatureColumnsMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigFeatureColumnsMax = 16;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRuleSetNameOneMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRuleSetNameOneMax = 80;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigKDefault = 3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigKMin = 2;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigKMax = 12;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMax = 64;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigStandardizeDefault = true;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigMaxIterDefault = 50;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigMaxIterMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigMaxIterMax = 200;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemCaseSensitiveDefault = true;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemOperationsMax = 8;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigSeedDefault = 42;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigSeedMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigSeedMax = 2147483647;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemPatternOneMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemPatternOneMax = 256;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemReplacementDefault = ``;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemReplacementMax = 256;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemCanonicalValuesMax = 1000;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemThresholdDefault = 0.8;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemThresholdMin = 0;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemThresholdMax = 1;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesDefault = 3;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMax = 5;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemDescriptionOneMax = 200;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesMax = 64;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigIncludeConfidenceDefault = false;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigOutputColumnDefault = `cluster_id`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigOutputColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPartitionByMax = 8;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigFeatureColumnsMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigFeatureColumnsMax = 32;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigDescendingDefault = false;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPeriodLagOneMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPeriodLagOneMax = 366;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTargetColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigRegularizationDefault = 0.0001;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigRegularizationMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigRegularizationMax = 10000;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigWindowSizeDefault = 3;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigWindowSizeMin = 2;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigWindowSizeMax = 365;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTestRatioDefault = 0.2;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTestRatioMin = 0.05;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTestRatioMax = 0.5;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigMinSamplesDefault = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigMinSamplesMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigMinSamplesMax = 365;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSeedDefault = 42;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSeedMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSeedMax = 2147483647;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcAThresholdDefault = 0.8;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMin = 0;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMax = 1;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcBThresholdDefault = 0.95;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcBThresholdExclusiveMin = 0;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcBThresholdMax = 1;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigConfidenceLevelDefault = 0.95;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigConfidenceLevelMin = 0.5;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigConfidenceLevelMax = 0.999;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPredictionColumnDefault = `predicted_value`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPredictionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigSubflowVersionMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigGroupByMax = 8;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigSubflowNameMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigSubflowNameMax = 80;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigMethodDefault = `mad_z`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigThresholdDefault = 3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigThresholdExclusiveMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigThresholdMax = 100;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigStepsMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigStepsMax = 32;
-
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigEdgesMax = 64;
-
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputScoreColumnDefault = `anomaly_score`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputScoreColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputFlagColumnDefault = `is_anomaly`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputFlagColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigExpressionMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigExpressionMax = 1024;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigTimeColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigGroupByMax = 6;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigMethodDefault = `holt_linear`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigHorizonDefault = 3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigHorizonMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigHorizonMax = 36;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigWindowDefault = 3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigWindowMin = 2;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigWindowMax = 60;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAlphaDefault = 0.4;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAlphaExclusiveMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAlphaExclusiveMax = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigBetaDefault = 0.2;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigBetaMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigBetaExclusiveMax = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigConfidenceLevelDefault = 0.95;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigConfidenceLevelMin = 0.5;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigConfidenceLevelMax = 0.999;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigVersionMin = 1;
 
@@ -2899,43 +3283,172 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeIdRegExp = new Reg
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigCodeSourceDefault = `user`;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigSqlMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigSqlMax = 8192;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigTransactionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigItemColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinSupportDefault = 0.05;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinSupportExclusiveMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinSupportMax = 1;
 
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinConfidenceDefault = 0.3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinConfidenceExclusiveMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinConfidenceMax = 1;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinLiftDefault = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinLiftMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinLiftMax = 1000;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMaxRulesDefault = 50;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMaxRulesMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMaxRulesMax = 500;
+
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigCodeMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigCodeMax = 4096;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRuleVersionOneMin = 1;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigGroupsMax = 8;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRuleSetNameOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRuleSetNameOneMax = 80;
 
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMax = 64;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemCaseSensitiveDefault = true;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemOperationsMax = 8;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemPatternOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemPatternOneMax = 256;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemReplacementDefault = ``;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemReplacementMax = 256;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemCanonicalValuesMax = 1000;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemThresholdDefault = 0.8;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemThresholdMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemThresholdMax = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesDefault = 3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMax = 5;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemDescriptionOneMax = 200;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesMax = 64;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigIncludeConfidenceDefault = false;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigDisplayDefault = `table`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPartitionByMax = 8;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigDescendingDefault = false;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPeriodLagOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPeriodLagOneMax = 366;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigWindowSizeDefault = 3;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigWindowSizeMin = 2;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigWindowSizeMax = 365;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigMinSamplesDefault = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigMinSamplesMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigMinSamplesMax = 365;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcAThresholdDefault = 0.8;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMax = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcBThresholdDefault = 0.95;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcBThresholdExclusiveMin = 0;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcBThresholdMax = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigConfidenceLevelDefault = 0.95;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigConfidenceLevelMin = 0.5;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigConfidenceLevelMax = 0.999;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigChartTypeDefault = `bar`;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigMeasuresMin = 1;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigMeasuresMax = 32;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSubflowVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSubflowNameMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSubflowNameMax = 80;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigStepsMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigStepsMax = 32;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigEdgesMax = 64;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenLabelOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenLabelOneMax = 40;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigExpressionMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigExpressionMax = 1024;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightLabelOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightLabelOneMax = 40;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigCodeSourceDefault = `user`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigSqlMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigSqlMax = 8192;
+
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineLabelOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineLabelOneMax = 40;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigCodeMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigCodeMax = 4096;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigGroupsMax = 8;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreezeroConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreezeroLabelOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreezeroLabelOneMax = 40;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreezeroConfigDisplayDefault = `table`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigVersionMin = 1;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneLabelOneMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneLabelOneMax = 40;
+
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigChartTypeDefault = `bar`;
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigMeasuresMin = 1;
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigMeasuresMax = 32;
 
 export const saveAnalysisCanvasBodyDefinitionNodesMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesMax = 64;
@@ -3165,114 +3678,183 @@ export const SaveAnalysisCanvasBody = zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnenineIdRegExp),
   "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "type": zod.literal("ml_cluster").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigColumnRegExp),
-  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
-  "rule_version": zod.union([zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRuleVersionOneMin),zod.null()]).optional(),
-  "rule_set_name": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRuleSetNameOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRuleSetNameOneMax),zod.null()]).optional(),
-  "rules": zod.array(zod.object({
-  "rule_id": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
-  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
-  "mapping": zod.record(zod.string(), zod.string()).optional(),
-  "case_sensitive": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemCaseSensitiveDefault),
-  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemOperationsMax).optional(),
-  "pattern": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemPatternOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemPatternOneMax),zod.null()]).optional(),
-  "replacement": zod.string().max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemReplacementMax).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemReplacementDefault),
-  "canonical_values": zod.array(zod.string()).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemCanonicalValuesMax).optional(),
-  "threshold": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemThresholdMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemThresholdMax).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemThresholdDefault),
-  "max_candidates": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMax).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesDefault),
-  "description": zod.union([zod.string().max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesItemDescriptionOneMax),zod.null()]).optional()
-}).describe('单条版本化业务标准化规则条目。')).min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigRulesMax),
-  "output_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigOutputColumnOneRegExp),zod.null()]).optional(),
-  "include_confidence": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigIncludeConfidenceDefault)
-}).describe('版本化业务标准化规则节点配置（Q28）。')
+  "feature_columns": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigFeatureColumnsItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigFeatureColumnsMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigFeatureColumnsMax).describe('用于聚类的数值度量列，建议选择量纲可比或启用标准化。'),
+  "k": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigKMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigKMax).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigKDefault).describe('预设聚类数量，范围 2 至 12。'),
+  "standardize": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigStandardizeDefault).describe('按特征均值与标准差归一化，避免大数值量纲主导聚类结果。'),
+  "max_iter": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigMaxIterMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigMaxIterMax).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigMaxIterDefault),
+  "seed": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigSeedMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigSeedMax).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigSeedDefault),
+  "output_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigOutputColumnRegExp).default(saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigOutputColumnDefault)
+}).describe('确定性 K-Means++ 数值特征聚类节点配置。')
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroIdRegExp),
   "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "type": zod.literal("ml_supervised").meta({ title: 'Type' }),
   "config": zod.object({
-  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
-  "value_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
-  "secondary_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
-  "partition_by": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPartitionByItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPartitionByMax).optional(),
-  "order_by": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
-  "descending": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigDescendingDefault),
-  "period_lag": zod.union([zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPeriodLagOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
-  "window_size": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigWindowSizeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigWindowSizeMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigWindowSizeDefault),
-  "min_samples": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigMinSamplesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigMinSamplesMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigMinSamplesDefault),
-  "abc_a_threshold": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMin).lt(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcAThresholdDefault),
-  "abc_b_threshold": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcBThresholdExclusiveMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcBThresholdMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigAbcBThresholdDefault),
-  "denominator_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
-  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
-  "confidence_level": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigConfidenceLevelMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigConfidenceLevelMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigConfidenceLevelDefault),
-  "output_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigOutputColumnOneRegExp),zod.null()]).optional()
-}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+  "task_kind": zod.enum(['regression', 'binary_classification']),
+  "feature_columns": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigFeatureColumnsItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigFeatureColumnsMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigFeatureColumnsMax),
+  "target_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTargetColumnRegExp).describe('回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。'),
+  "regularization": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigRegularizationMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigRegularizationMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigRegularizationDefault),
+  "test_ratio": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTestRatioMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTestRatioMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigTestRatioDefault),
+  "seed": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSeedMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSeedMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigSeedDefault),
+  "prediction_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPredictionColumnRegExp).default(saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigPredictionColumnDefault)
+}).describe('受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。')
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwooneIdRegExp),
   "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwooneLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwooneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("anomaly_detect").meta({ title: 'Type' }),
+  "config": zod.object({
+  "value_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigGroupByItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigGroupByMax).optional(),
+  "method": zod.enum(['iqr', 'zscore', 'mad_z']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigMethodDefault),
+  "threshold": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigThresholdExclusiveMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigThresholdMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigThresholdDefault).describe('高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。'),
+  "output_score_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputScoreColumnRegExp).default(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputScoreColumnDefault),
+  "output_flag_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputFlagColumnRegExp).default(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigOutputFlagColumnDefault)
+}).describe('纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。')
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("ts_forecast").meta({ title: 'Type' }),
+  "config": zod.object({
+  "time_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigTimeColumnRegExp).describe('支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。'),
+  "value_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigGroupByItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigGroupByMax).optional(),
+  "method": zod.enum(['moving_avg', 'holt_linear']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigMethodDefault),
+  "horizon": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigHorizonMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigHorizonMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigHorizonDefault),
+  "window": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigWindowMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigWindowMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigWindowDefault),
+  "alpha": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAlphaExclusiveMin).lt(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAlphaExclusiveMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAlphaDefault),
+  "beta": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigBetaMin).lt(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigBetaExclusiveMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigBetaDefault),
+  "confidence_level": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigConfidenceLevelMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigConfidenceLevelMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigConfidenceLevelDefault)
+}).describe('确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。')
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("association_rules").meta({ title: 'Type' }),
+  "config": zod.object({
+  "transaction_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigTransactionColumnRegExp),
+  "item_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigItemColumnRegExp),
+  "min_support": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinSupportExclusiveMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinSupportMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinSupportDefault),
+  "min_confidence": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinConfidenceExclusiveMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinConfidenceMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinConfidenceDefault),
+  "min_lift": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinLiftMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinLiftMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMinLiftDefault),
+  "max_rules": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMaxRulesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMaxRulesMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigMaxRulesDefault)
+}).describe('Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。')
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofourIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "config": zod.object({
+  "column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigColumnRegExp),
+  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "rule_version": zod.union([zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRuleVersionOneMin),zod.null()]).optional(),
+  "rule_set_name": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRuleSetNameOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRuleSetNameOneMax),zod.null()]).optional(),
+  "rules": zod.array(zod.object({
+  "rule_id": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
+  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
+  "mapping": zod.record(zod.string(), zod.string()).optional(),
+  "case_sensitive": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemCaseSensitiveDefault),
+  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemOperationsMax).optional(),
+  "pattern": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemPatternOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemPatternOneMax),zod.null()]).optional(),
+  "replacement": zod.string().max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemReplacementMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemReplacementDefault),
+  "canonical_values": zod.array(zod.string()).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemCanonicalValuesMax).optional(),
+  "threshold": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemThresholdMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemThresholdMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemThresholdDefault),
+  "max_candidates": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesDefault),
+  "description": zod.union([zod.string().max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesItemDescriptionOneMax),zod.null()]).optional()
+}).describe('单条版本化业务标准化规则条目。')).min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigRulesMax),
+  "output_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigOutputColumnOneRegExp),zod.null()]).optional(),
+  "include_confidence": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigIncludeConfidenceDefault)
+}).describe('版本化业务标准化规则节点配置（Q28）。')
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "config": zod.object({
+  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
+  "value_column": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
+  "secondary_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
+  "partition_by": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPartitionByItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPartitionByMax).optional(),
+  "order_by": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
+  "descending": zod.boolean().default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigDescendingDefault),
+  "period_lag": zod.union([zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPeriodLagOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
+  "window_size": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigWindowSizeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigWindowSizeMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigWindowSizeDefault),
+  "min_samples": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigMinSamplesMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigMinSamplesMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigMinSamplesDefault),
+  "abc_a_threshold": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMin).lt(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcAThresholdDefault),
+  "abc_b_threshold": zod.number().gt(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcBThresholdExclusiveMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcBThresholdMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigAbcBThresholdDefault),
+  "denominator_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
+  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
+  "confidence_level": zod.number().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigConfidenceLevelMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigConfidenceLevelMax).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigConfidenceLevelDefault),
+  "output_column": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigOutputColumnOneRegExp),zod.null()]).optional()
+}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+}),zod.object({
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosixIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosixLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("subflow").meta({ title: 'Type' }),
   "config": zod.object({
   "subflow_id": zod.uuid(),
-  "subflow_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigSubflowVersionMin),
-  "subflow_name": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigSubflowNameMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigSubflowNameMax),
+  "subflow_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSubflowVersionMin),
+  "subflow_name": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSubflowNameMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSubflowNameMax),
   "input_column_map": zod.looseObject({
 
 }).optional().describe('将上游实际列名映射为子流程内部期望列名（键为上游列名，值为子流程内部列名）。'),
   "parameter_values": zod.looseObject({
 
 }).optional(),
-  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigStepsMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigStepsMax),
-  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigEdgesMax).optional()
+  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigStepsMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigStepsMax),
+  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigEdgesMax).optional()
 }).describe('可复用参数化分析子流程节点配置（Q23）。')
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoIdRegExp),
-  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigAliasRegExp),
-  "expression": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigExpressionMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwotwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "alias": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigAliasRegExp),
+  "expression": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigExpressionMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosevenConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeIdRegExp),
-  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigCodeSourceDefault),
-  "sql": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigSqlMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigSqlMax).regex(saveAnalysisCanvasBodyDefinitionNodesItemTwothreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "code_source": zod.enum(['user', 'ai_draft']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigCodeSourceDefault),
+  "sql": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigSqlMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigSqlMax).regex(saveAnalysisCanvasBodyDefinitionNodesItemTwoeightConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofourIdRegExp),
-  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwonineIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwonineLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwonineLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigCodeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code": zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigCodeMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofourConfigGroupsMax).optional()
+  "groups": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigGroupsItemRegExp)).max(saveAnalysisCanvasBodyDefinitionNodesItemTwonineConfigGroupsMax).optional()
 })
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveIdRegExp),
-  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemThreezeroConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreezeroIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemThreezeroLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemThreezeroLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("output").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwofiveConfigDisplayDefault)
+  "display": zod.enum(['table', 'chart', 'pivot']).default(saveAnalysisCanvasBodyDefinitionNodesItemThreezeroConfigDisplayDefault)
 })
 }),zod.object({
-  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigVersionMin),
-  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosixIdRegExp),
-  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosixLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigVersionMin),
+  "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneIdRegExp),
+  "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigAxisOneRegExp),zod.null()]).optional(),
-  "secondary_axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigMeasuresItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwosixConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "secondary_axis": zod.union([zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigMeasuresItemRegExp)).min(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigMeasuresMin).max(saveAnalysisCanvasBodyDefinitionNodesItemThreeoneConfigMeasuresMax)
 })
 })])).min(saveAnalysisCanvasBodyDefinitionNodesMin).max(saveAnalysisCanvasBodyDefinitionNodesMax)
 }),
@@ -3527,104 +4109,100 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineIdRegExp = ne
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRuleVersionOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigFeatureColumnsMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigFeatureColumnsMax = 16;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRuleSetNameOneMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRuleSetNameOneMax = 80;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigKDefault = 3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigKMin = 2;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigKMax = 12;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMax = 64;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigStandardizeDefault = true;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigMaxIterDefault = 50;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigMaxIterMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigMaxIterMax = 200;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemCaseSensitiveDefault = true;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemOperationsMax = 8;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigSeedDefault = 42;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigSeedMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigSeedMax = 2147483647;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemPatternOneMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemPatternOneMax = 256;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemReplacementDefault = ``;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemReplacementMax = 256;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemCanonicalValuesMax = 1000;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemThresholdDefault = 0.8;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemThresholdMin = 0;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemThresholdMax = 1;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesDefault = 3;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMax = 5;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemDescriptionOneMax = 200;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesMax = 64;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigIncludeConfidenceDefault = false;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigOutputColumnDefault = `cluster_id`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigOutputColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPartitionByMax = 8;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigFeatureColumnsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigFeatureColumnsMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigFeatureColumnsMax = 32;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigDescendingDefault = false;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPeriodLagOneMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPeriodLagOneMax = 366;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTargetColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigRegularizationDefault = 0.0001;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigRegularizationMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigRegularizationMax = 10000;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigWindowSizeDefault = 3;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigWindowSizeMin = 2;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigWindowSizeMax = 365;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTestRatioDefault = 0.2;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTestRatioMin = 0.05;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTestRatioMax = 0.5;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigMinSamplesDefault = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigMinSamplesMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigMinSamplesMax = 365;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSeedDefault = 42;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSeedMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSeedMax = 2147483647;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcAThresholdDefault = 0.8;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMin = 0;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMax = 1;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcBThresholdDefault = 0.95;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcBThresholdExclusiveMin = 0;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcBThresholdMax = 1;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigConfidenceLevelDefault = 0.95;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigConfidenceLevelMin = 0.5;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigConfidenceLevelMax = 0.999;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPredictionColumnDefault = `predicted_value`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPredictionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigSubflowVersionMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigGroupByMax = 8;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigSubflowNameMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigSubflowNameMax = 80;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigMethodDefault = `mad_z`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigThresholdDefault = 3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigThresholdExclusiveMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigThresholdMax = 100;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigStepsMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigStepsMax = 32;
-
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigEdgesMax = 64;
-
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputScoreColumnDefault = `anomaly_score`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputScoreColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputFlagColumnDefault = `is_anomaly`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputFlagColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigExpressionMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigExpressionMax = 1024;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigTimeColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigGroupByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigGroupByMax = 6;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigMethodDefault = `holt_linear`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigHorizonDefault = 3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigHorizonMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigHorizonMax = 36;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigWindowDefault = 3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigWindowMin = 2;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigWindowMax = 60;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAlphaDefault = 0.4;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAlphaExclusiveMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAlphaExclusiveMax = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigBetaDefault = 0.2;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigBetaMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigBetaExclusiveMax = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigConfidenceLevelDefault = 0.95;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigConfidenceLevelMin = 0.5;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigConfidenceLevelMax = 0.999;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigVersionMin = 1;
 
@@ -3632,43 +4210,172 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeIdRegExp = n
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigCodeSourceDefault = `user`;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigSqlMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigSqlMax = 8192;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigTransactionColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigItemColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinSupportDefault = 0.05;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinSupportExclusiveMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinSupportMax = 1;
 
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinConfidenceDefault = 0.3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinConfidenceExclusiveMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinConfidenceMax = 1;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinLiftDefault = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinLiftMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinLiftMax = 1000;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMaxRulesDefault = 50;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMaxRulesMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMaxRulesMax = 500;
+
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigCodeMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigCodeMax = 4096;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRuleVersionOneMin = 1;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigGroupsMax = 8;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRuleSetNameOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRuleSetNameOneMax = 80;
 
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMax = 64;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemCaseSensitiveDefault = true;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemOperationsMax = 8;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemPatternOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemPatternOneMax = 256;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemReplacementDefault = ``;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemReplacementMax = 256;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemCanonicalValuesMax = 1000;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemThresholdDefault = 0.8;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemThresholdMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemThresholdMax = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesDefault = 3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMax = 5;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemDescriptionOneMax = 200;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesMax = 64;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigIncludeConfidenceDefault = false;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigDisplayDefault = `table`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigValueColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigSecondaryColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPartitionByItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPartitionByMax = 8;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigOrderByOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigDescendingDefault = false;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPeriodLagOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPeriodLagOneMax = 366;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigWindowSizeDefault = 3;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigWindowSizeMin = 2;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigWindowSizeMax = 365;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigMinSamplesDefault = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigMinSamplesMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigMinSamplesMax = 365;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcAThresholdDefault = 0.8;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMax = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcBThresholdDefault = 0.95;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcBThresholdExclusiveMin = 0;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcBThresholdMax = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigDenominatorColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigConfidenceLevelDefault = 0.95;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigConfidenceLevelMin = 0.5;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigConfidenceLevelMax = 0.999;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigOutputColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigChartTypeDefault = `bar`;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigMeasuresMin = 1;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigMeasuresMax = 32;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSubflowVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSubflowNameMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSubflowNameMax = 80;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigStepsMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigStepsMax = 32;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigEdgesMax = 64;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenLabelOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenLabelOneMax = 40;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigExpressionMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigExpressionMax = 1024;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightLabelOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightLabelOneMax = 40;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigCodeSourceDefault = `user`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigSqlMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigSqlMax = 8192;
+
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineLabelOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineLabelOneMax = 40;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigCodeMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigCodeMax = 4096;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigGroupsMax = 8;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroLabelOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroLabelOneMax = 40;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroConfigDisplayDefault = `table`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigVersionMin = 1;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneLabelOneMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneLabelOneMax = 40;
+
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigChartTypeDefault = `bar`;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigSecondaryAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigMeasuresMin = 1;
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigMeasuresMax = 32;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesMax = 64;
@@ -3901,114 +4608,183 @@ export const GetAnalysisCanvas200Response = zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineIdRegExp),
   "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "type": zod.literal("ml_cluster").meta({ title: 'Type' }),
   "config": zod.object({
-  "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigColumnRegExp),
-  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
-  "rule_version": zod.union([zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRuleVersionOneMin),zod.null()]).optional(),
-  "rule_set_name": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRuleSetNameOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRuleSetNameOneMax),zod.null()]).optional(),
-  "rules": zod.array(zod.object({
-  "rule_id": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
-  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
-  "mapping": zod.record(zod.string(), zod.string()).optional(),
-  "case_sensitive": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemCaseSensitiveDefault),
-  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemOperationsMax).optional(),
-  "pattern": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemPatternOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemPatternOneMax),zod.null()]).optional(),
-  "replacement": zod.string().max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemReplacementMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemReplacementDefault),
-  "canonical_values": zod.array(zod.string()).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemCanonicalValuesMax).optional(),
-  "threshold": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemThresholdMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemThresholdMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemThresholdDefault),
-  "max_candidates": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemMaxCandidatesDefault),
-  "description": zod.union([zod.string().max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesItemDescriptionOneMax),zod.null()]).optional()
-}).describe('单条版本化业务标准化规则条目。')).min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigRulesMax),
-  "output_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigOutputColumnOneRegExp),zod.null()]).optional(),
-  "include_confidence": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigIncludeConfidenceDefault)
-}).describe('版本化业务标准化规则节点配置（Q28）。')
+  "feature_columns": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigFeatureColumnsItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigFeatureColumnsMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigFeatureColumnsMax).describe('用于聚类的数值度量列，建议选择量纲可比或启用标准化。'),
+  "k": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigKMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigKMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigKDefault).describe('预设聚类数量，范围 2 至 12。'),
+  "standardize": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigStandardizeDefault).describe('按特征均值与标准差归一化，避免大数值量纲主导聚类结果。'),
+  "max_iter": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigMaxIterMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigMaxIterMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigMaxIterDefault),
+  "seed": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigSeedMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigSeedMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigSeedDefault),
+  "output_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigOutputColumnRegExp).default(getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigOutputColumnDefault)
+}).describe('确定性 K-Means++ 数值特征聚类节点配置。')
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroIdRegExp),
   "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroLabelOneMax),zod.null()]).optional(),
-  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "type": zod.literal("ml_supervised").meta({ title: 'Type' }),
   "config": zod.object({
-  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
-  "value_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
-  "secondary_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
-  "partition_by": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPartitionByItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPartitionByMax).optional(),
-  "order_by": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
-  "descending": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigDescendingDefault),
-  "period_lag": zod.union([zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPeriodLagOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
-  "window_size": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigWindowSizeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigWindowSizeMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigWindowSizeDefault),
-  "min_samples": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigMinSamplesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigMinSamplesMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigMinSamplesDefault),
-  "abc_a_threshold": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMin).lt(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcAThresholdExclusiveMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcAThresholdDefault),
-  "abc_b_threshold": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcBThresholdExclusiveMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcBThresholdMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigAbcBThresholdDefault),
-  "denominator_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
-  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
-  "confidence_level": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigConfidenceLevelMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigConfidenceLevelMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigConfidenceLevelDefault),
-  "output_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigOutputColumnOneRegExp),zod.null()]).optional()
-}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+  "task_kind": zod.enum(['regression', 'binary_classification']),
+  "feature_columns": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigFeatureColumnsItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigFeatureColumnsMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigFeatureColumnsMax),
+  "target_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTargetColumnRegExp).describe('回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。'),
+  "regularization": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigRegularizationMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigRegularizationMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigRegularizationDefault),
+  "test_ratio": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTestRatioMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTestRatioMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigTestRatioDefault),
+  "seed": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSeedMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSeedMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigSeedDefault),
+  "prediction_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPredictionColumnRegExp).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigPredictionColumnDefault)
+}).describe('受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。')
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneIdRegExp),
   "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("anomaly_detect").meta({ title: 'Type' }),
+  "config": zod.object({
+  "value_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigGroupByItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigGroupByMax).optional(),
+  "method": zod.enum(['iqr', 'zscore', 'mad_z']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigMethodDefault),
+  "threshold": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigThresholdExclusiveMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigThresholdMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigThresholdDefault).describe('高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。'),
+  "output_score_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputScoreColumnRegExp).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputScoreColumnDefault),
+  "output_flag_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputFlagColumnRegExp).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigOutputFlagColumnDefault)
+}).describe('纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。')
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("ts_forecast").meta({ title: 'Type' }),
+  "config": zod.object({
+  "time_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigTimeColumnRegExp).describe('支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。'),
+  "value_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigValueColumnRegExp),
+  "group_by": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigGroupByItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigGroupByMax).optional(),
+  "method": zod.enum(['moving_avg', 'holt_linear']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigMethodDefault),
+  "horizon": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigHorizonMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigHorizonMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigHorizonDefault),
+  "window": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigWindowMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigWindowMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigWindowDefault),
+  "alpha": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAlphaExclusiveMin).lt(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAlphaExclusiveMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAlphaDefault),
+  "beta": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigBetaMin).lt(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigBetaExclusiveMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigBetaDefault),
+  "confidence_level": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigConfidenceLevelMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigConfidenceLevelMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigConfidenceLevelDefault)
+}).describe('确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。')
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("association_rules").meta({ title: 'Type' }),
+  "config": zod.object({
+  "transaction_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigTransactionColumnRegExp),
+  "item_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigItemColumnRegExp),
+  "min_support": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinSupportExclusiveMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinSupportMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinSupportDefault),
+  "min_confidence": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinConfidenceExclusiveMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinConfidenceMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinConfidenceDefault),
+  "min_lift": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinLiftMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinLiftMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMinLiftDefault),
+  "max_rules": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMaxRulesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMaxRulesMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigMaxRulesDefault)
+}).describe('Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。')
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("standardize").meta({ title: 'Type' }),
+  "config": zod.object({
+  "column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigColumnRegExp),
+  "rule_set_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "rule_version": zod.union([zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRuleVersionOneMin),zod.null()]).optional(),
+  "rule_set_name": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRuleSetNameOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRuleSetNameOneMax),zod.null()]).optional(),
+  "rules": zod.array(zod.object({
+  "rule_id": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemRuleIdOneMax),zod.null()]).optional(),
+  "kind": zod.enum(['exact_map', 'normalize', 'regex_replace', 'fuzzy_synonym']),
+  "mapping": zod.record(zod.string(), zod.string()).optional(),
+  "case_sensitive": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemCaseSensitiveDefault),
+  "operations": zod.array(zod.enum(['strip', 'lower', 'upper', 'collapse_space'])).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemOperationsMax).optional(),
+  "pattern": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemPatternOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemPatternOneMax),zod.null()]).optional(),
+  "replacement": zod.string().max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemReplacementMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemReplacementDefault),
+  "canonical_values": zod.array(zod.string()).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemCanonicalValuesMax).optional(),
+  "threshold": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemThresholdMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemThresholdMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemThresholdDefault),
+  "max_candidates": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemMaxCandidatesDefault),
+  "description": zod.union([zod.string().max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesItemDescriptionOneMax),zod.null()]).optional()
+}).describe('单条版本化业务标准化规则条目。')).min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigRulesMax),
+  "output_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigOutputColumnOneRegExp),zod.null()]).optional(),
+  "include_confidence": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigIncludeConfidenceDefault)
+}).describe('版本化业务标准化规则节点配置（Q28）。')
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("window_stats").meta({ title: 'Type' }),
+  "config": zod.object({
+  "metric": zod.enum(['yoy', 'mom', 'rank', 'dense_rank', 'percent_rank', 'cumsum', 'cumshare', 'moving_avg', 'pareto', 'market_share', 'coverage', 'funnel', 'correlation', 'ols_regression', 'confidence_interval']),
+  "value_column": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigValueColumnRegExp).describe('度量列；一元线性回归时作为因变量 y，相关分析时作为第一变量。'),
+  "secondary_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigSecondaryColumnOneRegExp),zod.null()]).optional().describe('Pearson 相关分析的第二变量，或 OLS 回归的自变量 x。'),
+  "partition_by": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPartitionByItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPartitionByMax).optional(),
+  "order_by": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigOrderByOneRegExp),zod.null()]).optional().describe('同比、环比必填；累计、移动平均、漏斗可选。'),
+  "descending": zod.boolean().default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigDescendingDefault),
+  "period_lag": zod.union([zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPeriodLagOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigPeriodLagOneMax),zod.null()]).optional().describe('同比默认 12（按月），环比默认 1。'),
+  "window_size": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigWindowSizeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigWindowSizeMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigWindowSizeDefault),
+  "min_samples": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigMinSamplesMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigMinSamplesMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigMinSamplesDefault),
+  "abc_a_threshold": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMin).lt(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcAThresholdExclusiveMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcAThresholdDefault),
+  "abc_b_threshold": zod.number().gt(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcBThresholdExclusiveMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcBThresholdMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigAbcBThresholdDefault),
+  "denominator_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigDenominatorColumnOneRegExp),zod.null()]).optional().describe('目标全集分母列（与目标分母常量二选一或同时提供，禁止省略）。'),
+  "target_denominator": zod.union([zod.number(),zod.null()]).optional().describe('明确的目标全集常量分母；缺失或 <= 0 时显式报错，绝不伪造精度。'),
+  "confidence_level": zod.number().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigConfidenceLevelMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigConfidenceLevelMax).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigConfidenceLevelDefault),
+  "output_column": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigOutputColumnOneRegExp),zod.null()]).optional()
+}).describe('窗口指标、业务分析与统计分析节点配置（严格排除任何地理空间能力）。')
+}),zod.object({
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("subflow").meta({ title: 'Type' }),
   "config": zod.object({
   "subflow_id": zod.uuid(),
-  "subflow_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigSubflowVersionMin),
-  "subflow_name": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigSubflowNameMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigSubflowNameMax),
+  "subflow_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSubflowVersionMin),
+  "subflow_name": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSubflowNameMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSubflowNameMax),
   "input_column_map": zod.looseObject({
 
 }).optional().describe('将上游实际列名映射为子流程内部期望列名（键为上游列名，值为子流程内部列名）。'),
   "parameter_values": zod.looseObject({
 
 }).optional(),
-  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigStepsMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigStepsMax),
-  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigEdgesMax).optional()
+  "steps": zod.array(zod.record(zod.string(), zod.unknown())).min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigStepsMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigStepsMax),
+  "edges": zod.array(zod.record(zod.string(), zod.unknown())).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigEdgesMax).optional()
 }).describe('可复用参数化分析子流程节点配置（Q23）。')
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoIdRegExp),
-  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("formula").meta({ title: 'Type' }),
   "config": zod.object({
-  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigAliasRegExp),
-  "expression": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigExpressionMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwotwoConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
+  "alias": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigAliasRegExp),
+  "expression": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigExpressionMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosevenConfigExpressionMax).describe('支持四则运算、比较、if、case、coalesce、is_null、upper、lower、length、year 和 month。')
 })
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeIdRegExp),
-  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("sql").meta({ title: 'Type' }),
   "config": zod.object({
-  "code_source": zod.enum(['user', 'ai_draft']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigCodeSourceDefault),
-  "sql": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigSqlMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigSqlMax).regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwothreeConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
+  "code_source": zod.enum(['user', 'ai_draft']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigCodeSourceDefault),
+  "sql": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigSqlMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigSqlMax).regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwoeightConfigSqlRegExp).describe('从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。')
 })
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourIdRegExp),
-  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("python").meta({ title: 'Type' }),
   "config": zod.object({
-  "code": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigCodeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
+  "code": zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigCodeMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigCodeMax).describe('使用 compute(df) 返回逐行变换后的数据。'),
   "code_source": zod.enum(['user', 'ai_draft']),
-  "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofourConfigGroupsMax).optional()
+  "groups": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigGroupsItemRegExp)).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwonineConfigGroupsMax).optional()
 })
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveIdRegExp),
-  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("output").meta({ title: 'Type' }),
   "config": zod.object({
-  "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwofiveConfigDisplayDefault)
+  "display": zod.enum(['table', 'chart', 'pivot']).default(getAnalysisCanvas200ResponseDefinitionNodesItemThreezeroConfigDisplayDefault)
 })
 }),zod.object({
-  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigVersionMin),
-  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixIdRegExp),
-  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixLabelOneMax),zod.null()]).optional(),
+  "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigVersionMin),
+  "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneIdRegExp),
+  "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneLabelOneMax),zod.null()]).optional(),
   "type": zod.literal("chart").meta({ title: 'Type' }),
   "config": zod.object({
-  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigChartTypeDefault),
-  "axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigAxisOneRegExp),zod.null()]).optional(),
-  "secondary_axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
-  "measures": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigMeasuresItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwosixConfigMeasuresMax)
+  "chart_type": zod.enum(['bar', 'line', 'pie', 'table', 'scatter', 'heatmap', 'funnel', 'boxplot', 'kpi']).default(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigChartTypeDefault),
+  "axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigAxisOneRegExp),zod.null()]).optional(),
+  "secondary_axis": zod.union([zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigSecondaryAxisOneRegExp),zod.null()]).optional(),
+  "measures": zod.array(zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigMeasuresItemRegExp)).min(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigMeasuresMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemThreeoneConfigMeasuresMax)
 })
 })])).min(getAnalysisCanvas200ResponseDefinitionNodesMin).max(getAnalysisCanvas200ResponseDefinitionNodesMax)
 }),
@@ -4798,6 +5574,7 @@ export const validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneTruncatedDe
 export const validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const validateAnalysisDraft200ResponseNodesItemRowCountOneMin = 0;
 
+export const validateAnalysisDraft200ResponseNodesItemCacheHitDefault = false;
 export const validateAnalysisDraft200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const validateAnalysisDraft200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -4844,7 +5621,9 @@ export const ValidateAnalysisDraft200Response = zod.object({
   "insight": zod.union([zod.object({
   "text": zod.string(),
   "node_ids": zod.array(zod.string())
-}),zod.null()]).optional()
+}),zod.null()]).optional(),
+  "evaluation": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('可控 ML/异常/预测/关联算子的结构化评估指标与局限说明'),
+  "cache_hit": zod.boolean().default(validateAnalysisDraft200ResponseNodesItemCacheHitDefault).describe('本节点是否命中实时权限与版本隔离的增量缓存')
 })),
   "status": zod.union([zod.object({
   "run_id": zod.uuid(),
@@ -5139,6 +5918,7 @@ export const previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneTruncatedDef
 export const previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const previewAnalysisDraft200ResponseNodesItemRowCountOneMin = 0;
 
+export const previewAnalysisDraft200ResponseNodesItemCacheHitDefault = false;
 export const previewAnalysisDraft200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const previewAnalysisDraft200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -5184,7 +5964,9 @@ export const PreviewAnalysisDraft200Response = zod.object({
   "insight": zod.union([zod.object({
   "text": zod.string(),
   "node_ids": zod.array(zod.string())
-}),zod.null()]).optional()
+}),zod.null()]).optional(),
+  "evaluation": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('可控 ML/异常/预测/关联算子的结构化评估指标与局限说明'),
+  "cache_hit": zod.boolean().default(previewAnalysisDraft200ResponseNodesItemCacheHitDefault).describe('本节点是否命中实时权限与版本隔离的增量缓存')
 })),
   "status": zod.union([zod.object({
   "run_id": zod.uuid(),
@@ -5221,7 +6003,7 @@ export const deriveAnalysisSchemaBodyExpectedDatasetVersionsOneMinOne = 1;
 
 export const deriveAnalysisSchemaBodyExpectedInputVersionsOneMinOne = 1;
 
-
+export const deriveAnalysisSchemaBodyUseCacheDefault = false;
 
 export const DeriveAnalysisSchemaBody = zod.object({
   "version": zod.int().min(deriveAnalysisSchemaBodyVersionMin),
@@ -5235,7 +6017,8 @@ export const DeriveAnalysisSchemaBody = zod.object({
 
 }).optional(),
   "expected_dataset_versions": zod.union([zod.record(zod.string(), zod.int().min(deriveAnalysisSchemaBodyExpectedDatasetVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑'),
-  "expected_input_versions": zod.union([zod.record(zod.string(), zod.int().min(deriveAnalysisSchemaBodyExpectedInputVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT')
+  "expected_input_versions": zod.union([zod.record(zod.string(), zod.int().min(deriveAnalysisSchemaBodyExpectedInputVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT'),
+  "use_cache": zod.boolean().default(deriveAnalysisSchemaBodyUseCacheDefault).describe('是否启用权限与版本隔离的节点级增量缓存（含临时 Excel 或未汇总涉人明细时自动跳过）')
 })
 
 export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
@@ -5244,6 +6027,7 @@ export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneTruncatedDef
 export const deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const deriveAnalysisSchema200ResponseNodesItemRowCountOneMin = 0;
 
+export const deriveAnalysisSchema200ResponseNodesItemCacheHitDefault = false;
 export const deriveAnalysisSchema200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const deriveAnalysisSchema200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -5289,7 +6073,9 @@ export const DeriveAnalysisSchema200Response = zod.object({
   "insight": zod.union([zod.object({
   "text": zod.string(),
   "node_ids": zod.array(zod.string())
-}),zod.null()]).optional()
+}),zod.null()]).optional(),
+  "evaluation": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('可控 ML/异常/预测/关联算子的结构化评估指标与局限说明'),
+  "cache_hit": zod.boolean().default(deriveAnalysisSchema200ResponseNodesItemCacheHitDefault).describe('本节点是否命中实时权限与版本隔离的增量缓存')
 })),
   "status": zod.union([zod.object({
   "run_id": zod.uuid(),
@@ -5325,7 +6111,7 @@ export const executeAnalysisCanvasBodyExpectedDatasetVersionsOneMinOne = 1;
 
 export const executeAnalysisCanvasBodyExpectedInputVersionsOneMinOne = 1;
 
-
+export const executeAnalysisCanvasBodyUseCacheDefault = false;
 
 export const ExecuteAnalysisCanvasBody = zod.object({
   "version": zod.int().min(executeAnalysisCanvasBodyVersionMin),
@@ -5339,7 +6125,8 @@ export const ExecuteAnalysisCanvasBody = zod.object({
 
 }).optional(),
   "expected_dataset_versions": zod.union([zod.record(zod.string(), zod.int().min(executeAnalysisCanvasBodyExpectedDatasetVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑'),
-  "expected_input_versions": zod.union([zod.record(zod.string(), zod.int().min(executeAnalysisCanvasBodyExpectedInputVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT')
+  "expected_input_versions": zod.union([zod.record(zod.string(), zod.int().min(executeAnalysisCanvasBodyExpectedInputVersionsOneMinOne)),zod.null()]).optional().describe('可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT'),
+  "use_cache": zod.boolean().default(executeAnalysisCanvasBodyUseCacheDefault).describe('是否启用权限与版本隔离的节点级增量缓存（含临时 Excel 或未汇总涉人明细时自动跳过）')
 })
 
 export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneOutputRowCountMin = 0;
@@ -5348,6 +6135,7 @@ export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneTruncatedDe
 export const executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
 export const executeAnalysisCanvas200ResponseNodesItemRowCountOneMin = 0;
 
+export const executeAnalysisCanvas200ResponseNodesItemCacheHitDefault = false;
 export const executeAnalysisCanvas200ResponseStatusOneNodesItemNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const executeAnalysisCanvas200ResponseStatusOneNodesItemDurationMsMin = 0;
 
@@ -5393,7 +6181,9 @@ export const ExecuteAnalysisCanvas200Response = zod.object({
   "insight": zod.union([zod.object({
   "text": zod.string(),
   "node_ids": zod.array(zod.string())
-}),zod.null()]).optional()
+}),zod.null()]).optional(),
+  "evaluation": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('可控 ML/异常/预测/关联算子的结构化评估指标与局限说明'),
+  "cache_hit": zod.boolean().default(executeAnalysisCanvas200ResponseNodesItemCacheHitDefault).describe('本节点是否命中实时权限与版本隔离的增量缓存')
 })),
   "status": zod.union([zod.object({
   "run_id": zod.uuid(),
@@ -8422,6 +9212,1673 @@ export const ExportAnalysisReportSnapshot404Response = zod.object({
 })
 
 export const ExportAnalysisReportSnapshotDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看指定画布当前有效的节点增量缓存条目（默认仅本人范围）
+ */
+export const ListAnalysisCanvasCacheParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const listAnalysisCanvasCacheQueryAllOwnersDefault = false;
+export const listAnalysisCanvasCacheQueryIncludeExpiredDefault = false;
+
+export const ListAnalysisCanvasCacheQueryParams = zod.object({
+  "all_owners": zod.boolean().default(listAnalysisCanvasCacheQueryAllOwnersDefault),
+  "include_expired": zod.boolean().default(listAnalysisCanvasCacheQueryIncludeExpiredDefault)
+})
+
+export const listAnalysisCanvasCache200ResponseTotalMin = 0;
+
+export const listAnalysisCanvasCache200ResponseItemsItemCacheKeySha256RegExp = new RegExp('^[0-9a-f]{64}$');
+export const listAnalysisCanvasCache200ResponseItemsItemScopeSignatureSha256RegExp = new RegExp('^[0-9a-f]{64}$');
+export const listAnalysisCanvasCache200ResponseItemsItemPlanSha256RegExp = new RegExp('^[0-9a-f]{64}$');
+export const listAnalysisCanvasCache200ResponseItemsItemRowCountMin = 0;
+
+export const listAnalysisCanvasCache200ResponseItemsItemSuppressedDefault = false;
+export const listAnalysisCanvasCache200ResponseItemsItemResultSha256RegExp = new RegExp('^[0-9a-f]{64}$');
+export const listAnalysisCanvasCache200ResponseItemsItemHitCountMin = 0;
+
+
+
+export const ListAnalysisCanvasCache200Response = zod.object({
+  "canvas_id": zod.uuid(),
+  "total": zod.int().min(listAnalysisCanvasCache200ResponseTotalMin),
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "node_id": zod.string(),
+  "port": zod.string(),
+  "cache_key_sha256": zod.string().regex(listAnalysisCanvasCache200ResponseItemsItemCacheKeySha256RegExp),
+  "owner_employee_id": zod.uuid(),
+  "scope_signature_sha256": zod.string().regex(listAnalysisCanvasCache200ResponseItemsItemScopeSignatureSha256RegExp),
+  "upstream_dataset_ids": zod.array(zod.string()).optional(),
+  "plan_sha256": zod.string().regex(listAnalysisCanvasCache200ResponseItemsItemPlanSha256RegExp),
+  "stored_file_id": zod.uuid(),
+  "row_count": zod.int().min(listAnalysisCanvasCache200ResponseItemsItemRowCountMin),
+  "column_schema": zod.record(zod.string(), zod.string()).optional(),
+  "suppressed": zod.boolean().default(listAnalysisCanvasCache200ResponseItemsItemSuppressedDefault),
+  "result_sha256": zod.string().regex(listAnalysisCanvasCache200ResponseItemsItemResultSha256RegExp),
+  "metadata_json": zod.record(zod.string(), zod.unknown()).optional(),
+  "hit_count": zod.int().min(listAnalysisCanvasCache200ResponseItemsItemHitCountMin),
+  "expires_at": zod.iso.datetime({"offset":true}),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "last_hit_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('单条画布节点增量缓存条目摘要（不含任何原始业务数据行）。')).optional()
+}).describe('单画布增量缓存条目清单。')
+
+export const ListAnalysisCanvasCacheDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 手动清除指定画布的节点增量缓存并回收托管文件
+ */
+export const PurgeAnalysisCanvasCacheParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const purgeAnalysisCanvasCacheQueryOwnerOnlyDefault = true;
+
+export const PurgeAnalysisCanvasCacheQueryParams = zod.object({
+  "owner_only": zod.boolean().default(purgeAnalysisCanvasCacheQueryOwnerOnlyDefault)
+})
+
+export const purgeAnalysisCanvasCache200ResponsePurgedCountMin = 0;
+
+export const purgeAnalysisCanvasCache200ResponseReleasedFileCountMin = 0;
+
+
+
+export const PurgeAnalysisCanvasCache200Response = zod.object({
+  "canvas_id": zod.uuid(),
+  "purged_count": zod.int().min(purgeAnalysisCanvasCache200ResponsePurgedCountMin),
+  "released_file_count": zod.int().min(purgeAnalysisCanvasCache200ResponseReleasedFileCountMin)
+}).describe('手动清除单画布增量缓存结果。')
+
+export const PurgeAnalysisCanvasCacheDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 批量清理本租户已过期的节点增量缓存并回收托管文件
+ */
+export const cleanupExpiredAnalysisCacheQueryLimitDefault = 500;
+export const cleanupExpiredAnalysisCacheQueryLimitMin = 1;
+export const cleanupExpiredAnalysisCacheQueryLimitMax = 2000;
+
+
+
+export const CleanupExpiredAnalysisCacheQueryParams = zod.object({
+  "limit": zod.int().min(cleanupExpiredAnalysisCacheQueryLimitMin).max(cleanupExpiredAnalysisCacheQueryLimitMax).default(cleanupExpiredAnalysisCacheQueryLimitDefault)
+})
+
+export const cleanupExpiredAnalysisCache200ResponsePurgedCountMin = 0;
+
+export const cleanupExpiredAnalysisCache200ResponseReleasedFileCountMin = 0;
+
+
+
+export const CleanupExpiredAnalysisCache200Response = zod.object({
+  "purged_count": zod.int().min(cleanupExpiredAnalysisCache200ResponsePurgedCountMin),
+  "released_file_count": zod.int().min(cleanupExpiredAnalysisCache200ResponseReleasedFileCountMin)
+}).describe('批量清理过期增量缓存结果。')
+
+export const CleanupExpiredAnalysisCacheDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 列出当前用户可见的分析定时与触发调度
+ */
+export const listAnalysisSchedulesQueryStandaloneOnlyDefault = false;
+
+export const ListAnalysisSchedulesQueryParams = zod.object({
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "standalone_only": zod.boolean().default(listAnalysisSchedulesQueryStandaloneOnlyDefault),
+  "target_kind": zod.union([zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),zod.null()]).optional(),
+  "status": zod.union([zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),zod.null()]).optional()
+})
+
+export const ListAnalysisSchedules200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "description": zod.union([zod.string(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string(),zod.null()]).optional(),
+  "timezone": zod.string(),
+  "status": zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "next_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_status": zod.union([zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),zod.null()]).optional(),
+  "version": zod.int(),
+  "can_edit": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('分析调度定义详情。')),
+  "can_create": zod.boolean()
+}).describe('当前用户有权查看的分析调度清单。')
+
+export const ListAnalysisSchedulesDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 新建分析定时或数据更新触发调度（禁止绑定含临时 Excel 的资产）
+ */
+export const createAnalysisScheduleBodyNameMin = 1;
+export const createAnalysisScheduleBodyNameMax = 80;
+
+export const createAnalysisScheduleBodyDescriptionOneMax = 255;
+
+export const createAnalysisScheduleBodyTriggerKindDefault = `cron`;
+export const createAnalysisScheduleBodyCronExprOneMax = 64;
+
+export const createAnalysisScheduleBodyTimezoneDefault = `Asia/Shanghai`;
+export const createAnalysisScheduleBodyTimezoneMin = 1;
+export const createAnalysisScheduleBodyTimezoneMax = 64;
+
+
+
+export const CreateAnalysisScheduleBody = zod.object({
+  "name": zod.string().min(createAnalysisScheduleBodyNameMin).max(createAnalysisScheduleBodyNameMax),
+  "description": zod.union([zod.string().max(createAnalysisScheduleBodyDescriptionOneMax),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).default(createAnalysisScheduleBodyTriggerKindDefault).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string().max(createAnalysisScheduleBodyCronExprOneMax),zod.null()]).optional(),
+  "timezone": zod.string().min(createAnalysisScheduleBodyTimezoneMin).max(createAnalysisScheduleBodyTimezoneMax).default(createAnalysisScheduleBodyTimezoneDefault),
+  "parameters": zod.looseObject({
+
+}).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional()
+}).describe('创建分析定时/数据更新触发调度请求。')
+
+export const CreateAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "description": zod.union([zod.string(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string(),zod.null()]).optional(),
+  "timezone": zod.string(),
+  "status": zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "next_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_status": zod.union([zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),zod.null()]).optional(),
+  "version": zod.int(),
+  "can_edit": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('分析调度定义详情。')
+
+export const CreateAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看单个分析调度详情
+ */
+export const GetAnalysisScheduleParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const GetAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "description": zod.union([zod.string(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string(),zod.null()]).optional(),
+  "timezone": zod.string(),
+  "status": zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "next_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_status": zod.union([zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),zod.null()]).optional(),
+  "version": zod.int(),
+  "can_edit": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('分析调度定义详情。')
+
+export const GetAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 更新分析调度配置（带乐观锁 expected_version）
+ */
+export const UpdateAnalysisScheduleParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const updateAnalysisScheduleBodyExpectedVersionMin = 1;
+
+export const updateAnalysisScheduleBodyNameOneMin = 1;
+export const updateAnalysisScheduleBodyNameOneMax = 80;
+
+export const updateAnalysisScheduleBodyDescriptionOneMax = 255;
+
+export const updateAnalysisScheduleBodyCronExprOneMax = 64;
+
+export const updateAnalysisScheduleBodyTimezoneOneMin = 1;
+export const updateAnalysisScheduleBodyTimezoneOneMax = 64;
+
+
+
+export const UpdateAnalysisScheduleBody = zod.object({
+  "expected_version": zod.int().min(updateAnalysisScheduleBodyExpectedVersionMin),
+  "name": zod.union([zod.string().min(updateAnalysisScheduleBodyNameOneMin).max(updateAnalysisScheduleBodyNameOneMax),zod.null()]).optional(),
+  "description": zod.union([zod.string().max(updateAnalysisScheduleBodyDescriptionOneMax),zod.null()]).optional(),
+  "trigger_kind": zod.union([zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),zod.null()]).optional(),
+  "cron_expr": zod.union([zod.string().max(updateAnalysisScheduleBodyCronExprOneMax),zod.null()]).optional(),
+  "timezone": zod.union([zod.string().min(updateAnalysisScheduleBodyTimezoneOneMin).max(updateAnalysisScheduleBodyTimezoneOneMax),zod.null()]).optional(),
+  "parameters": zod.union([zod.looseObject({
+
+}),zod.null()]).optional(),
+  "delivery_config": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional()
+}).describe('更新分析调度定义请求（带乐观锁 expected_version）。')
+
+export const UpdateAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "description": zod.union([zod.string(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string(),zod.null()]).optional(),
+  "timezone": zod.string(),
+  "status": zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "next_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_status": zod.union([zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),zod.null()]).optional(),
+  "version": zod.int(),
+  "can_edit": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('分析调度定义详情。')
+
+export const UpdateAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 删除分析调度及其历史运行台账
+ */
+export const DeleteAnalysisScheduleParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const deleteAnalysisScheduleQueryExpectedVersionOneMin = 1;
+
+
+
+export const DeleteAnalysisScheduleQueryParams = zod.object({
+  "expected_version": zod.union([zod.int().min(deleteAnalysisScheduleQueryExpectedVersionOneMin),zod.null()]).optional()
+})
+
+export const DeleteAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid()
+}).describe('删除分析调度返回结果。')
+
+export const DeleteAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 暂停分析调度
+ */
+export const PauseAnalysisScheduleParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const pauseAnalysisScheduleQueryExpectedVersionOneMin = 1;
+
+
+
+export const PauseAnalysisScheduleQueryParams = zod.object({
+  "expected_version": zod.union([zod.int().min(pauseAnalysisScheduleQueryExpectedVersionOneMin),zod.null()]).optional()
+})
+
+export const PauseAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "description": zod.union([zod.string(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string(),zod.null()]).optional(),
+  "timezone": zod.string(),
+  "status": zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "next_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_status": zod.union([zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),zod.null()]).optional(),
+  "version": zod.int(),
+  "can_edit": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('分析调度定义详情。')
+
+export const PauseAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 恢复分析调度（恢复前重验资产与无临时 Excel 约束）
+ */
+export const ResumeAnalysisScheduleParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const resumeAnalysisScheduleQueryExpectedVersionOneMin = 1;
+
+
+
+export const ResumeAnalysisScheduleQueryParams = zod.object({
+  "expected_version": zod.union([zod.int().min(resumeAnalysisScheduleQueryExpectedVersionOneMin),zod.null()]).optional()
+})
+
+export const ResumeAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "name": zod.string(),
+  "description": zod.union([zod.string(),zod.null()]).optional(),
+  "target_kind": zod.enum(['canvas_run', 'derived_refresh', 'auto_report']).describe('第三阶段后台调度目标类型（Q37 / Q46）。'),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "derived_dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "report_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "trigger_kind": zod.enum(['cron', 'on_source_update']).describe('第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。'),
+  "cron_expr": zod.union([zod.string(),zod.null()]).optional(),
+  "timezone": zod.string(),
+  "status": zod.enum(['active', 'paused', 'revoked']).describe('第三阶段后台调度启停与撤权状态。'),
+  "parameters": zod.record(zod.string(), zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()])).optional(),
+  "delivery_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "owner_account_id": zod.uuid(),
+  "owner_employee_id": zod.uuid(),
+  "next_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "last_run_status": zod.union([zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),zod.null()]).optional(),
+  "version": zod.int(),
+  "can_edit": zod.boolean(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('分析调度定义详情。')
+
+export const ResumeAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看指定调度的历史执行与幂等交付台账
+ */
+export const ListAnalysisScheduleRunsParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const listAnalysisScheduleRunsQueryLimitDefault = 50;
+export const listAnalysisScheduleRunsQueryLimitMin = 1;
+export const listAnalysisScheduleRunsQueryLimitMax = 200;
+
+
+
+export const ListAnalysisScheduleRunsQueryParams = zod.object({
+  "limit": zod.int().min(listAnalysisScheduleRunsQueryLimitMin).max(listAnalysisScheduleRunsQueryLimitMax).default(listAnalysisScheduleRunsQueryLimitDefault)
+})
+
+export const listAnalysisScheduleRuns200ResponseItemsItemDeduplicatedDefault = false;
+
+export const ListAnalysisScheduleRuns200Response = zod.object({
+  "schedule_id": zod.uuid(),
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "schedule_id": zod.uuid(),
+  "idempotency_key": zod.string(),
+  "trigger_source": zod.enum(['cron', 'source_update', 'manual']),
+  "status": zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),
+  "attempt_count": zod.int(),
+  "outbox_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "result_summary": zod.record(zod.string(), zod.unknown()).optional(),
+  "draft_report_snapshot": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
+  "reviewed_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "reviewed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_snapshot_version": zod.union([zod.int(),zod.null()]).optional(),
+  "delivered_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "error_code": zod.union([zod.string(),zod.null()]).optional(),
+  "error_message": zod.union([zod.string(),zod.null()]).optional(),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "deduplicated": zod.boolean().default(listAnalysisScheduleRuns200ResponseItemsItemDeduplicatedDefault)
+}).describe('单次调度运行与幂等交付台账详情。'))
+}).describe('某条调度的历史运行与交付台账列表（不含草稿业务明细行）。')
+
+export const ListAnalysisScheduleRunsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 手动或幂等触发调度执行（执行前重验实时权限；自动报告仅生成待复核草稿）
+ */
+export const TriggerAnalysisScheduleParams = zod.object({
+  "schedule_id": zod.uuid()
+})
+
+export const triggerAnalysisScheduleBodyIdempotencyKeyOneMin = 1;
+export const triggerAnalysisScheduleBodyIdempotencyKeyOneMax = 128;
+
+export const triggerAnalysisScheduleBodyTriggerSourceDefault = `manual`;
+export const triggerAnalysisScheduleBodyEnqueueOnlyDefault = false;
+
+export const TriggerAnalysisScheduleBody = zod.object({
+  "idempotency_key": zod.union([zod.string().min(triggerAnalysisScheduleBodyIdempotencyKeyOneMin).max(triggerAnalysisScheduleBodyIdempotencyKeyOneMax),zod.null()]).optional(),
+  "trigger_source": zod.enum(['cron', 'source_update', 'manual']).default(triggerAnalysisScheduleBodyTriggerSourceDefault),
+  "enqueue_only": zod.boolean().default(triggerAnalysisScheduleBodyEnqueueOnlyDefault),
+  "parameter_overrides": zod.looseObject({
+
+}).optional()
+}).describe('触发调度运行请求（支持显式幂等键、触发来源与仅入队异步投递）。')
+
+export const triggerAnalysisSchedule200ResponseDeduplicatedDefault = false;
+
+export const TriggerAnalysisSchedule200Response = zod.object({
+  "id": zod.uuid(),
+  "schedule_id": zod.uuid(),
+  "idempotency_key": zod.string(),
+  "trigger_source": zod.enum(['cron', 'source_update', 'manual']),
+  "status": zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),
+  "attempt_count": zod.int(),
+  "outbox_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "result_summary": zod.record(zod.string(), zod.unknown()).optional(),
+  "draft_report_snapshot": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
+  "reviewed_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "reviewed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_snapshot_version": zod.union([zod.int(),zod.null()]).optional(),
+  "delivered_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "error_code": zod.union([zod.string(),zod.null()]).optional(),
+  "error_message": zod.union([zod.string(),zod.null()]).optional(),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "deduplicated": zod.boolean().default(triggerAnalysisSchedule200ResponseDeduplicatedDefault)
+}).describe('单次调度运行与幂等交付台账详情。')
+
+export const TriggerAnalysisScheduleDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 按当前查看者实时权限与行范围核验后获取自动报告待复核草稿详情（放行与拒绝必审）
+ */
+export const GetAnalysisScheduleRunDraftParams = zod.object({
+  "schedule_id": zod.uuid(),
+  "run_id": zod.uuid()
+})
+
+export const GetAnalysisScheduleRunDraft200Response = zod.object({
+  "schedule_id": zod.uuid(),
+  "run_id": zod.uuid(),
+  "status": zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),
+  "draft_report_snapshot": zod.record(zod.string(), zod.unknown())
+}).describe('按当前查看者实时权限与范围核验通过的自动报告待复核草稿完整内容。')
+
+export const GetAnalysisScheduleRunDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 自动定期报告人工复核门禁（approve 发布不可变静态快照 / reject 驳回不发布）
+ */
+export const ReviewAnalysisScheduleRunParams = zod.object({
+  "schedule_id": zod.uuid(),
+  "run_id": zod.uuid()
+})
+
+export const reviewAnalysisScheduleRunBodyReviewNoteOneMax = 255;
+
+
+
+export const ReviewAnalysisScheduleRunBody = zod.object({
+  "action": zod.enum(['approve', 'reject']),
+  "review_note": zod.union([zod.string().max(reviewAnalysisScheduleRunBodyReviewNoteOneMax),zod.null()]).optional()
+}).describe('自动定期报告人工复核门禁审批请求（approve 发布不可变快照 / reject 驳回不发布）。')
+
+export const reviewAnalysisScheduleRun200ResponseDeduplicatedDefault = false;
+
+export const ReviewAnalysisScheduleRun200Response = zod.object({
+  "id": zod.uuid(),
+  "schedule_id": zod.uuid(),
+  "idempotency_key": zod.string(),
+  "trigger_source": zod.enum(['cron', 'source_update', 'manual']),
+  "status": zod.enum(['queued', 'running', 'succeeded', 'pending_review', 'published', 'failed', 'blocked_revoked', 'skipped_duplicate']).describe('第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。'),
+  "attempt_count": zod.int(),
+  "outbox_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "result_summary": zod.record(zod.string(), zod.unknown()).optional(),
+  "draft_report_snapshot": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
+  "reviewed_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "reviewed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "published_snapshot_version": zod.union([zod.int(),zod.null()]).optional(),
+  "delivered_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "error_code": zod.union([zod.string(),zod.null()]).optional(),
+  "error_message": zod.union([zod.string(),zod.null()]).optional(),
+  "started_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "deduplicated": zod.boolean().default(reviewAnalysisScheduleRun200ResponseDeduplicatedDefault)
+}).describe('单次调度运行与幂等交付台账详情。')
+
+export const ReviewAnalysisScheduleRunDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 列出当前用户有界自主探索与主动洞察任务
+ */
+export const listAnalysisAutonomousTasksQueryLimitDefault = 20;
+export const listAnalysisAutonomousTasksQueryLimitMin = 1;
+export const listAnalysisAutonomousTasksQueryLimitMax = 100;
+
+
+
+export const ListAnalysisAutonomousTasksQueryParams = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "mode": zod.union([zod.enum(['autonomous', 'proactive_insight']),zod.null()]).optional(),
+  "limit": zod.int().min(listAnalysisAutonomousTasksQueryLimitMin).max(listAnalysisAutonomousTasksQueryLimitMax).default(listAnalysisAutonomousTasksQueryLimitDefault)
+})
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemMaxStepsMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemUsedStepsMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemRemainingStepsMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemTokenBudgetMin = 1000;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemUsedTokensMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemRemainingTokensMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemEstimatedCostMicroUsdMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemBaseCanvasVersionMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMax = 120;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMax = 1000;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault = false;
+export const listAnalysisAutonomousTasks200ResponseItemsItemVersionMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemStepNoMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseTotalMin = 0;
+
+
+
+export const ListAnalysisAutonomousTasks200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemMaxStepsMin),
+  "used_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedStepsMin),
+  "remaining_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemRemainingStepsMin),
+  "token_budget": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemTokenBudgetMin),
+  "used_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedTokensMin),
+  "remaining_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')),
+  "total": zod.int().min(listAnalysisAutonomousTasks200ResponseTotalMin)
+}).describe('自主探索任务列表响应。')
+
+export const ListAnalysisAutonomousTasksDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 启动有界预算 AI 自主探索任务（仅操作独立工作副本，绝不修改正式画布）
+ */
+export const startAnalysisAutonomousTaskBodyGoalMin = 1;
+export const startAnalysisAutonomousTaskBodyGoalMax = 1000;
+
+export const startAnalysisAutonomousTaskBodyModeDefault = `autonomous`;
+export const startAnalysisAutonomousTaskBodyMaxStepsOneMin = 1;
+export const startAnalysisAutonomousTaskBodyMaxStepsOneMax = 20;
+
+export const startAnalysisAutonomousTaskBodyTokenBudgetOneMin = 1000;
+export const startAnalysisAutonomousTaskBodyTokenBudgetOneMax = 500000;
+
+
+
+export const StartAnalysisAutonomousTaskBody = zod.object({
+  "canvas_id": zod.uuid().describe('作为基线的正式画布标识（任务仅拷贝至独立工作副本，绝不覆写正式画布）'),
+  "goal": zod.string().min(startAnalysisAutonomousTaskBodyGoalMin).max(startAnalysisAutonomousTaskBodyGoalMax).describe('探索目标或待核查问题'),
+  "mode": zod.enum(['autonomous', 'proactive_insight']).default(startAnalysisAutonomousTaskBodyModeDefault).describe('运行模式：autonomous 或 proactive_insight'),
+  "max_steps": zod.union([zod.int().min(startAnalysisAutonomousTaskBodyMaxStepsOneMin).max(startAnalysisAutonomousTaskBodyMaxStepsOneMax),zod.null()]).optional().describe('可选步数上限（留空采用租户配置上限，不得超过租户上限）'),
+  "token_budget": zod.union([zod.int().min(startAnalysisAutonomousTaskBodyTokenBudgetOneMin).max(startAnalysisAutonomousTaskBodyTokenBudgetOneMax),zod.null()]).optional().describe('可选令牌预算上限（留空采用租户配置上限，不得超过租户上限）')
+}).describe('发起有界预算 AI 自主探索或主动洞察任务请求。')
+
+export const startAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseUsedStepsMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseRemainingStepsMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseTokenBudgetMin = 1000;
+
+export const startAnalysisAutonomousTask200ResponseUsedTokensMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemTitleMax = 120;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemDetailMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const startAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
+export const startAnalysisAutonomousTask200ResponseVersionMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const StartAnalysisAutonomousTask200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(startAnalysisAutonomousTask200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(startAnalysisAutonomousTask200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(startAnalysisAutonomousTask200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(startAnalysisAutonomousTask200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(startAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(startAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(startAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(startAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(startAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(startAnalysisAutonomousTask200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const StartAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看自主探索任务工作副本、步骤轨迹与分级发现
+ */
+export const GetAnalysisAutonomousTaskParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const getAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseUsedStepsMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseRemainingStepsMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseTokenBudgetMin = 1000;
+
+export const getAnalysisAutonomousTask200ResponseUsedTokensMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemTitleMax = 120;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemDetailMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const getAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
+export const getAnalysisAutonomousTask200ResponseVersionMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const GetAnalysisAutonomousTask200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(getAnalysisAutonomousTask200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(getAnalysisAutonomousTask200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(getAnalysisAutonomousTask200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(getAnalysisAutonomousTask200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(getAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(getAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(getAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(getAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(getAnalysisAutonomousTask200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const GetAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 在有界步数与令牌预算内推进一步自主探索工作副本
+ */
+export const StepAnalysisAutonomousTaskParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const stepAnalysisAutonomousTaskBodyInstructionOneMax = 500;
+
+
+
+export const StepAnalysisAutonomousTaskBody = zod.object({
+  "instruction": zod.union([zod.string().max(stepAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选补充指令（引导当前探索步骤侧重点）'),
+  "action_kind": zod.union([zod.enum(['profile_schema', 'add_summary', 'add_anomaly_check', 'add_forecast', 'synthesize_findings']),zod.null()]).optional().describe('可选显式指定探索动作类型；留空时按任务进度确定性选择下一步')
+}).describe('推进单步自主探索工作副本请求。')
+
+export const stepAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseUsedStepsMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseRemainingStepsMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseTokenBudgetMin = 1000;
+
+export const stepAnalysisAutonomousTask200ResponseUsedTokensMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemTitleMax = 120;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemDetailMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
+export const stepAnalysisAutonomousTask200ResponseVersionMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const StepAnalysisAutonomousTask200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(stepAnalysisAutonomousTask200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(stepAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(stepAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(stepAnalysisAutonomousTask200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const StepAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 暂停进行中的自主探索任务
+ */
+export const PauseAnalysisAutonomousTaskParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const pauseAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseUsedStepsMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseRemainingStepsMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseTokenBudgetMin = 1000;
+
+export const pauseAnalysisAutonomousTask200ResponseUsedTokensMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMax = 120;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
+export const pauseAnalysisAutonomousTask200ResponseVersionMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const PauseAnalysisAutonomousTask200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(pauseAnalysisAutonomousTask200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(pauseAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(pauseAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(pauseAnalysisAutonomousTask200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const PauseAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 恢复已暂停的自主探索任务
+ */
+export const ResumeAnalysisAutonomousTaskParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const resumeAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseUsedStepsMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseRemainingStepsMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseTokenBudgetMin = 1000;
+
+export const resumeAnalysisAutonomousTask200ResponseUsedTokensMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMax = 120;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
+export const resumeAnalysisAutonomousTask200ResponseVersionMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const ResumeAnalysisAutonomousTask200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(resumeAnalysisAutonomousTask200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(resumeAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(resumeAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(resumeAnalysisAutonomousTask200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const ResumeAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 终止自主探索任务并保留工作副本与核查轨迹
+ */
+export const StopAnalysisAutonomousTaskParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const stopAnalysisAutonomousTask200ResponseMaxStepsMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseUsedStepsMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseRemainingStepsMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseTokenBudgetMin = 1000;
+
+export const stopAnalysisAutonomousTask200ResponseUsedTokensMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemTitleMax = 120;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemDetailMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
+export const stopAnalysisAutonomousTask200ResponseVersionMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const StopAnalysisAutonomousTask200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(stopAnalysisAutonomousTask200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(stopAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(stopAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(stopAnalysisAutonomousTask200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const StopAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 确定性撤回最近一步自主探索工作副本改动（不退还已消耗预算）
+ */
+export const UndoAnalysisAutonomousStepParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const undoAnalysisAutonomousStep200ResponseMaxStepsMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseUsedStepsMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseRemainingStepsMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseTokenBudgetMin = 1000;
+
+export const undoAnalysisAutonomousStep200ResponseUsedTokensMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseRemainingTokensMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseEstimatedCostMicroUsdMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseBaseCanvasVersionMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemTitleMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemTitleMax = 120;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemDetailMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax = 1000;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault = false;
+export const undoAnalysisAutonomousStep200ResponseVersionMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseStepsItemStepNoMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin = 0;
+
+
+
+export const UndoAnalysisAutonomousStep200Response = zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseMaxStepsMin),
+  "used_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedStepsMin),
+  "remaining_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseRemainingStepsMin),
+  "token_budget": zod.int().min(undoAnalysisAutonomousStep200ResponseTokenBudgetMin),
+  "used_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedTokensMin),
+  "remaining_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(undoAnalysisAutonomousStep200ResponseEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(undoAnalysisAutonomousStep200ResponseBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemTitleMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(undoAnalysisAutonomousStep200ResponseVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+
+export const UndoAnalysisAutonomousStepDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）
+ */
+export const ApplyAnalysisAutonomousDraftParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const applyAnalysisAutonomousDraft200ResponseAppliedToDraftDefault = true;
+export const applyAnalysisAutonomousDraft200ResponseTaskMaxStepsMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskUsedStepsMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskRemainingStepsMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskTokenBudgetMin = 1000;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskUsedTokensMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskRemainingTokensMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskEstimatedCostMicroUsdMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskBaseCanvasVersionMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMax = 120;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax = 1000;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax = 64;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault = false;
+export const applyAnalysisAutonomousDraft200ResponseTaskVersionMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemStepNoMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin = 0;
+
+
+
+export const ApplyAnalysisAutonomousDraft200Response = zod.object({
+  "task_id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "draft_revision": zod.uuid(),
+  "applied_to_draft": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseAppliedToDraftDefault),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "task": zod.object({
+  "id": zod.uuid(),
+  "canvas_id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "goal": zod.string(),
+  "mode": zod.enum(['autonomous', 'proactive_insight']),
+  "status": zod.enum(['running', 'paused', 'completed', 'stopped', 'budget_exhausted', 'failed']),
+  "max_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskMaxStepsMin),
+  "used_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedStepsMin),
+  "remaining_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskRemainingStepsMin),
+  "token_budget": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskTokenBudgetMin),
+  "used_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedTokensMin),
+  "remaining_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskRemainingTokensMin),
+  "estimated_cost_micro_usd": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskEstimatedCostMicroUsdMin),
+  "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "working_plan_json": zod.record(zod.string(), zod.unknown()),
+  "base_canvas_version": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskBaseCanvasVersionMin),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "applied_to_draft": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault),
+  "owner_employee_id": zod.uuid(),
+  "version": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskVersionMin),
+  "steps": zod.array(zod.object({
+  "id": zod.uuid(),
+  "task_id": zod.uuid(),
+  "step_no": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemStepNoMin),
+  "action_kind": zod.string(),
+  "status": zod.enum(['completed', 'undone', 'blocked', 'failed']),
+  "summary": zod.string(),
+  "plan_before_json": zod.record(zod.string(), zod.unknown()),
+  "plan_after_json": zod.record(zod.string(), zod.unknown()),
+  "evidence_json": zod.record(zod.string(), zod.unknown()),
+  "tokens_used": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true}),
+  "finished_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional()
+}).describe('自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。')
+}).describe('将自主探索工作副本写入调用者个人草稿的结果响应（绝不修改正式画布）。')
+
+export const ApplyAnalysisAutonomousDraftDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空）
+ */
+export const GetAnalysisProactiveInsightsParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemTitleMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemTitleMax = 120;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemDetailMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemDetailMax = 1000;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+
+
+export const GetAnalysisProactiveInsights200Response = zod.object({
+  "disabled": zod.boolean(),
+  "canvas_id": zod.uuid(),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemTitleMin).max(getAnalysisProactiveInsights200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(getAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "task_id": zod.union([zod.uuid(),zod.null()]).optional()
+}).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
+
+export const GetAnalysisProactiveInsightsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）
+ */
+export const GenerateAnalysisProactiveInsightsParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const generateAnalysisProactiveInsightsBodyGoalOneMin = 1;
+export const generateAnalysisProactiveInsightsBodyGoalOneMax = 1000;
+
+export const generateAnalysisProactiveInsightsBodyMaxStepsOneMin = 1;
+export const generateAnalysisProactiveInsightsBodyMaxStepsOneMax = 20;
+
+export const generateAnalysisProactiveInsightsBodyTokenBudgetOneMin = 1000;
+export const generateAnalysisProactiveInsightsBodyTokenBudgetOneMax = 500000;
+
+
+
+export const GenerateAnalysisProactiveInsightsBody = zod.object({
+  "goal": zod.union([zod.string().min(generateAnalysisProactiveInsightsBodyGoalOneMin).max(generateAnalysisProactiveInsightsBodyGoalOneMax),zod.null()]).optional().describe('可选洞察关注主题；留空时按画布当前结构执行默认巡检'),
+  "max_steps": zod.union([zod.int().min(generateAnalysisProactiveInsightsBodyMaxStepsOneMin).max(generateAnalysisProactiveInsightsBodyMaxStepsOneMax),zod.null()]).optional(),
+  "token_budget": zod.union([zod.int().min(generateAnalysisProactiveInsightsBodyTokenBudgetOneMin).max(generateAnalysisProactiveInsightsBodyTokenBudgetOneMax),zod.null()]).optional()
+}).describe('触发画布主动洞察请求（租户关闭主动洞察时必须 403 阻断）。')
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemTitleMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemTitleMax = 120;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemDetailMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax = 1000;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
+
+
+
+export const GenerateAnalysisProactiveInsights200Response = zod.object({
+  "disabled": zod.boolean(),
+  "canvas_id": zod.uuid(),
+  "findings": zod.array(zod.object({
+  "category": zod.enum(['fact', 'statistical_finding', 'hypothesis', 'recommendation', 'limitation']).describe('认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation'),
+  "title": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemTitleMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemTitleMax).describe('发现简短标题'),
+  "detail": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
+  "evidence_node_id": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+}).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
+  "task_id": zod.union([zod.uuid(),zod.null()]).optional()
+}).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
+
+export const GenerateAnalysisProactiveInsightsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看 AI 自主探索与主动洞察预算配置上限与用量汇总
+ */
+export const GetAnalysisAutonomousBudgetQueryParams = zod.object({
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional()
+})
+
+export const getAnalysisAutonomousBudget200ResponseMaxStepsLimitMin = 1;
+
+export const getAnalysisAutonomousBudget200ResponseTokenBudgetLimitMin = 1000;
+
+export const getAnalysisAutonomousBudget200ResponseTotalTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseRunningTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePausedTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseCompletedTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseStoppedTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseBudgetExhaustedTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseFailedTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseTotalUsedStepsMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseTotalUsedTokensMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseTotalEstimatedCostMicroUsdMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalUsedStepsMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalUsedTokensMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalEstimatedCostMicroUsdMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalRunningTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin = 0;
+
+
+
+export const GetAnalysisAutonomousBudget200Response = zod.object({
+  "max_steps_limit": zod.int().min(getAnalysisAutonomousBudget200ResponseMaxStepsLimitMin).describe('当前租户生效的单任务最大步数上限'),
+  "token_budget_limit": zod.int().min(getAnalysisAutonomousBudget200ResponseTokenBudgetLimitMin).describe('当前租户生效的单任务令牌预算上限'),
+  "proactive_insights_disabled": zod.boolean().describe('当前租户是否已关闭主动分析洞察'),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "total_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalTasksMin),
+  "running_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseRunningTasksMin),
+  "paused_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePausedTasksMin),
+  "completed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseCompletedTasksMin),
+  "stopped_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseStoppedTasksMin),
+  "budget_exhausted_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseBudgetExhaustedTasksMin),
+  "failed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseFailedTasksMin),
+  "total_used_steps": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalUsedStepsMin),
+  "total_used_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalUsedTokensMin),
+  "total_estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalEstimatedCostMicroUsdMin),
+  "personal_used_steps": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalUsedStepsMin),
+  "personal_used_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalUsedTokensMin),
+  "personal_estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalEstimatedCostMicroUsdMin),
+  "personal_running_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalRunningTasksMin),
+  "personal_completed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin)
+}).describe('AI 自主探索与主动洞察预算看板汇总响应（Q54）。')
+
+export const GetAnalysisAutonomousBudgetDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')

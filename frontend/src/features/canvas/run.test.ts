@@ -114,6 +114,7 @@ const sample = {
   protected_display: null,
   row_count: 1,
   truncated: false,
+  cache_hit: false,
 }
 const line = (value: unknown) => new TextEncoder().encode(JSON.stringify(value) + '\n')
 const success = (run_id: string, candidate: boolean) => ({

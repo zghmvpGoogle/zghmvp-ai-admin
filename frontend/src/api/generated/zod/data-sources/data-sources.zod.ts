@@ -54,6 +54,7 @@ export const ListDataSources200Response = zod.object({
   "password_last4": zod.union([zod.string(),zod.null()]).optional().describe('密码末四位（不足四位时为空）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
   "allowed_tables": zod.array(zod.string()).optional().describe('允许查询与结构探测的白名单表名清单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）'),
   "status": zod.enum(['enabled', 'disabled']).describe('数据源状态：enabled / disabled'),
   "last_tested_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近一次连接测试时间'),
   "last_test_ok": zod.union([zod.boolean(),zod.null()]).optional().describe('最近一次连接测试是否成功'),
@@ -116,7 +117,8 @@ export const CreateDataSourceBody = zod.object({
   "username": zod.string().min(createDataSourceBodyUsernameMin).max(createDataSourceBodyUsernameMax).describe('只读数据库账号'),
   "password": zod.string().min(createDataSourceBodyPasswordMin).max(createDataSourceBodyPasswordMax).describe('只读数据库密码（服务端 AES-256-GCM 加密落库）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).default(createDataSourceBodySslModeDefault).describe('SSL 连接模式'),
-  "allowed_tables": zod.array(zod.string()).optional().describe('允许访问的业务表名白名单')
+  "allowed_tables": zod.array(zod.string()).optional().describe('允许访问的业务表名或资源路径白名单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经 password 字段加密落库）')
 }).describe('新建租户只读业务数据源入参。')
 
 export const createDataSource201ResponseVersionMin = 1;
@@ -138,6 +140,7 @@ export const CreateDataSource201Response = zod.object({
   "password_last4": zod.union([zod.string(),zod.null()]).optional().describe('密码末四位（不足四位时为空）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
   "allowed_tables": zod.array(zod.string()).optional().describe('允许查询与结构探测的白名单表名清单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）'),
   "status": zod.enum(['enabled', 'disabled']).describe('数据源状态：enabled / disabled'),
   "last_tested_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近一次连接测试时间'),
   "last_test_ok": zod.union([zod.boolean(),zod.null()]).optional().describe('最近一次连接测试是否成功'),
@@ -163,6 +166,7 @@ export const CreateDataSourceDefaultResponse = zod.object({
 /**
  * @summary 预检未保存业务数据源的只读连通性（不落库）
  */
+export const previewDataSourceConnectionBodyDbKindDefault = `postgresql`;
 export const previewDataSourceConnectionBodyHostMin = 1;
 export const previewDataSourceConnectionBodyHostMax = 255;
 
@@ -184,13 +188,16 @@ export const previewDataSourceConnectionBodySslModeDefault = `prefer`;
 
 export const PreviewDataSourceConnectionBody = zod.object({
   "data_source_id": zod.union([zod.uuid(),zod.null()]).optional().describe('编辑已有数据源且未重填密码时传入，用于复用已加密存储的密码进行连通性预检'),
+  "db_kind": zod.enum(['postgresql', 'http_json', 'clickhouse_http', 'remote_file_https']).default(previewDataSourceConnectionBodyDbKindDefault).describe('只读数据源类型（postgresql / http_json / clickhouse_http / remote_file_https）'),
   "host": zod.string().min(previewDataSourceConnectionBodyHostMin).max(previewDataSourceConnectionBodyHostMax).describe('数据库主机地址'),
   "port": zod.int().min(previewDataSourceConnectionBodyPortMin).max(previewDataSourceConnectionBodyPortMax).default(previewDataSourceConnectionBodyPortDefault).describe('数据库端口号'),
   "database_name": zod.string().min(previewDataSourceConnectionBodyDatabaseNameMin).max(previewDataSourceConnectionBodyDatabaseNameMax).describe('业务数据库名'),
   "schema_name": zod.string().regex(previewDataSourceConnectionBodySchemaNameRegExp).default(previewDataSourceConnectionBodySchemaNameDefault).describe('默认 Schema 名称'),
   "username": zod.string().min(previewDataSourceConnectionBodyUsernameMin).max(previewDataSourceConnectionBodyUsernameMax).describe('只读数据库账号'),
   "password": zod.union([zod.string().max(previewDataSourceConnectionBodyPasswordOneMax),zod.null()]).optional().describe('待测连接密码（编辑态复用已有密码时可留空）'),
-  "ssl_mode": zod.enum(['disable', 'prefer', 'require']).default(previewDataSourceConnectionBodySslModeDefault).describe('SSL 连接模式')
+  "ssl_mode": zod.enum(['disable', 'prefer', 'require']).default(previewDataSourceConnectionBodySslModeDefault).describe('SSL 连接模式'),
+  "allowed_tables": zod.array(zod.string()).optional().describe('扩展只读连接器预检白名单资源路径'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置')
 }).describe('未保存表单的临时只读连接测试入参（不落库、不记录明文凭据）。')
 
 export const previewDataSourceConnection200ResponseLatencyMsMin = 0;
@@ -249,6 +256,7 @@ export const GetDataSource200Response = zod.object({
   "password_last4": zod.union([zod.string(),zod.null()]).optional().describe('密码末四位（不足四位时为空）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
   "allowed_tables": zod.array(zod.string()).optional().describe('允许查询与结构探测的白名单表名清单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）'),
   "status": zod.enum(['enabled', 'disabled']).describe('数据源状态：enabled / disabled'),
   "last_tested_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近一次连接测试时间'),
   "last_test_ok": zod.union([zod.boolean(),zod.null()]).optional().describe('最近一次连接测试是否成功'),
@@ -313,7 +321,8 @@ export const UpdateDataSourceBody = zod.object({
   "username": zod.string().min(updateDataSourceBodyUsernameMin).max(updateDataSourceBodyUsernameMax).describe('只读数据库账号'),
   "password": zod.union([zod.string().max(updateDataSourceBodyPasswordOneMax),zod.null()]).optional().describe('新只读数据库密码（留空或不传表示保留原加密密码）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
-  "allowed_tables": zod.array(zod.string()).optional().describe('允许访问的业务表名白名单')
+  "allowed_tables": zod.array(zod.string()).optional().describe('允许访问的业务表名或资源路径白名单'),
+  "connector_config": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('扩展只读连接器非密附加配置（留空或不传表示保留现有配置）')
 }).describe('编辑租户只读业务数据源入参（支持乐观锁；省略或空白密码时保留原加密密码）。')
 
 export const updateDataSource200ResponseVersionMin = 1;
@@ -335,6 +344,7 @@ export const UpdateDataSource200Response = zod.object({
   "password_last4": zod.union([zod.string(),zod.null()]).optional().describe('密码末四位（不足四位时为空）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
   "allowed_tables": zod.array(zod.string()).optional().describe('允许查询与结构探测的白名单表名清单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）'),
   "status": zod.enum(['enabled', 'disabled']).describe('数据源状态：enabled / disabled'),
   "last_tested_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近一次连接测试时间'),
   "last_test_ok": zod.union([zod.boolean(),zod.null()]).optional().describe('最近一次连接测试是否成功'),
@@ -403,6 +413,7 @@ export const EnableDataSource200Response = zod.object({
   "password_last4": zod.union([zod.string(),zod.null()]).optional().describe('密码末四位（不足四位时为空）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
   "allowed_tables": zod.array(zod.string()).optional().describe('允许查询与结构探测的白名单表名清单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）'),
   "status": zod.enum(['enabled', 'disabled']).describe('数据源状态：enabled / disabled'),
   "last_tested_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近一次连接测试时间'),
   "last_test_ok": zod.union([zod.boolean(),zod.null()]).optional().describe('最近一次连接测试是否成功'),
@@ -465,6 +476,7 @@ export const DisableDataSource200Response = zod.object({
   "password_last4": zod.union([zod.string(),zod.null()]).optional().describe('密码末四位（不足四位时为空）'),
   "ssl_mode": zod.enum(['disable', 'prefer', 'require']).describe('SSL 连接模式'),
   "allowed_tables": zod.array(zod.string()).optional().describe('允许查询与结构探测的白名单表名清单'),
+  "connector_config": zod.record(zod.string(), zod.unknown()).optional().describe('扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）'),
   "status": zod.enum(['enabled', 'disabled']).describe('数据源状态：enabled / disabled'),
   "last_tested_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近一次连接测试时间'),
   "last_test_ok": zod.union([zod.boolean(),zod.null()]).optional().describe('最近一次连接测试是否成功'),

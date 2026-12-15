@@ -82,11 +82,13 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "rule_id",
         "rule_set_id",
         "scene",
+        "schedule_id",
         "service_account_id",
         "session_id",
         "source_id",
         "source_type",
         "subflow_id",
+        "task_id",
         "template_id",
         "type_id",
         "version_id",
@@ -278,6 +280,28 @@ def _build_minimal_payload(
         "updateAnalysisProject": {"version": 1, "name": "跨租户篡改项目"},
         "replaceAnalysisProjectMembers": {"version": 1, "members": []},
         "replaceAnalysisDatasetPolicies": {"version": 1, "policies": []},
+        "cleanupExpiredAnalysisCache": {},
+        "createAnalysisSchedule": {
+            "name": "跨租户探测调度",
+            "target_kind": "canvas_run",
+            "canvas_id": tenant_b_ids["canvas_id"],
+            "trigger_kind": "cron",
+            "cron_expr": "0 9 * * *",
+            "timezone": "Asia/Shanghai",
+        },
+        "updateAnalysisSchedule": {"expected_version": 1, "name": "跨租户篡改调度"},
+        "pauseAnalysisSchedule": {},
+        "resumeAnalysisSchedule": {},
+        "triggerAnalysisSchedule": {"idempotency_key": f"probe-{uuid4().hex[:8]}", "trigger_source": "manual"},
+        "reviewAnalysisScheduleRun": {"action": "reject", "review_note": "跨租户探测"},
+        "startAnalysisAutonomousTask": {"canvas_id": tenant_b_ids["canvas_id"], "goal": "跨租户探测探索目标"},
+        "stepAnalysisAutonomousTask": {"instruction": "跨租户探测"},
+        "pauseAnalysisAutonomousTask": {},
+        "resumeAnalysisAutonomousTask": {},
+        "stopAnalysisAutonomousTask": {},
+        "undoAnalysisAutonomousStep": {},
+        "applyAnalysisAutonomousDraft": {},
+        "generateAnalysisProactiveInsights": {"goal": "跨租户探测洞察"},
         "createAnalysisFileDataset": {
             "name": "跨租户探测文件集",
             "original_filename": "probe.csv",
@@ -813,6 +837,31 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert pub_resp.status_code == 200, pub_resp.text
 
+                canary_schedule = f"CANARY_TB_SCHED_{uuid4().hex[:8]}"
+                sched_resp = client.post(
+                    "/api/v1/tenant/analysis/schedules",
+                    headers=tb_headers,
+                    json={
+                        "name": canary_schedule,
+                        "target_kind": "canvas_run",
+                        "canvas_id": tb_file_canvas_id,
+                        "trigger_kind": "cron",
+                        "cron_expr": "0 9 * * *",
+                        "timezone": "Asia/Shanghai",
+                    },
+                )
+                assert sched_resp.status_code == 200, sched_resp.text
+                tb_schedule_id = sched_resp.json()["id"]
+
+                canary_auto_goal = f"CANARY_TB_AUTO_{uuid4().hex[:8]}"
+                auto_resp = client.post(
+                    "/api/v1/tenant/analysis/autonomous/tasks",
+                    headers=tb_headers,
+                    json={"canvas_id": tb_file_canvas_id, "goal": canary_auto_goal},
+                )
+                assert auto_resp.status_code == 200, auto_resp.text
+                tb_task_id = auto_resp.json()["id"]
+
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
                     "comment_id": tb_comment_id,
@@ -847,11 +896,13 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "rule_id": str(uuid4()),
                     "rule_set_id": tb_rule_set_id,
                     "scene": "chat_assistant",
+                    "schedule_id": tb_schedule_id,
                     "service_account_id": tb_sa_id,
                     "session_id": tb_session_id,
                     "source_id": str(uuid4()),
                     "source_type": "direct_grant",
                     "subflow_id": tb_subflow_id,
+                    "task_id": tb_task_id,
                     "template_id": tb_tpl_id,
                     "type_id": tb_type_id,
                     "version_id": str(uuid4()),
@@ -887,6 +938,10 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_dashboard,
                     tb_report_id,
                     canary_report,
+                    tb_schedule_id,
+                    canary_schedule,
+                    tb_task_id,
+                    canary_auto_goal,
                     "乙方专属画布",
                     "乙方导出画布",
                     tb_dataset_id,
@@ -1026,6 +1081,28 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "listAnalysisReportSnapshots",
                             "getAnalysisReportSnapshot",
                             "exportAnalysisReportSnapshot",
+                            "listAnalysisCanvasCache",
+                            "purgeAnalysisCanvasCache",
+                            "createAnalysisSchedule",
+                            "getAnalysisSchedule",
+                            "updateAnalysisSchedule",
+                            "pauseAnalysisSchedule",
+                            "resumeAnalysisSchedule",
+                            "deleteAnalysisSchedule",
+                            "listAnalysisScheduleRuns",
+                            "getAnalysisScheduleRunDraft",
+                            "triggerAnalysisSchedule",
+                            "reviewAnalysisScheduleRun",
+                            "startAnalysisAutonomousTask",
+                            "getAnalysisAutonomousTask",
+                            "stepAnalysisAutonomousTask",
+                            "pauseAnalysisAutonomousTask",
+                            "resumeAnalysisAutonomousTask",
+                            "stopAnalysisAutonomousTask",
+                            "undoAnalysisAutonomousStep",
+                            "applyAnalysisAutonomousDraft",
+                            "getAnalysisProactiveInsights",
+                            "generateAnalysisProactiveInsights",
                         }:
                             assert resp.status_code == 404, resp.text
                             assert resp.json()["code"] == ErrorCode.NOT_FOUND.value
