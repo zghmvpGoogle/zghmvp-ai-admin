@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
 from queue import SimpleQueue
 from time import monotonic
@@ -21,6 +22,7 @@ from app.engine.analytics.isolation import Cancelled, Job
 from app.engine.analytics.nodes import Node, PythonNode, SqlNode
 from app.engine.analytics.plan import digest
 from app.engine.analytics.sandbox import Limits
+from app.modules.analysis import quotas_service
 from app.modules.analysis.schemas import NodeStatus, RunStatus
 from app.modules.analysis.stream import RunStream
 
@@ -62,9 +64,11 @@ class RunTracker:
         *,
         candidate: bool,
         stream: RunStream | None = None,
+        platform: AsyncSession | None = None,
     ) -> None:
         self.stream = stream
         self.ctx, self.db, self.limits = ctx, db, limits
+        self.platform = platform
         self.canvas, self.candidate = canvas, candidate
         self.status = RunStatus(run_id=identifier, state="queued", nodes=[])
         self.started = monotonic()
@@ -75,10 +79,18 @@ class RunTracker:
         self.events: SimpleQueue[tuple[str, bool, int, bool, float]] = SimpleQueue()
         self.current: NodeStatus | None = None
         self._last_write: float | None = None
+        self._fairness_slot: AbstractAsyncContextManager[object] | None = None
 
     async def __aenter__(self) -> RunTracker:
         db = self.db
         account = self.ctx.require_human_account_id()
+        effective_per_tenant = self.limits.per_tenant
+        if self.platform is not None:
+            plan_limits = await quotas_service.load_tenant_plan_analysis_limits(self.platform, self.ctx.tenant_id)
+            effective_per_tenant = quotas_service.compute_effective_tenant_concurrency(
+                plan_limit=plan_limits.max_analysis_concurrent_runs,
+                config_limit=self.limits.per_tenant,
+            )
         # 租户独库，准入锁只覆盖清理、计数和登记，绝不持准入锁取数或计算。
         await db.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_runs', 0))"))
         # WHERE 不保证求值顺序。用 CASE 限定只有超过宽限期的活跃行才尝试获取取数锁。
@@ -100,7 +112,7 @@ class RunTracker:
         ).one()
         if personal >= self.limits.per_user:
             raise AppError(ErrorCode.ANALYSIS_USER_BUSY, "你同时运行的分析已达上限，请稍后再试")
-        if total >= self.limits.per_tenant:
+        if total >= effective_per_tenant:
             raise AppError(ErrorCode.ANALYSIS_TENANT_BUSY, "本租户同时运行的分析已达上限，请稍后再试")
         if await db.get(AnalysisRun, self.status.run_id):
             raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "运行编号已使用，请重新运行")
@@ -116,6 +128,27 @@ class RunTracker:
             )
         )
         await db.commit()
+        slot_cm = quotas_service.get_fairness_scheduler().slot(
+            tenant_id=self.ctx.tenant_id,
+            tenant_limit=effective_per_tenant,
+            timeout_seconds=min(float(self.limits.timeout_seconds), 10.0),
+        )
+        try:
+            await slot_cm.__aenter__()
+        except BaseException:
+            # 公平调度队列准入失败或超时时立即回收数据库活跃占位行，避免名额泄漏。
+            await db.rollback()
+            row = await db.scalar(
+                sa.select(AnalysisRun)
+                .where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
+                .with_for_update()
+            )
+            if row is not None:
+                row.active = False
+                row.expires_at = sa.func.now() + _TTL
+                await db.commit()
+            raise
+        self._fairness_slot = slot_cm
         return self
 
     async def protect_snapshot(self) -> None:
@@ -240,48 +273,56 @@ class RunTracker:
     async def __aexit__(
         self, _type: type[BaseException] | None, exc: BaseException | None, _trace: TracebackType | None
     ) -> None:
-        await self.db.rollback()
-        row = await self.db.scalar(
-            sa.select(AnalysisRun).where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active).with_for_update()
-        )
-        if row is None:
+        slot_cm = self._fairness_slot
+        self._fairness_slot = None
+        try:
+            await self.db.rollback()
+            row = await self.db.scalar(
+                sa.select(AnalysisRun)
+                .where(*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
+                .with_for_update()
+            )
+            if row is None:
+                if isinstance(exc, asyncio.CancelledError):
+                    return
+                raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "运行已过期")
+            cancelled = row.cancel_requested or isinstance(exc, (Cancelled, asyncio.CancelledError))
+            self.status.state = "cancelled" if cancelled else "failed" if exc else "succeeded"
+            self.status.error_code = (
+                ErrorCode.ANALYSIS_CANCELLED
+                if cancelled
+                else exc.code
+                if isinstance(exc, AppError)
+                else ErrorCode.INTERNAL_ERROR
+                if exc
+                else None
+            )
+            self._drain()
+            if self.graph:
+                for node, status in zip(self.graph.order, self.status.nodes, strict=True):
+                    if status is self.current and exc and not cancelled:
+                        status.state = "failed"
+                        status.error_code = self.status.error_code
+                    elif status.state == "running":
+                        status.state = self.status.state
+                        status.error_code = self.status.error_code
+                    elif status.state == "queued":
+                        status.state = "skipped"
+                        continue
+                    await self._audit(node, status)
+                await self._audit(None, None)
+            row.progress = self.status.model_dump(mode="json")
+            row.active = False
+            row.expires_at = sa.func.now() + _TTL
+            await self.db.commit()
             if isinstance(exc, asyncio.CancelledError):
+                # 上层任务取消必须原样传播，显式取消接口才返回业务错误。
                 return
-            raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "运行已过期")
-        cancelled = row.cancel_requested or isinstance(exc, (Cancelled, asyncio.CancelledError))
-        self.status.state = "cancelled" if cancelled else "failed" if exc else "succeeded"
-        self.status.error_code = (
-            ErrorCode.ANALYSIS_CANCELLED
-            if cancelled
-            else exc.code
-            if isinstance(exc, AppError)
-            else ErrorCode.INTERNAL_ERROR
-            if exc
-            else None
-        )
-        self._drain()
-        if self.graph:
-            for node, status in zip(self.graph.order, self.status.nodes, strict=True):
-                if status is self.current and exc and not cancelled:
-                    status.state = "failed"
-                    status.error_code = self.status.error_code
-                elif status.state == "running":
-                    status.state = self.status.state
-                    status.error_code = self.status.error_code
-                elif status.state == "queued":
-                    status.state = "skipped"
-                    continue
-                await self._audit(node, status)
-            await self._audit(None, None)
-        row.progress = self.status.model_dump(mode="json")
-        row.active = False
-        row.expires_at = sa.func.now() + _TTL
-        await self.db.commit()
-        if isinstance(exc, asyncio.CancelledError):
-            # 上层任务取消必须原样传播，显式取消接口才返回业务错误。
-            return
-        detail = {"status": self.status.model_dump(mode="json")}
-        if cancelled:
-            raise AppError(ErrorCode.ANALYSIS_CANCELLED, "已取消分析", detail=detail)
-        if isinstance(exc, AppError) and self.graph:
-            exc.detail = {**(exc.detail or {}), **detail}
+            detail = {"status": self.status.model_dump(mode="json")}
+            if cancelled:
+                raise AppError(ErrorCode.ANALYSIS_CANCELLED, "已取消分析", detail=detail)
+            if isinstance(exc, AppError) and self.graph:
+                exc.detail = {**(exc.detail or {}), **detail}
+        finally:
+            if slot_cm is not None:
+                await slot_cm.__aexit__(_type, exc, _trace)

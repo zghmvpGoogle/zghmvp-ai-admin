@@ -96,6 +96,15 @@ from app.modules.analysis.cache_service import (
     purge_canvas_cache,
     store_node_cache,
 )
+from app.modules.analysis.collab_service import (
+    apply_canvas_three_way_merge,
+    create_deliverable_review,
+    decide_deliverable_review,
+    get_canvas_presence,
+    heartbeat_canvas_presence,
+    list_deliverable_reviews,
+    preview_canvas_three_way_merge,
+)
 from app.modules.analysis.comments_service import (
     create_node_comment,
     delete_node_comment,
@@ -164,6 +173,9 @@ from app.modules.analysis.proposal_service import (
     receive_proposal,
     review_proposal,
 )
+from app.modules.analysis.quotas_service import (
+    get_analysis_quotas_summary,
+)
 from app.modules.analysis.reports_service import (
     create_report,
     delete_report,
@@ -211,6 +223,13 @@ from app.modules.analysis.schemas import (
     DatasetList,
     DatasetRename,
     DatasetSave,
+)
+from app.modules.analysis.shares_service import (
+    access_public_share_link,
+    create_share_link,
+    list_share_link_access_logs,
+    list_share_links,
+    revoke_share_link,
 )
 from app.modules.analysis.stream import RunStream
 from app.modules.analysis.subflows_service import (
@@ -268,9 +287,11 @@ __all__ = [
     "ModelAccessPurpose",
     "SourceAccessInput",
     "TenantModelTierGrants",
+    "access_public_share_link",
     "analysis_snapshot",
     "analysis_snapshot_with_access",
     "append_dataset_batch",
+    "apply_canvas_three_way_merge",
     "apply_task_to_draft",
     "canvases",
     "change",
@@ -278,6 +299,7 @@ __all__ = [
     "cleanup_expired_cache_for_tenant",
     "create_analysis_export",
     "create_dashboard",
+    "create_deliverable_review",
     "create_derived_dataset",
     "create_file_dataset",
     "create_node_comment",
@@ -285,7 +307,9 @@ __all__ = [
     "create_report",
     "create_rule_set",
     "create_schedule",
+    "create_share_link",
     "create_subflow",
+    "decide_deliverable_review",
     "delete_dashboard",
     "delete_dataset_batch",
     "delete_node_comment",
@@ -305,9 +329,11 @@ __all__ = [
     "explain_rule_impact",
     "export_report_snapshot",
     "generate_proactive_insights",
+    "get_analysis_quotas_summary",
     "get_autonomous_budget_summary",
     "get_autonomous_task",
     "get_canvas",
+    "get_canvas_presence",
     "get_dashboard",
     "get_draft",
     "get_lineage_and_impact",
@@ -319,6 +345,7 @@ __all__ = [
     "get_schedule",
     "get_schedule_run_draft",
     "get_subflow",
+    "heartbeat_canvas_presence",
     "list_analysis_exports",
     "list_autonomous_tasks",
     "list_canvas_cache_entries",
@@ -328,6 +355,7 @@ __all__ = [
     "list_dataset_batches",
     "list_dataset_policies",
     "list_datasets",
+    "list_deliverable_reviews",
     "list_node_comments",
     "list_projects",
     "list_report_snapshots",
@@ -335,6 +363,8 @@ __all__ = [
     "list_rule_sets",
     "list_schedule_runs",
     "list_schedules",
+    "list_share_link_access_logs",
+    "list_share_links",
     "list_subflows",
     "modify_canvas",
     "node_input",
@@ -343,6 +373,7 @@ __all__ = [
     "pause_autonomous_task",
     "pause_schedule",
     "prepare_proposal",
+    "preview_canvas_three_way_merge",
     "preview_draft",
     "proposal_input",
     "publish_proposal",
@@ -364,6 +395,7 @@ __all__ = [
     "resume_schedule",
     "review_auto_report_run",
     "review_proposal",
+    "revoke_share_link",
     "rollback_canvas_version",
     "run_canvas",
     "run_status",
@@ -1609,7 +1641,14 @@ async def preview_draft(
 ) -> dto.DraftResult:
     require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     async with runs.RunTracker(
-        ctx, db, payload.run_id, analysis_limits(ctx), payload.canvas_id, candidate=True, stream=stream
+        ctx,
+        db,
+        payload.run_id,
+        analysis_limits(ctx),
+        payload.canvas_id,
+        candidate=True,
+        stream=stream,
+        platform=platform,
     ) as tracker:
         ctx = await _snapshot(ctx, db, platform, tracker)
         require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
@@ -1665,7 +1704,16 @@ async def run_canvas(
     async with (
         nullcontext()
         if schema_only
-        else runs.RunTracker(ctx, db, request.run_id, analysis_limits(ctx), identifier, candidate=False, stream=stream)
+        else runs.RunTracker(
+            ctx,
+            db,
+            request.run_id,
+            analysis_limits(ctx),
+            identifier,
+            candidate=False,
+            stream=stream,
+            platform=platform,
+        )
     ) as tracker:
         ctx = await _snapshot(ctx, db, platform, tracker)
         row = await load_canvas(ctx, db, identifier, request.version)

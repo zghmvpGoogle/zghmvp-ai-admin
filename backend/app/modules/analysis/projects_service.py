@@ -44,6 +44,7 @@ from app.db.tenant.analysis import (
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantGranteeType
+from app.modules.analysis import quotas_service
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.validation import all_columns_for_definition, has_permission, require_permission
 
@@ -226,6 +227,7 @@ async def create_project(
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
+    await quotas_service.enforce_analysis_project_quota(db, platform, ctx.tenant_id)
     now = read_clock(clock)
     deduped_keys = {(m.grantee_type, m.grantee_id) for m in payload.members}
     if len(deduped_keys) != len(payload.members):
@@ -322,6 +324,8 @@ async def update_project(
     if payload.description is not None:
         project.description = payload.description.strip() or None
     if payload.status is not None:
+        if project.status != AnalysisProjectStatus.ACTIVE.value and payload.status is AnalysisProjectStatus.ACTIVE:
+            await quotas_service.enforce_analysis_project_quota(db, platform, ctx.tenant_id)
         project.status = payload.status.value
     project.version += 1
     project.updated_at = read_clock(clock)

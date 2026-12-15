@@ -41,6 +41,11 @@ _SAMPLE_QUOTAS = PlanQuotas(
     max_concurrent_tasks=5,
     ai_monthly_token_quota=5_000_000,
     ai_requests_per_user_per_minute=10,
+    max_analysis_projects=50,
+    max_analysis_concurrent_runs=6,
+    max_analysis_schedules=20,
+    max_analysis_share_links=20,
+    analysis_history_retention_days=90,
 )
 _PLAN_LIST_ITEM_EXAMPLE = PlanListItem(
     plan_id=_SAMPLE_PLAN_ID,

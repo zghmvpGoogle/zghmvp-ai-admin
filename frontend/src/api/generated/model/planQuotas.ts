@@ -6,7 +6,7 @@
  */
 
 /**
- * 功能套餐 5 项资源配额出参模型（全量必填）。
+ * 功能套餐 10 项资源配额出参模型（基础 5 项 + Q55 分析 5 项，全量必填）。
  */
 export interface PlanQuotas {
   /**
@@ -39,4 +39,34 @@ export interface PlanQuotas {
      * @maximum 600
      */
   ai_requests_per_user_per_minute: number;
+  /**
+     * 最大活跃分析项目数上限
+     * @minimum 1
+     * @maximum 10000
+     */
+  max_analysis_projects: number;
+  /**
+     * 租户最大分析并发运行上限
+     * @minimum 1
+     * @maximum 100
+     */
+  max_analysis_concurrent_runs: number;
+  /**
+     * 最大启用后台分析调度数上限
+     * @minimum 0
+     * @maximum 1000
+     */
+  max_analysis_schedules: number;
+  /**
+     * 最大有效外部分享链接数上限
+     * @minimum 0
+     * @maximum 1000
+     */
+  max_analysis_share_links: number;
+  /**
+     * 分析画布历史版本留存天数
+     * @minimum 7
+     * @maximum 3650
+     */
+  analysis_history_retention_days: number;
 }

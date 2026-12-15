@@ -10,6 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from app.db.platform.plans import (
     DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
     DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
+    DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
+    DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+    DEFAULT_MAX_ANALYSIS_PROJECTS,
+    DEFAULT_MAX_ANALYSIS_SCHEDULES,
+    DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
     DEFAULT_MAX_CONCURRENT_TASKS,
     DEFAULT_MAX_USERS,
     DEFAULT_STORAGE_QUOTA_GB,
@@ -29,6 +34,16 @@ AI_MONTHLY_TOKEN_QUOTA_MIN: Final[int] = 0
 AI_MONTHLY_TOKEN_QUOTA_MAX: Final[int] = 10_000_000_000
 AI_REQUESTS_PER_USER_PER_MINUTE_MIN: Final[int] = 1
 AI_REQUESTS_PER_USER_PER_MINUTE_MAX: Final[int] = 600
+MAX_ANALYSIS_PROJECTS_MIN: Final[int] = 1
+MAX_ANALYSIS_PROJECTS_MAX: Final[int] = 10_000
+MAX_ANALYSIS_CONCURRENT_RUNS_MIN: Final[int] = 1
+MAX_ANALYSIS_CONCURRENT_RUNS_MAX: Final[int] = 100
+MAX_ANALYSIS_SCHEDULES_MIN: Final[int] = 0
+MAX_ANALYSIS_SCHEDULES_MAX: Final[int] = 1_000
+MAX_ANALYSIS_SHARE_LINKS_MIN: Final[int] = 0
+MAX_ANALYSIS_SHARE_LINKS_MAX: Final[int] = 1_000
+ANALYSIS_HISTORY_RETENTION_DAYS_MIN: Final[int] = 7
+ANALYSIS_HISTORY_RETENTION_DAYS_MAX: Final[int] = 3_650
 
 
 def _validate_plan_name(value: str) -> str:
@@ -77,10 +92,40 @@ class PlanQuotasInput(BaseModel):
         le=AI_REQUESTS_PER_USER_PER_MINUTE_MAX,
         description="单用户每分钟 AI 请求上限（1–600，默认 10）",
     )
+    max_analysis_projects: StrictInt = Field(
+        default=DEFAULT_MAX_ANALYSIS_PROJECTS,
+        ge=MAX_ANALYSIS_PROJECTS_MIN,
+        le=MAX_ANALYSIS_PROJECTS_MAX,
+        description="最大活跃分析项目数上限（1–10000，默认 50）",
+    )
+    max_analysis_concurrent_runs: StrictInt = Field(
+        default=DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+        ge=MAX_ANALYSIS_CONCURRENT_RUNS_MIN,
+        le=MAX_ANALYSIS_CONCURRENT_RUNS_MAX,
+        description="租户最大分析并发运行上限（1–100，默认 6）",
+    )
+    max_analysis_schedules: StrictInt = Field(
+        default=DEFAULT_MAX_ANALYSIS_SCHEDULES,
+        ge=MAX_ANALYSIS_SCHEDULES_MIN,
+        le=MAX_ANALYSIS_SCHEDULES_MAX,
+        description="最大启用后台分析调度数上限（0–1000，默认 20）",
+    )
+    max_analysis_share_links: StrictInt = Field(
+        default=DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
+        ge=MAX_ANALYSIS_SHARE_LINKS_MIN,
+        le=MAX_ANALYSIS_SHARE_LINKS_MAX,
+        description="最大有效外部只读分享链接数上限（0–1000，默认 20）",
+    )
+    analysis_history_retention_days: StrictInt = Field(
+        default=DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
+        ge=ANALYSIS_HISTORY_RETENTION_DAYS_MIN,
+        le=ANALYSIS_HISTORY_RETENTION_DAYS_MAX,
+        description="分析画布历史版本留存天数（7–3650，默认 90）",
+    )
 
 
 class PlanQuotas(BaseModel):
-    """功能套餐 5 项资源配额出参模型（全量必填）。"""
+    """功能套餐 10 项资源配额出参模型（基础 5 项 + Q55 分析 5 项，全量必填）。"""
 
     max_users: int = Field(ge=MAX_USERS_MIN, le=MAX_USERS_MAX, description="最大用户数上限")
     storage_quota_gb: int = Field(ge=STORAGE_QUOTA_GB_MIN, le=STORAGE_QUOTA_GB_MAX, description="存储空间配额（GB）")
@@ -94,6 +139,25 @@ class PlanQuotas(BaseModel):
         ge=AI_REQUESTS_PER_USER_PER_MINUTE_MIN,
         le=AI_REQUESTS_PER_USER_PER_MINUTE_MAX,
         description="单用户每分钟 AI 请求上限",
+    )
+    max_analysis_projects: int = Field(
+        ge=MAX_ANALYSIS_PROJECTS_MIN, le=MAX_ANALYSIS_PROJECTS_MAX, description="最大活跃分析项目数上限"
+    )
+    max_analysis_concurrent_runs: int = Field(
+        ge=MAX_ANALYSIS_CONCURRENT_RUNS_MIN,
+        le=MAX_ANALYSIS_CONCURRENT_RUNS_MAX,
+        description="租户最大分析并发运行上限",
+    )
+    max_analysis_schedules: int = Field(
+        ge=MAX_ANALYSIS_SCHEDULES_MIN, le=MAX_ANALYSIS_SCHEDULES_MAX, description="最大启用后台分析调度数上限"
+    )
+    max_analysis_share_links: int = Field(
+        ge=MAX_ANALYSIS_SHARE_LINKS_MIN, le=MAX_ANALYSIS_SHARE_LINKS_MAX, description="最大有效外部分享链接数上限"
+    )
+    analysis_history_retention_days: int = Field(
+        ge=ANALYSIS_HISTORY_RETENTION_DAYS_MIN,
+        le=ANALYSIS_HISTORY_RETENTION_DAYS_MAX,
+        description="分析画布历史版本留存天数",
     )
 
 
@@ -219,6 +283,16 @@ __all__ = [
     "AI_MONTHLY_TOKEN_QUOTA_MIN",
     "AI_REQUESTS_PER_USER_PER_MINUTE_MAX",
     "AI_REQUESTS_PER_USER_PER_MINUTE_MIN",
+    "ANALYSIS_HISTORY_RETENTION_DAYS_MAX",
+    "ANALYSIS_HISTORY_RETENTION_DAYS_MIN",
+    "MAX_ANALYSIS_CONCURRENT_RUNS_MAX",
+    "MAX_ANALYSIS_CONCURRENT_RUNS_MIN",
+    "MAX_ANALYSIS_PROJECTS_MAX",
+    "MAX_ANALYSIS_PROJECTS_MIN",
+    "MAX_ANALYSIS_SCHEDULES_MAX",
+    "MAX_ANALYSIS_SCHEDULES_MIN",
+    "MAX_ANALYSIS_SHARE_LINKS_MAX",
+    "MAX_ANALYSIS_SHARE_LINKS_MIN",
     "MAX_CONCURRENT_TASKS_MAX",
     "MAX_CONCURRENT_TASKS_MIN",
     "MAX_USERS_MAX",

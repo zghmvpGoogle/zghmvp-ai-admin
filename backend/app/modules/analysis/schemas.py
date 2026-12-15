@@ -21,10 +21,13 @@ from app.ai.protocol import AnalysisFactCitation, AnalysisFieldBinding
 from app.auth.field_policy import FieldPolicyLevel
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import (
+    AnalysisDeliverableKind,
+    AnalysisDeliverableReviewStatus,
     AnalysisExportFormat,
     AnalysisFileBatchStatus,
     AnalysisProjectRole,
     AnalysisProjectStatus,
+    AnalysisShareTargetKind,
     DatasetModelAccessLevel,
     DatasetPolicyEffect,
     DatasetRowScopeMode,
@@ -41,6 +44,9 @@ from app.modules.analysis import phase2_deliverables_schemas as p2_deliverables
 from app.modules.analysis import phase3_autonomous_schemas as p3_autonomous
 from app.modules.analysis import phase3_cache_schemas as p3_cache
 from app.modules.analysis import phase3_schedules_schemas as p3_schedules
+from app.modules.analysis import phase4_collab_schemas as p4_collab
+from app.modules.analysis import phase4_quotas_schemas as p4_quotas
+from app.modules.analysis import phase4_shares_schemas as p4_shares
 from app.modules.analysis.schemas_common import (
     AnalysisDerivedRefreshMode,
     AnalysisReportMode,
@@ -1053,12 +1059,18 @@ class AnalysisExportVerifyResponse(Strict):
 
 
 __all_phase2_exports__ = (
+    AnalysisDeliverableKind,
+    AnalysisDeliverableReviewStatus,
     AnalysisDerivedRefreshMode,
     AnalysisReportMode,
     AnalysisRuleKind,
+    AnalysisShareTargetKind,
     p2_assets,
     p2_deliverables,
     p3_autonomous,
     p3_cache,
     p3_schedules,
+    p4_collab,
+    p4_quotas,
+    p4_shares,
 )

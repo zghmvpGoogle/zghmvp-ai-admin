@@ -19,9 +19,16 @@ from app.auth.permissions import (
     ANALYSIS_PYTHON_AUTHOR,
 )
 from app.auth.routes import RouteCategory, route_policy
-from app.core.deps import PlatformSessionDep, SecretBoxDep, SettingsDep, TenantWriteSession
+from app.core.deps import PlatformEngineDep, PlatformSessionDep, SecretBoxDep, SettingsDep, TenantWriteSession
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
+from app.core.request_id import get_client_ip
+from app.db.tenant.analysis import (
+    AnalysisDeliverableKind,
+    AnalysisDeliverableReviewStatus,
+    AnalysisShareAccessOutcome,
+    AnalysisShareTargetKind,
+)
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
 from app.modules.analysis.schemas import (
@@ -48,8 +55,18 @@ from app.modules.analysis.schemas import (
 from app.modules.analysis.schemas import (
     p3_schedules as p3s,
 )
+from app.modules.analysis.schemas import (
+    p4_collab as p4c,
+)
+from app.modules.analysis.schemas import (
+    p4_quotas as p4q,
+)
+from app.modules.analysis.schemas import (
+    p4_shares as p4s,
+)
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
+public_router = APIRouter(prefix="/public/analysis-shares", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
 
 
@@ -556,9 +573,12 @@ async def create_node_comment(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    platform_engine: PlatformEngineDep,
     clock: ClockDep,
 ) -> dto.AnalysisNodeCommentItem:
-    return await service.create_node_comment(ctx, db, platform, canvas_id, payload, clock)
+    return await service.create_node_comment(
+        ctx, db, platform, canvas_id, payload, clock, platform_engine=platform_engine
+    )
 
 
 @router.patch(
@@ -2640,3 +2660,447 @@ async def get_autonomous_budget(
     canvas_id: Annotated[UUID | None, Query()] = None,
 ) -> p3a.AutonomousBudgetSummaryResponse:
     return await service.get_autonomous_budget_summary(ctx, db, platform, project_id=project_id, canvas_id=canvas_id)
+
+
+# ---------------------------------------------------------------------------
+# 第四阶段 · 实时协作、三方冲突合并、成果审核、外链分享与套餐配额（#362 / #363 / #364）
+# ---------------------------------------------------------------------------
+
+_P4_TS = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
+_P4_EXPIRES = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+_SAMPLE_PRESENCE_RESPONSE = p4c.CanvasPresenceResponse(
+    canvas_id=UUID(int=10),
+    server_version=2,
+    ttl_seconds=90,
+    items=[
+        p4c.CanvasCollaboratorPresenceItem(
+            employee_id=UUID(int=20),
+            display_name="张明",
+            is_self=True,
+            focused_node_id="n1",
+            locked_node_id="n1",
+            lock_acquired_at=_P4_TS,
+            base_version=2,
+            last_seen_at=_P4_TS,
+            expires_at=_P4_TS,
+        )
+    ],
+)
+_SAMPLE_MERGE_PREVIEW = p4c.CanvasThreeWayMergePreviewResponse(
+    canvas_id=UUID(int=10),
+    base_version=1,
+    server_version=2,
+    can_auto_merge=True,
+    conflicts=[],
+    merged_name="华东价格分析",
+    merged_definition={"schema_version": 2, "nodes": [], "edges": []},
+    merged_parameters=[],
+    summary=p4c.CanvasThreeWayMergeSummary(
+        added_nodes=1,
+        updated_nodes=0,
+        removed_nodes=0,
+        added_edges=0,
+        updated_edges=0,
+        removed_edges=0,
+        conflict_count=0,
+    ),
+)
+_SAMPLE_MERGE_APPLY = p4c.CanvasThreeWayMergeApplyResponse(
+    canvas_id=UUID(int=10),
+    base_version=1,
+    previous_server_version=2,
+    merged_version=3,
+    resolved_conflict_count=0,
+    python_confirmations_cleared=False,
+    merged_name="华东价格分析",
+    merged_definition={"schema_version": 2, "nodes": [], "edges": []},
+    merged_parameters=[],
+)
+_SAMPLE_REVIEW_ITEM = p4c.DeliverableReviewItem(
+    id=UUID(int=30),
+    project_id=None,
+    target_kind=AnalysisDeliverableKind.CANVAS,
+    target_id=UUID(int=10),
+    target_version=2,
+    title="华东价格分析",
+    summary="请复核门店均价口径",
+    status=AnalysisDeliverableReviewStatus.PENDING,
+    requester_employee_id=UUID(int=20),
+    requester_name="张明",
+    reviewer_employee_id=UUID(int=21),
+    reviewer_name="李敏",
+    decision_note=None,
+    decided_by_employee_id=None,
+    decided_by_name=None,
+    decided_at=None,
+    version=1,
+    can_decide=True,
+    can_cancel=False,
+    created_at=_P4_TS,
+    updated_at=_P4_TS,
+)
+_SAMPLE_SHARE_ITEM = p4s.ShareLinkItem(
+    id=UUID(int=40),
+    project_id=None,
+    target_kind=AnalysisShareTargetKind.REPORT_SNAPSHOT,
+    target_id=UUID(int=50),
+    target_version=1,
+    title="Q4 市场价格静态月报",
+    token_prefix="shr_a1b2",
+    allow_embed=False,
+    frame_ancestors=[],
+    max_views=100,
+    view_count=1,
+    expires_at=_P4_EXPIRES,
+    revoked_at=None,
+    revoke_reason=None,
+    is_active=True,
+    status="active",
+    creator_employee_id=UUID(int=20),
+    last_accessed_at=_P4_TS,
+    created_at=_P4_TS,
+    updated_at=_P4_TS,
+)
+_SAMPLE_CREATE_SHARE = p4s.CreateShareLinkResponse(
+    item=_SAMPLE_SHARE_ITEM,
+    share_token="shr_sample_only_shown_once",
+    public_path="/share/demo/shr_sample_only_shown_once",
+    api_path="/api/v1/public/analysis-shares/demo/shr_sample_only_shown_once",
+)
+_SAMPLE_SHARE_LIST = p4s.ShareLinkListResponse(
+    items=[_SAMPLE_SHARE_ITEM],
+    sharing_enabled=False,
+    embed_enabled=False,
+    max_ttl_days=30,
+)
+_SAMPLE_SHARE_LOGS = p4s.ShareLinkAccessLogListResponse(
+    items=[
+        p4s.ShareLinkAccessLogItem(
+            id=UUID(int=41),
+            share_link_id=UUID(int=40),
+            outcome=AnalysisShareAccessOutcome.ALLOWED,
+            denied_reason=None,
+            is_embed=False,
+            client_ip_hash="0" * 64,
+            referer_origin=None,
+            accessed_at=_P4_TS,
+        )
+    ]
+)
+_SAMPLE_PUBLIC_SHARE = p4s.PublicAnalysisShareResponse(
+    share_link_id=UUID(int=40),
+    tenant_code="demo",
+    target_kind=AnalysisShareTargetKind.REPORT_SNAPSHOT,
+    title="Q4 市场价格静态月报",
+    target_version=1,
+    allow_embed=False,
+    expires_at=_P4_EXPIRES,
+    view_count=1,
+    max_views=100,
+    generated_at=_P4_TS,
+    provenance_summary={"target_version": 1},
+    report_content_json={"type": "doc", "content": []},
+    report_blocks=[],
+    dashboard_widgets=[],
+)
+_SAMPLE_QUOTAS_SUMMARY = p4q.AnalysisQuotasSummaryResponse(
+    plan_code="standard",
+    plan_name="标准版套餐",
+    max_analysis_projects=50,
+    max_analysis_concurrent_runs=6,
+    effective_concurrent_runs_limit=6,
+    max_analysis_schedules=20,
+    max_analysis_share_links=20,
+    analysis_history_retention_days=90,
+    external_sharing_enabled=False,
+    external_embed_enabled=False,
+    items=[
+        p4q.AnalysisQuotaUsageItem(
+            key="analysis_projects",
+            label="活跃分析项目",
+            used=1,
+            limit=50,
+            remaining=49,
+            unit="个",
+            exceeded=False,
+        )
+    ],
+    fairness=p4q.FairnessSchedulerSnapshot(
+        global_max_concurrent=16,
+        active_total=0,
+        queued_total=0,
+        tenant_active=0,
+        tenant_queued=0,
+        effective_tenant_limit=6,
+    ),
+)
+
+
+@router.get(
+    "/canvases/{canvas_id}/presence",
+    operation_id="getCanvasPresence",
+    summary="查看画布当前在线协作者状态与节点软锁",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_PRESENCE_RESPONSE),
+)
+async def get_canvas_presence(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4c.CanvasPresenceResponse:
+    return await service.get_canvas_presence(ctx, db, platform, canvas_id, clock)
+
+
+@router.post(
+    "/canvases/{canvas_id}/presence",
+    operation_id="heartbeatCanvasPresence",
+    summary="续期画布在线协作者心跳或申请/释放互斥节点软锁",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_PRESENCE_RESPONSE),
+)
+async def heartbeat_canvas_presence(
+    canvas_id: UUID,
+    payload: p4c.CanvasPresenceHeartbeatRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4c.CanvasPresenceResponse:
+    return await service.heartbeat_canvas_presence(ctx, db, platform, canvas_id, payload, clock)
+
+
+@router.post(
+    "/canvases/{canvas_id}/merge-preview",
+    operation_id="previewCanvasThreeWayMerge",
+    summary="基于历史基线版本预览画布三方差异与冲突项",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_MERGE_PREVIEW),
+)
+async def preview_canvas_merge(
+    canvas_id: UUID,
+    payload: p4c.CanvasThreeWayMergePreviewRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p4c.CanvasThreeWayMergePreviewResponse:
+    return await service.preview_canvas_three_way_merge(ctx, db, platform, canvas_id, payload)
+
+
+@router.post(
+    "/canvases/{canvas_id}/merge-apply",
+    operation_id="applyCanvasThreeWayMerge",
+    summary="按逐项人工冲突决议正式落盘画布三方合并并递增版本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_MERGE_APPLY),
+)
+async def apply_canvas_merge(
+    canvas_id: UUID,
+    payload: p4c.CanvasThreeWayMergeApplyRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4c.CanvasThreeWayMergeApplyResponse:
+    return await service.apply_canvas_three_way_merge(ctx, db, platform, canvas_id, payload, clock)
+
+
+@router.post(
+    "/reviews",
+    operation_id="createAnalysisDeliverableReview",
+    summary="提交画布/报告/仪表盘成果审核申请（双人防自审并经由 notify 发送通知）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_REVIEW_ITEM),
+)
+async def create_deliverable_review(
+    payload: p4c.CreateDeliverableReviewRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    platform_engine: PlatformEngineDep,
+    clock: ClockDep,
+) -> p4c.DeliverableReviewItem:
+    return await service.create_deliverable_review(ctx, db, platform, payload, clock, platform_engine=platform_engine)
+
+
+@router.get(
+    "/reviews",
+    operation_id="listAnalysisDeliverableReviews",
+    summary="查看当前用户有权访问的分析成果审核工单列表",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p4c.DeliverableReviewListResponse(items=[_SAMPLE_REVIEW_ITEM])),
+)
+async def list_deliverable_reviews(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    target_kind: Annotated[AnalysisDeliverableKind | None, Query()] = None,
+    target_id: Annotated[UUID | None, Query()] = None,
+    project_id: Annotated[UUID | None, Query()] = None,
+    status: Annotated[AnalysisDeliverableReviewStatus | None, Query()] = None,
+) -> p4c.DeliverableReviewListResponse:
+    return await service.list_deliverable_reviews(
+        ctx,
+        db,
+        platform=platform,
+        target_kind=target_kind,
+        target_id=target_id,
+        project_id=project_id,
+        status=status,
+    )
+
+
+@router.post(
+    "/reviews/{review_id}/decision",
+    operation_id="decideAnalysisDeliverableReview",
+    summary="对分析成果审核工单作出批准、退回修改或撤回裁决",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_REVIEW_ITEM),
+)
+async def decide_deliverable_review(
+    review_id: UUID,
+    payload: p4c.DecideDeliverableReviewRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    platform_engine: PlatformEngineDep,
+    clock: ClockDep,
+) -> p4c.DeliverableReviewItem:
+    return await service.decide_deliverable_review(
+        ctx, db, platform, review_id, payload, clock, platform_engine=platform_engine
+    )
+
+
+@router.post(
+    "/share-links",
+    operation_id="createAnalysisShareLink",
+    summary="创建默认关闭的外部只读分享链接或受控 iframe 嵌入凭证（明文令牌仅返回一次）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_CREATE_SHARE),
+)
+async def create_share_link(
+    payload: p4s.CreateShareLinkRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p4s.CreateShareLinkResponse:
+    return await service.create_share_link(ctx, db, platform, payload=payload, box=box, settings=settings, clock=clock)
+
+
+@router.get(
+    "/share-links",
+    operation_id="listAnalysisShareLinks",
+    summary="查看当前用户有权管理的外部只读分享链接清单（不含明文令牌与哈希）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SHARE_LIST),
+)
+async def list_share_links(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    target_kind: Annotated[AnalysisShareTargetKind | None, Query()] = None,
+    target_id: Annotated[UUID | None, Query()] = None,
+    include_revoked: Annotated[bool, Query()] = True,
+) -> p4s.ShareLinkListResponse:
+    return await service.list_share_links(
+        ctx,
+        db,
+        platform,
+        target_kind=target_kind,
+        target_id=target_id,
+        include_revoked=include_revoked,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/share-links/{share_link_id}/revoke",
+    operation_id="revokeAnalysisShareLink",
+    summary="即时撤销外部只读分享链接（软撤销并保留访问审计台账）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SHARE_ITEM),
+)
+async def revoke_share_link(
+    share_link_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    payload: p4s.RevokeShareLinkRequest | None = None,
+) -> p4s.ShareLinkItem:
+    return await service.revoke_share_link(ctx, db, platform, share_link_id=share_link_id, payload=payload, clock=clock)
+
+
+@router.get(
+    "/share-links/{share_link_id}/access-logs",
+    operation_id="listAnalysisShareLinkAccessLogs",
+    summary="查看指定外链最近访问与拒绝台账（零明文令牌、零明文 IP、零业务行）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SHARE_LOGS),
+)
+async def list_share_link_access_logs(
+    share_link_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p4s.ShareLinkAccessLogListResponse:
+    return await service.list_share_link_access_logs(ctx, db, platform, share_link_id=share_link_id)
+
+
+@router.get(
+    "/quotas",
+    operation_id="getAnalysisQuotas",
+    summary="查看当前租户商业套餐分析配额、实时用量与多租户公平调度器快照",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_QUOTAS_SUMMARY),
+)
+async def get_analysis_quotas(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4q.AnalysisQuotasSummaryResponse:
+    return await service.get_analysis_quotas_summary(ctx, db, platform, now=clock())
+
+
+@public_router.get(
+    "/{tenant_code}/{token}",
+    operation_id="getPublicAnalysisShare",
+    summary="经由有效限时外链公开只读查看已授权静态报告快照或仪表盘（Q47 默认关闭）",
+    openapi_extra=route_policy(RouteCategory.PUBLIC),
+    responses=contract_examples(_SAMPLE_PUBLIC_SHARE),
+)
+async def get_public_analysis_share(
+    tenant_code: str,
+    token: str,
+    request: Request,
+    response: Response,
+    platform: PlatformSessionDep,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    embed: Annotated[bool, Query()] = False,
+) -> p4s.PublicAnalysisShareResponse:
+    client_ip = get_client_ip() or (request.client.host if request.client else None)
+    referer_origin = request.headers.get("origin") or request.headers.get("referer")
+    engine_pool = getattr(request.app.state, "tenant_engine_pool", None)
+    payload, security_headers = await service.access_public_share_link(
+        platform,
+        tenant_code,
+        token,
+        is_embed=embed,
+        client_ip=client_ip,
+        referer_origin=referer_origin,
+        box=box,
+        settings=settings,
+        clock=clock,
+        engine_pool=engine_pool,
+    )
+    for header_name, header_value in security_headers.items():
+        response.headers[header_name] = header_value
+    return payload

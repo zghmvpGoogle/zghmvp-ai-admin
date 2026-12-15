@@ -218,6 +218,23 @@ export const responseExamples = {
       }
     }
   },
+  "applyCanvasThreeWayMerge": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-00000000000a",
+      "base_version": 1,
+      "previous_server_version": 2,
+      "merged_version": 3,
+      "resolved_conflict_count": 0,
+      "python_confirmations_cleared": false,
+      "merged_name": "华东价格分析",
+      "merged_definition": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "merged_parameters": []
+    }
+  },
   "applyPermissionTemplate": {
     "200": {
       "created": {
@@ -877,6 +894,31 @@ export const responseExamples = {
       "version": 1
     }
   },
+  "createAnalysisDeliverableReview": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000001e",
+      "project_id": null,
+      "target_kind": "canvas",
+      "target_id": "00000000-0000-0000-0000-00000000000a",
+      "target_version": 2,
+      "title": "华东价格分析",
+      "summary": "请复核门店均价口径",
+      "status": "pending",
+      "requester_employee_id": "00000000-0000-0000-0000-000000000014",
+      "requester_name": "张明",
+      "reviewer_employee_id": "00000000-0000-0000-0000-000000000015",
+      "reviewer_name": "李敏",
+      "decision_note": null,
+      "decided_by_employee_id": null,
+      "decided_by_name": null,
+      "decided_at": null,
+      "version": 1,
+      "can_decide": true,
+      "can_cancel": false,
+      "created_at": "2026-12-16T10:00:00Z",
+      "updated_at": "2026-12-16T10:00:00Z"
+    }
+  },
   "createAnalysisDerivedDataset": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000029",
@@ -1022,6 +1064,35 @@ export const responseExamples = {
       "can_edit": true,
       "created_at": "2026-12-16T09:00:00Z",
       "updated_at": "2026-12-16T09:00:00Z"
+    }
+  },
+  "createAnalysisShareLink": {
+    "200": {
+      "item": {
+        "id": "00000000-0000-0000-0000-000000000028",
+        "project_id": null,
+        "target_kind": "report_snapshot",
+        "target_id": "00000000-0000-0000-0000-000000000032",
+        "target_version": 1,
+        "title": "Q4 市场价格静态月报",
+        "token_prefix": "shr_a1b2",
+        "allow_embed": false,
+        "frame_ancestors": [],
+        "max_views": 100,
+        "view_count": 1,
+        "expires_at": "2026-12-23T10:00:00Z",
+        "revoked_at": null,
+        "revoke_reason": null,
+        "is_active": true,
+        "status": "active",
+        "creator_employee_id": "00000000-0000-0000-0000-000000000014",
+        "last_accessed_at": "2026-12-16T10:00:00Z",
+        "created_at": "2026-12-16T10:00:00Z",
+        "updated_at": "2026-12-16T10:00:00Z"
+      },
+      "share_token": "shr_sample_only_shown_once",
+      "public_path": "/share/demo/shr_sample_only_shown_once",
+      "api_path": "/api/v1/public/analysis-shares/demo/shr_sample_only_shown_once"
     }
   },
   "createAnalysisSubflow": {
@@ -1664,7 +1735,12 @@ export const responseExamples = {
         "storage_quota_gb": 10,
         "max_concurrent_tasks": 5,
         "ai_monthly_token_quota": 5000000,
-        "ai_requests_per_user_per_minute": 10
+        "ai_requests_per_user_per_minute": 10,
+        "max_analysis_projects": 50,
+        "max_analysis_concurrent_runs": 6,
+        "max_analysis_schedules": 20,
+        "max_analysis_share_links": 20,
+        "analysis_history_retention_days": 90
       },
       "tenant_count": 0,
       "updated_at": "2026-12-04T12:00:00Z",
@@ -2456,6 +2532,31 @@ export const responseExamples = {
       "code": "LAST_TENANT_ADMIN",
       "message": "操作会导致本租户没有可用租户管理员，请至少保留一名可用租户管理员",
       "detail": null
+    }
+  },
+  "decideAnalysisDeliverableReview": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000001e",
+      "project_id": null,
+      "target_kind": "canvas",
+      "target_id": "00000000-0000-0000-0000-00000000000a",
+      "target_version": 2,
+      "title": "华东价格分析",
+      "summary": "请复核门店均价口径",
+      "status": "pending",
+      "requester_employee_id": "00000000-0000-0000-0000-000000000014",
+      "requester_name": "张明",
+      "reviewer_employee_id": "00000000-0000-0000-0000-000000000015",
+      "reviewer_name": "李敏",
+      "decision_note": null,
+      "decided_by_employee_id": null,
+      "decided_by_name": null,
+      "decided_at": null,
+      "version": 1,
+      "can_decide": true,
+      "can_cancel": false,
+      "created_at": "2026-12-16T10:00:00Z",
+      "updated_at": "2026-12-16T10:00:00Z"
     }
   },
   "deleteAiConversation": {
@@ -4017,6 +4118,39 @@ export const responseExamples = {
       "updated_at": "2026-12-15T00:00:00Z"
     }
   },
+  "getAnalysisQuotas": {
+    "200": {
+      "plan_code": "standard",
+      "plan_name": "标准版套餐",
+      "max_analysis_projects": 50,
+      "max_analysis_concurrent_runs": 6,
+      "effective_concurrent_runs_limit": 6,
+      "max_analysis_schedules": 20,
+      "max_analysis_share_links": 20,
+      "analysis_history_retention_days": 90,
+      "external_sharing_enabled": false,
+      "external_embed_enabled": false,
+      "items": [
+        {
+          "key": "analysis_projects",
+          "label": "活跃分析项目",
+          "used": 1,
+          "limit": 50,
+          "remaining": 49,
+          "unit": "个",
+          "exceeded": false
+        }
+      ],
+      "fairness": {
+        "global_max_concurrent": 16,
+        "active_total": 0,
+        "queued_total": 0,
+        "tenant_active": 0,
+        "tenant_queued": 0,
+        "effective_tenant_limit": 6
+      }
+    }
+  },
   "getAnalysisReport": {
     "200": {
       "id": "00000000-0000-0000-0000-00000000003d",
@@ -4332,6 +4466,26 @@ export const responseExamples = {
       "code": "NOT_FOUND",
       "message": "公告不存在",
       "detail": null
+    }
+  },
+  "getCanvasPresence": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-00000000000a",
+      "server_version": 2,
+      "ttl_seconds": 90,
+      "items": [
+        {
+          "employee_id": "00000000-0000-0000-0000-000000000014",
+          "display_name": "张明",
+          "is_self": true,
+          "focused_node_id": "n1",
+          "locked_node_id": "n1",
+          "lock_acquired_at": "2026-12-16T10:00:00Z",
+          "base_version": 2,
+          "last_seen_at": "2026-12-16T10:00:00Z",
+          "expires_at": "2026-12-16T10:00:00Z"
+        }
+      ]
     }
   },
   "getCurrentSession": {
@@ -4944,7 +5098,12 @@ export const responseExamples = {
         "storage_quota_gb": 10,
         "max_concurrent_tasks": 5,
         "ai_monthly_token_quota": 5000000,
-        "ai_requests_per_user_per_minute": 10
+        "ai_requests_per_user_per_minute": 10,
+        "max_analysis_projects": 50,
+        "max_analysis_concurrent_runs": 6,
+        "max_analysis_schedules": 20,
+        "max_analysis_share_links": 20,
+        "analysis_history_retention_days": 90
       },
       "tenant_count": 2,
       "updated_at": "2026-12-04T12:00:00Z",
@@ -5313,6 +5472,29 @@ export const responseExamples = {
           "updated_by": "平台管理员"
         }
       ]
+    }
+  },
+  "getPublicAnalysisShare": {
+    "200": {
+      "share_link_id": "00000000-0000-0000-0000-000000000028",
+      "tenant_code": "demo",
+      "target_kind": "report_snapshot",
+      "title": "Q4 市场价格静态月报",
+      "target_version": 1,
+      "allow_embed": false,
+      "expires_at": "2026-12-23T10:00:00Z",
+      "view_count": 1,
+      "max_views": 100,
+      "generated_at": "2026-12-16T10:00:00Z",
+      "provenance_summary": {
+        "target_version": 1
+      },
+      "report_content_json": {
+        "type": "doc",
+        "content": []
+      },
+      "report_blocks": [],
+      "dashboard_widgets": []
     }
   },
   "getRole": {
@@ -5828,6 +6010,26 @@ export const responseExamples = {
       "id": "00000000-0000-0000-0000-000000000001"
     }
   },
+  "heartbeatCanvasPresence": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-00000000000a",
+      "server_version": 2,
+      "ttl_seconds": 90,
+      "items": [
+        {
+          "employee_id": "00000000-0000-0000-0000-000000000014",
+          "display_name": "张明",
+          "is_self": true,
+          "focused_node_id": "n1",
+          "locked_node_id": "n1",
+          "lock_acquired_at": "2026-12-16T10:00:00Z",
+          "base_version": 2,
+          "last_seen_at": "2026-12-16T10:00:00Z",
+          "expires_at": "2026-12-16T10:00:00Z"
+        }
+      ]
+    }
+  },
   "initMultipartUpload": {
     "201": {
       "session_id": "00000000-0000-4000-8000-000000000702",
@@ -6135,6 +6337,35 @@ export const responseExamples = {
     "200": {
       "items": [],
       "can_manage": true
+    }
+  },
+  "listAnalysisDeliverableReviews": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-00000000001e",
+          "project_id": null,
+          "target_kind": "canvas",
+          "target_id": "00000000-0000-0000-0000-00000000000a",
+          "target_version": 2,
+          "title": "华东价格分析",
+          "summary": "请复核门店均价口径",
+          "status": "pending",
+          "requester_employee_id": "00000000-0000-0000-0000-000000000014",
+          "requester_name": "张明",
+          "reviewer_employee_id": "00000000-0000-0000-0000-000000000015",
+          "reviewer_name": "李敏",
+          "decision_note": null,
+          "decided_by_employee_id": null,
+          "decided_by_name": null,
+          "decided_at": null,
+          "version": 1,
+          "can_decide": true,
+          "can_cancel": false,
+          "created_at": "2026-12-16T10:00:00Z",
+          "updated_at": "2026-12-16T10:00:00Z"
+        }
+      ]
     }
   },
   "listAnalysisExports": {
@@ -9489,6 +9720,53 @@ export const responseExamples = {
       "can_create": true
     }
   },
+  "listAnalysisShareLinkAccessLogs": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-000000000029",
+          "share_link_id": "00000000-0000-0000-0000-000000000028",
+          "outcome": "allowed",
+          "denied_reason": null,
+          "is_embed": false,
+          "client_ip_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "referer_origin": null,
+          "accessed_at": "2026-12-16T10:00:00Z"
+        }
+      ]
+    }
+  },
+  "listAnalysisShareLinks": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-000000000028",
+          "project_id": null,
+          "target_kind": "report_snapshot",
+          "target_id": "00000000-0000-0000-0000-000000000032",
+          "target_version": 1,
+          "title": "Q4 市场价格静态月报",
+          "token_prefix": "shr_a1b2",
+          "allow_embed": false,
+          "frame_ancestors": [],
+          "max_views": 100,
+          "view_count": 1,
+          "expires_at": "2026-12-23T10:00:00Z",
+          "revoked_at": null,
+          "revoke_reason": null,
+          "is_active": true,
+          "status": "active",
+          "creator_employee_id": "00000000-0000-0000-0000-000000000014",
+          "last_accessed_at": "2026-12-16T10:00:00Z",
+          "created_at": "2026-12-16T10:00:00Z",
+          "updated_at": "2026-12-16T10:00:00Z"
+        }
+      ],
+      "sharing_enabled": false,
+      "embed_enabled": false,
+      "max_ttl_days": 30
+    }
+  },
   "listAnalysisSubflows": {
     "200": {
       "items": [
@@ -10894,7 +11172,12 @@ export const responseExamples = {
             "storage_quota_gb": 10,
             "max_concurrent_tasks": 5,
             "ai_monthly_token_quota": 5000000,
-            "ai_requests_per_user_per_minute": 10
+            "ai_requests_per_user_per_minute": 10,
+            "max_analysis_projects": 50,
+            "max_analysis_concurrent_runs": 6,
+            "max_analysis_schedules": 20,
+            "max_analysis_share_links": 20,
+            "analysis_history_retention_days": 90
           },
           "tenant_count": 2,
           "updated_at": "2026-12-04T12:00:00Z"
@@ -12124,6 +12407,31 @@ export const responseExamples = {
       "candidate": true
     }
   },
+  "previewCanvasThreeWayMerge": {
+    "200": {
+      "canvas_id": "00000000-0000-0000-0000-00000000000a",
+      "base_version": 1,
+      "server_version": 2,
+      "can_auto_merge": true,
+      "conflicts": [],
+      "merged_name": "华东价格分析",
+      "merged_definition": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "merged_parameters": [],
+      "summary": {
+        "added_nodes": 1,
+        "updated_nodes": 0,
+        "removed_nodes": 0,
+        "added_edges": 0,
+        "updated_edges": 0,
+        "removed_edges": 0,
+        "conflict_count": 0
+      }
+    }
+  },
   "previewDataSourceConnection": {
     "200": {
       "ok": true,
@@ -12921,6 +13229,30 @@ export const responseExamples = {
       "finished_at": "2026-12-16T09:00:00Z",
       "created_at": "2026-12-16T09:00:00Z",
       "deduplicated": false
+    }
+  },
+  "revokeAnalysisShareLink": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000028",
+      "project_id": null,
+      "target_kind": "report_snapshot",
+      "target_id": "00000000-0000-0000-0000-000000000032",
+      "target_version": 1,
+      "title": "Q4 市场价格静态月报",
+      "token_prefix": "shr_a1b2",
+      "allow_embed": false,
+      "frame_ancestors": [],
+      "max_views": 100,
+      "view_count": 1,
+      "expires_at": "2026-12-23T10:00:00Z",
+      "revoked_at": null,
+      "revoke_reason": null,
+      "is_active": true,
+      "status": "active",
+      "creator_employee_id": "00000000-0000-0000-0000-000000000014",
+      "last_accessed_at": "2026-12-16T10:00:00Z",
+      "created_at": "2026-12-16T10:00:00Z",
+      "updated_at": "2026-12-16T10:00:00Z"
     }
   },
   "revokeAnnouncement": {
@@ -14713,7 +15045,12 @@ export const responseExamples = {
         "storage_quota_gb": 10,
         "max_concurrent_tasks": 5,
         "ai_monthly_token_quota": 5000000,
-        "ai_requests_per_user_per_minute": 10
+        "ai_requests_per_user_per_minute": 10,
+        "max_analysis_projects": 50,
+        "max_analysis_concurrent_runs": 6,
+        "max_analysis_schedules": 20,
+        "max_analysis_share_links": 20,
+        "analysis_history_retention_days": 90
       },
       "tenant_count": 2,
       "updated_at": "2026-12-04T12:00:00Z",
@@ -14772,7 +15109,12 @@ export const responseExamples = {
         "storage_quota_gb": 10,
         "max_concurrent_tasks": 5,
         "ai_monthly_token_quota": 5000000,
-        "ai_requests_per_user_per_minute": 10
+        "ai_requests_per_user_per_minute": 10,
+        "max_analysis_projects": 50,
+        "max_analysis_concurrent_runs": 6,
+        "max_analysis_schedules": 20,
+        "max_analysis_share_links": 20,
+        "analysis_history_retention_days": 90
       },
       "tenant_count": 2,
       "updated_at": "2026-12-04T12:00:00Z"
@@ -17051,6 +17393,10 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/exports", () => HttpResponse.json(responseExamples["createAnalysisExport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/merge-apply", () => HttpResponse.json(responseExamples["applyCanvasThreeWayMerge"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/merge-preview", () => HttpResponse.json(responseExamples["previewCanvasThreeWayMerge"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/presence", () => HttpResponse.json(responseExamples["getCanvasPresence"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/presence", () => HttpResponse.json(responseExamples["heartbeatCanvasPresence"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/proactive-insights", () => HttpResponse.json(responseExamples["getAnalysisProactiveInsights"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/proactive-insights", () => HttpResponse.json(responseExamples["generateAnalysisProactiveInsights"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/runs", () => HttpResponse.json(responseExamples["listAnalysisCanvasRuns"]["200"], { status: 200 })),
@@ -17069,6 +17415,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/reports/:report_id/publish", () => HttpResponse.json(responseExamples["publishAnalysisStaticReport"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reports/:report_id/render", () => HttpResponse.json(responseExamples["renderAnalysisDynamicReport"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots", () => HttpResponse.json(responseExamples["listAnalysisReportSnapshots"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reviews/:review_id/decision", () => HttpResponse.json(responseExamples["decideAnalysisDeliverableReview"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/rules/:rule_set_id/diff", () => HttpResponse.json(responseExamples["diffAnalysisRuleVersions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/rules/:rule_set_id/impact", () => HttpResponse.json(responseExamples["explainAnalysisRuleImpact"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/rules/:rule_set_id/versions", () => HttpResponse.json(responseExamples["publishAnalysisRuleVersion"]["200"], { status: 200 })),
@@ -17077,6 +17424,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/resume", () => HttpResponse.json(responseExamples["resumeAnalysisSchedule"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/schedules/:schedule_id/runs", () => HttpResponse.json(responseExamples["listAnalysisScheduleRuns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/schedules/:schedule_id/trigger", () => HttpResponse.json(responseExamples["triggerAnalysisSchedule"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/share-links/:share_link_id/access-logs", () => HttpResponse.json(responseExamples["listAnalysisShareLinkAccessLogs"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/share-links/:share_link_id/revoke", () => HttpResponse.json(responseExamples["revokeAnalysisShareLink"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/files/multipart/:session_id/abort", () => HttpResponse.json(responseExamples["abortMultipartUpload"]["200"], { status: 200 })),
@@ -17182,12 +17531,17 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["listAnalysisProjects"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["createAnalysisProject"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/quotas", () => HttpResponse.json(responseExamples["getAnalysisQuotas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["listAnalysisReports"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["createAnalysisReport"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reviews", () => HttpResponse.json(responseExamples["listAnalysisDeliverableReviews"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reviews", () => HttpResponse.json(responseExamples["createAnalysisDeliverableReview"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/rules", () => HttpResponse.json(responseExamples["listAnalysisRuleSets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/rules", () => HttpResponse.json(responseExamples["createAnalysisRuleSet"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/schedules", () => HttpResponse.json(responseExamples["listAnalysisSchedules"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/schedules", () => HttpResponse.json(responseExamples["createAnalysisSchedule"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/share-links", () => HttpResponse.json(responseExamples["listAnalysisShareLinks"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/share-links", () => HttpResponse.json(responseExamples["createAnalysisShareLink"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/subflows", () => HttpResponse.json(responseExamples["listAnalysisSubflows"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/subflows", () => HttpResponse.json(responseExamples["createAnalysisSubflow"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
@@ -17285,6 +17639,7 @@ export const handlers = [
   http.post("*/api/v1/me/announcements/:source/:version_id/dismiss", () => HttpResponse.json(responseExamples["dismissMyAnnouncementBanner"]["200"], { status: 200 })),
   http.post("*/api/v1/me/announcements/:source/:version_id/view", () => HttpResponse.json(responseExamples["recordMyAnnouncementView"]["200"], { status: 200 })),
   http.get("*/api/v1/me/announcements/:source/:version_id", () => HttpResponse.json(responseExamples["getMyAnnouncement"]["200"], { status: 200 })),
+  http.get("*/api/v1/public/analysis-shares/:tenant_code/:token", () => HttpResponse.json(responseExamples["getPublicAnalysisShare"]["200"], { status: 200 })),
   http.get("*/api/v1/me/tasks/:task_id", () => HttpResponse.json(responseExamples["getMyTask"]["200"], { status: 200 })),
   http.delete("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["deletePlatformAnnouncementDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/announcements/:announcement_id", () => HttpResponse.json(responseExamples["getPlatformAnnouncement"]["200"], { status: 200 })),
