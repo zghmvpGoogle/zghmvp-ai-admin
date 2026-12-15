@@ -7,7 +7,8 @@ import { responseExamples } from '@/api/generated/msw/handlers'
 import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
 import { analysisBinding } from '@/features/ai/analysis-context'
 import AnalysisChatPanel from '@/features/ai/components/AnalysisChatPanel'
-import { createWorkspace } from '@/features/canvas/model'
+import { describeSelection } from '@/features/canvas/assistant'
+import { createWorkspace, type Draft } from '@/features/canvas/model'
 import { catalogue } from '@/features/canvas/schema'
 import { ApiError } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
@@ -86,18 +87,49 @@ afterEach(() => {
   analysisBinding.setState({ tenant: null }, true)
 })
 
-function mountPanel(blocked: boolean) {
+function mountPanel(
+  blocked: boolean,
+  options?: {
+    dataset?: DatasetItem
+    datasets?: DatasetItem[]
+    plan?: Draft['plan']
+    selected?: string
+    canvasId?: string
+    context?: ReturnType<typeof describeSelection>
+  },
+) {
   const store = createWorkspace()
-  store.setState({ draftReady: true })
+  const activeDataset = options && 'dataset' in options ? options.dataset : dataset
+  const availableDatasets = options?.datasets ?? (activeDataset ? [activeDataset] : [dataset])
+  store.setState({
+    draftReady: true,
+    ...(options?.plan
+      ? {
+          current: {
+            plan: options.plan,
+            parameters: [],
+            selected: options.selected ?? options.plan.nodes.at(-1)?.id ?? '',
+          },
+        }
+      : {}),
+  })
   const editor = {
     store,
     specs,
-    dataset,
-    datasets: [dataset],
+    dataset: activeDataset,
+    datasets: availableDatasets,
     blocked,
     flush: vi.fn().mockResolvedValue(null),
   }
-  analysisBinding.setState({ tenant: 'tenant-1', canvasId: 'canvas-1', editor }, true)
+  analysisBinding.setState(
+    {
+      tenant: 'tenant-1',
+      canvasId: options && 'canvasId' in options ? options.canvasId : 'canvas-1',
+      editor,
+      context: options?.context,
+    },
+    true,
+  )
   const client = createAppQueryClient()
   render(
     <QueryClientProvider client={client}>
@@ -171,5 +203,178 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     await user.click(item)
     expect(input).toHaveValue('有哪些可用字段')
     expect(screen.queryByRole('listbox', { name: '快捷分析指令' })).toBeNull()
+  })
+
+  const marketDataset: DatasetItem = {
+    id: '42d8d8c6-f8ae-4130-91f9-0e41799841d5',
+    name: '门店市场采集表',
+    person_related: false,
+    kind: 'external',
+    group_by: ['brand', 'city'],
+    columns: { brand: 'dimension', city: 'dimension', price: 'measure' },
+    version: 1,
+    filterable: ['brand', 'city', 'price'],
+    can_edit: true,
+  }
+
+  it('非涉人外部表首维为品牌时，空对话示例与快捷指令均不引导按部门统计，直接提问也在发送前明确拒绝', async () => {
+    const user = userEvent.setup()
+    const { editor } = mountPanel(false, { dataset: marketDataset, datasets: [marketDataset] })
+
+    expect(screen.queryByRole('button', { name: /按部门/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '有哪些可用字段' })).toBeVisible()
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '/')
+    const menu = screen.getByRole('listbox', { name: '快捷分析指令' })
+    expect(within(menu).queryByRole('option', { name: /按部门/ })).toBeNull()
+    expect(within(menu).getByRole('option', { name: /\/起草SQL/ })).toBeVisible()
+    expect(within(menu).getByRole('option', { name: /\/字段/ })).toBeVisible()
+
+    await user.clear(input)
+    await user.type(input, '按部门统计数量并画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前数据集没有可确认的部门维度')
+    expect(editor.flush).not.toHaveBeenCalled()
+    expect(chatHooks.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('选中首维为品牌的非涉人外部表节点时，节点助手不推荐按部门统计提案', () => {
+    const marketPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: marketDataset.id } }],
+      edges: [],
+    }
+    const context = describeSelection({
+      current: { plan: marketPlan, parameters: [], selected: 'root' },
+      specs,
+      dataset: marketDataset,
+      port: 'output',
+      candidate: false,
+      running: false,
+      progress: [],
+    })
+    mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: marketPlan,
+      selected: 'root',
+      context,
+    })
+
+    const guide = screen.getByRole('region', { name: '当前节点助手' })
+    expect(within(guide).queryByRole('button', { name: /按部门/ })).toBeNull()
+  })
+
+  const departmentDatasetCases: Array<{
+    title: string
+    item: DatasetItem
+    expectedPrompt: string
+    expectedCommand: RegExp
+  }> = [
+    {
+      title: '员工数据集',
+      item: {
+        id: '42d8d8c6-f8ae-4130-91f9-0e41799841d6',
+        name: '在职员工',
+        person_related: true,
+        kind: 'employees',
+        group_by: ['department_name'],
+        columns: { department_name: 'dimension' },
+        version: 1,
+        filterable: [],
+        can_edit: true,
+      },
+      expectedPrompt: '按部门统计人数并画柱状图',
+      expectedCommand: /\/按部门统计人数/,
+    },
+    {
+      title: '部门数据集',
+      item: {
+        id: '42d8d8c6-f8ae-4130-91f9-0e41799841d7',
+        name: '组织部门',
+        person_related: false,
+        kind: 'departments',
+        group_by: ['name'],
+        columns: { name: 'dimension' },
+        version: 1,
+        filterable: [],
+        can_edit: true,
+      },
+      expectedPrompt: '按部门统计数量并画柱状图',
+      expectedCommand: /\/按部门统计数量/,
+    },
+    {
+      title: '涉人工号映射外表',
+      item: {
+        id: '42d8d8c6-f8ae-4130-91f9-0e41799841d8',
+        name: '员工绩效外表',
+        person_related: true,
+        kind: 'external',
+        group_by: ['department_name'],
+        columns: { score: 'measure', department_name: 'dimension' },
+        version: 1,
+        filterable: ['score'],
+        can_edit: true,
+      },
+      expectedPrompt: '按部门统计人数并画柱状图',
+      expectedCommand: /\/按部门统计人数/,
+    },
+  ]
+
+  it.each(departmentDatasetCases)(
+    '$title 保留按部门示例与快捷指令',
+    async ({ item, expectedPrompt, expectedCommand }) => {
+      const user = userEvent.setup()
+      mountPanel(false, { dataset: item, datasets: [item] })
+
+      expect(screen.getByRole('button', { name: expectedPrompt })).toBeVisible()
+      const input = screen.getByRole('textbox')
+      await user.type(input, '/')
+      const menu = screen.getByRole('listbox', { name: '快捷分析指令' })
+      expect(within(menu).getByRole('option', { name: expectedCommand })).toBeVisible()
+    },
+  )
+
+  it('纯文件画布不自动选到后台唯一无关数据集，也不附带该数据集发起提案', async () => {
+    const user = userEvent.setup()
+    const excelPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [
+        {
+          id: 'file',
+          type: 'excel',
+          config_version: 1,
+          config: { columns: { brand: 'dimension', price: 'measure' } },
+        },
+      ],
+      edges: [],
+    }
+    const { editor } = mountPanel(false, {
+      dataset: undefined,
+      datasets: [dataset],
+      plan: excelPlan,
+      selected: 'file',
+      canvasId: undefined,
+    })
+
+    expect(screen.queryByRole('button', { name: /按部门/ })).toBeNull()
+    const input = screen.getByRole('textbox')
+    await user.type(input, '/')
+    const menu = screen.getByRole('listbox', { name: '快捷分析指令' })
+    expect(within(menu).queryByRole('option', { name: /按部门/ })).toBeNull()
+
+    await user.clear(input)
+    await user.type(input, '按部门统计数量并画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage.mock.calls.length > 0 || screen.queryByRole('alert') !== null).toBe(true)
+    })
+    expect(editor.flush).not.toHaveBeenCalled()
+    if (chatHooks.sendMessage.mock.calls.length > 0) {
+      expect(chatHooks.sendMessage.mock.calls[0]?.[1]).toEqual({
+        body: { conversationId: 'conv-1', evidence: undefined, proposal: undefined },
+      })
+    }
   })
 })

@@ -1,12 +1,14 @@
 """操作前置条件、代码边界和分支约束。"""
 
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
-from app.ai.analysis import AssistantInput, parse_question
+from app.ai.analysis import AnalysisTurn, AssistantInput, Catalog, Dataset, parse_question
 from app.ai.proposal import DraftCode, ProposalBatch
+from app.core.errors import AppError
 from app.engine.analytics.plan import Edge
 from app.modules.analysis.proposal import Change, Vocabulary, base_digest, draft_changes, normalize, replay
 from app.modules.analysis.schemas import DraftContent, DraftNode, DraftPlan, ProposalBase
@@ -167,3 +169,141 @@ def test_anchored_branch_only_introduces_new_descendants() -> None:
     base.anchor = "result"
     with pytest.raises(ValueError, match="分支"):
         normalize(base, batch, VOCABULARY, branch=True)
+
+
+def test_department_summary_and_bar_enforce_primary_source_and_confirmed_field() -> None:
+    primary = uuid4()
+    other = uuid4()
+    graph = DraftPlan(
+        schema_version=2,
+        nodes=[
+            DraftNode(id="root", type="dataset", config_version=1, config={"dataset_id": str(primary)}),
+            DraftNode(id="other", type="dataset", config_version=1, config={"dataset_id": str(other)}),
+            DraftNode(
+                id="existing",
+                type="aggregate",
+                config_version=1,
+                config={"groups": ["department_name"], "measures": [{"op": "count", "alias": "total"}]},
+            ),
+        ],
+        edges=[
+            Edge(
+                id="old_link",
+                source="other",
+                target="existing",
+                source_port="output",
+                target_port="main",
+                ordinal=0,
+            )
+        ],
+    )
+    base = ProposalBase(
+        turn_id=uuid4(),
+        workspace_id=uuid4(),
+        revision=uuid4(),
+        dataset_id=primary,
+        anchor="root",
+        anchor_port="output",
+        draft=DraftContent(definition=graph, dataset_versions={primary: 1, other: 1}),
+    )
+    catalog = Catalog(
+        datasets=(
+            Dataset(code="D1", columns={"F1": "measure", "F2": "dimension"}, protected=True, roots=("N1",)),
+            Dataset(code="D2", columns={"F1": "dimension"}, protected=False, roots=("N2",)),
+        ),
+        types=("aggregate", "chart"),
+        nodes={"N1": "dataset", "N2": "dataset", "N3": "aggregate"},
+        edges=(("N2", "N3"),),
+    )
+    # 缺少确认部门代号时拒绝生成模型指令；有确认代号时仅下发纯代号白名单，不猜首维。
+    unconfirmed = AnalysisTurn("bar", catalog, None, AsyncMock(), retry_limit=0)
+    with pytest.raises(AppError, match="没有可确认的部门维度"):
+        unconfirmed.tool_instruction()
+    confirmed = AnalysisTurn("bar", catalog, None, AsyncMock(), retry_limit=0, department_field="F2")
+    instruction = confirmed.tool_instruction()
+    assert "D1.F2" in instruction
+    assert "首个 dimension" not in instruction
+    assert "department_name" not in instruction
+
+    vocab = Vocabulary(
+        {
+            "F1": "score",
+            "F2": "department_name",
+            "D1.F1": "score",
+            "D1.F2": "department_name",
+            "D2.F1": "department_name",
+            "M1": "total",
+        },
+        {},
+        True,
+        department_ref="F2",
+        primary_protected=True,
+    )
+
+    def make_batch(
+        *,
+        group: str = "D1.F2",
+        operation: str = "distinct_person",
+        column: str | None = None,
+        agg_source: str = "N1",
+        bar_axis: str | None = None,
+        bar_source: str = "N4",
+    ) -> ProposalBatch:
+        agg_cfg: dict[str, object] = {"type": "aggregate", "groups": [group], "operation": operation}
+        if column is not None:
+            agg_cfg["column"] = column
+        ops: list[dict[str, object]] = [
+            {"op": "add_node", "node": "N4", "config": agg_cfg},
+            {"op": "add_edge", "source": agg_source, "target": "N4"},
+        ]
+        if bar_axis is not None:
+            ops.extend(
+                [
+                    {
+                        "op": "add_node",
+                        "node": "N5",
+                        "config": {"type": "chart", "chart_type": "bar", "axis": bar_axis, "measures": ["M1"]},
+                    },
+                    {"op": "add_edge", "source": bar_source, "target": "N5"},
+                ]
+            )
+        return ProposalBatch.model_validate({"operations": ops})
+
+    valid_bar = make_batch(bar_axis="D1.F2")
+    replayed = replay(graph, normalize(base, valid_bar, vocab, branch=False, intent="bar"))
+    assert replayed.nodes[3].config["groups"] == ["department_name"]
+    assert replayed.nodes[4].config["axis"] == "department_name"
+
+    # 拒绝：无确认部门语义、误用 F1、跨来源 D2.F1、连到非主来源 N2、保护状态不符或带度量列。
+    no_dept_vocab = Vocabulary(vocab.columns, {}, False, department_ref=None, primary_protected=False)
+    with pytest.raises(ValueError, match="没有可确认的部门维度"):
+        normalize(base, valid_bar, no_dept_vocab, branch=False, intent="bar")
+
+    for bad_batch in (
+        make_batch(group="F1"),
+        make_batch(group="D2.F1"),
+        make_batch(agg_source="N2"),
+        make_batch(operation="count"),
+        make_batch(column="F1"),
+    ):
+        with pytest.raises(ValueError, match=r"部门|主来源"):
+            normalize(base, bad_batch, vocab, branch=False, intent="summary")
+
+    # 拒绝：柱图横轴错字段，或正确部门汇总孤立而柱图实际接向已有旧汇总 N3 / 源节点 N1。
+    for bad_bar, pattern in (
+        (make_batch(bar_axis="D2.F1"), "横轴"),
+        (make_batch(bar_axis="D1.F2", bar_source="N3"), "柱状图"),
+        (make_batch(bar_axis="D1.F2", bar_source="N1"), "柱状图"),
+    ):
+        with pytest.raises(ValueError, match=pattern):
+            normalize(base, bad_bar, vocab, branch=False, intent="bar")
+
+    # D1 本身非涉人、仅 D2 涉人时，D1 的按部门统计必须按 D1 自身使用 count 而非 distinct_person。
+    mixed_non_person_d1 = Vocabulary(vocab.columns, {}, True, department_ref="F2", primary_protected=False)
+    with pytest.raises(ValueError, match="统计方式"):
+        normalize(base, make_batch(operation="distinct_person"), mixed_non_person_d1, branch=False, intent="summary")
+    allowed_count = replay(
+        graph,
+        normalize(base, make_batch(operation="count"), mixed_non_person_d1, branch=False, intent="summary"),
+    )
+    assert allowed_count.nodes[3].config["measures"] == [{"op": "count", "column": None, "alias": "total"}]

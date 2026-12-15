@@ -3,8 +3,16 @@ import type { CanvasItem, NodeStatus, Plan } from '@/api/generated/model'
 import { nodeDisplayName, type Step } from './model'
 import type { Catalogue } from './schema'
 
+interface CanvasEntryNotice {
+  message: string
+  actionLabel?: string
+  onAction?: () => void
+  onDismiss: () => void
+}
+
 interface CanvasBannersProps {
   executionWarning?: string
+  entryNotice?: CanvasEntryNotice
   conflict: boolean
   draftError: string
   draftConflictError: boolean
@@ -34,6 +42,7 @@ interface CanvasBannersProps {
 
 export function CanvasBanners({
   executionWarning,
+  entryNotice,
   conflict,
   draftError,
   draftConflictError,
@@ -63,6 +72,7 @@ export function CanvasBanners({
   const showDraftUnavailable = draftUnavailable && draftReady && !corruptedMessage
   const hasAlerts = Boolean(
     executionWarning ||
+    entryNotice ||
     conflict ||
     draftError ||
     validationError ||
@@ -84,6 +94,28 @@ export function CanvasBanners({
         <p role="alert" className="rounded-sm bg-warning-soft px-2.5 py-1 text-warning-soft-foreground">
           {executionWarning}
         </p>
+      )}
+      {entryNotice && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-sm bg-accent-soft px-2.5 py-1 text-accent-soft-foreground"
+        >
+          <span>{entryNotice.message}</span>
+          {entryNotice.actionLabel && entryNotice.onAction && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              isDisabled={busy}
+              onPress={entryNotice.onAction}
+            >
+              {entryNotice.actionLabel}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onPress={entryNotice.onDismiss}>
+            知道了
+          </Button>
+        </div>
       )}
       {(conflict || draftError || validationError) && (
         <div

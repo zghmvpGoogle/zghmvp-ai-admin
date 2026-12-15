@@ -37,6 +37,18 @@ export function indexResults(result: AnalysisResult): Results {
 
 type Versions = DraftContent['dataset_versions']
 
+function didDatasetVersionsChange(prev: Versions | undefined, next: Versions | undefined): boolean {
+  if (!prev) return false
+  const prevEntries = Object.entries(prev)
+  if (prevEntries.length === 0) return false
+  // 此前存在数据库依赖，但当前被撤权或目录不可用，必须中止在途运行并清理旧结果。
+  if (!next) return true
+  const nextKeys = Object.keys(next)
+  // 当前画布已无数据库依赖（如切到纯文件或空白画布），不算服务端版本更新。
+  if (nextKeys.length === 0) return false
+  return prevEntries.length !== nextKeys.length || prevEntries.some(([id, version]) => next[id] !== version)
+}
+
 export function contentOf(current: Draft, versions: Versions, saved?: CanvasItem): DraftContent {
   const { plan, parameters } = current
   const selected: Versions = {}
@@ -562,14 +574,14 @@ export function useDraftSession(
     store,
   ])
 
-  const prevVersionsKeyRef = useRef(versionsKey)
+  const prevVersionsRef = useRef<Versions | undefined>(versions)
   const prevExecuteRef = useRef(execute)
   useLayoutEffect(() => {
-    const prevKey = prevVersionsKeyRef.current
+    const prevVersions = prevVersionsRef.current
     const prevExecute = prevExecuteRef.current
-    prevVersionsKeyRef.current = versionsKey
+    prevVersionsRef.current = versionsRef.current
     prevExecuteRef.current = execute
-    const versionsChanged = prevKey !== '' && versionsKey !== prevKey
+    const versionsChanged = didDatasetVersionsChange(prevVersions, versionsRef.current)
     const executeChanged = prevExecute !== execute
     if (!versionsChanged && !executeChanged) return
     if (versionsChanged) onVersionsChanged()

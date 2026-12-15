@@ -48,7 +48,15 @@ afterEach(async () => {
   sessionManager.store.getState().reset()
 })
 
-function mount(initialCanvasId?: string, execute = false) {
+function mount(
+  initialCanvasId?: string,
+  execute = false,
+  {
+    datasetRead = true,
+    initialDatasetId,
+    autoRun = false,
+  }: { datasetRead?: boolean; initialDatasetId?: string; autoRun?: boolean } = {},
+) {
   const tenant = { tenant_id: '00000000-0000-4000-8000-000000000101', name: '样本', code: 'alpha' }
   const state = sessionManager.store.getState()
   state.setAccessToken('test-token', 600, Date.now(), {
@@ -65,7 +73,7 @@ function mount(initialCanvasId?: string, execute = false) {
     permissions: [
       'analysis:canvas:read',
       'analysis:canvas:manage',
-      'analysis:dataset:read',
+      ...(datasetRead ? ['analysis:dataset:read'] : []),
       ...(execute ? ['analysis:canvas:execute'] : []),
     ],
   }
@@ -95,6 +103,8 @@ function mount(initialCanvasId?: string, execute = false) {
     return (
       <CanvasPage
         initialCanvasId={id}
+        initialDatasetId={initialDatasetId}
+        autoRun={autoRun}
         onCanvasChange={(next) => {
           onCanvasChange(next)
           setId(next)
@@ -119,7 +129,7 @@ function mount(initialCanvasId?: string, execute = false) {
   }
 }
 
-async function pendingExcelRun(candidate = false) {
+async function pendingExcelRun(candidate = false, { datasetRead = true } = {}) {
   const dataset = {
     id: crypto.randomUUID(),
     name: '区域模板',
@@ -145,8 +155,15 @@ async function pendingExcelRun(candidate = false) {
     edges: [{ id: 'edge', source: 'file', source_port: 'output', target: 'filtered', target_port: 'main', ordinal: 0 }],
   }
   const parameters = [{ name: 'region', kind: 'dimension' }]
+  const datasetsRequested = vi.fn()
   server.use(
-    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [dataset], can_manage: true })),
+    http.get('*/api/v1/tenant/analysis/datasets', () => {
+      datasetsRequested()
+      if (!datasetRead) {
+        return HttpResponse.json({ code: 'PERMISSION_DENIED', message: '无权读取目录', detail: null }, { status: 403 })
+      }
+      return HttpResponse.json({ items: [dataset], can_manage: true })
+    }),
     http.get('*/api/v1/tenant/analysis/canvases/:id', () =>
       HttpResponse.json({ ...canvas, definition, parameters, is_recipe: true }),
     ),
@@ -209,7 +226,7 @@ async function pendingExcelRun(candidate = false) {
       headers: { 'Content-Type': 'application/x-ndjson' },
     }),
   )
-  const { user, route } = mount(candidate ? undefined : canvas.id, true)
+  const { user, route } = mount(candidate ? undefined : canvas.id, true, { datasetRead })
   const run = await screen.findByRole('button', { name: candidate ? '预览节点' : '运行画布' })
   await waitFor(() => {
     expect(run).toBeEnabled()
@@ -231,6 +248,7 @@ async function pendingExcelRun(candidate = false) {
     route,
     prepare,
     prepared,
+    datasetsRequested,
     finish: async () => {
       await act(async () => {
         resume()
@@ -284,6 +302,225 @@ it.each([false, true])('Excel 预检期间路由切走再返回也不提交旧�
   await finish()
   expect(stream).not.toHaveBeenCalled()
   expect(screen.getByText('画布或参数已更改，请重新发起运行。')).toBeVisible()
+})
+
+it.each([false, true])('无数据集目录读取权限时纯 Excel 画布仍可执行并展示结果（候选 %s）', async (candidate) => {
+  const { stream, prepared, datasetsRequested, finish } = await pendingExcelRun(candidate, { datasetRead: false })
+  await finish()
+  expect(await within(screen.getByRole('region', { name: '节点结果' })).findByText('华东')).toBeVisible()
+  expect(datasetsRequested).not.toHaveBeenCalled()
+  expect(stream).toHaveBeenCalledOnce()
+  const [path, request] = stream.mock.calls[0] ?? []
+  expect(path).toBe(
+    candidate ? '/api/v1/tenant/analysis/draft/preview' : `/api/v1/tenant/analysis/canvases/${canvas.id}/execute`,
+  )
+  if (typeof request?.body !== 'string') throw new Error('缺少运行请求体')
+  expect(JSON.parse(request.body)).toMatchObject({
+    ...prepared,
+    ...(candidate
+      ? { node_id: 'filtered', port: 'output', values: { region: '华东' }, dataset_versions: {} }
+      : { parameters: { region: '华东' } }),
+  })
+  if (candidate) {
+    expect(screen.getByRole('button', { name: '预览当前节点' })).toBeEnabled()
+  }
+})
+
+const mixedDatabaseDefinition = {
+  schema_version: 2,
+  nodes: [
+    { id: 'file', type: 'excel', config_version: 1, config: { columns: { region: 'dimension' } } },
+    { id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: sampleDataset.id } },
+    {
+      id: 'filtered',
+      type: 'filter',
+      config_version: 1,
+      config: { column: 'department_name', op: 'eq', value: '研发部' },
+    },
+  ],
+  edges: [{ id: 'e1', source: 'root', source_port: 'output', target: 'filtered', target_port: 'main', ordinal: 0 }],
+}
+
+it.each([false, true])('无数据集目录读取权限且包含真实数据库依赖时仍阻断运行与预览（候选 %s）', async (candidate) => {
+  const datasetsRequested = vi.fn()
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => {
+      datasetsRequested()
+      return HttpResponse.json({ code: 'PERMISSION_DENIED', message: '无权读取目录', detail: null }, { status: 403 })
+    }),
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () =>
+      HttpResponse.json({ ...canvas, definition: mixedDatabaseDefinition, parameters: [], can_edit: true }),
+    ),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        ...responseExamples.getAnalysisDraft['200'],
+        draft: candidate
+          ? {
+              definition: mixedDatabaseDefinition,
+              parameters: [],
+              dataset_versions: { [sampleDataset.id]: sampleDataset.version },
+            }
+          : null,
+      }),
+    ),
+  )
+  const stream = vi.spyOn(sessionManager, 'apiStreamFetch')
+
+  mount(candidate ? undefined : canvas.id, true, { datasetRead: false })
+  if (candidate) {
+    expect(await screen.findByText('已恢复个人草稿')).toBeVisible()
+  } else {
+    expect(await screen.findByRole('heading', { name: canvas.name })).toBeVisible()
+  }
+  const previewButton = await screen.findByRole('button', { name: '预览节点' })
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '画布与配方' })).toBeEnabled()
+  })
+  expect(previewButton).toBeDisabled()
+  expect(screen.getByRole('button', { name: '运行画布' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '预览当前节点' })).toBeNull()
+  expect(datasetsRequested).not.toHaveBeenCalled()
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('已获目录缓存后撤销数据集读权时，混合画布不得复用旧缓存并立即阻断运行与预览', async () => {
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () =>
+      HttpResponse.json({ ...canvas, definition: mixedDatabaseDefinition, parameters: [], can_edit: true }),
+    ),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+
+  mount(canvas.id, true)
+  const runButton = await screen.findByRole('button', { name: '运行画布' })
+  const previewButton = await screen.findByRole('button', { name: '预览节点' })
+  await waitFor(() => {
+    expect(runButton).toBeEnabled()
+    expect(previewButton).toBeEnabled()
+  })
+
+  const current = sessionManager.store.getState().session
+  if (!current) throw new Error('缺少当前会话')
+  act(() => {
+    sessionManager.store.getState().setSession({
+      ...current,
+      permissions: ['analysis:canvas:read', 'analysis:canvas:manage', 'analysis:canvas:execute'],
+    })
+  })
+
+  await waitFor(() => {
+    expect(runButton).toBeDisabled()
+    expect(previewButton).toBeDisabled()
+  })
+})
+
+it('携带 initialDatasetId 进入已有未保存新建草稿的画布时，明确提示保留草稿并允许一键追加', async () => {
+  const existing = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000601',
+    name: '已有草稿表',
+  }
+  const incoming = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000602',
+    name: '新选市场表',
+  }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [existing, incoming], can_manage: true }),
+    ),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        ...unavailable,
+        unavailable: false,
+        draft: {
+          definition: {
+            schema_version: 2,
+            nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: existing.id } }],
+            edges: [],
+          },
+          dataset_versions: { [existing.id]: 1 },
+          parameters: [],
+        },
+      }),
+    ),
+  )
+
+  const { user } = mount(undefined, true, { initialDatasetId: incoming.id })
+  expect(await screen.findByText(/已保留未保存的新建画布草稿，未自动替换为所选数据集「新选市场表」/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '添加到当前画布' }))
+  await waitFor(() => {
+    expect(screen.queryByText(/未自动替换为所选数据集/)).toBeNull()
+  })
+  expect(screen.getAllByText('新选市场表').length).toBeGreaterThan(0)
+})
+
+it('主页 autoRun 打开存在未保存个人草稿的画布时，暂停自动运行并明确提示原因', async () => {
+  const stream = vi.spyOn(sessionManager, 'apiStreamFetch')
+  const draftDefinition = {
+    schema_version: 2,
+    nodes: [
+      { id: 'excel', type: 'excel', config_version: 1, config: { columns: { brand: 'dimension', price: 'measure' } } },
+    ],
+    edges: [],
+  }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () =>
+      HttpResponse.json({ ...canvas, definition: mixedDatabaseDefinition, parameters: [], can_edit: true }),
+    ),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        ...unavailable,
+        unavailable: false,
+        conflict: false,
+        draft: {
+          version: canvas.version,
+          definition: draftDefinition,
+          dataset_versions: {},
+          parameters: [],
+        },
+      }),
+    ),
+  )
+
+  mount(canvas.id, true, { autoRun: true })
+  expect(await screen.findByText(/检测到未保存的个人草稿，已暂停主页触发的自动运行/)).toBeVisible()
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('主页 autoRun 打开存在版本冲突草稿的画布时，展示冲突横幅并禁止自动运行', async () => {
+  const stream = vi.spyOn(sessionManager, 'apiStreamFetch')
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get('*/api/v1/tenant/analysis/canvases/:id', () =>
+      HttpResponse.json({ ...canvas, version: 2, definition: mixedDatabaseDefinition, parameters: [], can_edit: true }),
+    ),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        ...unavailable,
+        unavailable: false,
+        conflict: true,
+        draft: {
+          version: 1,
+          definition: mixedDatabaseDefinition,
+          dataset_versions: { [sampleDataset.id]: sampleDataset.version },
+          parameters: [],
+        },
+      }),
+    ),
+  )
+
+  mount(canvas.id, true, { autoRun: true })
+  expect(await screen.findByText(/正式画布或数据集已更新。已保留原草稿，不能覆盖新版本。/)).toBeVisible()
+  expect(stream).not.toHaveBeenCalled()
 })
 
 it('选中涉人入口仍可拖入筛选，草稿保留落点和空配置，双击仅可补连非涉人入口', async () => {

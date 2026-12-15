@@ -1,4 +1,4 @@
-import type { NodeResult, NodeStatus } from '@/api/generated/model'
+import type { DatasetItem, NodeResult, NodeStatus } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
 import { incoming, issueMessage, nodeDisplayName, safeAncestors, type Draft, type Issue, type Step } from './model'
 import type { Catalogue } from './schema'
@@ -13,6 +13,7 @@ type Output = Pick<
 interface Selection {
   current: Draft
   specs: Catalogue
+  dataset?: DatasetItem
   port?: string
   problem?: Issue
   running: boolean
@@ -34,6 +35,24 @@ export interface AssistantContext {
   failedNode?: string
   approved: boolean
   started?: number
+}
+
+/** 仅内置员工、部门及系统绑定的涉人工号映射表具备可确认的部门维度；非涉人外表不得猜首维为部门。 */
+export function hasConfirmedDepartmentDimension(dataset?: DatasetItem): boolean {
+  if (!dataset) return false
+  return dataset.kind === 'employees' || dataset.kind === 'departments' || dataset.person_related
+}
+
+export function isDepartmentProposalQuestion(question: string): boolean {
+  const normalized = question
+    .normalize('NFKC')
+    .replace(/\s+/g, '')
+    .replace(/[?。!.！]+$/u, '')
+    .replace(/^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?/, '')
+    .replace(/^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?/, '')
+  return /^按部门(?:分组)?(?:统计|汇总)(?:人数|数量|记录数)(?:,?(?:并|再|然后|并用)?(?:画|绘制|生成|做)?(?:一张|个)?柱状图(?:展示)?)?$/.test(
+    normalized,
+  )
 }
 
 function explain(node: Step, description: string) {
@@ -139,7 +158,12 @@ export function describeSelection(selection: Selection): AssistantContext | unde
       proposal: node.config.chart_type === 'bar' ? '改为折线图' : undefined,
     }
   if (node.type === 'dataset')
-    return { ...context, diagnosis, next: '先分组汇总，再比较各组指标。', proposal: '按部门统计数量并画柱状图' }
+    return {
+      ...context,
+      diagnosis,
+      next: '先分组汇总，再比较各组指标。',
+      proposal: hasConfirmedDepartmentDimension(selection.dataset) ? '按部门统计数量并画柱状图' : undefined,
+    }
   return {
     ...context,
     diagnosis,

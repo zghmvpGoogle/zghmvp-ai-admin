@@ -67,6 +67,16 @@ def _conflict() -> AppError:
     return AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "提案与当前草稿或权限不符，请重新提问")
 
 
+def _confirmed_department_column(definition: dto.DatasetDefinition) -> str | None:
+    if definition.kind == "employees":
+        return "department_name"
+    if definition.kind == "departments":
+        return "name"
+    if definition.external and definition.external.person_related:
+        return "department_name"
+    return None
+
+
 async def proposal_input(
     ctx: TenantContext, db: AsyncSession, canvas_id: UUID | None, base: dto.ProposalBase, *, lock: bool = False
 ) -> tuple[Catalog, str | None, proposal.Vocabulary]:
@@ -105,6 +115,7 @@ async def proposal_input(
         for node in plan.nodes:
             if isinstance(node, DatasetNode):
                 roots[node.config.dataset_id].append(refs[node.id])
+    department_ref: str | None = None
     for index, key in enumerate([base.dataset_id, *sorted(versions.keys() - {base.dataset_id})], 1):
         row = await db.get(AnalysisDataset, key)
         if not row or row.version != versions[key]:
@@ -119,6 +130,9 @@ async def proposal_input(
         columns.update({f"{code}.{ref}": name for ref, name in names.items()})
         if index == 1:
             columns.update(names)
+            dept_column = _confirmed_department_column(definition)
+            if dept_column is not None:
+                department_ref = next((ref for ref, name in names.items() if name == dept_column), None)
         datasets.append(
             Dataset(
                 code=code,
@@ -142,7 +156,13 @@ async def proposal_input(
     return (
         catalog,
         refs.get(base.anchor or ""),
-        proposal.Vocabulary(columns, parameters, any(d.protected for d in datasets)),
+        proposal.Vocabulary(
+            columns,
+            parameters,
+            any(d.protected for d in datasets),
+            department_ref=department_ref,
+            primary_protected=datasets[0].protected,
+        ),
     )
 
 
@@ -291,7 +311,7 @@ async def prepare_proposal(
             validation.require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
         changes = proposal.draft_changes(base, turn.batch, turn.node_input, turn.input_names)
     elif isinstance(turn.batch, ProposalBatch):
-        changes = proposal.normalize(base, turn.batch, vocabulary, branch=turn.intent == "branch")
+        changes = proposal.normalize(base, turn.batch, vocabulary, branch=turn.intent == "branch", intent=turn.intent)
     else:
         raise _conflict()
     return await infer(ctx, db, base, changes, vocabulary, box, settings)

@@ -97,6 +97,9 @@ interface CanvasPageProps {
   onCanvasChange: (id?: string) => void
 }
 
+const EMPTY_DATASETS: DatasetItem[] = []
+const EMPTY_VERSIONS: Record<string, number> = {}
+
 function SourceEntryIcon({ entry }: { entry: Step }) {
   if (entry.type === 'excel')
     return <FileSpreadsheet size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
@@ -116,6 +119,7 @@ export function CanvasPage({
   const tenant = session?.tenant?.tenant_id ?? null
   const can = (code: string) => hasPermission(session?.permissions, code)
   const canRead = can('analysis:canvas:read')
+  const canReadDatasets = can('analysis:dataset:read')
   const manage = can('analysis:canvas:manage')
   const execute = can('analysis:canvas:execute')
   const author = can('analysis:python:author')
@@ -147,10 +151,13 @@ export function CanvasPage({
   const query = useListAnalysisDatasets({
     query: {
       queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
-      enabled: !!tenant && can('analysis:dataset:read'),
+      enabled: !!tenant && canReadDatasets,
     },
   })
-  const datasets = useMemo(() => (query.data?.status === 200 ? query.data.data.items : []), [query.data])
+  const datasets = useMemo(
+    () => (canReadDatasets && query.data?.status === 200 ? query.data.data.items : EMPTY_DATASETS),
+    [canReadDatasets, query.data],
+  )
 
   const types = useListAnalysisNodeTypes({
     query: {
@@ -166,6 +173,7 @@ export function CanvasPage({
   const [store] = useState(createWorkspace)
   const [fitRequest, requestFit] = useState(0)
   const [collapsed, collapse] = useState(false)
+  const [dismissedEntryNotice, setDismissedEntryNotice] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('props')
   const [dockAutoExpand, setDockAutoExpand] = useState(0)
@@ -320,14 +328,19 @@ export function CanvasPage({
 
   const catalogueVersions = useMemo(
     () =>
-      query.data?.status === 200 ? Object.fromEntries(query.data.data.items.map((d) => [d.id, d.version])) : undefined,
-    [query.data],
+      canReadDatasets && query.data?.status === 200
+        ? Object.fromEntries(query.data.data.items.map((d) => [d.id, d.version]))
+        : undefined,
+    [canReadDatasets, query.data],
   )
-  const versions = roots.every(
-    (n) => n.type !== 'dataset' || !n.config.dataset_id || catalogueVersions?.[n.config.dataset_id] !== undefined,
-  )
-    ? catalogueVersions
-    : undefined
+  const hasDatasetDependency = roots.some((n) => n.type === 'dataset' && Boolean(n.config.dataset_id))
+  const versions = !hasDatasetDependency
+    ? EMPTY_VERSIONS
+    : roots.every(
+          (n) => n.type !== 'dataset' || !n.config.dataset_id || catalogueVersions?.[n.config.dataset_id] !== undefined,
+        )
+      ? catalogueVersions
+      : undefined
 
   const action = useMutation({
     onError: (error) => {
@@ -448,6 +461,7 @@ export function CanvasPage({
         ? describeSelection({
             current,
             specs,
+            dataset,
             port,
             problem: selectedProblem,
             candidate: isCandidateContext,
@@ -468,6 +482,7 @@ export function CanvasPage({
       ready,
       current,
       specs,
+      dataset,
       port,
       selectedProblem,
       isCandidateContext,
@@ -1168,7 +1183,7 @@ export function CanvasPage({
           })}
         </div>
       )}
-      {query.isError ? (
+      {canReadDatasets && query.isError ? (
         <p role="alert" className="text-xs text-danger">
           数据集加载失败
         </p>
@@ -1177,6 +1192,84 @@ export function CanvasPage({
       )}
     </div>
   )
+
+  const entryNotice = (() => {
+    if (!draftReady || corruptedMessage || conflict || draftError || busy) return undefined
+    if (!effectiveCanvasId && initialDatasetId && plan.nodes.length > 0) {
+      const noticeKey = `seed:${initialDatasetId}`
+      const alreadyIncluded = plan.nodes.some((n) => n.type === 'dataset' && n.config.dataset_id === initialDatasetId)
+      if (!alreadyIncluded && dismissedEntryNotice !== noticeKey && !(canReadDatasets && query.isPending)) {
+        const matched = datasets.find((d) => d.id === initialDatasetId)
+        const canAddMatched = Boolean(
+          matched && editable && source?.can_add && plan.nodes.length < 64 && (!matched.person_related || !hasPerson),
+        )
+        return {
+          message: matched
+            ? `已保留未保存的新建画布草稿，未自动替换为所选数据集「${matched.name}」。`
+            : '已保留未保存的新建画布草稿，未自动载入所选数据集。',
+          actionLabel: canAddMatched ? '添加到当前画布' : undefined,
+          onAction:
+            canAddMatched && matched && source
+              ? () => {
+                  add(source, undefined, matched)
+                }
+              : undefined,
+          onDismiss: () => {
+            setDismissedEntryNotice(noticeKey)
+          },
+        }
+      }
+    }
+    if (
+      autoRun &&
+      effectiveCanvasId &&
+      saved?.id === effectiveCanvasId &&
+      !execution.running &&
+      !execution.cancelling &&
+      !lastRun &&
+      !modal &&
+      !(hasDatasetDependency && canReadDatasets && query.isPending)
+    ) {
+      const noticeKey = `autorun:${effectiveCanvasId}`
+      if (dismissedEntryNotice === noticeKey) return undefined
+      if (!execute) {
+        return {
+          message: '已从主页打开画布，但当前账号缺少分析执行权限，未能自动运行。',
+          onDismiss: () => {
+            setDismissedEntryNotice(noticeKey)
+          },
+        }
+      }
+      if (dirty) {
+        return {
+          message: '检测到未保存的个人草稿，已暂停主页触发的自动运行，避免覆盖草稿修改。',
+          actionLabel: !blocked ? '运行当前草稿' : undefined,
+          onAction: !blocked
+            ? () => {
+                preview()
+              }
+            : undefined,
+          onDismiss: () => {
+            setDismissedEntryNotice(noticeKey)
+          },
+        }
+      }
+      if (blocked) {
+        const reason =
+          hint ??
+          (!versions && hasDatasetDependency
+            ? '缺少数据集读取权限或依赖数据集不可用。'
+            : (runDisabledReason ?? '请检查节点配置与依赖条件。'))
+        return {
+          message: `暂不满足自动运行条件，已暂停主页触发的自动运行：${reason}`,
+          onDismiss: () => {
+            setDismissedEntryNotice(noticeKey)
+          },
+        }
+      }
+    }
+    return undefined
+  })()
 
   return (
     <div ref={observeWidth} className="flex h-[calc(100dvh-52px)] min-h-[540px] min-w-0 flex-col bg-surface text-sm">
@@ -1256,6 +1349,7 @@ export function CanvasPage({
 
       <CanvasBanners
         executionWarning={execution.warning}
+        entryNotice={entryNotice}
         conflict={conflict}
         draftError={draftError}
         draftConflictError={draftConflictError}
