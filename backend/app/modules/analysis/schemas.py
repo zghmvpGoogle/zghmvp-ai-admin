@@ -537,6 +537,16 @@ class Run(CanvasVersion):
     node_id: Identifier | None = None
     port: Identifier | None = None
     parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
+    expected_dataset_versions: dict[UUID, Annotated[int, Field(ge=1, strict=True)]] | None = Field(
+        default=None,
+        max_length=64,
+        description="可选：校验上游数据集版本，变更时返回 409 OBJECT_VERSION_CONFLICT 提示刷新重跑",
+    )
+    expected_input_versions: dict[UUID, Annotated[int, Field(ge=1, strict=True)]] | None = Field(
+        default=None,
+        max_length=64,
+        description="可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT",
+    )
 
 
 ExecutionMode = Literal["full", "sample_preview", "schema_only"]
@@ -852,3 +862,61 @@ class FileBatchChange(Strict):
     batch_no: int
     row_count: int
     total_rows: int
+
+
+class AnalysisNodeCommentCreate(Strict):
+    """发表画布节点协作评论请求体。"""
+
+    node_id: Identifier
+    body: Annotated[str, Field(min_length=1, max_length=2000)]
+
+    @field_validator("body")
+    @classmethod
+    def _strip_body(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("评论内容不能为空")
+        return clean
+
+
+class AnalysisNodeCommentUpdate(Strict):
+    """更新节点评论解决状态请求体。"""
+
+    resolved: bool
+
+
+class AnalysisNodeCommentItem(Strict):
+    """画布节点评论条目（仅面向当前已授权可读画布的成员返回）。"""
+
+    id: UUID
+    canvas_id: UUID
+    node_id: Identifier
+    author_employee_id: UUID
+    author_name: str
+    body: str
+    resolved: bool
+    resolved_at: datetime | None = None
+    resolved_by_employee_id: UUID | None = None
+    resolved_by_name: str | None = None
+    can_resolve: bool
+    can_delete: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class AnalysisNodeCommentList(Strict):
+    """画布节点评论列表与逐节点计数摘要。"""
+
+    canvas_id: UUID
+    items: list[AnalysisNodeCommentItem]
+    counts_by_node: dict[str, int] = Field(default_factory=dict)
+    unresolved_counts_by_node: dict[str, int] = Field(default_factory=dict)
+    can_comment: bool
+
+
+class AnalysisNodeCommentDelete(Strict):
+    """节点评论删除结果。"""
+
+    id: UUID
+    canvas_id: UUID
+    node_id: Identifier

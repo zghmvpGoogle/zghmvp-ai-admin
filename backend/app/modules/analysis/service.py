@@ -7,6 +7,7 @@ from time import monotonic
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from pydantic import JsonValue
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,6 +58,12 @@ from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode,
 from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.comments_service import (
+    create_node_comment,
+    delete_node_comment,
+    list_node_comments,
+    resolve_node_comment,
+)
 from app.modules.analysis.file_datasets_service import (
     append_dataset_batch,
     create_file_dataset,
@@ -121,6 +128,7 @@ from app.modules.analysis.validation import (
     check_constants,
     check_draft_sources,
     collect_source_refs,
+    dataset_input_versions,
     dataset_versions,
     dimensions,
     draft_base,
@@ -152,8 +160,10 @@ __all__ = [
     "canvases",
     "change",
     "create_file_dataset",
+    "create_node_comment",
     "create_project",
     "delete_dataset_batch",
+    "delete_node_comment",
     "describe_analysis",
     "discard_draft",
     "ensure_model_target_authorized",
@@ -164,6 +174,7 @@ __all__ = [
     "list_dataset_batches",
     "list_dataset_policies",
     "list_datasets",
+    "list_node_comments",
     "list_projects",
     "modify_canvas",
     "node_input",
@@ -179,6 +190,7 @@ __all__ = [
     "replace_dataset_policies",
     "replace_project_members",
     "resolve_effective_model_access",
+    "resolve_node_comment",
     "resolve_requested_field_bindings",
     "review_proposal",
     "run_canvas",
@@ -252,12 +264,15 @@ async def list_datasets(
     platform: AsyncSession,
     *,
     project_id: UUID | None = None,
+    standalone_only: bool = False,
     manage_view: bool = False,
 ) -> DatasetList:
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
     if not has_permission(ctx, ANALYSIS_DATASET_READ):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权查看数据集")
+    if project_id is not None and standalone_only:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "不能同时按项目与独立分析筛选数据集")
     if project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
         if not proj.can_read:
@@ -278,6 +293,8 @@ async def list_datasets(
 
     items = []
     for row in await db.scalars(sa.select(AnalysisDataset).order_by(AnalysisDataset.name, AnalysisDataset.id)):
+        if standalone_only and row.project_id is not None:
+            continue
         definition = DatasetDefinition.model_validate(row.definition)
         binding = definition.external
         file_binding = definition.file
@@ -711,6 +728,8 @@ async def canvases(
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
     require_permission(ctx, ANALYSIS_CANVAS_READ)
+    if project_id is not None and standalone_only:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "不能同时按项目与独立分析筛选画布")
     if project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
         if not proj.can_read:
@@ -1403,6 +1422,31 @@ async def _run(
     )
     if dependencies is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
+    live_dataset_versions = await dataset_versions(db, plan.dataset_ids)
+    live_input_versions = await dataset_input_versions(db, plan.dataset_ids)
+    if not schema_only:
+        if request.expected_dataset_versions is not None and request.expected_dataset_versions != live_dataset_versions:
+            changed: list[JsonValue] = [
+                str(did)
+                for did in sorted(set(live_dataset_versions) | set(request.expected_dataset_versions))
+                if live_dataset_versions.get(did) != request.expected_dataset_versions.get(did)
+            ]
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "上游数据集版本已变更，请刷新后重跑",
+                detail={"conflict_kind": "dataset_version_mismatch", "changed_dataset_ids": changed},
+            )
+        if request.expected_input_versions is not None and request.expected_input_versions != live_input_versions:
+            changed_inputs: list[JsonValue] = [
+                str(did)
+                for did in sorted(set(live_input_versions) | set(request.expected_input_versions))
+                if live_input_versions.get(did) != request.expected_input_versions.get(did)
+            ]
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "上游文件数据集输入批次已变更，请刷新后重跑",
+                detail={"conflict_kind": "input_version_mismatch", "changed_dataset_ids": changed_inputs},
+            )
     if sample_size is not None:
         if not candidate or len(plan.nodes) != 1 or not isinstance(plan.nodes[0], DatasetNode):
             raise AppError(ErrorCode.VALIDATION_FAILED, "样例只支持单个数据集入口")
@@ -1455,7 +1499,7 @@ async def _run(
     binding = None
     execution = None
     if not schema_only:
-        versions = await dataset_versions(db, plan.dataset_ids)
+        versions = live_dataset_versions
         config = get_active_config_store()
         execution = Execution(
             tenant=ctx.tenant_id,
@@ -1463,7 +1507,10 @@ async def _run(
             employee=ctx.employee_id,
             policy=ctx.grants.policy_version,
             config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-            dataset_versions={k: (versions[d] if d is not None else 1) for k, d in plan.sources.items()},
+            dataset_versions={
+                k: (versions[d] * 1_000_000 + live_input_versions.get(d, 0) if d is not None else 1)
+                for k, d in plan.sources.items()
+            },
             other_sources=other_sources,
             views=views,
             values=request.parameters,

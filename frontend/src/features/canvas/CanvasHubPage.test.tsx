@@ -1,11 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { SessionType, type CanvasItem, type DatasetItem } from '@/api/generated/model'
+import { SessionType, type AnalysisProjectItem, type CanvasItem, type DatasetItem } from '@/api/generated/model'
 import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { setDefaultApiRuntime } from '@/lib/api-client'
 import { createAppQueryClient } from '@/lib/query-client'
@@ -163,6 +163,7 @@ function mountHub(
 
   return {
     user: userEvent.setup(),
+    client,
     onOpenCanvas,
     onNewCanvas,
     onGoToDatasets,
@@ -348,6 +349,142 @@ describe('CanvasHubPage 工作流主页', () => {
     await user.click(within(dialog).getByRole('button', { name: '丢弃草稿' }))
     await waitFor(() => {
       expect(discardedRevisions).toEqual([draftRevision])
+    })
+  })
+
+  it('清晰呈现「分析项目」与「独立分析」双入口，支持项目过滤、创建与打开共享成员弹窗', async () => {
+    const projectA: AnalysisProjectItem = {
+      id: '00000000-0000-4000-8000-000000000401',
+      name: '华东市场监测',
+      description: '跨团队价格监测协作项目',
+      status: 'active',
+      version: 1,
+      my_role: 'owner',
+      can_edit: true,
+      can_manage_members: true,
+      created_at: '2026-12-14T06:00:00Z',
+      updated_at: '2026-12-15T06:00:00Z',
+      members: [
+        {
+          grantee_type: 'employee',
+          grantee_id: '00000000-0000-4000-8000-000000000801',
+          include_descendants: false,
+          role: 'owner',
+          display_name: '王负责人',
+        },
+      ],
+    }
+    const projectCanvas: CanvasItem = {
+      ...ownCanvas,
+      id: '00000000-0000-4000-8000-000000000311',
+      name: '华东价格走势分析',
+      project_id: projectA.id,
+    }
+    const standaloneCanvas: CanvasItem = {
+      ...ownCanvas,
+      id: '00000000-0000-4000-8000-000000000312',
+      name: '个人探索独立画布',
+      project_id: null,
+    }
+    const queriedParams: Array<{ project_id: string | null; standalone_only: string | null }> = []
+
+    server.use(
+      http.get('*/api/v1/tenant/analysis/projects', () => HttpResponse.json({ items: [projectA], can_create: true })),
+      http.get(`*/api/v1/tenant/analysis/projects/${projectA.id}`, () => HttpResponse.json(projectA)),
+      http.get('*/api/v1/tenant/analysis/canvases', ({ request }) => {
+        const url = new URL(request.url)
+        const pid = url.searchParams.get('project_id')
+        const standalone = url.searchParams.get('standalone_only')
+        queriedParams.push({ project_id: pid, standalone_only: standalone })
+        if (standalone === 'true') return HttpResponse.json({ items: [standaloneCanvas] })
+        if (pid === projectA.id) return HttpResponse.json({ items: [projectCanvas] })
+        return HttpResponse.json({ items: [projectCanvas, standaloneCanvas] })
+      }),
+      http.get('*/api/v1/tenant/analysis/datasets', () =>
+        HttpResponse.json({ items: [deptDataset], can_manage: true }),
+      ),
+      http.get('*/api/v1/tenant/analysis/draft', () =>
+        HttpResponse.json({ draft: null, revision: null, conflict: false, unavailable: false }),
+      ),
+    )
+
+    const { user, onNewCanvas } = mountHub()
+
+    // 全部工作区默认同时呈现项目画布与独立分析画布
+    expect(await screen.findByText('华东价格走势分析')).toBeVisible()
+    expect(screen.getByText('个人探索独立画布')).toBeVisible()
+
+    // 切换到「独立分析」入口：仅展示独立画布，且向后端传递 standalone_only=true
+    await user.click(screen.getByRole('button', { name: '独立分析' }))
+    await waitFor(() => {
+      expect(screen.queryByText('华东价格走势分析')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('个人探索独立画布')).toBeVisible()
+    expect(queriedParams.some((p) => p.standalone_only === 'true')).toBe(true)
+
+    // 切换到「分析项目」并点击具体项目：过滤到项目画布并可直接在项目中新建画布
+    await user.click(screen.getByRole('button', { name: /分析项目/ }))
+    await user.click(screen.getByRole('button', { name: '华东市场监测' }))
+    await waitFor(() => {
+      expect(screen.getByText('华东价格走势分析')).toBeVisible()
+      expect(screen.queryByText('个人探索独立画布')).not.toBeInTheDocument()
+    })
+    expect(queriedParams.some((p) => p.project_id === projectA.id)).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: '在项目中新建画布' }))
+    expect(onNewCanvas).toHaveBeenCalledWith(projectA.id)
+
+    // 打开项目共享与成员弹窗
+    await user.click(screen.getByRole('button', { name: '成员与共享' }))
+    const sharingDialog = await screen.findByRole('dialog', { name: '项目共享与成员：华东市场监测' })
+    expect(within(sharingDialog).getByText('王负责人')).toBeVisible()
+    await user.click(within(sharingDialog).getByRole('button', { name: '取消' }))
+  })
+
+  it('撤权或切换账号后立即清理 TanStack Query 分析缓存，不再展示旧画布', async () => {
+    server.use(
+      http.get('*/api/v1/tenant/analysis/projects', () => HttpResponse.json({ items: [], can_create: true })),
+      http.get('*/api/v1/tenant/analysis/canvases', () => HttpResponse.json({ items: [ownCanvas] })),
+      http.get('*/api/v1/tenant/analysis/datasets', () =>
+        HttpResponse.json({ items: [deptDataset], can_manage: true }),
+      ),
+      http.get('*/api/v1/tenant/analysis/draft', () =>
+        HttpResponse.json({ draft: null, revision: null, conflict: false, unavailable: false }),
+      ),
+    )
+
+    const { client } = mountHub()
+    expect(await screen.findByText('部门分布看板')).toBeVisible()
+    expect(
+      client
+        .getQueryCache()
+        .getAll()
+        .some((q) => q.queryKey.some((part) => typeof part === 'string' && part.startsWith('/api/v1/tenant/analysis'))),
+    ).toBe(true)
+
+    // 撤销 analysis:canvas:read 权限
+    const current = sessionManager.store.getState().session
+    if (!current) throw new Error('缺少当前会话')
+    act(() => {
+      sessionManager.store.getState().setSession({
+        ...current,
+        permissions: [],
+      })
+    })
+
+    expect(await screen.findByText('暂无分析工作台访问权限')).toBeVisible()
+    expect(screen.queryByText('部门分布看板')).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        client
+          .getQueryCache()
+          .getAll()
+          .some(
+            (q) =>
+              q.state.data !== undefined &&
+              q.queryKey.some((part) => typeof part === 'string' && part.startsWith('/api/v1/tenant/analysis')),
+          ),
+      ).toBe(false)
     })
   })
 })

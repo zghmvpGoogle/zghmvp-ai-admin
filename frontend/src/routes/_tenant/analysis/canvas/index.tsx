@@ -13,8 +13,8 @@ function CanvasHubRoute() {
           search: autoRun ? { run: true } : {},
         })
       }}
-      onNewCanvas={() => {
-        void navigate({ to: '/analysis/canvas/new', search: {} })
+      onNewCanvas={(projectId) => {
+        void navigate({ to: '/analysis/canvas/new', search: projectId ? { project_id: projectId } : {} })
       }}
       onGoToDatasets={() => {
         void navigate({ to: '/analysis/datasets' })

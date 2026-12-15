@@ -1,7 +1,16 @@
 import { Button } from '@heroui/react'
 import { useState } from 'react'
-import type { CanvasItem, DatasetGrant, Parameter, Plan, RunParameters, SqlNode } from '@/api/generated/model'
+import type {
+  AnalysisProjectItem,
+  CanvasItem,
+  DatasetGrant,
+  Parameter,
+  Plan,
+  RunParameters,
+  SqlNode,
+} from '@/api/generated/model'
 import { getListAnalysisCanvasesQueryKey, useListAnalysisCanvases } from '@/api/generated/react-query/analysis/analysis'
+import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
@@ -131,6 +140,8 @@ export function SaveDialog({
   specs,
   parameters,
   sql,
+  projects,
+  initialProjectId,
   submit,
   title = '保存画布',
   actionLabel = '保存',
@@ -142,15 +153,23 @@ export function SaveDialog({
   specs?: Catalogue
   parameters: Parameter[]
   sql: SqlNode[]
+  projects?: AnalysisProjectItem[]
+  initialProjectId?: string | null
   title?: string
   actionLabel?: string
   initialName?: string
-  submit: (name: string, recipe: boolean, confirmed: SqlNode[]) => void
+  submit: (name: string, recipe: boolean, confirmed: SqlNode[], projectId?: string | null) => void
 }) {
   const [confirmed, confirm] = useState(false)
   const requiresCheck = sql.length > 0
   const [name, setName] = useState(initialName ?? item?.name ?? '')
   const [recipe, setRecipe] = useState(!!item?.is_recipe || parameters.length > 0)
+  const editableProjects = (projects ?? []).filter((p) => p.status === 'active' && p.can_edit)
+  const [projectId, setProjectId] = useState<string>(() => {
+    if (item?.project_id) return item.project_id
+    if (initialProjectId && editableProjects.some((p) => p.id === initialProjectId)) return initialProjectId
+    return ''
+  })
   return (
     <Dialog
       title={title}
@@ -158,10 +177,28 @@ export function SaveDialog({
       action={actionLabel}
       disabled={!name.trim() || (requiresCheck && !confirmed)}
       submit={() => {
-        submit(name.trim(), recipe, confirmed ? sql : [])
+        if (projectId) {
+          submit(name.trim(), recipe, confirmed ? sql : [], projectId)
+        } else {
+          submit(name.trim(), recipe, confirmed ? sql : [])
+        }
       }}
     >
       <Text label="画布名称" value={name} maxLength={80} change={setName} />
+      {!item && editableProjects.length > 0 && (
+        <ProSelect
+          label="归属位置"
+          searchable={false}
+          value={projectId}
+          options={[
+            { value: '', label: '独立分析（个人画布，按需单独共享）' },
+            ...editableProjects.map((p) => ({ value: p.id, label: `分析项目 · ${p.name}` })),
+          ]}
+          onChange={(val) => {
+            setProjectId(val)
+          }}
+        />
+      )}
       {requiresCheck && (
         <div className="grid gap-2">
           <p className="text-warning-soft-foreground">AI 起草·待确认</p>

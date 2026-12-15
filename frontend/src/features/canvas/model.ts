@@ -976,6 +976,15 @@ export function formatAnalysisActionError(error: unknown, plan?: Plan, specs?: C
     if (first) {
       return plan && specs ? describeIssue(plan, specs, first) : issueMessage(first)
     }
+    if (error.code === 'OBJECT_VERSION_CONFLICT') {
+      const conflictKind = error.detail?.conflict_kind
+      if (conflictKind === 'input_version') {
+        return '上游文件数据集已追加新数据批次，请刷新后使用最新数据重新运行。'
+      }
+      if (conflictKind === 'dataset_version') {
+        return '依赖数据集结构或授权版本已更新，请刷新后重新运行。'
+      }
+    }
     const mapped = apiErrorMessages[error.code]
     if (mapped) return mapped
     if (error.response.message.trim()) return error.response.message

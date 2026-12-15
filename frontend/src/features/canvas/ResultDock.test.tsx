@@ -263,3 +263,31 @@ it('运行失败按 runPorts 隔离，不污染无关节点，且支持定位节
   )
   expect(screen.getByText(/运行失败/)).toBeVisible()
 })
+
+it('未选中节点时展示本次产出结果卡片，点击「回到计算步骤」可自动选中并定位对应节点', async () => {
+  const user = userEvent.setup()
+  const select = vi.fn()
+  const locateNode = vi.fn()
+  render(
+    <ResultDock
+      {...context}
+      draft={{ ...draft, selected: '' }}
+      results={{ 'out:output': result('out', '本节点') }}
+      inspectInput={vi.fn()}
+      select={select}
+      preview={vi.fn()}
+      locateNode={locateNode}
+      progress={status.nodes}
+      stale={new Set()}
+      running={false}
+      disabled={false}
+    />,
+  )
+  expect(screen.getByText('本次运行产出（点击可回到对应计算步骤）')).toBeVisible()
+  const jumpButtons = screen.getAllByRole('button', { name: /回到计算步骤 · 定位输出 1/ })
+  const firstJump = jumpButtons[0]
+  if (!firstJump) throw new Error('未找到回到计算步骤按钮')
+  await user.click(firstJump)
+  expect(select).toHaveBeenCalledWith('out', 'output')
+  expect(locateNode).toHaveBeenCalledWith('out')
+})

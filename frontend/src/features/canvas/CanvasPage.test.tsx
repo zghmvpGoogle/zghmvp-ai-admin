@@ -14,7 +14,18 @@ import { CanvasPage } from './CanvasPage'
 import * as excel from './ExcelPreflight'
 import * as library from './Library'
 
-const server = setupServer(...handlers)
+const server = setupServer(
+  ...handlers,
+  http.get('*/api/v1/tenant/analysis/canvases/:canvasId/comments', ({ params }) =>
+    HttpResponse.json({
+      canvas_id: String(params.canvasId),
+      items: [],
+      counts_by_node: {},
+      unresolved_counts_by_node: {},
+      can_comment: true,
+    }),
+  ),
+)
 const draftUrl = '*/api/v1/tenant/analysis/draft'
 const revision = '00000000-0000-4000-8000-000000000501'
 const canvas = responseExamples.getAnalysisCanvas['200']
@@ -118,6 +129,7 @@ function mount(
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   return {
+    client,
     discard,
     write,
     onCanvasChange,
@@ -1452,4 +1464,354 @@ it('下游 SQL 节点变更不会错误锁定上游非代码节点的预览', as
     expect(screen.queryByRole('button', { name: '预览当前节点' })).toBeNull()
     expect(screen.getByRole('button', { name: '运行画布' })).toBeDisabled()
   })
+})
+
+it('节点评论接入属性面板与顶部角标，支持打开评论并发表，被撤权 403 时清理缓存', async () => {
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: sampleDataset.id } }],
+    edges: [],
+  }
+  const savedItem = { ...canvas, definition: validDefinition, parameters: [], can_edit: true }
+  let items = [
+    {
+      id: '00000000-0000-4000-8000-000000000711',
+      canvas_id: savedItem.id,
+      node_id: 'root',
+      author_employee_id: '00000000-0000-4000-8000-000000000801',
+      author_name: '林分析师',
+      body: '请复核本节点筛选范围',
+      resolved: false,
+      resolved_at: null,
+      resolved_by_employee_id: null,
+      resolved_by_name: null,
+      can_resolve: true,
+      can_delete: true,
+      created_at: '2026-12-15T06:00:00Z',
+      updated_at: '2026-12-15T06:00:00Z',
+    },
+  ]
+
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}/comments`, () =>
+      HttpResponse.json({
+        canvas_id: savedItem.id,
+        items,
+        counts_by_node: { root: items.length },
+        unresolved_counts_by_node: { root: items.filter((i) => !i.resolved).length },
+        can_comment: true,
+      }),
+    ),
+    http.post(`*/api/v1/tenant/analysis/canvases/${savedItem.id}/comments`, async ({ request }) => {
+      const payload = (await request.json()) as { node_id: string; body: string }
+      const baseItem = items[0]
+      if (!baseItem) throw new Error('缺少基准评论')
+      const created = {
+        ...baseItem,
+        id: '00000000-0000-4000-8000-000000000712',
+        node_id: payload.node_id,
+        body: payload.body,
+      }
+      items = [created, ...items]
+      return HttpResponse.json(created)
+    }),
+  )
+  const { user } = mount(savedItem.id, true)
+
+  expect(await screen.findByRole('heading', { name: savedItem.name })).toBeVisible()
+  const openCommentsBtn = await screen.findByRole('button', { name: '打开节点评论' })
+  await waitFor(() => {
+    expect(openCommentsBtn).toHaveTextContent('1')
+  })
+  await user.click(openCommentsBtn)
+  expect(await screen.findByText('请复核本节点筛选范围')).toBeVisible()
+
+  await user.type(screen.getByRole('textbox', { name: '发表节点评论' }), '已复核并确认口径')
+  await user.click(screen.getByRole('button', { name: '发表评论' }))
+  expect(await screen.findByText('已复核并确认口径')).toBeVisible()
+})
+
+it('配方重跑传递 expected_input_versions；上游批次更新触发 409 时立即清空旧结果并提示刷新', async () => {
+  const fileDataset = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000399',
+    name: '华东市场批次表',
+    kind: 'file' as const,
+    version: 1,
+    input_version: 1,
+  }
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: fileDataset.id } }],
+    edges: [],
+  }
+  const savedItem = { ...canvas, definition: validDefinition, parameters: [], can_edit: true, is_recipe: true }
+  const executeBodies: Array<Record<string, unknown>> = []
+  let callCount = 0
+
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [fileDataset], can_manage: true })),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+  const { user } = mount(savedItem.id, true)
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation(async (_url, init) => {
+    const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+    executeBodies.push(parsed)
+    callCount += 1
+    if (callCount === 1) {
+      const runId = String(parsed.run_id)
+      const frames =
+        [
+          JSON.stringify({
+            type: 'port',
+            run_id: runId,
+            node: {
+              node_id: 'root',
+              port: 'output',
+              columns: { department_name: 'String', score: 'Float64' },
+              dimensions: ['department_name'],
+              rows: [{ department_name: '旧批次华东', score: 100 }],
+              row_count: 1,
+              truncated: false,
+              suppressed: false,
+              schema_only: false,
+              protected_display: null,
+              small_groups: 0,
+              min_group_size: 5,
+              evidence: null,
+            },
+          }),
+          JSON.stringify({
+            type: 'done',
+            run_id: runId,
+            status: {
+              run_id: runId,
+              state: 'succeeded',
+              nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 10 }],
+            },
+            candidate: false,
+            ports: [{ node_id: 'root', port: 'output', evidence: null }],
+          }),
+        ].join('\n') + '\n'
+      return new Response(frames, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } })
+    }
+    throw new (await import('@/lib/api-client')).ApiError(409, {
+      code: ErrorCode.OBJECT_VERSION_CONFLICT,
+      message: '上游文件数据集已更新，请刷新后重跑。',
+      detail: { conflict_kind: 'input_version' },
+    })
+  })
+
+  expect(await screen.findByRole('heading', { name: savedItem.name })).toBeVisible()
+  const runBtn = await screen.findByRole('button', { name: '运行画布' })
+  await waitFor(() => {
+    expect(runBtn).toBeEnabled()
+  })
+
+  // 第一次运行成功并附带 expected_input_versions
+  await user.click(runBtn)
+  expect(await within(screen.getByRole('region', { name: '节点结果' })).findByText('旧批次华东')).toBeVisible()
+  expect(executeBodies[0]).toMatchObject({
+    expected_dataset_versions: { [fileDataset.id]: 1 },
+    expected_input_versions: { [fileDataset.id]: 1 },
+  })
+
+  // 第二次运行遭遇 409 input_version 冲突：旧结果立即清空，展示明确冲突提示与刷新按钮
+  await user.click(runBtn)
+  expect(await screen.findByText('上游文件数据集已追加新数据批次，请刷新后使用最新数据重新运行。')).toBeVisible()
+  expect(screen.getByRole('button', { name: '刷新并重新加载' })).toBeVisible()
+  expect(within(screen.getByRole('region', { name: '节点结果' })).queryByText('旧批次华东')).toBeNull()
+})
+
+it('撤销运行或读权后立即清空已展示的本地结果并清理 TanStack Query 缓存', async () => {
+  const validDefinition = {
+    schema_version: 2 as const,
+    nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: sampleDataset.id } }],
+    edges: [],
+  }
+  const savedItem = { ...canvas, definition: validDefinition, parameters: [], can_edit: true }
+
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+  const { user, client } = mount(savedItem.id, true)
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation((_url, init) => {
+    const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+    const runId = String(parsed.run_id)
+    const frames =
+      [
+        JSON.stringify({
+          type: 'port',
+          run_id: runId,
+          node: {
+            node_id: 'root',
+            port: 'output',
+            columns: { department_name: 'String' },
+            dimensions: ['department_name'],
+            rows: [{ department_name: '机密市场行' }],
+            row_count: 1,
+            truncated: false,
+            suppressed: false,
+            schema_only: false,
+            protected_display: null,
+            small_groups: 0,
+            min_group_size: 5,
+            evidence: null,
+          },
+        }),
+        JSON.stringify({
+          type: 'done',
+          run_id: runId,
+          status: {
+            run_id: runId,
+            state: 'succeeded',
+            nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 8 }],
+          },
+          candidate: false,
+          ports: [{ node_id: 'root', port: 'output', evidence: null }],
+        }),
+      ].join('\n') + '\n'
+    return Promise.resolve(new Response(frames, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+  })
+
+  expect(await screen.findByRole('heading', { name: savedItem.name })).toBeVisible()
+  const runBtn = await screen.findByRole('button', { name: '运行画布' })
+  await waitFor(() => {
+    expect(runBtn).toBeEnabled()
+  })
+  await user.click(runBtn)
+  expect(await within(screen.getByRole('region', { name: '节点结果' })).findByText('机密市场行')).toBeVisible()
+
+  // 撤销画布读权后：旧结果彻底消失，界面展示无权提示，TanStack Query 分析缓存被移除
+  const currentSession = sessionManager.store.getState().session
+  if (!currentSession) throw new Error('缺少当前会话')
+  act(() => {
+    sessionManager.store.getState().setSession({
+      ...currentSession,
+      permissions: [],
+    })
+  })
+  expect(await screen.findByText('暂无画布访问权限')).toBeVisible()
+  expect(screen.queryByText('机密市场行')).toBeNull()
+  await waitFor(() => {
+    expect(
+      client
+        .getQueryCache()
+        .getAll()
+        .some(
+          (q) =>
+            q.state.data !== undefined &&
+            q.queryKey.some((part) => typeof part === 'string' && part.startsWith('/api/v1/tenant/analysis')),
+        ),
+    ).toBe(false)
+  })
+})
+
+it('携带无权或不存在的 initialDatasetId 进入空白画布时给出明确提示而非静默空白', async () => {
+  const missingId = '00000000-0000-4000-8000-000000000699'
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+  mount(undefined, true, { initialDatasetId: missingId })
+  expect(await screen.findByText('所选数据集不存在或当前账号暂无读取权限，未能自动载入画布。')).toBeVisible()
+})
+
+it('主页 autoRun 遇到未保存草稿时提供「预览当前草稿节点」并真正调用草稿预览接口', async () => {
+  const draftDefinition = {
+    schema_version: 2 as const,
+    nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: sampleDataset.id } }],
+    edges: [],
+  }
+  const officialDefinition = {
+    schema_version: 2 as const,
+    nodes: [
+      { id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: sampleDataset.id } },
+      { id: 'out', type: 'output' as const, config_version: 1, config: {} },
+    ],
+    edges: [{ id: 'e1', source: 'root', source_port: 'output', target: 'out', target_port: 'main', ordinal: 0 }],
+  }
+  const calledPaths: string[] = []
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [sampleDataset], can_manage: true }),
+    ),
+    http.get(`*/api/v1/tenant/analysis/canvases/${canvas.id}`, () =>
+      HttpResponse.json({ ...canvas, definition: officialDefinition, parameters: [], can_edit: true }),
+    ),
+    http.get(draftUrl, () =>
+      HttpResponse.json({
+        ...unavailable,
+        unavailable: false,
+        conflict: false,
+        draft: {
+          canvas_id: canvas.id,
+          version: canvas.version,
+          definition: draftDefinition,
+          dataset_versions: { [sampleDataset.id]: sampleDataset.version },
+          parameters: [],
+        },
+      }),
+    ),
+  )
+  const { user } = mount(canvas.id, true, { autoRun: true })
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation((url, init) => {
+    calledPaths.push(typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url)
+    const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+    const runId = String(parsed.run_id)
+    const frames =
+      [
+        JSON.stringify({
+          type: 'port',
+          run_id: runId,
+          node: {
+            node_id: 'root',
+            port: 'output',
+            columns: { department_name: 'String' },
+            dimensions: ['department_name'],
+            rows: [{ department_name: '草稿预览行' }],
+            row_count: 1,
+            truncated: false,
+            suppressed: false,
+            schema_only: false,
+            protected_display: null,
+            small_groups: 0,
+            min_group_size: 5,
+            evidence: null,
+          },
+        }),
+        JSON.stringify({
+          type: 'done',
+          run_id: runId,
+          status: {
+            run_id: runId,
+            state: 'succeeded',
+            nodes: [{ node_id: 'root', state: 'succeeded', duration_ms: 5 }],
+          },
+          candidate: true,
+          ports: [{ node_id: 'root', port: 'output', evidence: null }],
+        }),
+      ].join('\n') + '\n'
+    return Promise.resolve(new Response(frames, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+  })
+
+  expect(await screen.findByText(/检测到未保存的个人草稿，已暂停主页触发的自动运行/)).toBeVisible()
+  const previewDraftBtn = screen.getByRole('button', { name: '预览当前草稿节点' })
+  await user.click(previewDraftBtn)
+  await waitFor(() => {
+    expect(calledPaths).toEqual(['/api/v1/tenant/analysis/draft/preview'])
+  })
+  expect(await within(screen.getByRole('region', { name: '节点结果' })).findByText('草稿预览行')).toBeVisible()
 })

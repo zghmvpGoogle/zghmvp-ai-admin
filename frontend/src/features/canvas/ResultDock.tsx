@@ -304,30 +304,94 @@ export function ResultDock({
   )
 
   const node = plan.nodes.find((n) => n.id === selected)
-  if (!node)
+  if (!node) {
+    const resultEntries = Object.entries(results).flatMap(([portKey, portResult]) => {
+      if (!portResult) return []
+      const matchedNode = plan.nodes.find((n) => n.id === portResult.node_id)
+      if (!matchedNode) return []
+      const label = nodeNames.get(portResult.node_id) ?? portResult.node_id
+      const isHidden = portResult.suppressed || Boolean(portResult.protected_display)
+      const summary = isHidden
+        ? '受保护结果'
+        : portResult.schema_only
+          ? `列结构（${formatNumber(Object.keys(portResult.columns).length)} 列）`
+          : rowSummary(portResult)
+      return [{ key: portKey, nodeId: portResult.node_id, port: portResult.port, label, summary }]
+    })
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         <div className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-separator px-3">
           <div className="flex min-w-0 items-center gap-2">
             <PanelBottom size={14} className="shrink-0 text-muted" aria-hidden />
             <h2 className="shrink-0 text-xs font-semibold text-foreground">节点结果</h2>
-            {progress.length > 0 && (
+            {resultEntries.length > 0 ? (
               <span className="truncate text-xs text-muted tabular-nums">
-                最近运行 {formatNumber(progress.length)} 个节点
+                已产出 {formatNumber(resultEntries.length)} 个结果端口
               </span>
+            ) : (
+              progress.length > 0 && (
+                <span className="truncate text-xs text-muted tabular-nums">
+                  最近运行 {formatNumber(progress.length)} 个节点
+                </span>
+              )
             )}
           </div>
           <DockWindowActions />
         </div>
-        {progress.length > 0 ? (
+        {resultEntries.length > 0 || progress.length > 0 ? (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
-            <RunProgressList progress={progress} nodeNames={nodeNames} locateNode={locateNode} />
+            {resultEntries.length > 0 && (
+              <div className="mt-2 grid gap-1.5">
+                <p className="text-xs font-medium text-muted">本次运行产出（点击可回到对应计算步骤）</p>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {resultEntries.map((entry) => (
+                    <div
+                      key={entry.key}
+                      className="flex items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary/30 px-2.5 py-2 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          select(entry.nodeId, entry.port)
+                          locateNode?.(entry.nodeId)
+                        }}
+                        className="min-w-0 flex-1 text-start focus-visible:outline-2 focus-visible:outline-accent"
+                      >
+                        <div className="truncate font-medium text-foreground" title={entry.label}>
+                          {entry.label}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-muted tabular-nums">{entry.summary}</div>
+                      </button>
+                      {locateNode && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 shrink-0 gap-1 px-2 text-xs"
+                          aria-label={`回到计算步骤 · 定位${entry.label}`}
+                          onPress={() => {
+                            select(entry.nodeId, entry.port)
+                            locateNode(entry.nodeId)
+                          }}
+                        >
+                          <Crosshair size={12} aria-hidden />
+                          回到计算步骤
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {progress.length > 0 && (
+              <RunProgressList progress={progress} nodeNames={nodeNames} locateNode={locateNode} />
+            )}
           </div>
         ) : (
           <p className="m-auto px-3 pb-4 text-center text-xs text-muted">选择一个节点查看输入、输出和运行结果。</p>
         )}
       </div>
     )
+  }
 
   const spec = specFor(specs, node.type)
   const nodeName = nodeDisplayName(plan, node.id, specs)
@@ -496,14 +560,14 @@ export function ResultDock({
             <Button
               size="sm"
               variant="ghost"
-              isIconOnly
-              className="size-7 min-w-7"
-              aria-label={`定位${sourceName}`}
+              className="h-7 gap-1 px-2 text-xs"
+              aria-label={`回到计算步骤 · 定位${sourceName}`}
               onPress={() => {
                 locateNode(source.id)
               }}
             >
-              <Crosshair size={14} aria-hidden />
+              <Crosshair size={13} aria-hidden />
+              <span>回到计算步骤</span>
             </Button>
           )}
           <Button

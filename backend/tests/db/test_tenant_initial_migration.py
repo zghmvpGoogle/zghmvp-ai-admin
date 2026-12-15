@@ -101,6 +101,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_runs",
         "analysis_proposals",
         "analysis_canvas_datasets",
+        "analysis_node_comments",
         "employees",
         "employee_departments",
         "departments",

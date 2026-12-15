@@ -3,11 +3,12 @@ import { z } from 'zod'
 import { CanvasPage } from '@/features/canvas/CanvasPage'
 
 function NewCanvasRoute() {
-  const { dataset_id } = Route.useSearch()
+  const { dataset_id, project_id } = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
     <CanvasPage
       initialDatasetId={dataset_id}
+      initialProjectId={project_id}
       onBackToHub={() => {
         void navigate({ to: '/analysis/canvas' })
       }}
@@ -30,6 +31,7 @@ function NewCanvasRoute() {
 export const Route = createFileRoute('/_tenant/analysis/canvas/new')({
   validateSearch: z.object({
     dataset_id: z.uuid().optional().catch(undefined),
+    project_id: z.uuid().optional().catch(undefined),
   }),
   component: NewCanvasRoute,
 })

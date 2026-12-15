@@ -231,6 +231,9 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_FILE_DATASET_CREATE: "创建持久化文件数据集",
         TenantAuditAction.ANALYSIS_FILE_BATCH_APPEND: "追加文件数据集批次",
         TenantAuditAction.ANALYSIS_FILE_BATCH_DELETE: "删除文件数据集批次",
+        TenantAuditAction.ANALYSIS_NODE_COMMENT_CREATE: "发表画布节点评论",
+        TenantAuditAction.ANALYSIS_NODE_COMMENT_RESOLVE: "更新画布节点评论解决状态",
+        TenantAuditAction.ANALYSIS_NODE_COMMENT_DELETE: "删除画布节点评论",
     }
 )
 
@@ -630,6 +633,8 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "file_format": "文件格式",
         "source_sha256": "源文件校验摘要",
         "stored_file_id": "托管文件编号",
+        "comment_id": "节点评论编号",
+        "resolved": "是否已解决",
     }
 )
 

@@ -54,6 +54,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "assignment_id",
         "batch_id",
         "campaign_id",
+        "comment_id",
         "confirmation_id",
         "conversation_id",
         "data_source_id",
@@ -215,6 +216,8 @@ def _build_minimal_payload(
         "executeAnalysisCanvas": {"version": 1},
         "deriveAnalysisSchema": {"version": 1},
         "confirmAnalysisPython": {"version": 1, "code_sha256": "a" * 64},
+        "createAnalysisNodeComment": {"node_id": "root", "body": "跨租户探测评论"},
+        "updateAnalysisNodeComment": {"resolved": True},
         "renameAnalysisDataset": {"name": "跨租户改名", "version": 1},
         "saveAnalysisDataset": {
             "id": tenant_b_ids["dataset_id"],
@@ -641,6 +644,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert canvas.status_code == 200, canvas.text
                 tb_canvas_id = canvas.json()["id"]
+                canary_comment = f"CANARY_TB_COMMENT_{uuid4().hex[:8]}"
+                comment_resp = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{tb_canvas_id}/comments",
+                    headers=tb_headers,
+                    json={"node_id": "root", "body": canary_comment},
+                )
+                assert comment_resp.status_code == 200, comment_resp.text
+                tb_comment_id = comment_resp.json()["id"]
                 execution = client.post(
                     f"/api/v1/tenant/analysis/canvases/{tb_canvas_id}/execute", headers=tb_headers, json={"version": 1}
                 )
@@ -648,6 +659,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 tb_run_id = execution.json()["status"]["run_id"]
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
+                    "comment_id": tb_comment_id,
                     "run_id": tb_run_id,
                     "node_id": "root",
                     "dataset_id": tb_dataset_id,
@@ -698,6 +710,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_review,
                     canary_ds,
                     tb_canvas_id,
+                    tb_comment_id,
+                    canary_comment,
                     tb_project_id,
                     canary_project,
                     tb_batch_id,
@@ -793,6 +807,10 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "previewAnalysisDraft",
                             "getAnalysisCanvas",
                             "listAnalysisCanvasRuns",
+                            "listAnalysisNodeComments",
+                            "createAnalysisNodeComment",
+                            "updateAnalysisNodeComment",
+                            "deleteAnalysisNodeComment",
                             "grantAnalysisCanvas",
                             "deleteAnalysisCanvas",
                             "deriveAnalysisSchema",
@@ -848,6 +866,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_tpl,
                     canary_ds,
                     canary_dataset,
+                    canary_comment,
                 ):
                     assert content_canary not in all_logs, f"后端日志泄露租户 B 业务内容：{content_canary}"
 

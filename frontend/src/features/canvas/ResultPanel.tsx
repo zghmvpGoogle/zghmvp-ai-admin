@@ -300,14 +300,14 @@ export function RunProgressList({
               <Button
                 size="sm"
                 variant="ghost"
-                isIconOnly
-                className="size-6 min-w-6"
-                aria-label={`定位${name}`}
+                className="h-6 gap-1 px-1.5 text-xs"
+                aria-label={`回到计算步骤 · 定位${name}`}
                 onPress={() => {
                   locateNode(item.node_id)
                 }}
               >
                 <Crosshair size={12} aria-hidden />
+                <span className="hidden sm:inline">回到计算步骤</span>
               </Button>
             ) : (
               <span />
