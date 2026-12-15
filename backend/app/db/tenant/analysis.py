@@ -115,6 +115,37 @@ class AnalysisReportMode(StrEnum):
     STATIC = "static"
 
 
+class AnalysisDeliverableKind(StrEnum):
+    """第四阶段成果审核目标类型枚举（Q52）。"""
+
+    CANVAS = "canvas"
+    REPORT = "report"
+    DASHBOARD = "dashboard"
+
+
+class AnalysisDeliverableReviewStatus(StrEnum):
+    """第四阶段成果审核工单状态枚举（Q52）。"""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    CHANGES_REQUESTED = "changes_requested"
+    CANCELLED = "cancelled"
+
+
+class AnalysisShareTargetKind(StrEnum):
+    """第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。"""
+
+    REPORT_SNAPSHOT = "report_snapshot"
+    DASHBOARD = "dashboard"
+
+
+class AnalysisShareAccessOutcome(StrEnum):
+    """第四阶段外链访问台账结果枚举（Q47）。"""
+
+    ALLOWED = "allowed"
+    DENIED = "denied"
+
+
 class AnalysisScheduleTargetKind(StrEnum):
     """第三阶段后台调度目标类型（Q37 / Q46）。"""
 
@@ -1374,3 +1405,235 @@ class AnalysisAutonomousStep(TenantBase):
     )
     tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisCollabPresence(TenantBase):
+    """第四阶段画布实时协作在线状态与节点软锁（Q52）。"""
+
+    __tablename__ = "analysis_collab_presence"
+    __table_args__ = (
+        UniqueConstraint("canvas_id", "employee_id", name="uq_analysis_collab_presence_canvas_employee"),
+        CheckConstraint("base_version >= 1", name="base_version_positive"),
+        CheckConstraint(
+            "(locked_node_id IS NULL AND lock_acquired_at IS NULL) "
+            "OR (locked_node_id IS NOT NULL AND btrim(locked_node_id) <> '' AND lock_acquired_at IS NOT NULL)",
+            name="lock_fields_consistent",
+        ),
+        CheckConstraint("focused_node_id IS NULL OR btrim(focused_node_id) <> ''", name="focused_node_not_blank"),
+        Index("ix_analysis_collab_presence_canvas_expires", "canvas_id", "expires_at"),
+        Index(
+            "uq_analysis_collab_presence_canvas_lock",
+            "canvas_id",
+            "locked_node_id",
+            unique=True,
+            postgresql_where=text("locked_node_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    focused_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    locked_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lock_acquired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AnalysisDeliverableReview(TenantBase):
+    """第四阶段画布/报告/仪表盘成果审核工单（Q52：双人复核，数据库层防自审）。"""
+
+    __tablename__ = "analysis_deliverable_reviews"
+    __table_args__ = (
+        CheckConstraint("target_kind IN ('canvas', 'report', 'dashboard')", name="target_kind"),
+        CheckConstraint("target_version >= 1", name="target_version_positive"),
+        CheckConstraint("btrim(title) <> '' AND char_length(title) <= 120", name="title_not_blank"),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'changes_requested', 'cancelled')",
+            name="status",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND decided_at IS NULL AND decided_by_employee_id IS NULL) "
+            "OR (status <> 'pending' AND decided_at IS NOT NULL AND decided_by_employee_id IS NOT NULL)",
+            name="decision_fields_consistent",
+        ),
+        CheckConstraint(
+            "status NOT IN ('approved', 'changes_requested') OR decided_by_employee_id <> requester_employee_id",
+            name="no_self_decision",
+        ),
+        CheckConstraint(
+            "reviewer_employee_id IS NULL OR reviewer_employee_id <> requester_employee_id",
+            name="no_self_reviewer",
+        ),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_analysis_deliverable_reviews_target_created", "target_kind", "target_id", "created_at"),
+        Index("ix_analysis_deliverable_reviews_status_created", "status", "created_at"),
+        Index(
+            "uq_analysis_deliverable_reviews_pending_target",
+            "target_kind",
+            "target_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    target_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    target_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    target_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    summary: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=AnalysisDeliverableReviewStatus.PENDING.value,
+        server_default=text("'pending'"),
+    )
+    requester_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    requester_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    reviewer_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    decision_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    decided_by_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisShareLink(TenantBase):
+    """第四阶段外部只读分享链接与受控 iframe 嵌入凭证（Q47：仅存 SHA-256 哈希，强制有效期）。"""
+
+    __tablename__ = "analysis_share_links"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_analysis_share_links_token_hash"),
+        CheckConstraint("target_kind IN ('report_snapshot', 'dashboard')", name="target_kind"),
+        CheckConstraint("target_version >= 1", name="target_version_positive"),
+        CheckConstraint("btrim(title) <> '' AND char_length(title) <= 120", name="title_not_blank"),
+        CheckConstraint(
+            "char_length(token_hash) = 64 AND token_hash ~ '^[0-9a-f]{64}$'",
+            name="token_hash_sha256",
+        ),
+        CheckConstraint("btrim(token_prefix) <> '' AND char_length(token_prefix) <= 12", name="token_prefix_not_blank"),
+        CheckConstraint("jsonb_typeof(frame_ancestors) = 'array'", name="frame_ancestors_array"),
+        CheckConstraint(
+            "(NOT allow_embed AND jsonb_array_length(frame_ancestors) = 0) "
+            "OR (allow_embed AND jsonb_array_length(frame_ancestors) >= 1)",
+            name="embed_frame_ancestors_consistent",
+        ),
+        CheckConstraint("max_views IS NULL OR max_views >= 1", name="max_views_positive"),
+        CheckConstraint("view_count >= 0", name="view_count_non_negative"),
+        CheckConstraint(
+            "(revoked_at IS NULL AND revoked_by_employee_id IS NULL) "
+            "OR (revoked_at IS NOT NULL AND revoked_by_employee_id IS NOT NULL)",
+            name="revocation_consistent",
+        ),
+        Index("ix_analysis_share_links_target_created", "target_kind", "target_id", "created_at"),
+        Index("ix_analysis_share_links_creator_created", "creator_employee_id", "created_at"),
+        Index(
+            "ix_analysis_share_links_active_expires",
+            "expires_at",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    target_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    target_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    target_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(12), nullable=False)
+    allow_embed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    frame_ancestors: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    max_views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    view_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    revoke_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    creator_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    creator_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisShareLinkAccessLog(TenantBase):
+    """第四阶段外链每次公开访问与拒绝明细台账（Q47：零明文令牌、零业务行）。"""
+
+    __tablename__ = "analysis_share_link_access_logs"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('allowed', 'denied')", name="outcome"),
+        CheckConstraint(
+            "(outcome = 'allowed' AND denied_reason IS NULL) "
+            "OR (outcome = 'denied' AND denied_reason IS NOT NULL AND btrim(denied_reason) <> '')",
+            name="denied_reason_consistent",
+        ),
+        CheckConstraint(
+            "client_ip_hash IS NULL OR (char_length(client_ip_hash) = 64 AND client_ip_hash ~ '^[0-9a-f]{64}$')",
+            name="client_ip_hash_sha256",
+        ),
+        Index("ix_analysis_share_link_access_logs_link_time", "share_link_id", "accessed_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    share_link_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_share_links.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    denied_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_embed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    client_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    referer_origin: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    accessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

@@ -251,6 +251,11 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_SCHEDULE_REVIEW: "审核自动定期分析报告草稿",
         TenantAuditAction.ANALYSIS_AUTONOMOUS_TASK: "执行或控制 AI 自主分析探索任务",
         TenantAuditAction.ANALYSIS_CACHE_PURGE: "清理画布节点增量计算缓存",
+        TenantAuditAction.ANALYSIS_CANVAS_MERGE: "执行画布三方冲突合并",
+        TenantAuditAction.ANALYSIS_DELIVERABLE_REVIEW: "处理分析成果审核工单",
+        TenantAuditAction.ANALYSIS_SHARE_LINK_CREATE: "创建分析外部只读分享链接",
+        TenantAuditAction.ANALYSIS_SHARE_LINK_REVOKE: "撤销分析外部只读分享链接",
+        TenantAuditAction.ANALYSIS_SHARE_LINK_ACCESS: "外部只读分享链接访问复核",
     }
 )
 
@@ -675,6 +680,24 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "snapshot_sha256": "静态快照校验摘要",
         "dataset_id": "数据集编号",
         "operation": "操作类型",
+        "base_version": "基线版本号",
+        "server_version": "服务端版本号",
+        "merged_version": "合并后版本号",
+        "conflict_count": "冲突项数量",
+        "merge_strategy": "合并策略",
+        "review_id": "成果审核编号",
+        "target_version": "目标版本号",
+        "share_link_id": "外链编号",
+        "allow_embed": "是否允许受控嵌入",
+        "max_views": "最大访问次数限制",
+        "is_embed": "是否嵌入访问",
+        "client_ip_hash": "访问来源摘要哈希",
+        "view_count": "累计有效访问次数",
+        "max_analysis_projects": "最大分析项目数上限",
+        "max_analysis_concurrent_runs": "最大分析并发运行上限",
+        "max_analysis_schedules": "最大后台调度任务数上限",
+        "max_analysis_share_links": "最大有效外链数上限",
+        "analysis_history_retention_days": "分析历史版本留存天数",
     }
 )
 

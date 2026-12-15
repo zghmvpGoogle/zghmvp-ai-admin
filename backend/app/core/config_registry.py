@@ -49,6 +49,8 @@ ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY: Final[str] = "analysis.proactive_insig
 ANALYSIS_AUTONOMOUS_MAX_STEPS_KEY: Final[str] = "analysis.autonomous_max_steps"
 ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY: Final[str] = "analysis.autonomous_token_budget"
 ANALYSIS_CACHE_TTL_SECONDS_KEY: Final[str] = "analysis.cache_ttl_seconds"
+ANALYSIS_EXTERNAL_SHARING_MODES_KEY: Final[str] = "analysis.external_sharing_modes"
+ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS_KEY: Final[str] = "analysis.external_share_max_ttl_days"
 TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
 TENANT_POOL_MAX_OVERFLOW_KEY: Final[str] = "tenancy.tenant_pool_max_overflow"
 WORKER_CONCURRENCY_KEY: Final[str] = "tasks.worker_concurrency"
@@ -165,6 +167,11 @@ ALLOWED_ANALYSIS_MODEL_ACCESS_LEVELS_UNIVERSE: Final[frozenset[str]] = frozenset
     {"none", "schema", "summary", "sample", "detail"}
 )
 DEFAULT_ANALYSIS_MODEL_ACCESS_LEVELS: Final[str] = "none,schema,summary,sample,detail"
+ALLOWED_ANALYSIS_EXTERNAL_SHARING_MODES_UNIVERSE: Final[frozenset[str]] = frozenset({"none", "link", "embed"})
+DEFAULT_ANALYSIS_EXTERNAL_SHARING_MODES: Final[str] = "link,embed"
+DEFAULT_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS: Final[int] = 30
+MIN_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS: Final[int] = 1
+MAX_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS: Final[int] = 365
 DEFAULT_UPLOAD_ALLOWED_EXTENSIONS: Final[str] = ",".join(sorted(ALLOWED_UPLOAD_EXTENSIONS_UNIVERSE))
 DEFAULT_UPLOAD_MAX_FILE_MB: Final[int] = 20
 DEFAULT_UPLOAD_MAX_INLINE_IMAGE_MB: Final[int] = 5
@@ -405,6 +412,36 @@ def validate_analysis_model_access_levels(value: str) -> str | None:
     disallowed = sorted(set(tokens) - ALLOWED_ANALYSIS_MODEL_ACCESS_LEVELS_UNIVERSE)
     if disallowed:
         return f"包含不支持的模型数据访问档位（{', '.join(disallowed)}），仅允许 none、schema、summary、sample、detail"
+    return None
+
+
+def parse_analysis_external_sharing_modes(value: object) -> frozenset[str]:
+    """解析外链与嵌入生效能力集合（唯一入口）：仅返回 link/embed 子集，none 或非法值均 fail-closed 为空集。"""
+    if not isinstance(value, str) or validate_analysis_external_sharing_modes(value) is not None:
+        return frozenset()
+    tokens = frozenset(part.strip().lower() for part in value.split(",") if part.strip())
+    if "none" in tokens:
+        return frozenset()
+    return tokens & frozenset({"link", "embed"})
+
+
+def validate_analysis_external_sharing_modes(value: str) -> str | None:
+    """校验分析外链与嵌入模式（仅允许 none、link、link,embed；禁止 none 与开启模式混用，启用 embed 须含 link）。"""
+    if not value.strip():
+        return "分析外链与嵌入模式列表不能为空"
+    tokens = [part.strip().lower() for part in value.split(",")]
+    if any(not token for token in tokens):
+        return "分析外链与嵌入模式列表不能包含空项或多余逗号"
+    if len(set(tokens)) != len(tokens):
+        return "分析外链与嵌入模式列表不能包含重复模式"
+    token_set = set(tokens)
+    disallowed = sorted(token_set - ALLOWED_ANALYSIS_EXTERNAL_SHARING_MODES_UNIVERSE)
+    if disallowed:
+        return f"包含不支持的外部分享模式（{', '.join(disallowed)}），仅允许 none、link、embed"
+    if "none" in token_set and len(token_set) > 1:
+        return "关闭模式（none）不得与 link 或 embed 同时填写"
+    if "embed" in token_set and "link" not in token_set:
+        return "启用受控嵌入（embed）时须同时包含外部只读链接（link）"
     return None
 
 
@@ -1523,6 +1560,38 @@ for _default_declaration in (
         unit=ConfigUnit.SECONDS,
         minimum=60,
         maximum=86400,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,
+        title="分析外链与嵌入开关",
+        description=(
+            "允许外部只读分享与受控嵌入的能力上限（none=关闭、link=外链、link,embed=外链与受控嵌入）；"
+            "租户未显式覆盖时生效值固定为 none（默认关闭），消费方须经 get_tenant_override_config_value "
+            "或 parse_analysis_external_sharing_modes 判定，平台收紧或设 none 时立即向关闭方向截断"
+        ),
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.STR,
+        default=DEFAULT_ANALYSIS_EXTERNAL_SHARING_MODES,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.SUBSET,
+        effect=ConfigEffect.IMMEDIATE,
+        minimum=4,
+        maximum=32,
+        custom_validator=validate_analysis_external_sharing_modes,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS_KEY,
+        title="分析外链最长有效天数",
+        description="创建分析外部只读分享链接允许设置的最长有效天数（天，租户覆盖仅可调短）",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=DEFAULT_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.DAYS,
+        minimum=MIN_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS,
+        maximum=MAX_ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS,
     ),
     ConfigDeclaration(
         name=AI_CONFIRMATION_TTL_SECONDS_KEY,

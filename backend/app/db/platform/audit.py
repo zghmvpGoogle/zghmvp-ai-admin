@@ -582,6 +582,11 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "max_concurrent_tasks",
                 "ai_monthly_token_quota",
                 "ai_requests_per_user_per_minute",
+                "max_analysis_projects",
+                "max_analysis_concurrent_runs",
+                "max_analysis_schedules",
+                "max_analysis_share_links",
+                "analysis_history_retention_days",
             }
         ),
         AuditAction.PLAN_UPDATED: frozenset(
@@ -596,6 +601,11 @@ AUDIT_DETAIL_WHITELIST: Final[Mapping[AuditAction, frozenset[str]]] = MappingPro
                 "max_concurrent_tasks",
                 "ai_monthly_token_quota",
                 "ai_requests_per_user_per_minute",
+                "max_analysis_projects",
+                "max_analysis_concurrent_runs",
+                "max_analysis_schedules",
+                "max_analysis_share_links",
+                "analysis_history_retention_days",
             }
         ),
         AuditAction.PLAN_STATUS_CHANGED: frozenset({"code", "from_status", "to_status"}),

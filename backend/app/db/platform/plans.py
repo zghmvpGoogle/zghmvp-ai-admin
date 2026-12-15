@@ -1,4 +1,4 @@
-"""功能套餐 ORM 模型（平台库）：划定租户可用功能权限码与 5 项资源上限。"""
+"""功能套餐 ORM 模型（平台库）：划定租户可用功能权限码与基础/分析资源上限（含 Q55 分析商业配额）。"""
 
 from datetime import datetime
 from enum import StrEnum
@@ -27,6 +27,11 @@ DEFAULT_STORAGE_QUOTA_GB = 10
 DEFAULT_MAX_CONCURRENT_TASKS = 5
 DEFAULT_AI_MONTHLY_TOKEN_QUOTA = 5_000_000
 DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE = 10
+DEFAULT_MAX_ANALYSIS_PROJECTS = 50
+DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS = 6
+DEFAULT_MAX_ANALYSIS_SCHEDULES = 20
+DEFAULT_MAX_ANALYSIS_SHARE_LINKS = 20
+DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS = 90
 
 
 class PlanStatus(StrEnum):
@@ -59,6 +64,26 @@ class Plan(PlatformBase):
         CheckConstraint(
             "ai_requests_per_user_per_minute >= 1 AND ai_requests_per_user_per_minute <= 600",
             name="ai_requests_per_user_per_minute_range",
+        ),
+        CheckConstraint(
+            "max_analysis_projects >= 1 AND max_analysis_projects <= 10000",
+            name="max_analysis_projects_range",
+        ),
+        CheckConstraint(
+            "max_analysis_concurrent_runs >= 1 AND max_analysis_concurrent_runs <= 100",
+            name="max_analysis_concurrent_runs_range",
+        ),
+        CheckConstraint(
+            "max_analysis_schedules >= 0 AND max_analysis_schedules <= 1000",
+            name="max_analysis_schedules_range",
+        ),
+        CheckConstraint(
+            "max_analysis_share_links >= 0 AND max_analysis_share_links <= 1000",
+            name="max_analysis_share_links_range",
+        ),
+        CheckConstraint(
+            "analysis_history_retention_days >= 7 AND analysis_history_retention_days <= 3650",
+            name="analysis_history_retention_days_range",
         ),
         CheckConstraint("version >= 1", name="version_positive"),
     )
@@ -116,6 +141,36 @@ class Plan(PlatformBase):
         nullable=False,
         default=DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
         server_default=text(str(DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE)),
+    )
+    max_analysis_projects: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_MAX_ANALYSIS_PROJECTS,
+        server_default=text(str(DEFAULT_MAX_ANALYSIS_PROJECTS)),
+    )
+    max_analysis_concurrent_runs: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+        server_default=text(str(DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS)),
+    )
+    max_analysis_schedules: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_MAX_ANALYSIS_SCHEDULES,
+        server_default=text(str(DEFAULT_MAX_ANALYSIS_SCHEDULES)),
+    )
+    max_analysis_share_links: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
+        server_default=text(str(DEFAULT_MAX_ANALYSIS_SHARE_LINKS)),
+    )
+    analysis_history_retention_days: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
+        server_default=text(str(DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS)),
     )
     version: Mapped[int] = mapped_column(
         Integer,
