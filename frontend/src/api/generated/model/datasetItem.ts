@@ -7,15 +7,19 @@
 import type { DatasetItemColumns } from './datasetItemColumns';
 import type { DatasetItemKind } from './datasetItemKind';
 import type { DatasetSave } from './datasetSave';
+import type { DatasetScopeMigrationStatus } from './datasetScopeMigrationStatus';
 
 export interface DatasetItem {
   id: string;
   version: number;
   name: string;
   kind: DatasetItemKind;
+  project_id?: string | null;
+  scope_migration_status?: DatasetScopeMigrationStatus;
   columns: DatasetItemColumns;
   group_by: string[];
   filterable: string[];
+  masked_columns?: string[];
   person_related: boolean;
   can_edit: boolean;
   management?: DatasetSave | null;

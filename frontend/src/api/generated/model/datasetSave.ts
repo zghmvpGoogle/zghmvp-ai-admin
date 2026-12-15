@@ -16,6 +16,7 @@ export interface DatasetSave {
   definition: DatasetDefinition;
   /** @maxItems 200 */
   grants?: DatasetGrant[];
+  project_id?: string | null;
   id?: string | null;
   version?: number | null;
 }

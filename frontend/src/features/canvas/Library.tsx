@@ -30,7 +30,7 @@ export function Library({
   share: (item: CanvasItem) => void
 }) {
   const [recipes, filter] = useState(false)
-  const query = useListAnalysisCanvases({
+  const query = useListAnalysisCanvases(undefined, {
     query: {
       queryKey: withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant),
       enabled: !!tenant,

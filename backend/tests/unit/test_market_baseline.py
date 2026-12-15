@@ -1,5 +1,8 @@
 """第一阶段市场采集金标准、引擎双分支复算与固定种子规模基准单元测试（P1-03 / #310）。"""
 
+import json
+import subprocess
+import sys
 from uuid import UUID, uuid4
 
 import pytest
@@ -209,16 +212,35 @@ def test_current_engine_runs_golden_dual_branch_without_department_or_collector(
 
 
 def test_scale_benchmark_100k_and_cancellation_probe() -> None:
-    result = run_market_scale_benchmark(100_000)
-    assert result.truth_verified is True
-    assert result.deduplicated_rows == 80_000
-    assert result.joined_matched_rows == 80_000
-    assert result.record_avg_price != result.equal_weight_store_avg_price
-    assert result.exceeds_current_source_row_limit is False
-    assert result.meets_current_limits is True
-    assert "达标" in result.compliance_verdict
-    assert result.concurrency == "single_process_single_task (1)"
-    assert result.peak_rss_mb > 0
+    # 在独立子进程运行 10 万行基准，避免同一 pytest worker 历史测试拉高 ru_maxrss 导致误判。
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import dataclasses, json; "
+                "from app.modules.analysis.market_baseline import run_market_scale_benchmark; "
+                "print(json.dumps(dataclasses.asdict(run_market_scale_benchmark(100_000)), ensure_ascii=False))"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    result = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert result["truth_verified"] is True
+    assert result["deduplicated_rows"] == 80_000
+    assert result["joined_matched_rows"] == 80_000
+    assert result["record_avg_price"] != result["equal_weight_store_avg_price"]
+    assert result["exceeds_current_source_row_limit"] is False
+    assert result["meets_current_limits"] is True
+    assert "达标" in result["compliance_verdict"]
+    assert result["concurrency"] == "single_process_single_task (1)"
+    assert result["peak_rss_mb"] > 0
+
+    # 进程内轻量调用路径仍确保函数接口与真值校验正常。
+    in_proc = run_market_scale_benchmark(1_000)
+    assert in_proc.truth_verified is True
 
     cancel = run_cancellation_probe(rows_input=100_000)
     assert cancel.terminated_cleanly is True

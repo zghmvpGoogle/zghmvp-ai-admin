@@ -129,7 +129,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
   const canvasesQueryKey = withTenantQueryKey(getListAnalysisCanvasesQueryKey(), tenant)
   const draftQueryKey = withTenantQueryKey(getGetAnalysisDraftQueryKey(), tenant)
 
-  const canvasesQuery = useListAnalysisCanvases({
+  const canvasesQuery = useListAnalysisCanvases(undefined, {
     query: {
       queryKey: canvasesQueryKey,
       enabled: Boolean(tenant && canRead),
@@ -137,7 +137,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
     },
   })
 
-  const datasetsQuery = useListAnalysisDatasets({
+  const datasetsQuery = useListAnalysisDatasets(undefined, {
     query: {
       queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(), tenant),
       enabled: Boolean(tenant && canReadDatasets),

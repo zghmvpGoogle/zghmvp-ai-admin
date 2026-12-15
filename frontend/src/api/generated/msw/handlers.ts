@@ -811,6 +811,12 @@ export const responseExamples = {
       "created_at": "2026-12-06T08:00:00Z"
     }
   },
+  "createAnalysisProject": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "version": 1
+    }
+  },
   "createAnnouncementDraft": {
     "200": {
       "id": "00000000-0000-4000-8000-000000000801",
@@ -3488,6 +3494,7 @@ export const responseExamples = {
       "parameters": [],
       "python_provenance": {},
       "id": "00000000-0000-4000-8000-000000000001",
+      "project_id": null,
       "version": 1,
       "updated_at": "2026-12-12T00:00:00Z",
       "confirmations": {},
@@ -3518,6 +3525,21 @@ export const responseExamples = {
       "revision": null,
       "conflict": false,
       "unavailable": false
+    }
+  },
+  "getAnalysisProject": {
+    "200": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "市场价格分析",
+      "description": null,
+      "status": "active",
+      "version": 1,
+      "my_role": "owner",
+      "can_edit": true,
+      "can_manage_members": true,
+      "members": [],
+      "created_at": "2026-12-15T00:00:00Z",
+      "updated_at": "2026-12-15T00:00:00Z"
     }
   },
   "getAnalysisRun": {
@@ -5374,6 +5396,15 @@ export const responseExamples = {
       "page_size": 20
     }
   },
+  "listAnalysisDatasetPolicies": {
+    "200": {
+      "dataset_id": "00000000-0000-0000-0000-000000000001",
+      "version": 1,
+      "project_id": null,
+      "scope_migration_status": "not_applicable",
+      "items": []
+    }
+  },
   "listAnalysisDatasets": {
     "200": {
       "items": [],
@@ -6989,6 +7020,12 @@ export const responseExamples = {
           "can_add": true
         }
       ]
+    }
+  },
+  "listAnalysisProjects": {
+    "200": {
+      "items": [],
+      "can_create": true
     }
   },
   "listAnnouncements": {
@@ -9956,6 +9993,17 @@ export const responseExamples = {
       }
     }
   },
+  "replaceAnalysisDatasetPolicies": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
+  "replaceAnalysisProjectMembers": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "version": 1
+    }
+  },
   "resetPlatformAdminPassword": {
     "200": {
       "temporary_password": "Temp#Sample92Km!"
@@ -11044,6 +11092,12 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "updateAnalysisProject": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "version": 1
     }
   },
   "updateAnnouncementCollaborators": {
@@ -13957,6 +14011,9 @@ export const handlers = [
   http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/runs", () => HttpResponse.json(responseExamples["listAnalysisCanvasRuns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/schema", () => HttpResponse.json(responseExamples["deriveAnalysisSchema"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/datasets/:dataset_id/policies", () => HttpResponse.json(responseExamples["listAnalysisDatasetPolicies"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/datasets/:dataset_id/policies", () => HttpResponse.json(responseExamples["replaceAnalysisDatasetPolicies"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/projects/:project_id/members", () => HttpResponse.json(responseExamples["replaceAnalysisProjectMembers"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/runs/:run_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisRun"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/items", () => HttpResponse.json(responseExamples["createDictionaryItem"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/dictionaries/types/:type_id/status", () => HttpResponse.json(responseExamples["updateDictionaryTypeStatus"]["200"], { status: 200 })),
@@ -13987,6 +14044,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id", () => HttpResponse.json(responseExamples["getAnalysisCanvas"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["deleteAnalysisDataset"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/datasets/:dataset_id", () => HttpResponse.json(responseExamples["renameAnalysisDataset"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/projects/:project_id", () => HttpResponse.json(responseExamples["getAnalysisProject"]["200"], { status: 200 })),
+  http.patch("*/api/v1/tenant/analysis/projects/:project_id", () => HttpResponse.json(responseExamples["updateAnalysisProject"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/proposals/:conversation_id", () => HttpResponse.json(responseExamples["reviewAnalysisProposal"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/runs/:run_id", () => HttpResponse.json(responseExamples["getAnalysisRun"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/assets/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnnouncementStagedAsset"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
@@ -14041,6 +14100,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["getAnalysisDraft"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["saveAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["listAnalysisProjects"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["createAnalysisProject"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/announcements/assets", () => HttpResponse.json(responseExamples["uploadAnnouncementAsset"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/announcements/target-options", () => HttpResponse.json(responseExamples["listAnnouncementTargetOptions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/audit-events/exports", () => new HttpResponse(Uint8Array.from(atob(responseExamples["exportTenantAuditEvents"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),

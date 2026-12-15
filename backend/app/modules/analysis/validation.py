@@ -11,7 +11,14 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantContext
+from app.auth.analysis_access import (
+    EffectiveDatasetAccess,
+    apply_dataset_row_and_field_policy,
+    evaluate_dataset_access,
+    evaluate_project_access,
+)
 from app.auth.authorization import scope_filter_all
+from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import UtcClock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
@@ -41,7 +48,7 @@ from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
-from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, DatasetRowScopeMode
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
@@ -95,7 +102,12 @@ def has_permission(ctx: TenantContext, permission: str) -> bool:
     return not ctx.is_support_session and ctx.grants.has_permission_anywhere(permission)
 
 
-def readable(ctx: TenantContext, definition: DatasetDefinition) -> bool:
+def readable(
+    ctx: TenantContext,
+    definition: DatasetDefinition,
+    *,
+    policy_access: EffectiveDatasetAccess | None = None,
+) -> bool:
     if not has_permission(ctx, _READ[definition.kind]):
         return False
     if definition.kind == "employees" and not has_permission(ctx, ORG_DEPARTMENT_READ):
@@ -103,16 +115,40 @@ def readable(ctx: TenantContext, definition: DatasetDefinition) -> bool:
     if binding := definition.external:
         if binding.employee_no_column and not has_permission(ctx, USER_EMPLOYEE_READ):
             return False
-        if not has_permission(ctx, ORG_DEPARTMENT_READ):
+        # 五级策略下，非涉人外部表若经显式整表或业务键限行授权，不再强求组织部门读权；
+        # 涉人表与部门域等效范围仍严格要求 ORG_DEPARTMENT_READ。
+        needs_dept_perm = (
+            binding.person_related
+            or policy_access is None
+            or policy_access.uses_legacy_object_grants
+            or policy_access.requires_department_domain
+        )
+        if needs_dept_perm and not has_permission(ctx, ORG_DEPARTMENT_READ):
             return False
     return True
 
 
-def external_fields_for_binding(binding: ExternalBinding) -> dict[str, Classification]:
+def external_fields_for_binding(
+    binding: ExternalBinding,
+    *,
+    policy_access: EffectiveDatasetAccess | None = None,
+) -> dict[str, Classification]:
+    base: dict[str, Classification]
     if not binding.person_related:
-        return binding.columns
-    # 部门取自系统主部门，不信任外表自报的部门名称或其他维度。
-    return {**{k: v for k, v in binding.columns.items() if v == "measure"}, "department_name": "dimension"}
+        base = dict(binding.columns)
+    else:
+        # 部门取自系统主部门，不信任外表自报的部门名称或其他维度。
+        base = {**{k: v for k, v in binding.columns.items() if v == "measure"}, "department_name": "dimension"}
+    if policy_access is None or policy_access.uses_legacy_object_grants:
+        return base
+    visible: dict[str, Classification] = {}
+    for col, cls in base.items():
+        lvl = policy_access.field_levels.get(col, FieldPolicyLevel.PLAIN)
+        if lvl is FieldPolicyLevel.HIDE:
+            continue
+        # 脱敏字段变为受控字符串，度量降级为维度以防数值运算或原值泄露。
+        visible[col] = "dimension" if lvl is FieldPolicyLevel.MASK else cls
+    return visible
 
 
 def dimensions(fields: dict[str, Classification]) -> list[str]:
@@ -197,6 +233,8 @@ async def external_view(
     execution_permissions: tuple[str, ...] = (),
     *,
     structure_only: bool = False,
+    policy_access: EffectiveDatasetAccess | None = None,
+    dataset_id: UUID | None = None,
 ) -> tuple[pl.DataFrame, frozenset[str]]:
     """建集及执行共用整表核验，在同一份数据上完成范围裁剪，映射键不对外显示。"""
     dept = binding.department_id_column
@@ -208,6 +246,16 @@ async def external_view(
         or binding.columns.get(DEPARTMENT_NAME) == "measure"
     ):
         raise AppError(ErrorCode.VALIDATION_FAILED, "涉人外表字段与系统部门列冲突")
+    extra_scope_cols: list[str] = []
+    if policy_access and not policy_access.uses_legacy_object_grants:
+        for grp in (*policy_access.allowed_row_groups, *policy_access.denied_row_groups):
+            for flt in grp.filters:
+                if (
+                    flt.column not in binding.columns
+                    and flt.column not in (dept, emp)
+                    and flt.column not in extra_scope_cols
+                ):
+                    extra_scope_cols.append(flt.column)
     timeout = int(analysis_limits(ctx).timeout_seconds)
     frame = await extract_analysis_columns(
         db,
@@ -216,7 +264,7 @@ async def external_view(
         secret_box=box,
         settings=settings,
         table=binding.table,
-        columns=[*binding.columns, *(k for k in (dept, emp) if k)],
+        columns=[*binding.columns, *(k for k in (dept, emp) if k), *extra_scope_cols],
         timeout=timeout,
         max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
         schema_only=structure_only,
@@ -227,6 +275,15 @@ async def external_view(
     if emp:
         frame = frame.drop([k for k in (DEPARTMENT_KEY, DEPARTMENT_NAME) if k in frame.columns])
     if structure_only:
+        if policy_access and not policy_access.uses_legacy_object_grants:
+            preserve = [k for k in (emp, dept) if k]
+            frame = apply_dataset_row_and_field_policy(
+                frame,
+                policy_access,
+                allowed_department_ids=frozenset(),
+                department_id_column=dept,
+                preserve_internal_columns=preserve,
+            )
         return (
             frame.with_columns(
                 pl.lit(None, dtype=pl.String).alias(k) for k in (DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH)
@@ -275,7 +332,32 @@ async def external_view(
             )
             frame = frame.filter(pl.col(dept).cast(pl.String).is_in(list(await db.scalars(visible))))
         frame = frame.with_columns(employee_no.replace_strict(keys, return_dtype=pl.String).alias(DEPARTMENT_KEY))
-        return await _with_department_labels(ctx, db, frame), frozenset(keys.values())
+        labeled = await _with_department_labels(ctx, db, frame)
+        if policy_access and not policy_access.uses_legacy_object_grants:
+            labeled = apply_dataset_row_and_field_policy(
+                labeled,
+                policy_access,
+                allowed_department_ids=frozenset(keys.values()),
+                department_id_column=DEPARTMENT_KEY,
+                preserve_internal_columns=(emp, DEPARTMENT_KEY, DEPARTMENT_NAME, DEPARTMENT_MATCH),
+            )
+        return labeled, frozenset(keys.values())
+
+    # 非涉人外部表：支持五级策略（显式整表 / 业务键限行 / 部门域等效）与既有部门域过渡路径。
+    if (
+        policy_access is not None
+        and not policy_access.uses_legacy_object_grants
+        and policy_access.row_scope_mode in {DatasetRowScopeMode.ALL_ROWS, DatasetRowScopeMode.BUSINESS_KEY}
+    ):
+        filtered = apply_dataset_row_and_field_policy(
+            frame,
+            policy_access,
+            preserve_internal_columns=(ROW_DEPARTMENT,),
+        )
+        scope_tag = f"scope:{dataset_id or binding.source_id}"
+        tagged = filtered.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+        return tagged, frozenset({scope_tag})
+
     if not dept:
         raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射")
     departments = sa.select(sa.cast(Department.id, sa.String))
@@ -289,6 +371,18 @@ async def external_view(
         )
     )
     allowed = frozenset(str(key) for key in await db.scalars(visible))
+    if policy_access is not None and not policy_access.uses_legacy_object_grants:
+        if policy_access.allowed_department_ids is not None:
+            allowed = allowed & policy_access.allowed_department_ids
+        filtered = apply_dataset_row_and_field_policy(
+            frame,
+            policy_access,
+            allowed_department_ids=allowed,
+            department_id_column=dept,
+            preserve_internal_columns=(dept,),
+        )
+        department = pl.col(dept).cast(pl.String)
+        return filtered.with_columns(department.alias(ROW_DEPARTMENT)), allowed
     department = pl.col(dept).cast(pl.String)
     return frame.lazy().filter(department.is_in(list(allowed))).with_columns(
         department.alias(ROW_DEPARTMENT)
@@ -331,27 +425,53 @@ async def _load(
     execution_permissions: tuple[str, ...],
     *,
     structure_only: bool = False,
+    project_id: UUID | None = None,
 ) -> tuple[View, Limits]:
     row = await db.get(AnalysisDataset, dataset_id)
     if row is None or not has_permission(ctx, ANALYSIS_DATASET_READ):
         raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
-    access = await check_object_access(
-        db,
-        ctx=ctx,
-        object_type=DATASET_OBJECT,
-        object_id=row.id,
-        owner_employee_id=row.owner_employee_id,
-        manage_permission=ANALYSIS_DATASET_MANAGE,
-    )
     definition = DatasetDefinition.model_validate(row.definition)
     kind = definition.kind
-    if not access.can_read or not readable(ctx, definition):
+    all_cols = list(definition.external.columns) if definition.external else list(BUILTIN_FIELDS[kind])
+    required_op = "read" if structure_only else "run"
+    policy_access = await evaluate_dataset_access(
+        db,
+        ctx=ctx,
+        dataset=row,
+        target_project_id=project_id,
+        required_operation=required_op,
+        all_columns=all_cols,
+    )
+    if not policy_access.allowed:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
+    if policy_access.uses_legacy_object_grants:
+        access = await check_object_access(
+            db,
+            ctx=ctx,
+            object_type=DATASET_OBJECT,
+            object_id=row.id,
+            owner_employee_id=row.owner_employee_id,
+            manage_permission=ANALYSIS_DATASET_MANAGE,
+        )
+        if not access.can_read:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
+    if not readable(ctx, definition, policy_access=policy_access):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问该数据集")
     if binding := definition.external:
         frame, allowed = await external_view(
-            ctx, db, binding, box, settings, execution_permissions, structure_only=structure_only
+            ctx,
+            db,
+            binding,
+            box,
+            settings,
+            execution_permissions,
+            structure_only=structure_only,
+            policy_access=policy_access,
+            dataset_id=row.id,
         )
-        external_fields = external_fields_for_binding(binding)
+        external_fields = external_fields_for_binding(binding, policy_access=policy_access)
+        if not external_fields:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该数据集上没有可见字段")
         fields = list(external_fields)
         if binding.employee_no_column:
             fields.extend([binding.employee_no_column, DEPARTMENT_KEY, DEPARTMENT_MATCH])
@@ -416,13 +536,35 @@ def require_permission(ctx: TenantContext, permission: str) -> None:
 
 
 async def canvas_access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> ObjectAccessResult:
+    if row.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+        if not proj.can_read:
+            return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+        obj = await check_object_access(
+            db, ctx=ctx, object_type=CANVAS_OBJECT, object_id=row.id, owner_employee_id=row.created_by
+        )
+        # 项目角色为项目内资产硬上限：降级为 viewer 或项目归档后不得借原创建者或旧协作者权限继续编辑。
+        is_owner = proj.can_manage_members or (proj.can_create_assets and obj.is_owner)
+        can_edit = proj.can_edit_assets or (proj.can_create_assets and obj.is_owner)
+        return ObjectAccessResult(
+            can_read=True,
+            can_edit=can_edit,
+            is_owner=is_owner,
+            via_manage_permission=False,
+        )
     return await check_object_access(
         db, ctx=ctx, object_type=CANVAS_OBJECT, object_id=row.id, owner_employee_id=row.created_by
     )
 
 
 async def authorized_dependencies(
-    ctx: TenantContext, db: AsyncSession, ids: set[UUID], *, lock: bool = False
+    ctx: TenantContext,
+    db: AsyncSession,
+    ids: set[UUID],
+    *,
+    lock: bool = False,
+    project_id: UUID | None = None,
+    required_operation: str = "read",
 ) -> dict[UUID, bool] | None:
     """全部授权后返回逐源涉人标记（空集合返回空字典，任一未授权返回 None）。读依赖共享锁，数据集改删仍取排他锁。"""
     if not ids:
@@ -436,7 +578,9 @@ async def authorized_dependencies(
         )
     personal = {}
     for identifier in sorted(ids):
-        definition = await authorized_dependency(ctx, db, identifier)
+        definition = await authorized_dependency(
+            ctx, db, identifier, project_id=project_id, required_operation=required_operation
+        )
         if definition is None:
             return None
         personal[identifier] = (
@@ -454,6 +598,7 @@ async def authorized_sources(
     *,
     request: dto.Run | None = None,
     clock: UtcClock = utc_now,
+    project_id: UUID | None = None,
 ) -> dict[UUID, View]:
     # 授权始终核对全图，实际读取按执行范围去重。自由本地表格走独立本地域，不触发真实外表取数。
     permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE) if request else (ANALYSIS_CANVAS_READ,)
@@ -466,7 +611,14 @@ async def authorized_sources(
     for node in graph.order:
         if isinstance(node, DatasetNode) and node.source_id not in views:
             views[node.source_id], _ = await _load(
-                ctx, db, node.source_id, box, settings, permissions, structure_only=request is None
+                ctx,
+                db,
+                node.source_id,
+                box,
+                settings,
+                permissions,
+                structure_only=request is None,
+                project_id=project_id,
             )
         elif isinstance(node, ExcelNode):
             fields: dict[str, Classification] = dict(node.config.columns)
@@ -491,14 +643,32 @@ async def authorized_sources(
     return views
 
 
-async def authorized_dependency(ctx: TenantContext, db: AsyncSession, identifier: UUID) -> DatasetDefinition | None:
+async def authorized_dependency(
+    ctx: TenantContext,
+    db: AsyncSession,
+    identifier: UUID,
+    *,
+    project_id: UUID | None = None,
+    required_operation: str = "read",
+) -> DatasetDefinition | None:
     dataset = await db.get(AnalysisDataset, identifier)
     if not dataset or not has_permission(ctx, ANALYSIS_DATASET_READ):
         return None
     definition = DatasetDefinition.model_validate(dataset.definition)
+    all_cols = list(definition.external.columns) if definition.external else list(BUILTIN_FIELDS[definition.kind])
+    policy_access = await evaluate_dataset_access(
+        db,
+        ctx=ctx,
+        dataset=dataset,
+        target_project_id=project_id,
+        required_operation=required_operation,
+        all_columns=all_cols,
+    )
+    if not policy_access.allowed:
+        return None
     if (
-        readable(ctx, definition)
-        and (
+        policy_access.uses_legacy_object_grants
+        and not (
             await check_object_access(
                 db,
                 ctx=ctx,
@@ -509,8 +679,12 @@ async def authorized_dependency(ctx: TenantContext, db: AsyncSession, identifier
             )
         ).can_read
     ):
-        return definition
-    return None
+        return None
+    if not readable(ctx, definition, policy_access=policy_access):
+        return None
+    if definition.external and not external_fields_for_binding(definition.external, policy_access=policy_access):
+        return None
+    return definition
 
 
 def node_types(ctx: TenantContext) -> dto.NodeTypes:
@@ -591,7 +765,7 @@ async def draft_base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftCon
     row = await load_canvas(ctx, db, payload.canvas_id, payload.version)
     if (
         not (await canvas_access(ctx, db, row)).can_edit
-        or await authorized_dependencies(ctx, db, stored_plan(row).dataset_ids) is None
+        or await authorized_dependencies(ctx, db, stored_plan(row).dataset_ids, project_id=row.project_id) is None
     ):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑这份画布")
     if not has_permission(ctx, ANALYSIS_PYTHON_AUTHOR) and any(
@@ -609,12 +783,17 @@ async def dataset_versions(db: AsyncSession, ids: set[UUID]) -> dict[UUID, int]:
 
 
 async def check_draft_sources(
-    ctx: TenantContext, db: AsyncSession, versions: dict[UUID, int], *, lock: bool = False
+    ctx: TenantContext,
+    db: AsyncSession,
+    versions: dict[UUID, int],
+    *,
+    lock: bool = False,
+    project_id: UUID | None = None,
 ) -> None:
     ids = set(versions)
     if not ids:
         return
-    if await authorized_dependencies(ctx, db, ids, lock=lock) is None:
+    if await authorized_dependencies(ctx, db, ids, lock=lock, project_id=project_id) is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "草稿数据集不可用")
     if await dataset_versions(db, ids) != versions:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "草稿依赖的数据集已变更，请重新打开")
@@ -752,7 +931,8 @@ async def validate_candidate(
                     str(loc[2]) if len(loc) > 2 and loc[1] == "config" and error["type"] != "extra_forbidden" else None
                 )
                 issues.append(Issue(code="invalid_config", node_id=item.id, field=field))
-    await check_draft_sources(ctx, db, payload.dataset_versions)
+    target_project_id = row.project_id if row is not None else None
+    await check_draft_sources(ctx, db, payload.dataset_versions, project_id=target_project_id)
     if not any(isinstance(n, SourceNode) for n in nodes):
         return row, None, dto.DraftValidation(nodes=[], issues=[*issues, Issue(code="source_count")], sql_pending=[])
     # 不完整配置不进入受检计划。保留合法上游的结构，任何问题都阻断整图预览。
@@ -767,7 +947,7 @@ async def validate_candidate(
     )
     check_constants(plan, payload.parameters)
     graph = PlanGraph(plan)
-    views = await authorized_sources(ctx, db, graph, box, settings)
+    views = await authorized_sources(ctx, db, graph, box, settings, project_id=target_project_id)
     result = await evaluate(
         graph, payload.parameters, None, views, analysis_limits(ctx), True, [], issues=issues, inference=inference
     )

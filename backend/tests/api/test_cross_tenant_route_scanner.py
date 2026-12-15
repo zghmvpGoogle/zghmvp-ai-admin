@@ -69,6 +69,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "item_id",
         "key_id",
         "part_number",
+        "project_id",
         "provider_code",
         "result_id",
         "role_id",
@@ -219,6 +220,13 @@ def _build_minimal_payload(
             "name": "跨租户替换",
             "definition": {"kind": "employees"},
         },
+        "createAnalysisProject": {
+            "name": "跨租户探测项目",
+            "members": [{"grantee_type": "employee", "grantee_id": tb_emp, "role": "analyst"}],
+        },
+        "updateAnalysisProject": {"version": 1, "name": "跨租户篡改项目"},
+        "replaceAnalysisProjectMembers": {"version": 1, "members": []},
+        "replaceAnalysisDatasetPolicies": {"version": 1, "policies": []},
         "updateDepartment": {"name": "跨租户篡改部门", "sort_order": 1, "version": 1},
         "moveDepartment": {"target_parent_id": tb_dept, "version": 1},
         "updateEmployee": {"display_name": "跨租户篡改员工", "version": 1},
@@ -549,6 +557,15 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert r_ds.status_code in (200, 201), r_ds.text
                 tb_ds_id = str(r_ds.json()["id"])
 
+                canary_project = f"租户乙分析项目_{uuid4().hex[:8]}"
+                project_resp = client.post(
+                    "/api/v1/tenant/analysis/projects",
+                    headers=tb_headers,
+                    json={"name": canary_project},
+                )
+                assert project_resp.status_code == 200, project_resp.text
+                tb_project_id = project_resp.json()["id"]
+
                 canary_dataset = f"租户乙数据集_{uuid4().hex[:8]}"
                 datasets_url = "/api/v1/tenant/analysis/datasets"
                 dataset = client.post(
@@ -604,6 +621,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "item_id": tb_item_id,
                     "key_id": tb_key_id,
                     "part_number": "1",
+                    "project_id": tb_project_id,
                     "provider_code": "deepseek",
                     "result_id": str(uuid4()),
                     "role_id": tb_role_id,
@@ -632,6 +650,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_review,
                     canary_ds,
                     tb_canvas_id,
+                    tb_project_id,
+                    canary_project,
                     tb_run_id,
                     "乙方专属画布",
                     tb_dataset_id,

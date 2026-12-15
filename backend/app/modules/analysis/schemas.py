@@ -17,7 +17,16 @@ from pydantic import (
     model_validator,
 )
 
+from app.auth.field_policy import FieldPolicyLevel
 from app.core.errors import AppError, ErrorCode
+from app.db.tenant.analysis import (
+    AnalysisProjectRole,
+    AnalysisProjectStatus,
+    DatasetModelAccessLevel,
+    DatasetPolicyEffect,
+    DatasetRowScopeMode,
+    DatasetScopeMigrationStatus,
+)
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.analytics.facts import RunFacts, Sentence
 from app.engine.analytics.graph import Issue, PortState
@@ -87,6 +96,7 @@ class DatasetSave(BaseModel):
     name: Name
     definition: DatasetDefinition
     grants: list[DatasetGrant] = Field(default_factory=list, max_length=200)
+    project_id: UUID | None = None
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
 
@@ -102,9 +112,12 @@ class DatasetItem(BaseModel):
     version: int
     name: str
     kind: Kind
+    project_id: UUID | None = None
+    scope_migration_status: DatasetScopeMigrationStatus = DatasetScopeMigrationStatus.NOT_APPLICABLE
     columns: dict[str, Classification]
     group_by: list[str]
     filterable: list[str]
+    masked_columns: list[str] = Field(default_factory=list)
     person_related: bool
     can_edit: bool
     management: DatasetSave | None = None
@@ -130,6 +143,7 @@ class CanvasSave(CanvasFields):
     sql_confirmations: dict[Identifier, str] = Field(default_factory=dict, max_length=64)
     proposal_id: UUID | None = None
     draft_revision: UUID | None = None
+    project_id: UUID | None = None
     id: UUID | None = None
     version: int | None = Field(default=None, ge=1)
 
@@ -206,6 +220,7 @@ class PythonProvenance(CanvasVersion):
 class CanvasItem(CanvasFields):
     python_provenance: dict[str, PythonProvenance]
     id: UUID
+    project_id: UUID | None = None
     version: int
     updated_at: datetime
     confirmations: dict[str, Stamp]
@@ -502,3 +517,125 @@ class CanvasRunHistory(Strict):
     """画布最近运行历史元数据列表。"""
 
     items: list[CanvasRunRecord]
+
+
+ProjectDescription = Annotated[str, Field(max_length=255)]
+AnalysisOperation = Literal["read", "run", "edit", "combine", "code", "export", "share"]
+
+
+class AnalysisProjectMemberInput(Strict):
+    grantee_type: ObjectGrantGranteeType
+    grantee_id: UUID
+    include_descendants: bool = False
+    role: AnalysisProjectRole
+
+    @model_validator(mode="after")
+    def validate_descendants(self) -> Self:
+        if self.grantee_type is not ObjectGrantGranteeType.DEPARTMENT and self.include_descendants:
+            raise ValueError("仅部门成员授权可包含下级部门")
+        return self
+
+
+class AnalysisProjectMemberItem(AnalysisProjectMemberInput):
+    display_name: str | None = None
+
+
+class AnalysisProjectCreate(Strict):
+    name: Name
+    description: ProjectDescription | None = None
+    members: list[AnalysisProjectMemberInput] = Field(default_factory=list, max_length=200)
+
+
+class AnalysisProjectUpdate(Strict):
+    name: Name | None = None
+    description: ProjectDescription | None = None
+    status: AnalysisProjectStatus | None = None
+    version: int = Field(ge=1)
+
+
+class AnalysisProjectMembersReplace(Strict):
+    version: int = Field(ge=1)
+    members: list[AnalysisProjectMemberInput] = Field(max_length=200)
+
+
+class AnalysisProjectItem(Strict):
+    id: UUID
+    name: str
+    description: str | None = None
+    status: AnalysisProjectStatus
+    version: int
+    my_role: AnalysisProjectRole
+    can_edit: bool
+    can_manage_members: bool
+    members: list[AnalysisProjectMemberItem] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class AnalysisProjectList(Strict):
+    items: list[AnalysisProjectItem]
+    can_create: bool
+
+
+class AnalysisProjectChange(Strict):
+    id: UUID
+    version: int
+
+
+class RowScopeFilterInput(Strict):
+    column: FieldName
+    values: list[str] = Field(min_length=1, max_length=200)
+
+
+class DatasetRowScopeConfigInput(Strict):
+    column: FieldName | None = None
+    values: list[str] | None = Field(default=None, max_length=200)
+    filters: list[RowScopeFilterInput] | None = Field(default=None, max_length=16)
+    department_ids: list[UUID] | None = Field(default=None, max_length=200)
+
+
+class DatasetPolicyInput(Strict):
+    project_id: UUID | None = None
+    grantee_type: ObjectGrantGranteeType
+    grantee_id: UUID
+    include_descendants: bool = False
+    effect: DatasetPolicyEffect = DatasetPolicyEffect.ALLOW
+    row_scope_mode: DatasetRowScopeMode
+    row_scope_config: DatasetRowScopeConfigInput = Field(default_factory=DatasetRowScopeConfigInput)
+    field_policies: dict[FieldName, FieldPolicyLevel] = Field(default_factory=dict, max_length=64)
+    allowed_operations: list[AnalysisOperation] = Field(default_factory=list, max_length=16)
+    model_access_level: DatasetModelAccessLevel = DatasetModelAccessLevel.NONE
+
+    @model_validator(mode="after")
+    def validate_policy(self) -> Self:
+        if self.grantee_type is not ObjectGrantGranteeType.DEPARTMENT and self.include_descendants:
+            raise ValueError("仅部门策略可包含下级部门")
+        if self.row_scope_mode is DatasetRowScopeMode.BUSINESS_KEY:
+            has_single = bool(self.row_scope_config.column and self.row_scope_config.values)
+            has_multi = bool(self.row_scope_config.filters)
+            if not (has_single or has_multi):
+                raise ValueError("业务键限行必须提供非空字段与允许值列表")
+        elif self.row_scope_mode is DatasetRowScopeMode.NONE and self.effect is DatasetPolicyEffect.ALLOW:
+            raise ValueError("允许策略不得使用空行级范围（范围未知一律拒绝）")
+        if self.effect is DatasetPolicyEffect.ALLOW and not self.allowed_operations:
+            raise ValueError("允许策略必须至少授予一项操作权限")
+        return self
+
+
+class DatasetPolicyItem(DatasetPolicyInput):
+    id: UUID
+    display_name: str | None = None
+    granted_at: datetime
+
+
+class DatasetPolicyList(Strict):
+    dataset_id: UUID
+    version: int
+    project_id: UUID | None = None
+    scope_migration_status: DatasetScopeMigrationStatus
+    items: list[DatasetPolicyItem]
+
+
+class DatasetPolicyReplace(Strict):
+    version: int = Field(ge=1)
+    policies: list[DatasetPolicyInput] = Field(max_length=200)

@@ -225,6 +225,9 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_PYTHON_EXECUTE: "运行 Python 节点",
         TenantAuditAction.ANALYSIS_DATASET_READ: "查看数据集结构",
         TenantAuditAction.ANALYSIS_DATASET_WRITE: "维护数据集及协作者",
+        TenantAuditAction.ANALYSIS_PROJECT_WRITE: "维护分析项目",
+        TenantAuditAction.ANALYSIS_PROJECT_MEMBER_WRITE: "维护分析项目成员",
+        TenantAuditAction.ANALYSIS_DATASET_POLICY_WRITE: "配置数据集五级授权策略",
     }
 )
 
@@ -615,6 +618,9 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "password_rotated": "是否轮换连接密码",
         "test_ok": "连接测试是否成功",
         "test_message": "连接测试结果说明",
+        "member_count": "项目成员数量",
+        "policy_count": "数据集策略条数",
+        "migration_status": "范围迁移状态",
     }
 )
 
